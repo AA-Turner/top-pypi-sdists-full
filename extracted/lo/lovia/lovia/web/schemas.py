@@ -56,6 +56,9 @@ class AgentInfo(BaseModel):
     memory_projects: bool = False
     # True when the agent carries a Goal plugin (the page offers ``/goal``).
     goal: bool = False
+    # True when the agent can start chats of its own — it carries the
+    # Scheduling plugin's ``start_session`` (the page offers ``/worktree``).
+    start_session: bool = False
     # The model's context window in tokens (server override > agent policy >
     # provider-advertised), or None when unknown — the UI's context ring
     # shows itself only when this is set.
@@ -478,6 +481,16 @@ class InjectCancelRequest(BaseModel):
     id: str = Field(max_length=64)
 
 
+class SendNowRequest(BaseModel):
+    """Have the run read its waiting messages now (``Mailbox.interrupt``)."""
+
+    session_id: str
+    # The run the page shows: a click meant for an earlier run does nothing.
+    run_id: str = Field(max_length=64)
+    # A waiting message of that run: the request lasts while it waits.
+    id: str = Field(max_length=64)
+
+
 class ChatResponse(BaseModel):
     output: Any
     # ``output`` is the run's last tool result, from a ``return_direct`` tool.
@@ -640,8 +653,10 @@ class ApprovalOut(BaseModel):
     # keep): a provider may reuse a call id for another call.
     name: str
     arguments: str | None = None
-    # ``auto``: answered by remembered approvals before anyone saw it.
-    outcome: Literal["approve", "deny", "cancel", "auto"]
+    # ``auto``: answered by remembered approvals before anyone saw it;
+    # ``superseded``: denied by send now (cause ``cancel``), a new message
+    # came first.
+    outcome: Literal["approve", "deny", "cancel", "superseded", "auto"]
     # The frame's ``cause``; null for ``auto``.
     cause: Literal["user", "cancel", "policy"] | None = None
     # A person's reason for a denial; empty otherwise.
@@ -734,6 +749,9 @@ class ChatSessionInfo(BaseModel):
     model: str | None = None
     # Background commands running in the chat's workspace session.
     processes_running: int = 0
+    # A search result only: set when what was said in the chat matched, not
+    # its title — a piece of that text around the match.
+    snippet: str | None = None
 
 
 class WaitsOn(BaseModel):

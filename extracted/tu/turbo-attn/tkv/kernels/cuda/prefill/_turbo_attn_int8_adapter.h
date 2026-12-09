@@ -41,6 +41,9 @@ const char* role_kernel(int role)
     case kNi8Predecode: return "ni8_predecode_kernel";
     case kNi8Prefill: return "ni8_prefill_kernel";
     case kNi8PrefillPair: return "ni8_prefill_pair_kernel";
+    case kNi8SparseTiles: return "ni8_sparse_tiles_kernel";
+    case kNi8SparseMark: return "ni8_sparse_mark_kernel";
+    case kNi8SparseScan: return "ni8_sparse_scan_kernel";
     }
     return "";
 }
@@ -51,6 +54,9 @@ bool role_needed(const Ni8Meta& m, int role)
     case kNi8Predecode: return m.predec != 0;
     case kNi8Prefill: return m.pair == 0;
     case kNi8PrefillPair: return m.pair != 0;
+    case kNi8SparseTiles: return m.sparse != 0;
+    case kNi8SparseMark: return m.sparse != 0;
+    case kNi8SparseScan: return m.sparse != 0 && m.predec != 0;
     default: return true;
     }
 }
@@ -111,7 +117,8 @@ py::object bind(const std::string& path)
               c10::optional<torch::Tensor> alibi_slopes, c10::optional<torch::Tensor> rel_r,
               c10::optional<torch::Tensor> rel_p, c10::optional<torch::Tensor> norm_q,
     c10::optional<torch::Tensor> norm_k, double norm_eps, c10::optional<torch::Tensor> rope_cos,
-    c10::optional<torch::Tensor> rope_sin, int64_t mb_part, int64_t pool_splits) {
+    c10::optional<torch::Tensor> rope_sin, int64_t mb_part, int64_t pool_splits,
+    c10::optional<torch::Tensor> sp_ids, int64_t sp_bs) {
             ni8_host::prefill_forward(
                 mod->ready(), q, q_i8, q_scale, kv_cache, block_table, cu_q, cu_k, k_lut, v_lut,
                 k_tab, v_tab, k_unit, v_unit, vmax, fresh_k, fresh_v, cached_len, fresh_off, out,
@@ -119,7 +126,7 @@ py::object bind(const std::string& path)
                 softmax_scale, causal, window_left, window_right, sink, ancestor_mask, num_splits,
                 o_accum, lse_accum, prof, tile_counter, max_seqlen_k_bound, pd_scratch, fresh_s8,
                 kv_lo, kv_hi, carry, phases, ring_q, ring_s, ring_tag, ring_w, ring_entries,
-                ring_idx, softcap, alibi_slopes, rel_r, rel_p, norm_q, norm_k, norm_eps, rope_cos, rope_sin, mb_part, pool_splits);
+                ring_idx, softcap, alibi_slopes, rel_r, rel_p, norm_q, norm_k, norm_eps, rope_cos, rope_sin, mb_part, pool_splits, sp_ids, sp_bs);
         }));
     // Resident mainloop CTAs per SM on a device (loads the module).
     attrs["ctas_per_sm"] = py::cpp_function(

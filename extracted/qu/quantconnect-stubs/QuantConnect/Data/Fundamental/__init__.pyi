@@ -412,6 +412,19 @@ class MultiPeriodField(typing.Generic[QuantConnect_Data_Fundamental_MultiPeriodF
         """Gets a dictionary of period names and values for the field"""
         ...
 
+    def get_property_value(self, field: str, period: str) -> QuantConnect_Data_Fundamental_MultiPeriodField_T:
+        """
+        Gets the value of the field's fundamental property for the requested period
+        
+        
+        This Class is protected.
+        
+        :param field: The field's fundamental property name without the period, such as OperationRatios_ROE
+        :param period: The requested period
+        :returns: The value for the period, or NO_VALUE if the field has no such period.
+        """
+        ...
+
     def has_period_value(self, period: str) -> bool:
         """
         Returns true if the field contains a value for the requested period

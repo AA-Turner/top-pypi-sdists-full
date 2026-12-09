@@ -42,6 +42,7 @@ __all__ = (
     "DevOpsAgentInvestigationStatusType",
     "DevOpsAgentVerdictType",
     "EksLabelSelectorOperatorType",
+    "EnablementStatusType",
     "FailureCategoryType",
     "FailureModeAssessmentSuccessWaiterName",
     "FindingSeverityType",
@@ -60,6 +61,7 @@ __all__ = (
     "ListResourcesPaginatorName",
     "ListServiceEventsPaginatorName",
     "ListServiceFunctionsPaginatorName",
+    "ListServiceScoreEventsPaginatorName",
     "ListServiceTopologyEdgesPaginatorName",
     "ListServicesPaginatorName",
     "ListSystemEventsPaginatorName",
@@ -91,16 +93,23 @@ __all__ = (
     "ResourceDiscoveryErrorCodeType",
     "ResourceDiscoveryRunStatusType",
     "ResourceServiceName",
+    "ScoreBandType",
+    "ScoreSignalNameType",
+    "ScoreSignalStatusType",
+    "ScoringConfigurationScopeType",
+    "ScoringConfigurationSourceType",
     "ServiceAssessmentCompletedWaiterName",
     "ServiceEventTypeType",
     "ServiceFunctionCriticalityType",
     "ServiceFunctionSourceType",
     "ServiceName",
     "ServiceResourceDiscoveryCompletedWaiterName",
+    "ServiceScoreEventTypeType",
     "SortOrderType",
     "StopConditionSourceType",
     "SystemEventTypeType",
     "TestRunDependencySourceType",
+    "TestRunReasonCodeType",
     "TestRunSourceEventErrorCodeType",
     "TestRunSourceEventTypeType",
     "TestRunSourceTypeType",
@@ -151,6 +160,7 @@ DevOpsAgentInvestigationStatusType = Literal[
 ]
 DevOpsAgentVerdictType = Literal["FAIL", "PASS"]
 EksLabelSelectorOperatorType = Literal["DOES_NOT_EXIST", "EXISTS", "IN", "NOT_IN"]
+EnablementStatusType = Literal["DISABLED", "ENABLED"]
 FailureCategoryType = Literal[
     "EXCESSIVE_LATENCY",
     "EXCESSIVE_LOAD",
@@ -177,6 +187,7 @@ ListResolvedTestRunTargetResourcesPaginatorName = Literal["list_resolved_test_ru
 ListResourcesPaginatorName = Literal["list_resources"]
 ListServiceEventsPaginatorName = Literal["list_service_events"]
 ListServiceFunctionsPaginatorName = Literal["list_service_functions"]
+ListServiceScoreEventsPaginatorName = Literal["list_service_score_events"]
 ListServiceTopologyEdgesPaginatorName = Literal["list_service_topology_edges"]
 ListServicesPaginatorName = Literal["list_services"]
 ListSystemEventsPaginatorName = Literal["list_system_events"]
@@ -230,6 +241,17 @@ ResourceDiscoveryErrorCodeType = Literal[
 ResourceDiscoveryRunStatusType = Literal[
     "COMPLETED_WITH_FAILURES", "FAILED", "NOT_STARTED", "RUNNING", "SUCCEEDED"
 ]
+ScoreBandType = Literal["FAIR", "GOOD", "NEEDS_ATTENTION"]
+ScoreSignalNameType = Literal[
+    "FAILURE_MODE_ASSESSMENT_RECENCY",
+    "FAILURE_MODE_FINDING_RESOLUTION_RATE",
+    "FAILURE_MODE_FINDING_SEVERITY",
+    "POLICY_ACHIEVABILITY",
+    "TEST_RUN_SUCCESS_RATE",
+]
+ScoreSignalStatusType = Literal["INSUFFICIENT_DATA", "SCORED"]
+ScoringConfigurationScopeType = Literal["ACCOUNT", "ORG_STANDARD"]
+ScoringConfigurationSourceType = Literal["ORG", "SELF"]
 ServiceAssessmentCompletedWaiterName = Literal["service_assessment_completed"]
 ServiceEventTypeType = Literal[
     "ASSERTION_CREATED",
@@ -255,6 +277,13 @@ ServiceEventTypeType = Literal[
 ServiceFunctionCriticalityType = Literal["PRIMARY", "SUPPLEMENTAL"]
 ServiceFunctionSourceType = Literal["AI_GENERATED", "USER"]
 ServiceResourceDiscoveryCompletedWaiterName = Literal["service_resource_discovery_completed"]
+ServiceScoreEventTypeType = Literal[
+    "FAILURE_MODE_ASSESSMENT_COMPLETED",
+    "FAILURE_MODE_ASSESSMENT_RECENCY_THRESHOLD_CROSSED",
+    "FAILURE_MODE_FINDING_CHANGED",
+    "SCORING_CONFIGURATION_CHANGED",
+    "TEST_RUN_COMPLETED",
+]
 SortOrderType = Literal["ASC", "DESC"]
 StopConditionSourceType = Literal["aws:cloudwatch:alarm", "none"]
 SystemEventTypeType = Literal[
@@ -269,11 +298,30 @@ SystemEventTypeType = Literal[
     "SYSTEM_USER_JOURNEY_UPDATED",
 ]
 TestRunDependencySourceType = Literal["DISCOVERED", "MANUAL"]
+TestRunReasonCodeType = Literal[
+    "INTERNAL_ERROR",
+    "INVALID_CONFIGURATION",
+    "PERMISSION_DENIED",
+    "POLICY_NOT_CONFIGURED",
+    "POLICY_RTO_MISMATCH",
+    "QUOTA_EXCEEDED",
+    "STOP_CONDITION_NOT_OK",
+    "SUCCESS_CRITERIA_NOT_MET",
+    "TARGET_NOT_FOUND",
+    "TIMEOUT",
+]
 TestRunSourceEventErrorCodeType = Literal["ACCESS_DENIED", "INTERNAL_ERROR"]
 TestRunSourceEventTypeType = Literal["ALARM"]
 TestRunSourceTypeType = Literal["OBSERVABILITY", "SUCCESS_CRITERIA"]
 TestRunStatusType = Literal[
-    "ERROR", "FAILED", "INITIALIZING", "PASSED", "RUNNING", "STOPPED", "STOPPING"
+    "ERROR",
+    "FAILED",
+    "FAILED_TO_COMPLETE",
+    "INITIALIZING",
+    "PASSED",
+    "RUNNING",
+    "STOPPED",
+    "STOPPING",
 ]
 TestSourceOutcomeType = Literal["ERROR", "FAILED", "PASSED"]
 TestSourceTypeType = Literal["OBSERVABILITY", "SUCCESS_CRITERIA"]
@@ -698,6 +746,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -752,6 +801,7 @@ PaginatorName = Literal[
     "list_resources",
     "list_service_events",
     "list_service_functions",
+    "list_service_score_events",
     "list_service_topology_edges",
     "list_services",
     "list_system_events",

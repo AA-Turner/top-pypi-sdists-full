@@ -340,8 +340,18 @@ AMPLAPI AMPL_ERRORINFO *AMPL_Cd2(AMPL *ampl, const char *path, char **output);
  * command).
  *
  * \param ampl Pointer to the AMPL struct.
- * \param currentObjective Current objective or empty string if no objective has
- *                         been declared. 
+ * \param currentObjective Name of the current objective as AMPL prints it
+ *                         (e.g. ``z`` or ``F['a']`` for an instance of an
+ *                         indexed objective), or an empty string if there is
+ *                         no single current objective: no objective has been
+ *                         declared, several are active (e.g. several
+ *                         objectives declared and none selected with the
+ *                         ``objective`` command, or several instances
+ *                         restored), or all are dropped. When several are
+ *                         active, ``solve`` uses the first active one in
+ *                         declaration order unless the solver option
+ *                         ``objno`` selects another.
+ *                         Free it with AMPL_StringFree.
  * \return Pointer to the AMPL_ERRORINFO struct.
  */
 AMPLAPI AMPL_ERRORINFO *AMPL_GetCurrentObjective(AMPL *ampl,
@@ -1878,7 +1888,7 @@ AMPLAPI AMPL_ERRORINFO *AMPL_SetInstanceToString(AMPL *ampl, const char *entityn
  */
 
 /**
- * Get the value of a single instance of this parameter.
+ * Get the value of a single instance of this parameter (variant needs to be deallocated).
  * 
  * \param	ampl Pointer to the AMPL struct.
  * \param	entityname Name of parameter instance as string.

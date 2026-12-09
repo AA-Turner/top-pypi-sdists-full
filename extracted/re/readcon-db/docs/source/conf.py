@@ -22,13 +22,17 @@ extensions = [
     "sphinx.ext.intersphinx",
     "sphinx_copybutton",
     "sphinx_design",
-    "myst_parser",
 ]
+try:
+    import sphinx_sitemap  # noqa: F401
+
+    extensions.append("sphinx_sitemap")
+except ImportError:
+    pass
 
 templates_path = ["_templates"]
 exclude_patterns = []
 
-myst_enable_extensions = ["colon_fence", "deflist"]
 source_suffix = {".rst": "restructuredtext"}
 master_doc = "index"
 
@@ -37,6 +41,8 @@ html_static_path = ["_static"]
 html_favicon = "_static/favicon.svg"
 html_title = "readcon-db documentation"
 html_baseurl = "https://lode-org.github.io/readcon-db/"
+sitemap_url_scheme = "{link}"
+html_extra_path = ["robots.txt", "llms.txt", "llms-full.txt"]
 
 html_context = {
     "source_type": "github",

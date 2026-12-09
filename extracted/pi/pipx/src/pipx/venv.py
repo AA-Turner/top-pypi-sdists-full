@@ -68,6 +68,7 @@ from pipx.package_specifier import (
     package_spec_satisfied,
     parse_specifier_for_install,
     parse_specifier_for_metadata,
+    private_group,
     recordable_pip_args,
     replace_index_options,
     source_without_extras,
@@ -77,6 +78,7 @@ from pipx.package_specifier import (
     with_installer_options,
     without_editable_pip_args,
     without_requirements,
+    write_access_fix,
 )
 from pipx.pipx_metadata_file import PackageInfo, PipxMetadata
 from pipx.redact import redact_url_credentials
@@ -87,7 +89,7 @@ from pipx.shared_libs import (
     SHARED_LIBS,
     shared_libs_auto_upgrade_disabled,
 )
-from pipx.subprocess_runner import exec_app, get_site_packages, subprocess_post_check
+from pipx.subprocess_runner import as_displayed, exec_app, get_site_packages, subprocess_post_check
 from pipx.trash import rmdir
 from pipx.util import (
     InstalledNameMismatchError,
@@ -223,7 +225,7 @@ class Venv:  # ruff:ignore[too-many-public-methods]  # single facade over a pipx
         self.pipx_metadata: Final[PipxMetadata] = PipxMetadata(venv_dir=path)
         self.verbose = verbose
         self.do_animation: Final[bool] = not verbose
-        self._existing: Final[bool] = self.root.exists() and next(self.root.iterdir(), None) is not None
+        self._existing: Final[bool] = self.root.is_dir() and next(self.root.iterdir(), None) is not None
         # a directory without a readable record (an install that failed before writing it) has no backend to keep
         recorded: Final[bool] = self._existing and self.pipx_metadata.read_metadata_version is not None
         self._backend: Final[_ChosenBackend] = self._resolve_backend(
@@ -295,15 +297,11 @@ class Venv:  # ruff:ignore[too-many-public-methods]  # single facade over a pipx
                 SHARED_LIBS.create(verbose=verbose, pip_args=pip_args)
 
             if not SHARED_LIBS.is_valid:
-                message: Final[str] = pipx_wrap(
-                    f"""
-                    Error: pipx's shared venv {SHARED_LIBS.root} is invalid
-                    and needs re-installation. To fix this, install or
-                    reinstall a package. For example:
-                    """
+                msg: Final[str] = (
+                    f"Error: pipx's shared venv {SHARED_LIBS.root} is invalid and needs re-installation. To fix this, "
+                    f"install or reinstall a package. For example:\n  pipx install {self.root.name} --force"
                 )
-                msg: Final[str] = f"{message}\n  pipx install {self.root.name} --force"
-                raise PipxError(msg, wrap_message=False)
+                raise PipxError(msg, keep_newlines=True)
 
     @property
     def uses_shared_libs(self) -> bool:
@@ -641,17 +639,12 @@ class Venv:  # ruff:ignore[too-many-public-methods]  # single facade over a pipx
                     raise IncompatiblePythonError(constraint)
                 subprocess_post_check_handle_pip_error(process, tool_name=self.backend_name, streamed=self.verbose)
                 msg = f"Error installing {package_descr}."
-                raise PipxError(msg, backend_output=self._as_displayed(process.stderr or process.stdout or ""))
+                raise PipxError(msg, backend_output=as_displayed(process.stderr or process.stdout or ""))
 
     @property
     def backend_name(self) -> str:
         """The name of the backend that installs the packages of the environment."""
         return self._backend.name
-
-    @staticmethod
-    def _as_displayed(output: str) -> str:
-        # a progress bar redraws its line after each carriage return, so a terminal keeps only the text after the last
-        return "\n".join(line.rpartition("\r")[2].rstrip() for line in output.split("\n")).strip()
 
     def _install_locked_package(
         self, package_name: str, package_or_url: str, lock_file: Path, pip_args: list[str]
@@ -1008,7 +1001,7 @@ class Venv:  # ruff:ignore[too-many-public-methods]  # single facade over a pipx
                 Error determining package name from spec {redact_url_credentials(package_or_url)!r}.
                 See installer output for details.
                 """
-            raise PipxError(msg, backend_output=self._as_displayed(error_output))
+            raise PipxError(msg, backend_output=as_displayed(error_output))
 
         installed_packages: Final[set[str]] = self.list_installed_packages() - old_package_set
         if len(installed_packages) == 1:
@@ -1470,9 +1463,13 @@ def require_trusted_venv_python(interpreter: Path, environment: str) -> None:
     if WINDOWS:
         return
     if (location := _changeable_interpreter_path(interpreter.absolute())) is not None:
+        command: Final[str | None] = write_access_fix(location)
+        fix: Final[str] = (
+            "Run" if command is None else f"Another account can change it. Remove that access with `{command}`, or run"
+        )
         msg = (
             f"{environment}: cannot trust the Python interpreter at {location}. "
-            f"Run `pipx reinstall {environment}` with a trusted Python interpreter."
+            f"{fix} `pipx reinstall {environment}` with a trusted Python interpreter."
         )
         raise PipxError(msg, wrap_message=False)
 
@@ -1503,7 +1500,7 @@ def _changeable_interpreter_path(interpreter: Path) -> Path | None:
             directory = Path(target.anchor)
             pending.extend(reversed(target.parts[1:]))
             continue
-        if not _trusted_interpreter_component(status, parent=bool(pending), admin_gid=macos_admin_gid):
+        if not _trusted_interpreter_component(component, status, parent=bool(pending), admin_gid=macos_admin_gid):
             return component
         if not pending:
             return None
@@ -1531,12 +1528,16 @@ def _trusted_interpreter_entry(path: Path, trusted: set[int]) -> tuple[stat_resu
     return (status, target) if status.st_uid in trusted else None
 
 
-def _trusted_interpreter_component(status: stat_result, *, parent: bool, admin_gid: int | None) -> bool:
+def _trusted_interpreter_component(
+    component: Path, status: stat_result, *, parent: bool, admin_gid: int | None
+) -> bool:
     mode: Final[int] = status.st_mode
     # By default macOS administrators can use sudo, and Homebrew uses their group.
-    writable: Final[int] = stat.S_IWOTH if status.st_gid == admin_gid else stat.S_IWOTH | stat.S_IWGRP
+    group_write: Final[bool] = bool(
+        mode & stat.S_IWGRP and status.st_gid != admin_gid and not private_group(component, status.st_gid)
+    )
     # A sticky parent protects the next component, whose ownership must still be checked.
-    if mode & writable and not (parent and mode & stat.S_ISVTX):
+    if (mode & stat.S_IWOTH or group_write) and not (parent and mode & stat.S_ISVTX):
         return False
     return stat.S_ISDIR(mode) if parent else stat.S_ISREG(mode)
 

@@ -1,6 +1,6 @@
 """`cdf dev run agent-eval`: run an eval suite against an Atlas AI agent, the same way as `cognite agents eval`."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -9,10 +9,14 @@ from rich.markup import escape
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
+from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
+from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
+from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentResponse
 from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 
 from ._errors import AgentEvalError
-from ._judge import DEFAULT_JUDGE_MODEL, CdfJudge
+from ._judge import CdfJudge, configured_judge_model, resolve_judge_model_id
+from ._models import EvalTool
 from ._runner import (
     CaseResult,
     EvalRunner,
@@ -20,8 +24,8 @@ from ._runner import (
     case_verdict_passed,
     count_verdict_passes,
 )
-from ._service import EvalService
-from ._suite import load_eval_cases
+from ._service import EvalService, wrap_api_error
+from ._suite import EvalCase, check_tool_scorers_have_tools, filter_eval_cases, load_eval_cases
 
 
 def _indent(text: str, level: int = 1) -> str:
@@ -42,14 +46,26 @@ class AgentEvalCommand(ToolkitCommand):
         client: ToolkitClient,
         external_id: str | None,
         directory: Path | None = None,
+        case_filter: Sequence[str] | None = None,
+        tag_filter: Sequence[str] | None = None,
+        judge_model: str | None = None,
+        fail_fast: bool = False,
         fail_on_tool_confirmation: bool = False,
     ) -> AgentEvalResult:
-        """Run the eval cases of an agent project directory.
+        """Run the eval cases of an agent project directory against a deployed agent.
+
+        The judge model defaults to the deployed agent's model, and the agent's tools are used by the tool scorers
+        when the suite declares none. Without an external ID the command is interactive: the user selects the agent,
+        and, unless they are given with flags or EVAL_JUDGE_MODEL, the cases to run and the judge model.
 
         Args:
             client: Toolkit client used to call CDF.
             external_id: External ID of the deployed agent to evaluate. If None, the user selects one.
             directory: Directory with `eval/eval.yaml`. Defaults to the current working directory.
+            case_filter: Only run the cases with these ids.
+            tag_filter: Only run the cases with at least one of these tags.
+            judge_model: Language model for the judge. Defaults to EVAL_JUDGE_MODEL, then the agent's model.
+            fail_fast: Stop after the first case that does not meet expectations.
             fail_on_tool_confirmation: Fail a case when the agent asks to confirm a tool, instead of approving it.
 
         Returns:
@@ -59,8 +75,16 @@ class AgentEvalCommand(ToolkitCommand):
         if external_id is not None and not external_id.strip():
             raise AgentEvalError("--external-id cannot be empty.", hint="Provide a valid agent external ID.")
         directory = (directory or Path.cwd()).resolve()
-        cases = load_eval_cases(directory)
-        agent_external_id = external_id.strip() if external_id is not None else self._select_agent(client)
+        interactive = external_id is None
+        cases = filter_eval_cases(load_eval_cases(directory), case_filter, tag_filter)
+        agent = (
+            self._retrieve_agent(client, external_id.strip()) if external_id is not None else self._select_agent(client)
+        )
+        if interactive and not case_filter and not tag_filter and len(cases) > 1:
+            cases = self._select_cases(cases)
+        agent_external_id = agent.external_id
+        agent_tools = [EvalTool(name=tool.name, description=tool.description) for tool in agent.tools or []]
+        check_tool_scorers_have_tools(cases, agent_tools)
 
         def warn(message: str, hint: str | None) -> None:
             out.print(f"[yellow]{escape(message)}[/]")
@@ -68,43 +92,89 @@ class AgentEvalCommand(ToolkitCommand):
                 out.print(_indent(f"[yellow]💡 {escape(hint)}[/]"))
 
         service = EvalService(client, agent_external_id)
-        judge_model_id = DEFAULT_JUDGE_MODEL
+        judge_model_id = resolve_judge_model_id(judge_model, agent.model)
+        if interactive and configured_judge_model(judge_model) is None:
+            judge_model_id = self._select_judge_model(client, judge_model_id)
         runner = EvalRunner(
             service,
             CdfJudge(judge_model_id, service),
             warn=warn,
             fail_on_tool_confirmation=fail_on_tool_confirmation,
+            agent_tools=agent_tools,
         )
 
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
 
         columns = (SpinnerColumn(), TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn())
+        summary = EvalSummary()
         with Progress(*columns, console=out, transient=True) as progress:
             task = progress.add_task(f"Running eval cases against {escape(agent_external_id)}", total=len(cases))
-
-            summary = EvalSummary()
             for case in cases:
                 result = runner.run_case(case)
                 summary.results.append(result)
                 self._print_case_result(result, progress.console.print)
                 progress.advance(task)
+                if fail_fast and not case_verdict_passed(result):
+                    break
+        summary.skipped_cases = len(cases) - len(summary.results)
 
         has_failures = any(not case_verdict_passed(result) for result in summary.results)
         met = f"{count_verdict_passes(summary.results)}/{len(summary.results)} cases met expectations"
         out.print(f"\n[bold {'red' if has_failures else 'green'}]{met}[/]")
+        if summary.skipped_cases:
+            out.print(f"[yellow]Stopped early (--fail-fast): {summary.skipped_cases} case(s) not run.[/]")
         return AgentEvalResult(summary=summary, has_failures=has_failures)
 
     @staticmethod
-    def _select_agent(client: ToolkitClient) -> str:
+    def _retrieve_agent(client: ToolkitClient, external_id: str) -> AgentResponse:
+        try:
+            agents = client.agents.retrieve([ExternalId(external_id=external_id)], ignore_unknown_ids=True)
+        except ToolkitAPIError as error:
+            raise wrap_api_error(error, f'Retrieving agent "{external_id}"') from error
+        if not agents:
+            raise AgentEvalError(
+                f'Agent "{external_id}" not found in project {client.config.project}.',
+                hint="Deploy the agent with cdf deploy, or omit --external-id to select one of the deployed agents.",
+            )
+        return agents[0]
+
+    @staticmethod
+    def _select_agent(client: ToolkitClient) -> AgentResponse:
         agents = sorted(client.agents.list(limit=None), key=lambda agent: agent.name.casefold())
         if not agents:
             raise AgentEvalError(
                 f"No agents found in project {client.config.project}.", hint="Deploy an agent before running evals."
             )
-        choices = [
-            questionary.Choice(title=f"{agent.name} ({agent.external_id})", value=agent.external_id) for agent in agents
-        ]
+        choices = [questionary.Choice(title=f"{agent.name} ({agent.external_id})", value=agent) for agent in agents]
         return questionary.select("Select the agent to evaluate", choices=choices).unsafe_ask()
+
+    @staticmethod
+    def _select_cases(cases: Sequence[EvalCase]) -> list[EvalCase]:
+        choices = [
+            questionary.Choice(
+                title=f"{case.id} ({', '.join(case.tags)})" if case.tags else case.id, value=case, checked=True
+            )
+            for case in cases
+        ]
+        return questionary.checkbox(
+            "Select the cases to run",
+            choices=choices,
+            validate=lambda selected: bool(selected) or "Select at least one case.",
+        ).unsafe_ask()
+
+    @staticmethod
+    def _select_judge_model(client: ToolkitClient, default: str) -> str:
+        """The judge model, selected from the language models of the project. `default` if they cannot be listed."""
+        try:
+            availability = client.agents.service_availability()
+        except ToolkitAPIError:
+            return default
+        models = sorted(model.name for model in availability.language_models)
+        if not models:
+            return default
+        if default not in models:
+            models.insert(0, default)
+        return questionary.select("Select the judge model", choices=models, default=default).unsafe_ask()
 
     @staticmethod
     def _print_case_result(result: CaseResult, write: Callable[[str], None]) -> None:

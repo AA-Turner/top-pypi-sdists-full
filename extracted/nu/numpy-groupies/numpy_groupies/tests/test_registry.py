@@ -20,7 +20,9 @@ import numpy_groupies
 import numpy_groupies as npg
 from numpy_groupies import functions, validation
 from numpy_groupies.driver import aliasing
-from numpy_groupies.npg_numpy.ops import _op_dict
+from numpy_groupies.npg_numba import aggregate
+from numpy_groupies.npg_numba.dispatching import dispatch
+from numpy_groupies.npg_numpy.dispatching import _op_dict
 from numpy_groupies.registry import (
     FuncName,
     Registry,
@@ -29,6 +31,7 @@ from numpy_groupies.registry import (
     build_dispatch,
     custom_callable,
     funcs_common,
+    funcs_no_separate_nan,
     function_names,
     resolve_name,
 )
@@ -343,6 +346,18 @@ def test_entry_point_passes_arguments_of_function(name, kwargs):
     assert_same_result(got, want, name)
 
 
+@pytest.mark.parametrize(("name", "kwargs"), _ENTRY_POINT_ARGUMENTS)
+@pytest.mark.parametrize("prefix", ["", "nan"])
+def test_entry_point_signature_names_arguments_of_function(name, kwargs, prefix):
+    """The signature of the entry point names the arguments of its function,
+    the one of the nan variant as well - the help of it is read off there."""
+    if prefix and name in funcs_no_separate_nan:
+        pytest.skip(f"{name} has no nan variant")
+    parameters = inspect.signature(getattr(npg, prefix + name)).parameters
+    assert set(kwargs) <= set(parameters)
+    assert "func" not in parameters
+
+
 @pytest.mark.parametrize("alias", sorted(alias for alias in aliasing if isinstance(alias, str)))
 def test_every_alias_answers_like_named_function(impl, alias):
     """Every alias of the package is another name of the function it names.
@@ -360,3 +375,28 @@ def test_every_alias_answers_like_named_function(impl, alias):
     got = impl.aggregate(group_idx, a, func=alias, size=2)
     want = impl.aggregate(group_idx, a, func=canonical, size=2)
     assert_same_result(got, want, canonical)
+
+
+def test_every_known_function_is_implemented():
+    """A function the aliasing knows and this backend does not have.
+
+    The dispatch table holds such a name too, with no implementation behind it,
+    so the answer is about a function that is not available here rather than
+    about a func that named nothing at all.  This backend knows them all - the
+    collecting function included, which has no compiled kernel but a python
+    implementation of its own.
+    """
+    missing = sorted({resolved.funcname for resolved in dispatch.values() if resolved.op is None})
+    assert missing == []
+
+
+def test_func_named_nothing():
+    """A func that is no key of the dispatch table at all.
+
+    It is neither a function anybody knows nor a callable of the caller's own,
+    so it says so - the error of a callable is a different one.
+    """
+    group_idx = np.array([0, 0, 1, 1])
+    a = np.array([1.0, 3.0, 7.0, 2.0])
+    with pytest.raises(ValueError, match="neither a valid function string"):
+        aggregate(group_idx, a, func="no_such_function", size=2)

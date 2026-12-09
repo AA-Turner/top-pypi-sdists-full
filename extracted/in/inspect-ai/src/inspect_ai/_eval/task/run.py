@@ -154,6 +154,7 @@ from inspect_ai.log._samples import (
     active_sample,
 )
 from inspect_ai.log._sentinel_stats import SentinelStats, eval_sentinel_stats
+from inspect_ai.log._tamper_evident import init_sample_record_writer
 from inspect_ai.log._transcript import (
     DEFAULT_RESIDENT_TAIL,
     Transcript,
@@ -211,6 +212,8 @@ from inspect_ai.util._early_stopping import (
 from inspect_ai.util._limit import (
     Limit,
     LimitExceededError,
+    check_sample_limits_at_exit,
+    first_or_combined_limit,
     monitor_working_limit,
     record_sample_limit_data,
     reset_sample_limit_data,
@@ -358,12 +361,15 @@ class EvalSampleSource(NamedTuple):
     `prior_created` is the prior log's `eval.created` (None with no prior
     log): the attempt's own `created` is made later than it, which keeps
     generated sample ids from repeating (see `dynamic_id_token`).
+    `prior_eval_id` is the prior log's eval id: the eval a reused sample
+    comes from (the tamper-evident store's start record holds it).
     """
 
     lookup: SampleLookup
     seed: SeedSource | None = None
     prior_checkpoints_dir: str | None = None
     prior_created: str | None = None
+    prior_eval_id: str | None = None
 
 
 # Bound on concurrent checkpoint-dir probes/deletes in `run_sample` (a retry
@@ -1480,7 +1486,9 @@ async def task_run(options: TaskRunOptions, task_cancel: TaskCancel | None) -> E
         # that the log is initialized)
         eval_plan = plan_to_eval_plan(plan, generate_config)
         try:
-            await logger.log_start(eval_plan)
+            await logger.log_start(
+                eval_plan, sample_source.prior_eval_id if sample_source else None
+            )
         except BaseException as ex:
             # the dispatcher reports the task's own abort/retry here as an
             # errored attempt and moves on, so show the task as finished
@@ -3044,6 +3052,14 @@ async def _task_run_sample_attempt(
         if sample_id is None:
             raise ValueError("sample must have id to run")
 
+        sample_record_writer = (
+            logger.tamper_evident.sample_writer(
+                logger.buffer_db, sample_id, state.epoch, attempt.number
+            )
+            if logger and logger.tamper_evident and logger.buffer_db
+            else None
+        )
+
         def on_sample_event_buffered(
             event: Event, call_attachments: Mapping[str, str]
         ) -> None:
@@ -3075,6 +3091,7 @@ async def _task_run_sample_attempt(
         init_subtask_store(state.store)
         sample_transcript._subscribe_store(on_sample_event_buffered)
         sample_transcript._subscribe(on_sample_event)
+        init_sample_record_writer(sample_record_writer)
         if scorers:
             init_scoring_context(scorers, Target(sample.target))
         init_sample_assistant_internal()
@@ -3125,6 +3142,12 @@ async def _task_run_sample_attempt(
             inner = inner_exception(ex) if isinstance(ex, Exception) else ex
             if isinstance(inner, SentinelFailure):
                 ex = decisive_sentinel_exception(inner.error)
+
+            # a failed tamper-evident store write stops the eval: no retry, no
+            # score (also when the solver raised a different error in its place)
+            if sample_record_writer is not None and sample_record_writer.failed:
+                attempt = replace(attempt, retry_limit=len(attempt.errors))
+                score_on_error = False
 
             # a refused sample would be refused again, and never ran
             if isinstance(inner, SampleRefusedError):
@@ -3218,6 +3241,7 @@ async def _task_run_sample_attempt(
             start_time: float | None = None
             failure: _AttemptError | _AttemptCancel | None = None
             solver_cancel: BaseException | None = None
+            solvers_returned = False
             scoring_finished = False
             monitor_state_copied = False
             # the interrupt the solver phase handled; one stamped later (the
@@ -3260,6 +3284,18 @@ async def _task_run_sample_attempt(
                     )
                 else:
                     failure = recorded
+
+            def deciding_sentinel_failure() -> Exception | None:
+                """The sentinel failure that decides the attempt's outcome, if any.
+
+                The failure cancelled the attempt (`ActiveSample.sentinel_failed`)
+                and is raised in place of whatever the solvers then did. An
+                operator interrupt or a working limit the solver phase handled
+                keeps its precedence.
+                """
+                if handled_interrupt is None and limit is None:
+                    return active.sentinel_failure
+                return None
 
             def record_cancel(ex: BaseException) -> None:
                 nonlocal failure
@@ -3419,7 +3455,7 @@ async def _task_run_sample_attempt(
                             async def run(tg: TaskGroup) -> None:
                                 # access to state, limit, and errors
                                 nonlocal state, limit, solver_cancel
-                                nonlocal handled_interrupt
+                                nonlocal handled_interrupt, solvers_returned
 
                                 try:
                                     # start the sample
@@ -3475,6 +3511,7 @@ async def _task_run_sample_attempt(
                                     async with span("solvers"):
                                         with sentinel_solving():
                                             state = await plan(state, generate)
+                                    solvers_returned = True
 
                                 # some 'cancel' exceptions are actually user interrupts or the
                                 # result of monitor_working_limit() - for these exceptions we
@@ -3600,7 +3637,10 @@ async def _task_run_sample_attempt(
 
                                 async with anyio.create_task_group() as tg:
                                     tg.start_soon(run, tg)
-                                if solver_cancel is not None:
+                                if (
+                                    solver_cancel is not None
+                                    and deciding_sentinel_failure() is None
+                                ):
                                     # the group exited normally, so no enclosing scope was
                                     # cancelled: nothing inspect issued cancelled the solver
                                     raise RuntimeError(
@@ -3608,15 +3648,34 @@ async def _task_run_sample_attempt(
                                         "cancellation (not a sample limit, an operator "
                                         "interrupt, or an eval cancel)"
                                     ) from solver_cancel
+                                # a limit swallowed by the solvers or by work
+                                # that finished in the group's cleanup; a
+                                # resume for scoring restores spent budgets
+                                # on purpose
+                                if solvers_returned and not (
+                                    resume_checkpoint is not None
+                                    and resume_checkpoint.attempt
+                                    == "resume_for_scoring"
+                                ):
+                                    check_sample_limits_at_exit()
                             except Exception as ex:
-                                raise_unwrapped(ex, inner_exception(ex))
+                                if deciding_sentinel_failure() is None:
+                                    raise_unwrapped(ex, first_or_combined_limit(ex))
                             finally:
                                 # capture sample limits
                                 record_sample_limit_data(
                                     len((sample_state() or state).messages)
                                 )
+                            # raised outside the handler: the error it replaces
+                            # may have the failure as its cause
+                            sentinel_failure = deciding_sentinel_failure()
+                            if sentinel_failure is not None:
+                                raise sentinel_failure
 
                     except SandboxTimeoutError as ex:
+                        # leaves past the marker below, and the end hooks
+                        # still run
+                        active.solve_ended()
                         raise RuntimeError(str(ex)) from ex
 
                     except TimeoutError:
@@ -3675,6 +3734,7 @@ async def _task_run_sample_attempt(
 
                     # mark completed
                     state.completed = True
+                    active.solve_ended()
 
                     # set timeout for scoring. if the original timeout was hit we still
                     # want to provide opportunity for scoring, but we don't necessarily
@@ -3864,6 +3924,10 @@ async def _task_run_sample_attempt(
                         await save_sidecar_monitor_state(
                             state, cancelled=isinstance(outcome, _AttemptCancelled)
                         )
+
+                    if sample_record_writer is not None:
+                        await sample_record_writer.close(results)
+
                     sidecar_stats = sidecar_sample_stats(
                         state.uuid, cancelled=isinstance(outcome, _AttemptCancelled)
                     )
@@ -3950,6 +4014,9 @@ async def _task_run_sample_attempt(
                                 eval_sample.epoch,
                                 eval_sample.sentinel_stats,
                             )
+                        # a boundary in a scanner or hook below would add a
+                        # record after the closing record
+                        init_sample_record_writer(None)
                         await scan_eval_sample(
                             eval_sample,
                             scanner,
@@ -4497,6 +4564,7 @@ def eval_log_sample_source(
             ),
             prior_checkpoints_dir=eval_checkpoints_dir,
             prior_created=eval_log.eval.created,
+            prior_eval_id=eval_log.eval.eval_id,
         )
     else:
 
@@ -4520,6 +4588,7 @@ def eval_log_sample_source(
             ),
             prior_checkpoints_dir=eval_checkpoints_dir,
             prior_created=eval_log.eval.created,
+            prior_eval_id=eval_log.eval.eval_id,
         )
 
 

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from . import kinds as task_kinds
-from . import buttons, config, failures, spawn, words
+from . import buttons, config, failures, keptlists, spawn, words
 from . import mailfiles
 from .mailfiles import att_row as _att_row, att_type as _att_type, attachment_path as _attachment_path, served_type
 from . import store as store_mod
@@ -38,7 +38,7 @@ from . import aisetup, assistant, demo, deps, learning, memory, operations, outb
 from . import live as live_bus
 from . import processing_all
 from . import shipped
-from . import frozen
+from . import capture, frozen
 if frozen.enabled(): frozen.seal()          # a frozen copy reaches nothing from its first import on (frozen.py)
 
 # whatever the owner's Install button added lives beside their data, not in the build - and it has
@@ -48,6 +48,7 @@ cfg = config.load()
 from . import backups, __version__
 if not demo.enabled() and not frozen.enabled(): backups.before_open(config.db_path(), __version__)       # the schema changes on an upgrade: a copy to go back to first
 store = SQLiteStore(config.db_path())
+if capture.enabled(): capture.install(store)      # ...and a captured run sends no write from its first import on (capture.py)
 # the coding agent's row, in the CONFIG before the loop below copies it into the database
 try:
     from loguru import logger as _log                    # loguru is not bound at module scope yet here
@@ -136,11 +137,20 @@ def _warm_reads():
     the cards), and a read the page makes after a write still sees the write.
     The rail last - built from nothing it is the long one - and once the launch's new chat is in place (_new_walk): built before it, the new
     dock task moved the rail under it and the page's first read built it all again."""
+    # ...the rail on a thread of its own, from the start: behind the three reads before it, the page asked for it first and waited out
+    # the agents read too (the owner's restart, 2026-12-08: "agents" 3.4 s, then the rail - its first read took 7 s)
     from . import firstrun, setup as setup_mod
-    for name, read in (('setup', lambda: setup_mod.page(store)), ('first run', lambda: firstrun.state(store)), ('agents', agents),
-                       ('rail', lambda: (_walk_settled(), _pile_payload()))):
-        try: read()
+    def read(name, f):
+        try: f()
         except Exception as e: logger.debug(f'warm reads: {name} not made ahead - {e}')
+    rail = threading.Thread(target=read, args=('rail', lambda: (_walk_settled(), _pile_payload())), daemon=True, name='warm-rail')
+    rail.start()
+    # ...and npm's global list, the CLI cards' connector line (the real-data walk, 2026-12-08: Connections' AI CLIs came 19 s after the page,
+    # behind a first `npm ls -g` in its request)
+    from . import acpadapter
+    for name, f in (('setup', lambda: setup_mod.page(store)), ('first run', lambda: firstrun.state(store)), ('agents', agents),
+                    ('npm', acpadapter.installed)): read(name, f)
+    rail.join()
 
 
 def _new_walk():
@@ -203,14 +213,16 @@ async def _lifespan(_app):
                 yield
         finally: instance.release()
         return
+    # A CAPTURED RUN (capture.py) works, and reaches his accounts only to read: no poller, bridge or clock of his, nothing of his live app's touched
+    cap = capture.enabled()
     # ...and the agents a run of this folder that died left running are ended before any new one starts (spawn.close_left)
     try:
-        if (n := spawn.close_left()): logger.info(f'ended {n} agent process(es) the last run left running')
+        if not cap and (n := spawn.close_left()): logger.info(f'ended {n} agent process(es) the last run left running')
     except Exception as e: logger.warning(f'agent processes the last run left were not ended: {e}')
-    # ...and each AI card's harness looked at behind the start (harness.look_all_soon): a task open reads what the look found, never asks its CLI
-    try:
-        from . import harness as _harness; _harness.look_all_soon(store)
-    except Exception as e: logger.warning(f'AI cards were not looked at on start: {e}')
+    # ...and what a click reads that only a process or the network can tell - each AI card's harness and model list, a CLI's catalogue, the
+    # calendar - kept behind the start and on its own clock (keptlists): a task open or the rail reads what is kept, never asks
+    try: demo.enabled() or keptlists.start(store)
+    except Exception as e: logger.warning(f'the kept lists were not started: {e}')
     is_demo = demo.enabled()
     if not is_demo:
         # Capture historical read results before startup catch-up, worker repair,
@@ -267,6 +279,10 @@ async def _lifespan(_app):
     # No interactive or headless worker survives into this process. Repair any persisted
     # in-progress/running flags before the Board and funnel get their first read.
     hub_term.recover_after_restart(store)
+    # ...and a command his press started that ran on through the restart is followed again to its end - or settled, ended meanwhile (serve.resume)
+    from . import serve as _serve
+    try: _serve.resume(store)
+    except Exception as e: logger.warning(f'commands his press started were not followed again: {e}')
     # ...and a chat turn the restart cut keeps what it said, with a line that it was cut (general.keep_cut_turns)
     from . import general as _general
     try: _general.keep_cut_turns(store)
@@ -282,12 +298,12 @@ async def _lifespan(_app):
     try: _general.recall_cards(store)
     except Exception as e: logger.warning(f'coding tasks on an AI card not recalled: {e}')
     # ...and an agent the restart cut off while it asked the owner is back at its question (resume_asking) - off the window's path
-    threading.Thread(target=resume_asking, daemon=True, name='resume-asking').start()
+    if not cap: threading.Thread(target=resume_asking, daemon=True, name='resume-asking').start()
     # ...and the browsers this folder's last run left open are its own to close (instance.claim made it the one live run) - off the
     # window's path, each close can take seconds
-    threading.Thread(target=close_orphan_browsers, daemon=True, name='browser-orphans').start()
+    if not cap: threading.Thread(target=close_orphan_browsers, daemon=True, name='browser-orphans').start()
     from . import sandboxsetup
-    try: sandboxsetup.build(store)           # ...the wall's missing ACEs on his folders, in the background at low priority
+    try: cap or sandboxsetup.build(store)           # ...the wall's missing ACEs on his folders, in the background at low priority
     except Exception as e: logger.warning(f'the wall was not checked at launch: {e}')
     # ...and a batch whose close waited on a turn the restart ended (batch.TAG) closes now, its report from the saved transcript
     from . import batch as _batch
@@ -299,7 +315,7 @@ async def _lifespan(_app):
     except Exception as e: logger.warning(f'interrupted write-ups not resumed: {e}')
     from . import wabridge
     try:
-        wabridge.start_configured(store)      # the launch grace is spent by the first poll (wabridge.ready), never here
+        cap or wabridge.start_configured(store)      # the launch grace is spent by the first poll (wabridge.ready), never here
     except Exception as e: logger.warning(f'wa bridge startup failed: {e}')
     try:                                      # Codex's hooks write a spool, not a request (hooks.py): read it
         from . import hooks as _hooks
@@ -307,13 +323,13 @@ async def _lifespan(_app):
     except Exception as e: logger.warning(f'codex hook spool not started: {e}')
     try:                           # reminders and due days come due on start, before any mail is read (remind.tick)
         from . import remind
-        remind.tick(store)
+        cap or remind.tick(store)
     except Exception as e: logger.warning(f'reminders on start skipped: {e}')
     _start_new_walk()              # a relaunch opens a NEW chat rather than resuming the last one - off the window's path
     threading.Thread(target=_warm_reads, daemon=True, name='warm-reads').start()     # the page's first reads, made before it asks
     if not demo.enabled():          # ...and the agents' adapters, loaded once in the background so his first ask does not wait on a cold start
         threading.Thread(target=prime_adapters, daemon=True, name='prime-adapters').start()
-    catch_up_on_startup()          # defined below; resolved when the app actually starts
+    cap or catch_up_on_startup()          # defined below; resolved when the app actually starts
     try:                           # archived chats past their keep-days go on the app's own clock (PW-158), never on a history read
         from . import retention
         retention.tick(store)
@@ -347,20 +363,21 @@ async def _lifespan(_app):
         if (n := proposals.cards_waiting(store)): logger.info(f'{n} waiting change card(s) now show their new words')
     except Exception as e: logger.warning(f'waiting change cards drawn as filed: {e}')
     _fold_habits()                 # the habits row of before closed: his own acts confirm a learned line now (learning.close_habits_row)
-    try: blackboard.schedule_due(store, startup=True)   # a retry backing off when the app closed is re-armed, not reset (PW-085), and a slot wait runs
+    try: cap or blackboard.schedule_due(store, startup=True)   # a retry backing off when the app closed is re-armed, not reset (PW-085), and a slot wait runs
     except Exception as e: logger.warning(f'retry scheduling skipped: {e}')
     try:                           # historical triage failures stored as filed become retriable errors, once (PW-040)
         n = store.upgrade_triage_failures()
         if n: logger.info(f'{n} historical triage failure(s) now show as errors with a retry')
     except Exception as e: logger.warning(f'triage-failure upgrade skipped: {e}')
     note_app_up(store, start=True)   # this launch, so a shut-overnight gap is not read as a dead scheduler
-    threading.Thread(target=poll_forever, daemon=True).start()
-    threading.Thread(target=reports_forever, daemon=True).start()   # the reports' own clock - never the mail's
-    threading.Thread(target=quick_forever, daemon=True).start()   # the chat clock, never behind a slow sync
-    threading.Thread(target=doorway_forever, daemon=True).start()  # the assistant chat, answered as fast as it is typed
+    if not cap:                    # ...a captured run's clocks stay still: they read his mail and his phone's chats, and write back what they read
+        threading.Thread(target=poll_forever, daemon=True).start()
+        threading.Thread(target=reports_forever, daemon=True).start()   # the reports' own clock - never the mail's
+        threading.Thread(target=quick_forever, daemon=True).start()   # the chat clock, never behind a slow sync
+        threading.Thread(target=doorway_forever, daemon=True).start()  # the assistant chat, answered as fast as it is typed
     waitroom.watch(store)          # notes queued for a working agent land when it stops
     from . import reasonnet
-    reasonnet.watch(store)         # Reason Network: held messages and replies, while its card is on (reasonnet.py)
+    cap or reasonnet.watch(store)         # Reason Network: held messages and replies, while its card is on (reasonnet.py)
     from . import asks
     asks.watch(store)              # what the owner asked for is said back at its door when it moves (asks.py)
     from . import msauth
@@ -368,7 +385,7 @@ async def _lifespan(_app):
     from . import chatgptauth
     chatgptauth.on_rotate = lambda cid, rt: store.save_connector({'ConnectorId': cid, 'Secret': rt}, 'chatgptauth')   # ...and a ChatGPT one
     from . import sharing   # imported here, before the first request: imported on the start's own thread it raced the first requests (a card's Enable read back Off)
-    threading.Thread(target=share_start, name='taskuary-share-start', daemon=True).start()   # links on: their own port
+    if not cap: threading.Thread(target=share_start, name='taskuary-share-start', daemon=True).start()   # links on: their own port
     from . import awake
     awake.start(store)             # the computer stays awake while an agent or a workflow runs, and only then (awake.py)
     try:
@@ -473,6 +490,8 @@ async def watch_ends(request: Request, call_next):
 @app.middleware('http')
 async def request_log(request: Request, call_next):
     t0 = _time.time()
+    from . import slowwhere
+    watch = slowwhere.begin(request.scope)          # ...and where its time went, said on its slow line (slowwhere)
     try:
         # what this request spent queued on store.lock, as against running - the context rides into the thread pool with it
         with store_mod.lock_wait_meter() as waited: resp = await call_next(request)
@@ -483,6 +502,7 @@ async def request_log(request: Request, call_next):
         # owner had no reason to know a log file existed (the owner, 2026-09-22: "it's not showing
         # the error anywhere"). One line of it here, and where the rest of it is.
         logger.exception(f'{request.method} {request.url.path} crashed')
+        slowwhere.end(watch)
         if not request.url.path.startswith('/api'): raise
         from . import logs
         return JSONResponse({'detail': f'{type(e).__name__}: {str(e)[:300] or "no message"}',
@@ -490,6 +510,7 @@ async def request_log(request: Request, call_next):
                              'log': logs.where(), 'code': 'crashed'}, status_code=500)
     # ...except a status poll that answered: the page asks every second or so, and those lines were three
     # quarters of taskuary.log - the 5 MB rotation then kept a day and a half of anything else (P13)
+    sat = slowwhere.end(watch)
     if request.url.path.startswith('/api') and not (request.method == 'GET' and request.url.path in QUIET_GETS and resp.status_code < 300):
         took = _time.time() - t0
         # A SLOW ONE SAYS WHERE ITS TIME WENT (2026-10-23): waited on the store's lock, or ran (its own work, the thread pool, the
@@ -499,7 +520,7 @@ async def request_log(request: Request, call_next):
         # owner (2026-11-16) when no lock was ever held - the time was the handler's own work
         w = waited[0]
         why = ('' if took < SLOW_REQUEST else f' - slow: its own work took {took:.1f}s, no lock waited on' if w < 0.05
-               else f' - store.lock wait {w:.1f}s, ran {max(0.0, took - w):.1f}s')
+               else f' - store.lock wait {w:.1f}s, ran {max(0.0, took - w):.1f}s') + (f'; {sat}' if sat and took >= SLOW_REQUEST else '')
         (logger.info if took >= SLOW_REQUEST else logger.debug)(
             f'{request.method} {request.url.path} -> {resp.status_code} ({int(took * 1000)}ms){why}')
     return resp
@@ -550,6 +571,7 @@ async def token_gate(request: Request, call_next):
     # ...a frozen copy takes reads only (frozen.py), shut at the same place
     if (why := frozen.enabled() and frozen.refuse(request.method, request.url.path)):
         return JSONResponse({'detail': why, 'frozen': True}, status_code=403)
+    if capture.enabled(): capture.VIA.set(f'{request.method} {request.url.path}')      # ...what a write caught under it was pressed for
     # the demo is the real app with every door to the outside world shut, and it is shut HERE:
     # over the method and the path, before a handler exists to be trusted (demo.py)
     if demo.enabled():
@@ -1238,6 +1260,7 @@ def quit_app():
     except Exception: stopped = []
     store.audit('app', 0, 'quit', ACTOR, detail={'stopped': stopped})
     spawn.CLOSING.set()            # from the press on, nothing new starts - no agent, no poll - while the server stops what it has
+    from . import logs; logs.ending('Quit was pressed')
     threading.Timer(0.5, lambda: setattr(srv, 'should_exit', True)).start()
     return {'quitting': True, 'stopped': stopped}
 
@@ -3574,7 +3597,7 @@ def _take_ai(task_id: int, pick: str, model: str | None) -> str | None:
     chosen AI must be one ready here; what works the task now is stopped - a chat's turn stopped and its session closed, a coding session paused
     with its handover filed - the press is his line in the chat, and Continue's own road then wakes the chosen AI on the saved conversation.
     (the CLI key a coding start takes, else None - a chat's session, opened here on the pick, carries it and the task's later turns; whether
-    something was at work on it when he picked)."""
+    work is owed on it: at work when he picked, or stopped and not taken up since)."""
     from . import agents as hub_agents, general
     task = store.get_task(task_id)
     if not task: raise HTTPException(404, 'task not found')
@@ -3582,9 +3605,11 @@ def _take_ai(task_id: int, pick: str, model: str | None) -> str | None:
     o = _ready_ai(pick, coding)
     from . import turnend, workerstate as ws
     asked = [r for r in ws.status(store, task_id)['requests'] if ws.own_question(r)]     # ...its question goes on with the work (ws.carry)
-    at_work = False
+    # ...AND WORK HE STOPPED IS OWED, as work at his press is (rule 13; the live app, 2026-12-08: Stop, then the pick, and his line stood unanswered)
+    at_work = task.get('Status') not in ('done', 'dropped') and (store.last_worker_event(task_id, skip=ws.NOTES) or {}).get('Kind') == 'stopped'
     if (s := general.session_for(task_id)):
-        if (at_work := bool(s.busy)) and turnend.stop(store, task_id):
+        at_work = at_work or bool(s.busy)
+        if s.busy and turnend.stop(store, task_id):
             end = time.time() + 5
             while s.busy and time.time() < end: time.sleep(0.05)
         hub_term.close(s.sid)
@@ -3616,9 +3641,9 @@ def continue_work(task_id: int, body: ContinueBody = None):
     one seeded with the handover. The owner's note, when there is one, is the first thing it hears."""
     from . import general as _g
     brain, at_work = _take_ai(task_id, body.pick, body.model) if body and body.pick else (None, False)
-    # ...A PICK WITH NO LINE ONLY SWITCHES, unless a turn was at work on it (locked rule 4; walk 28, Q2: the new AI ran, searched again and asked
+    # ...A PICK WITH NO LINE ONLY SWITCHES, unless work is owed on it (locked rule 4; walk 28, Q2: the new AI ran, searched again and asked
     # a second question under the first; walk 30, C: a done task ran a 2-minute turn re-checking three sites before he typed a word): what stands
-    # is carried over (ws.carry), and his next line, answer or press starts the next run, on the AI he picked. Work it stopped goes on, on it
+    # is carried over (ws.carry), and his next line, answer or press starts the next run, on the AI he picked. Work stopped goes on, on it
     if body and body.pick and not (body.note or '').strip() and not body.images and not at_work:
         return {'continued': False, 'switched': True, 'taskId': task_id}
     if (t := store.get_task(task_id)) and not _g.on_card(store, t) and (why := _brainless(not _g.handles(t))): raise HTTPException(422, why)
@@ -6805,6 +6830,17 @@ async def agent_gate(body: dict, request: Request):
     return {'why': await _judged(lambda: gate.judge(store, tid, sid, cmd, str(body.get('cwd') or '')), gate.WAIT - 15, gate.unjudged)}
 
 
+@app.post('/api/agent/host-cli')
+def agent_host_cli(body: dict, request: Request):
+    """A walled agent's `gh` / `glab` (gate.host): judged as its shell line, run here with the connected card's sign-in (shellgate.host_run)."""
+    from . import shellgate
+    tid = int(body.get('task') or 0) if str(body.get('task') or '').isdigit() else 0
+    _own_task_only(request, tid)
+    if not tid or not store.get_task(tid): raise HTTPException(404, 'no such task')
+    argv = [str(a) for a in body.get('argv') or []]
+    return shellgate.host_run(store, tid, str(body.get('sid') or ''), argv, str(body.get('cwd') or ''))
+
+
 @app.post('/api/agent/propose')
 def agent_propose(body: AgentProposeBody, request: Request):
     """An agent asks for one act only the owner's press runs (proposals.py) - a GitHub comment, a pull request, a send on a system -
@@ -6918,10 +6954,11 @@ def agent_sign_form(body: AgentSignBody, request: Request):
                                 f"the copy in your folder carries no signature. {filled}{empty}", next=on)}
 
 @app.post('/api/mcp')
-async def mcp_rpc(request: Request, task: int = 0):
+async def mcp_rpc(request: Request, task: int = 0, via: str = ''):
     """Taskuary's tools as an MCP server (agenttools) for the session on `task` - its agent token and task proof in the headers, which
     the middleware already read: a stranger's token only on its own task, served STRANGER_TOOLS alone, and every door below checks the task is
-    the session's own. JSON-RPC answered as plain JSON; a notification gets 202. Reads of the owner's history refuse a stranger's task."""
+    the session's own. JSON-RPC answered as plain JSON; a notification gets 202. Reads of the owner's history refuse a stranger's task.
+    `via`: a vendor's MCP server Taskuary holds the sign-in to, relayed for that task (remotemcp.rpc) - each call through the connector door."""
     from . import agenttools
     try: msg = await request.json()
     except ValueError: return JSONResponse({'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': 'not JSON'}}, status_code=400)
@@ -6973,11 +7010,18 @@ async def mcp_rpc(request: Request, task: int = 0):
         doors = {**{k: v if k in guard.STRANGER_DOORS else shut for k, v in doors.items()}, 'own_roots': agenttools.own_roots}   # ...its show, this task's files alone
     told = []
     def one(m): return agenttools.rpc(m, run, skip, task, told, store) if isinstance(m, dict) else {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32600, 'message': 'not a request'}}
+    if via:
+        from . import remotemcp
+        if guard.scope_of(cfg['server'], request.headers) == guard.STRANGER:
+            return JSONResponse({'jsonrpc': '2.0', 'id': (msg or {}).get('id') if isinstance(msg, dict) else None,
+                                 'error': {'code': -32001, 'message': guard.STRANGER_WHY}}, status_code=403)
+        def one(m): return remotemcp.rpc(store, task, via, m, doors['tool_run'])
     go = lambda: [r for r in map(one, msg if isinstance(msg, list) else [msg]) if r is not None]       # the doors are sync
     # ...A CALL THAT WAITS FOR HIS PRESS (agenttools.held) PARKS ON THE PERMITS' THREADS: it may wait days, and never on the shared pool
     named = lambda m: (m.get('params') or {}).get('name') if isinstance(m, dict) and m.get('method') == 'tools/call' else None
     # ...by the tool it runs: a find_tools call with `run` is that tool's own call (agenttools.runs)
-    holds = any(agenttools.holder(store, task, agenttools.runs(n, (m.get('params') or {}).get('arguments'))) for m in (msg if isinstance(msg, list) else [msg]) if (n := named(m)))
+    holds = any(agenttools.holder(store, task, 'run_system' if via else agenttools.runs(n, (m.get('params') or {}).get('arguments')))
+                for m in (msg if isinstance(msg, list) else [msg]) if (n := named(m)))
     tok = agenttools.GIVEN.set(box := []) if holds else None        # ...each answer a held call gives, marked delivered once it goes back
     try: work = asyncio.wrap_future(_PERMIT_POOL.submit(contextvars.copy_context().run, go)) if holds else None
     finally:
@@ -7149,7 +7193,7 @@ def answer_to_agent(tid: int, body: dict):
 def calendar_today():
     """Today's meetings with who is in them and what they are about - the digest panel's strip."""
     from . import calendar as cal
-    try: return cal.today(store)
+    try: return cal.today(store, fetch=False)          # ...what is kept: the kept lists' clock reads the calendars (keptlists)
     except Exception as e: return {'date': None, 'now': None, 'events': [], 'tz': None, 'errors': [str(e)[:200]]}
 
 def prep_key(start, subject) -> str:
@@ -7227,9 +7271,10 @@ def _prep_task(body: MeetingPrepBody, ask: str, reads: str = '') -> int:
 
 @app.get('/api/calendar/upcoming')
 def calendar_upcoming(hours: int = 72, force: bool = False):
-    """The Timeline's 'coming up' band: the owner's next events, cached five minutes."""
+    """The Timeline's 'coming up' band: the owner's next events, as the kept lists' clock last read them - `force` asks it to read now."""
     from . import calendar as cal
-    try: return cal.upcoming(store, max(1, min(hours, 96)), force)
+    if force: keptlists.soon()
+    try: return cal.upcoming(store, max(1, min(hours, cal.AHEAD)), fetch=False)
     except Exception as e: return {'events': [], 'tz': None, 'errors': [str(e)[:200]], 'fetched': None}
 
 # ── the funnel: what is being worked, what waits and in what order (rank.py) ────────────
@@ -8664,6 +8709,7 @@ def save_connector(body: ConnectorBody):
         discovery['said'] = 'connected · ' + (f"its models: {', '.join(dict.fromkeys(ms))}" if ms else "its gateway's own model - pick others under Settings")
     from .docsync import sync_connections
     sync_connections(store, ACTOR)
+    keptlists.soon()                     # ...a card connected: what it needs installed behind it, before its first use (deps.ensure)
     return {'ok': True, 'connectorId': cid, 'discovery': discovery}
 
 @app.get('/api/connectors/{cid}/uses')
@@ -8699,7 +8745,7 @@ def deps_list():
     can, why = deps.can_install()
     return {'can_install': can, 'why': why, 'python': sys.executable, 'frozen': deps.frozen(),
             'where': str(deps.packages_dir()) if deps.frozen() else sys.executable,
-            'packages': {k: {'name': deps.pip_name(k), 'installed': deps.installed(k),
+            'packages': {k: {'name': deps.pip_name(k), 'installed': deps.installed(k), **deps.state(k),
                              'bundled': deps.frozen() and k in deps.BUNDLE} for k in deps.OPTIONAL}}
 
 
@@ -8744,9 +8790,9 @@ def video_tool_add(cid: int):
 
 @app.post('/api/connectors/{cid}/tool/sign-in')
 def video_tool_sign_in(cid: int):
-    "The card's Sign in press - the owner's only (guard.DENIED): each agent CLI with the server signs in to it in the browser (remotemcp.sign_in)."
+    "The card's Sign in press - the owner's only (guard.DENIED): Taskuary, for every agent, and each CLI with the server sign in to it in the browser (remotemcp.sign_in)."
     vt, t = _video_card(cid)
-    try: return vt.sign_in(store, t, ACTOR)
+    try: return vt.sign_in(store, t, ACTOR, server=cfg['server'])
     except RuntimeError as e: raise HTTPException(422, str(e))
 
 @app.post('/api/connectors/{cid}/test')
@@ -8754,6 +8800,7 @@ def connector_test(cid: int, body: ConnectorTestBody | None = None):
     from .channels import test_connector
     c = store.get_connector(cid)
     if not c: raise HTTPException(404, 'connector not found')
+    keptlists.soon()                     # ...and what the card lists - its models, its harness - asked again behind the test
     # TEST WHAT IS ON SCREEN (the owner, 2026-10-30: "a connection's Test can try the values on screen, so the Assistant can test before
     # the owner saves"): the card's unsaved values, over the saved ones, tried through a store that keeps nothing (channels.DraftStore) -
     # the row, its last error and its config stay as they were until Save
@@ -9551,7 +9598,7 @@ def tool_run(body: dict, request: Request):
     # agent told to fetch one with this call
     if t in OWN_RECORDS: return _tool_ran(t, None, body, ACTOR, request)
     connector_id = (body or {}).get('connector_id')
-    from .reports import tool_card
+    from .reports import runs_on, tool_card
     try: int(connector_id or 0)
     except (TypeError, ValueError): raise HTTPException(422, 'connector_id must be a number')
     try: conn = tool_card(store, t, connector_id, guard.session_tid(cfg['server'], request.headers))
@@ -9561,7 +9608,7 @@ def tool_run(body: dict, request: Request):
         from .agenttools import echo, refusal
         raise HTTPException(404, refusal(f'there is no connection {echo(connector_id)}', 'call it again with the connector_id of one of them',
                                          see=('list_systems', 'lists them')))
-    if conn and conn.get('Type') != card_of(t):
+    if conn and not runs_on(conn, card_of(t)):
         raise HTTPException(422, f'connector {connector_id} is {conn.get("Type")}, not {card_of(t)}')
     if not conn:
         # no card is not 'nothing to check' - it is nothing the owner ever switched on. Types with no

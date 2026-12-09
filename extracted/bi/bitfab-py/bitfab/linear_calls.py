@@ -3,10 +3,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import functools
-import http.client
 import json
-import sys
-import threading
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
@@ -14,8 +11,7 @@ from urllib.parse import parse_qsl, urlsplit
 import requests
 from requests.structures import CaseInsensitiveDict
 
-from bitfab import service_calls, whole_objects
-from bitfab.client_patching import PatchingFinder
+from bitfab import patch_points, service_calls, transports, whole_objects
 from bitfab.linear_sandbox import (
     ISSUE,
     LINEAR_INTEGRATION,
@@ -33,31 +29,35 @@ from bitfab.linear_sandbox import (
 from bitfab.linear_whole import run_reads, run_reads_async, whole_issue_reads
 from bitfab.recorded_states import update_recorded_state
 from bitfab.redaction import redact_fields
-from bitfab.sandbox import current_session, fail_replay_item
+from bitfab.sandbox import current_session
 
-SESSIONS_MODULE = "requests.sessions"
-HTTPX_MODULE = "httpx"
-PATCHED_MODULES = frozenset({SESSIONS_MODULE, HTTPX_MODULE})
 PATCHED_MARKER = "_bitfab_linear_patched"
 LINEAR_API_HOST = "api.linear.app"
+LINEAR_DOMAIN = "linear.app"
 GRAPHQL_PATH = "/graphql"
 REQUEST_KEYS = ("query", "variables", "operationName")
 SECRET_FIELDS = frozenset({"secret"})
 
-_lock = threading.Lock()
-
-
-def linear_sandbox_on() -> bool:
-    session = current_session()
-    if session is not None and session.find_named(LINEAR_SANDBOX_NAME) is not None:
-        return True
-    if service_calls.lost_replay_context():
-        raise service_calls.held_back_without_replay_context("A Linear call")
-    return False
-
 
 def _is_linear_host(host: str | None) -> bool:
     return host == LINEAR_API_HOST
+
+
+def _is_linear_domain(host: str) -> bool:
+    return host == LINEAR_DOMAIN or host.endswith(f".{LINEAR_DOMAIN}")
+
+
+def _answers_during_replay(raw_host: str | None, path: str) -> bool:
+    host = service_calls.normal_host(raw_host)
+    if not _is_linear_domain(host):
+        return False
+    if service_calls.replaying_without_context():
+        raise service_calls.held_back_without_context(f"A request to {host}{path}")
+    if not service_calls.sandbox_on(LINEAR_SANDBOX_NAME):
+        return False
+    if not _is_linear_host(host) or path.rstrip("/") != GRAPHQL_PATH:
+        raise _refused(f"{host}{path}")
+    return True
 
 
 def _parsed_json(body: Any) -> Any:
@@ -87,13 +87,14 @@ def graphql_params(url: str, body: Any) -> dict[str, Any]:
 
 
 def _refused(where: str) -> LinearCallRefusedError:
-    refused = LinearCallRefusedError(
-        f"A request to {where} was held back during replay so it never reaches "
-        "Linear: the Linear sandbox is on, and it answers GraphQL requests to "
-        f"{LINEAR_API_HOST}{GRAPHQL_PATH} made with requests or httpx only."
+    return service_calls.refuse(
+        LinearCallRefusedError(
+            f"A request to {where} was held back during replay so it never "
+            "reaches Linear: the Linear sandbox is on, and it answers GraphQL "
+            f"requests to {LINEAR_API_HOST}{GRAPHQL_PATH} made with requests or "
+            "httpx only, and refuses the rest."
+        )
     )
-    fail_replay_item(refused)
-    return refused
 
 
 def run_linear_call(params: dict[str, Any]) -> Any:
@@ -101,8 +102,10 @@ def run_linear_call(params: dict[str, Any]) -> Any:
     client = getattr(session, "client", None)
     name = operation_span_name(params)
     if client is None:
-        raise service_calls.ServiceCallHeldBackError(
-            f"{name} was held back during replay: no Bitfab client is set up."
+        raise service_calls.refuse(
+            service_calls.ServiceCallHeldBackError(
+                f"{name} was held back during replay: no Bitfab client is set up."
+            )
         )
     call = service_calls.ServiceCall(
         integration=LINEAR_INTEGRATION,
@@ -209,41 +212,38 @@ def _requests_response(answer: Any, request: Any) -> requests.Response:
     return response
 
 
-def _patched_send(original: Any) -> Any:
-    @functools.wraps(original)
-    def send(self: Any, request: Any, **kwargs: Any) -> Any:
-        parsed = urlsplit(request.url)
-        if not _is_linear_host(parsed.hostname):
-            return original(self, request, **kwargs)
-        if linear_sandbox_on():
-            if parsed.path.rstrip("/") != GRAPHQL_PATH:
-                raise _refused(f"{parsed.hostname}{parsed.path}")
-            answer = run_linear_call(graphql_params(request.url, request.body))
-            return _requests_response(answer, request)
-        if parsed.path.rstrip("/") != GRAPHQL_PATH or not _should_record():
-            return original(self, request, **kwargs)
-        held: list[Any] = []
+def _requests_send(
+    original: Any, session: Any, request: Any, kwargs: dict[str, Any]
+) -> Any:
+    parsed = urlsplit(request.url)
+    if service_calls.sandboxing():
+        if not _answers_during_replay(parsed.hostname, parsed.path):
+            return original(session, request, **kwargs)
+        answer = run_linear_call(graphql_params(request.url, request.body))
+        return _requests_response(answer, request)
+    if not _is_linear_host(parsed.hostname):
+        return original(session, request, **kwargs)
+    if parsed.path.rstrip("/") != GRAPHQL_PATH or not _should_record():
+        return original(session, request, **kwargs)
+    held: list[Any] = []
 
-        def send_to_linear() -> Any:
-            response = original(self, request, **kwargs)
-            held.append(response)
-            return _parsed_json(response.content)
+    def send_to_linear() -> Any:
+        response = original(session, request, **kwargs)
+        held.append(response)
+        return _parsed_json(response.content)
 
-        def send_whole(body: dict[str, Any]) -> Any:
-            whole = request.copy()
-            whole.prepare_body(data=None, files=None, json=body)
-            return _parsed_json(original(self, whole, **kwargs).content)
+    def send_whole(body: dict[str, Any]) -> Any:
+        whole = request.copy()
+        whole.prepare_body(data=None, files=None, json=body)
+        return _parsed_json(original(session, whole, **kwargs).content)
 
-        def fetch_whole(issue_id: str) -> Any:
-            return run_reads(whole_issue_reads(issue_id), send_whole)
+    def fetch_whole(issue_id: str) -> Any:
+        return run_reads(whole_issue_reads(issue_id), send_whole)
 
-        record_linear_call(
-            graphql_params(request.url, request.body), send_to_linear, fetch_whole
-        )
-        return held[-1]
-
-    setattr(send, PATCHED_MARKER, True)
-    return send
+    record_linear_call(
+        graphql_params(request.url, request.body), send_to_linear, fetch_whole
+    )
+    return held[-1]
 
 
 def _httpx_body(request: Any) -> Any:
@@ -265,42 +265,44 @@ def _whole_httpx_request(client: Any, request: Any, body: dict[str, Any]) -> Any
     return client.build_request("POST", request.url, headers=headers, json=body)
 
 
-def _patched_httpx_send(original: Any, module: Any) -> Any:
-    @functools.wraps(original)
-    def send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
-        url = request.url
-        if not _is_linear_host(url.host):
-            return original(self, request, *args, **kwargs)
-        if linear_sandbox_on():
-            if url.path.rstrip("/") != GRAPHQL_PATH:
-                raise _refused(f"{url.host}{url.path}")
-            answer = run_linear_call(graphql_params(str(url), _httpx_body(request)))
-            return _httpx_response(module, answer, request)
-        if url.path.rstrip("/") != GRAPHQL_PATH or not _should_record():
-            return original(self, request, *args, **kwargs)
-        held: list[Any] = []
+def _httpx_send(
+    module: Any,
+    original: Any,
+    client: Any,
+    request: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    url = request.url
+    if service_calls.sandboxing():
+        if not _answers_during_replay(url.host, url.path):
+            return original(client, request, *args, **kwargs)
+        answer = run_linear_call(graphql_params(str(url), _httpx_body(request)))
+        return _httpx_response(module, answer, request)
+    if not _is_linear_host(url.host):
+        return original(client, request, *args, **kwargs)
+    if url.path.rstrip("/") != GRAPHQL_PATH or not _should_record():
+        return original(client, request, *args, **kwargs)
+    held: list[Any] = []
 
-        def send_to_linear() -> Any:
-            response = original(self, request, *args, **kwargs)
-            response.read()
-            held.append(response)
-            return _parsed_json(response.content)
+    def send_to_linear() -> Any:
+        response = original(client, request, *args, **kwargs)
+        response.read()
+        held.append(response)
+        return _parsed_json(response.content)
 
-        def send_whole(body: dict[str, Any]) -> Any:
-            response = original(self, _whole_httpx_request(self, request, body))
-            response.read()
-            return _parsed_json(response.content)
+    def send_whole(body: dict[str, Any]) -> Any:
+        response = original(client, _whole_httpx_request(client, request, body))
+        response.read()
+        return _parsed_json(response.content)
 
-        def fetch_whole(issue_id: str) -> Any:
-            return run_reads(whole_issue_reads(issue_id), send_whole)
+    def fetch_whole(issue_id: str) -> Any:
+        return run_reads(whole_issue_reads(issue_id), send_whole)
 
-        record_linear_call(
-            graphql_params(str(url), _httpx_body(request)), send_to_linear, fetch_whole
-        )
-        return held[-1]
-
-    setattr(send, PATCHED_MARKER, True)
-    return send
+    record_linear_call(
+        graphql_params(str(url), _httpx_body(request)), send_to_linear, fetch_whole
+    )
+    return held[-1]
 
 
 async def _capture_whole_issues_async(ids: list[str], fetch: Any) -> None:
@@ -323,96 +325,87 @@ async def _capture_whole_issues_async(ids: list[str], fetch: Any) -> None:
             )
 
 
-def _patched_httpx_async_send(original: Any, module: Any) -> Any:
-    @functools.wraps(original)
-    async def send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
-        url = request.url
-        if not _is_linear_host(url.host):
-            return await original(self, request, *args, **kwargs)
-        if linear_sandbox_on():
-            if url.path.rstrip("/") != GRAPHQL_PATH:
-                raise _refused(f"{url.host}{url.path}")
-            answer = run_linear_call(graphql_params(str(url), _httpx_body(request)))
-            return _httpx_response(module, answer, request)
-        if url.path.rstrip("/") != GRAPHQL_PATH or not _should_record():
-            return await original(self, request, *args, **kwargs)
+async def _httpx_async_send(
+    module: Any,
+    original: Any,
+    client: Any,
+    request: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    url = request.url
+    if service_calls.sandboxing():
+        if not _answers_during_replay(url.host, url.path):
+            return await original(client, request, *args, **kwargs)
+        answer = run_linear_call(graphql_params(str(url), _httpx_body(request)))
+        return _httpx_response(module, answer, request)
+    if not _is_linear_host(url.host):
+        return await original(client, request, *args, **kwargs)
+    if url.path.rstrip("/") != GRAPHQL_PATH or not _should_record():
+        return await original(client, request, *args, **kwargs)
 
-        async def send_whole(body: dict[str, Any]) -> Any:
-            response = await original(self, _whole_httpx_request(self, request, body))
-            await response.aread()
-            return _parsed_json(response.content)
-
-        async def fetch_whole(issue_id: str) -> Any:
-            return await run_reads_async(whole_issue_reads(issue_id), send_whole)
-
-        params = graphql_params(str(url), _httpx_body(request))
-        await _capture_whole_issues_async(issue_ids_written(params), fetch_whole)
-        response = await original(self, request, *args, **kwargs)
+    async def send_whole(body: dict[str, Any]) -> Any:
+        response = await original(client, _whole_httpx_request(client, request, body))
         await response.aread()
-        output = service_calls.run(
-            service_calls.ServiceCall(
-                integration=LINEAR_INTEGRATION,
-                method=operation_span_name(params),
-                params=params,
-                send=lambda: redact_fields(
-                    _parsed_json(response.content), SECRET_FIELDS
-                ),
-            )
+        return _parsed_json(response.content)
+
+    async def fetch_whole(issue_id: str) -> Any:
+        return await run_reads_async(whole_issue_reads(issue_id), send_whole)
+
+    params = graphql_params(str(url), _httpx_body(request))
+    await _capture_whole_issues_async(issue_ids_written(params), fetch_whole)
+    response = await original(client, request, *args, **kwargs)
+    await response.aread()
+    output = service_calls.run(
+        service_calls.ServiceCall(
+            integration=LINEAR_INTEGRATION,
+            method=operation_span_name(params),
+            params=params,
+            send=lambda: redact_fields(_parsed_json(response.content), SECRET_FIELDS),
         )
-        _save_call(params, output)
-        _skip_created(params, output)
-        await _capture_whole_issues_async(issue_ids_read(params, output), fetch_whole)
-        return response
-
-    setattr(send, PATCHED_MARKER, True)
-    return send
+    )
+    _save_call(params, output)
+    _skip_created(params, output)
+    await _capture_whole_issues_async(issue_ids_read(params, output), fetch_whole)
+    return response
 
 
-def _patched_putrequest(original: Any) -> Any:
-    @functools.wraps(original)
-    def putrequest(self: Any, method: str, url: str, *args: Any, **kwargs: Any) -> Any:
-        host = getattr(self, "host", None)
-        if _is_linear_host(host) and linear_sandbox_on():
-            raise _refused(f"{host}{urlsplit(url).path or url}")
-        return original(self, method, url, *args, **kwargs)
-
-    setattr(putrequest, PATCHED_MARKER, True)
-    return putrequest
+def _refuse_elsewhere(host: str, path: str, method: str) -> None:
+    if service_calls.sandboxing() and _answers_during_replay(host, path):
+        raise _refused(f"{host}{path}")
 
 
-def _patch_method(cls: Any, name: str, wrap: Any) -> None:
-    original = getattr(cls, name, None)
-    if original is not None and not getattr(original, PATCHED_MARKER, False):
-        setattr(cls, name, wrap(original))
+def _check_putrequest(host: str, method: str, url: str) -> None:
+    if (
+        service_calls.sandboxing()
+        and _is_linear_domain(host)
+        and service_calls.sandbox_on(LINEAR_SANDBOX_NAME)
+    ):
+        raise _refused(f"{host}{transports.request_path(url)}")
 
 
-def patch_module(module: Any) -> None:
-    name = getattr(module, "__name__", "")
-    with _lock:
-        if name == SESSIONS_MODULE:
-            _patch_method(getattr(module, "Session", None), "send", _patched_send)
-        elif name == HTTPX_MODULE:
-            _patch_method(
-                getattr(module, "Client", None),
-                "send",
-                lambda original: _patched_httpx_send(original, module),
-            )
-            _patch_method(
-                getattr(module, "AsyncClient", None),
-                "send",
-                lambda original: _patched_httpx_async_send(original, module),
-            )
-
-
-_finder = PatchingFinder(lambda name: name in PATCHED_MODULES, patch_module)
+transports.register(
+    transports.Route(
+        service=LINEAR_SANDBOX_NAME,
+        marker=PATCHED_MARKER,
+        owns=_is_linear_domain,
+        requests_send=_requests_send,
+        httpx_send=_httpx_send,
+        httpx_async_send=_httpx_async_send,
+        putrequest=_check_putrequest,
+        refuses=_refuse_elsewhere,
+    )
+)
+patch_points.expect(
+    LINEAR_SANDBOX_NAME,
+    [
+        transports.REQUESTS_SEND,
+        *transports.HTTPX_SENDS,
+        transports.PUTREQUEST,
+        transports.AIOHTTP_REQUEST,
+    ],
+)
 
 
 def install() -> None:
-    _finder.install()
-    with _lock:
-        _patch_method(http.client.HTTPConnection, "putrequest", _patched_putrequest)
-    for name in PATCHED_MODULES:
-        module = sys.modules.get(name)
-        if module is not None:
-            with contextlib.suppress(Exception):
-                patch_module(module)
+    transports.install(LINEAR_SANDBOX_NAME)

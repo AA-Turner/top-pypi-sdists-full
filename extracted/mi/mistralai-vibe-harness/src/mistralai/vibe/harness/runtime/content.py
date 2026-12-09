@@ -7,12 +7,13 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import assert_never
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from pydantic import HttpUrl, JsonValue, TypeAdapter, ValidationError
 
 from ..app_server.session.models import content as session_content
 from ..core import protocol as core_protocol
+from ..session_values import EMBEDDED_RESOURCE_URI_PREFIX
 from .image_sources import (
     check_image_reference,
     core_source_image,
@@ -295,6 +296,17 @@ def is_model_visible(block: core_protocol.ContentBlock) -> bool:
     return not audience or "assistant" in audience
 
 
+def embedded_file_label(uri: str) -> str:
+    """The name the model reads for an embedded text file of this URI.
+
+    A URI under ``EMBEDDED_RESOURCE_URI_PREFIX`` shows as its last segment, percent-decoded;
+    any other URI shows as written.
+    """
+    if not uri.startswith(EMBEDDED_RESOURCE_URI_PREFIX):
+        return uri
+    return unquote(uri.rsplit("/", 1)[-1]) or uri
+
+
 def says_nothing(parts: Sequence[object]) -> bool:
     """Whether an agent reply's parts hold no tool call and no visible text: only reasoning
     and blank text, or no part at all.
@@ -308,20 +320,22 @@ def says_nothing(parts: Sequence[object]) -> bool:
     )
 
 
+def model_text(content: Sequence[core_protocol.ContentBlock]) -> str:
+    """The text of ``content`` that the model reads: text meant only for the user is left out."""
+    return "\n".join(
+        block.text
+        for block in content
+        if isinstance(block, core_protocol.TextContentBlock) and is_model_visible(block)
+    )
+
+
 def tool_error_message(content: Sequence[core_protocol.ContentBlock]) -> str:
     """The message of a tool result flagged as an error, whichever path returned it.
 
     It is the text the model sees in the result, else ``DEFAULT_TOOL_ERROR_MESSAGE``.
     Text meant only for the user never reaches it.
     """
-    return (
-        "\n".join(
-            block.text
-            for block in content
-            if isinstance(block, core_protocol.TextContentBlock) and is_model_visible(block)
-        )
-        or DEFAULT_TOOL_ERROR_MESSAGE
-    )
+    return model_text(content) or DEFAULT_TOOL_ERROR_MESSAGE
 
 
 def tool_returned_error(
@@ -461,6 +475,7 @@ __all__ = [
     "content_refusal_text",
     "is_model_visible",
     "is_runtime_meta_key",
+    "model_text",
     "to_core_content",
     "to_core_image_content",
     "to_model_json_text",

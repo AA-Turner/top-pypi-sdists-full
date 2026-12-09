@@ -4,6 +4,7 @@ import contextlib
 import datetime
 import functools
 import hashlib
+import inspect
 import json
 import re
 import sys
@@ -11,17 +12,29 @@ import threading
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from bitfab import service_calls, whole_objects
+from bitfab import patch_points, service_calls, transports, whole_objects
 from bitfab.client_patching import PatchingFinder
+from bitfab.patch_points import PatchPoint
 from bitfab.recorded_states import update_recorded_state
 
 HTTP_MODULE = "googleapiclient.http"
 CREDENTIALS_MODULE = "google.oauth2.credentials"
 PATCHED_MARKER = "_bitfab_google_patched"
+GOOGLE_API_DOMAIN = "googleapis.com"
+SHARED_API_HOST = f"www.{GOOGLE_API_DOMAIN}"
+ALLOWED_METHODS = {
+    "HttpRequest": frozenset(
+        {"execute", "add_response_callback", "to_json", "from_json", "null_postproc"}
+    ),
+    "BatchHttpRequest": frozenset({"execute", "add"}),
+    "MediaIoBaseDownload": frozenset(),
+}
 HTTP_ERROR_KEY = "__bitfabHttpError"
 REPLAY_TOKEN = "bitfab-replay-token"
 SERVICES = {"gmail": ("gmail", "Gmail")}
 EXECUTE_PARAMS = ("http", "num_retries")
+EXECUTE_POINT = PatchPoint(HTTP_MODULE, "HttpRequest", "execute")
+BATCH_EXECUTE_POINT = PatchPoint(HTTP_MODULE, "BatchHttpRequest", "execute")
 HELD_SCOPE_PREFIXES = (
     "https://www.googleapis.com/auth/gmail.",
     "https://mail.google.com/",
@@ -36,6 +49,7 @@ IDENTITY_SCOPES = frozenset(
     }
 )
 _PATH_PREFIX = re.compile(r"^/?(?:upload/)?(?P<service>[a-z0-9]+)/(?P<version>v[^/]+)/")
+_SHARED_API_PATH = re.compile(r"^/(?:upload/|batch/)?(?P<service>[a-z0-9]+)/")
 _TEMPLATE_PARAM = re.compile(r"\{\+?([A-Za-z0-9_]+)\}")
 
 _lock = threading.Lock()
@@ -151,6 +165,53 @@ def request_params(request: Any) -> tuple[str, str, dict[str, Any]] | None:
     return method_id, prefix, params
 
 
+class SandboxedCallRefusedError(service_calls.ServiceCallHeldBackError):
+    pass
+
+
+def might_reach_sandboxed_service(request: Any) -> bool:
+    method_id = getattr(request, "methodId", None)
+    if isinstance(method_id, str) and method_id.split(".", 1)[0] in SERVICES:
+        return True
+    uri = getattr(request, "uri", None)
+    if not isinstance(uri, str):
+        return True
+    parsed = urlparse(uri)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if any(host.startswith(f"{prefix}.") for prefix in SERVICES):
+        return True
+    if host != GOOGLE_API_DOMAIN and not host.endswith(f".{GOOGLE_API_DOMAIN}"):
+        return False
+    found = _PATH_PREFIX.match(parsed.path)
+    return found is None or found.group("service") in SERVICES
+
+
+def refused(what: str) -> SandboxedCallRefusedError:
+    labels = ", ".join(label for _, label in SERVICES.values())
+    return service_calls.refuse(
+        SandboxedCallRefusedError(
+            f"{what} was refused during replay so nothing reaches the real "
+            f"{labels} account. The {labels} sandbox only answers "
+            "HttpRequest.execute() and BatchHttpRequest.execute() for the API "
+            "methods it knows, and refuses every other way googleapiclient could "
+            "send a request, and Gmail calls made with requests, httpx or "
+            "aiohttp. Make the call with .execute() on a request built from the "
+            "service object."
+        )
+    )
+
+
+def sandbox_on() -> bool:
+    return any(service_calls.sandbox_on(label) for _, label in SERVICES.values())
+
+
+def refuse_if_sandboxed(requests: Any, what: str) -> None:
+    if not service_calls.sandboxing() or not sandbox_on():
+        return
+    if any(might_reach_sandboxed_service(request) for request in requests):
+        raise refused(what)
+
+
 def http_error(request: Any, error: dict[str, Any]) -> Exception:
     from_errors = sys.modules.get("googleapiclient.errors")
     httplib2 = sys.modules.get("httplib2")
@@ -258,6 +319,7 @@ def _patched_execute(original: Any) -> Any:
     def execute(self: Any, *args: Any, **kwargs: Any) -> Any:
         parsed = _parsed(self)
         if parsed is None or len(args) > len(EXECUTE_PARAMS):
+            refuse_if_sandboxed([self], "HttpRequest.execute()")
             return original(self, *args, **kwargs)
         kwargs = {**dict(zip(EXECUTE_PARAMS, args)), **kwargs}
         return _run_request(self, *parsed, lambda: original(self, **kwargs))
@@ -291,9 +353,11 @@ def _sent(outcome: tuple[Any, Any]) -> Any:
 
 def _never_sent(method_id: str) -> Any:
     def send() -> Any:
-        raise service_calls.ServiceCallHeldBackError(
-            f"{method_id} was held back: it was part of a batched request "
-            "during a replay, and batched Gmail calls never reach Google."
+        raise service_calls.refuse(
+            service_calls.ServiceCallHeldBackError(
+                f"{method_id} was held back: it was part of a batched request "
+                "during a replay, and batched Gmail calls never reach Google."
+            )
         )
 
     return send
@@ -312,6 +376,7 @@ def _patched_batch_execute(original: Any) -> Any:
     def execute(self: Any, http: Any = None) -> Any:
         requests = getattr(self, "_requests", None) or {}
         if not any(_parsed(request) is not None for request in requests.values()):
+            refuse_if_sandboxed(requests.values(), "BatchHttpRequest.execute()")
             return original(self, http)
         if http is None:
             http = next((r.http for r in requests.values() if r is not None), None)
@@ -336,6 +401,51 @@ def _patched_batch_execute(original: Any) -> Any:
 
     setattr(execute, PATCHED_MARKER, True)
     return execute
+
+
+def _requests_of(owner: str, instance: Any) -> list[Any]:
+    if owner == "BatchHttpRequest":
+        return list((getattr(instance, "_requests", None) or {}).values())
+    if owner == "MediaIoBaseDownload":
+        return [getattr(instance, "_request", None)]
+    return [instance]
+
+
+def _refusing(owner: str, name: str, original: Any) -> Any:
+    @functools.wraps(original)
+    def method(self: Any, *args: Any, **kwargs: Any) -> Any:
+        if service_calls.sandboxing():
+            refuse_if_sandboxed(_requests_of(owner, self), f"{owner}.{name}()")
+        return original(self, *args, **kwargs)
+
+    setattr(method, PATCHED_MARKER, True)
+    return method
+
+
+def _refusing_unbound(owner: str, name: str, original: Any) -> Any:
+    @functools.wraps(original)
+    def method(*args: Any, **kwargs: Any) -> Any:
+        if service_calls.sandboxing() and sandbox_on():
+            raise refused(f"{owner}.{name}()")
+        return original(*args, **kwargs)
+
+    setattr(method, PATCHED_MARKER, True)
+    return method
+
+
+def refuse_unknown_methods(cls: Any) -> None:
+    owner = cls.__name__
+    allowed = ALLOWED_METHODS.get(owner, frozenset())
+    for name in dir(cls):
+        if name.startswith("_") or name in allowed:
+            continue
+        raw = inspect.getattr_static(cls, name)
+        if isinstance(raw, (staticmethod, classmethod)):
+            inner = raw.__func__
+            if not getattr(inner, PATCHED_MARKER, False):
+                setattr(cls, name, type(raw)(_refusing_unbound(owner, name, inner)))
+        elif inspect.isfunction(raw) and not getattr(raw, PATCHED_MARKER, False):
+            setattr(cls, name, _refusing(owner, name, raw))
 
 
 def only_held_scopes(credentials: Any) -> bool:
@@ -368,22 +478,22 @@ def _patched_refresh(original: Any) -> Any:
 def patch_module(module: Any) -> None:
     with _lock:
         if getattr(module, "__name__", "") == HTTP_MODULE:
-            cls = getattr(module, "HttpRequest", None)
-            execute = getattr(cls, "execute", None)
-            if (
-                cls is not None
-                and execute
-                and not getattr(execute, PATCHED_MARKER, False)
-            ):
-                cls.execute = _patched_execute(execute)
-            batch_cls = getattr(module, "BatchHttpRequest", None)
-            batch_execute = getattr(batch_cls, "execute", None)
-            if (
-                batch_cls is not None
-                and batch_execute
-                and not getattr(batch_execute, PATCHED_MARKER, False)
-            ):
-                batch_cls.execute = _patched_batch_execute(batch_execute)
+            patch_points.patch_attribute(
+                EXECUTE_POINT,
+                getattr(module, "HttpRequest", None),
+                PATCHED_MARKER,
+                _patched_execute,
+            )
+            patch_points.patch_attribute(
+                BATCH_EXECUTE_POINT,
+                getattr(module, "BatchHttpRequest", None),
+                PATCHED_MARKER,
+                _patched_batch_execute,
+            )
+            for owner in ALLOWED_METHODS:
+                found = getattr(module, owner, None)
+                if isinstance(found, type):
+                    refuse_unknown_methods(found)
         if getattr(module, "__name__", "") == CREDENTIALS_MODULE:
             cls = getattr(module, "Credentials", None)
             refresh = getattr(cls, "refresh", None)
@@ -398,6 +508,49 @@ def patch_module(module: Any) -> None:
 _finder = PatchingFinder(
     lambda name: name in {HTTP_MODULE, CREDENTIALS_MODULE}, patch_module
 )
+
+
+def _owns_host(host: str) -> bool:
+    return host == SHARED_API_HOST or any(
+        host.startswith(f"{prefix}.") and host.endswith(f".{GOOGLE_API_DOMAIN}")
+        for prefix in SERVICES
+    )
+
+
+def _reaches_sandboxed_service(host: str, path: str) -> bool:
+    if host != SHARED_API_HOST:
+        return _owns_host(host)
+    found = _SHARED_API_PATH.match(path)
+    return found is not None and found.group("service") in SERVICES
+
+
+def _refuse_elsewhere(host: str, path: str, method: str) -> None:
+    if (
+        service_calls.sandboxing()
+        and _reaches_sandboxed_service(host, path)
+        and sandbox_on()
+    ):
+        raise refused(f"{method} {host}{path}")
+
+
+for _, label in SERVICES.values():
+    patch_points.expect(
+        label,
+        [
+            EXECUTE_POINT,
+            BATCH_EXECUTE_POINT,
+            transports.REQUESTS_SEND,
+            *transports.WATCHED_ELSEWHERE,
+        ],
+    )
+    transports.register(
+        transports.Route(
+            service=label,
+            marker=PATCHED_MARKER,
+            owns=_owns_host,
+            refuses=_refuse_elsewhere,
+        )
+    )
 
 
 def install() -> None:

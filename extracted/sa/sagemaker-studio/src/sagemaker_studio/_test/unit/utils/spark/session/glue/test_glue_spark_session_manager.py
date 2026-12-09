@@ -1509,6 +1509,28 @@ def test_lazy_init_with_glue_endpoint_url(mock_session_cls, mock_boto_client, mo
 
 @patch("boto3.client")
 @patch("boto3.Session")
+def test_lazy_init_uses_connection_region_over_domain_region(
+    mock_session_cls, mock_boto_client, mock_internal_utils
+):
+    """Ensure Glue and STS clients target the connection's Region while lineage keeps the domain's."""
+    conn = MagicMock()
+    conn._Connection__connection_data = {
+        "props": {"sparkGlueProperties": {}},
+        "configurations": [],
+        "physicalEndpoints": [],
+    }
+    conn.physical_endpoints = [MagicMock(aws_region="us-west-2")]
+
+    mgr = GlueSparkSessionManager(connection=conn)
+    mgr._lazy_init()
+
+    assert mock_session_cls.return_value.client.call_args[1]["region_name"] == "us-west-2"
+    assert mock_boto_client.call_args[1]["region_name"] == "us-west-2"
+    assert mgr._domain_region == "us-east-2"
+
+
+@patch("boto3.client")
+@patch("boto3.Session")
 def test_lazy_init_connection_lookup_by_name(
     mock_session_cls, mock_boto_client, mock_internal_utils
 ):

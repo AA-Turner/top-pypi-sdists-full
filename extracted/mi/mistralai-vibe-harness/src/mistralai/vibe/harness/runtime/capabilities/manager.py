@@ -24,12 +24,14 @@ from .models import (
     AlwaysHookMatcher,
     CapabilityConfiguration,
     CapabilitySourceNotice,
+    ConnectorAllowlistSelection,
     FailedMcpSourceSnapshot,
     FailedMistralConnectorSourceSnapshot,
     HarnessHookDefinition,
     HookExecutionRoute,
     McpSourceSnapshot,
     McpSourceSnapshotResult,
+    MistralConnectorConfiguration,
     MistralConnectorSourceSnapshot,
     MistralConnectorSourceSnapshotResult,
     ModelAccess,
@@ -168,7 +170,9 @@ class CapabilityManager:
                 }
             )
         prepared_connectors = await prepare_mistral_connectors(
-            configuration.connectors,
+            # Only the listing gets the plugins' ids: the plugins keep their own, and the
+            # connector snapshot the listing's, for a recovered listing.
+            _with_plugin_connectors(configuration, has_host=self._connector_host is not None),
             self._connector_host,
             known_listing=known_connector_listing,
         )
@@ -590,6 +594,49 @@ def _with_named_plugins_only(configuration: CapabilityConfiguration) -> Capabili
     kept = set(names)
     return configuration.model_copy(
         update={"plugins": [plugin for plugin in configuration.plugins if plugin.name in kept]}
+    )
+
+
+def _with_plugin_connectors(
+    configuration: CapabilityConfiguration, *, has_host: bool
+) -> MistralConnectorConfiguration | None:
+    """The connector configuration to list with: `configuration`'s, with the connector ids its
+    plugins declare, for the connector host to match.
+
+    An agent with no connector of its own gets an empty selection, as the Session user, so only
+    its plugins' connectors are listed. A Host without a connector host mounts none of them, and
+    neither does one whose connectors run as its deployment: a plugin's connectors are the
+    Session user's, and as the deployment they would be the deployer's, for every user.
+    """
+
+    declared = list(
+        dict.fromkeys(
+            connector_id for plugin in configuration.plugins for connector_id in plugin.connectors
+        )
+    )
+    if not declared:
+        return configuration.connectors
+    if not has_host:
+        logger.warning("plugin connectors need a connector host; none is mounted")
+        return configuration.connectors
+    if (
+        configuration.connectors is not None
+        and configuration.connectors.execution_identity == "deployment"
+    ):
+        logger.warning("plugin connectors run as the Session user; a deployment mounts none")
+        return configuration.connectors
+    # The union of the tools every plugin declares for one id.
+    tools: dict[str, list[str]] = {}
+    for plugin in configuration.plugins:
+        for connector_id, declared_tools in plugin.connector_tools.items():
+            tools[connector_id] = list(
+                dict.fromkeys([*tools.get(connector_id, []), *declared_tools])
+            )
+    connectors = configuration.connectors or MistralConnectorConfiguration(
+        selection=ConnectorAllowlistSelection(connector_ids=[])
+    )
+    return connectors.model_copy(
+        update={"plugin_connectors": declared, "plugin_connector_tools": tools}
     )
 
 

@@ -16,7 +16,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from typing import Any, ClassVar, get_args
 
-from pydantic import AliasChoices, AliasPath, JsonValue, PrivateAttr, TypeAdapter
+from pydantic import AliasChoices, AliasPath, BaseModel, JsonValue, PrivateAttr, TypeAdapter
 
 from .model_facts import ModelFactSettings
 from .profile import TEXT_AND_IMAGE, AdapterCapabilities, WireFormat
@@ -115,6 +115,29 @@ def declares_response_format_field(config_cls: type[CompletionConfigBase]) -> bo
         for name, field in config_cls.model_fields.items()
         for alias in (name, field.alias, field.validation_alias)
     )
+
+
+def completion_config_keys(config_cls: type[BaseModel]) -> frozenset[str]:
+    """The keys a serialized config of `config_cls` takes: its fields, by name, alias or
+    validation alias, and the Agent's output type, `response_format`, which an extension config
+    keeps apart and its serialization writes back."""
+
+    return frozenset(
+        key
+        for name, field in config_cls.model_fields.items()
+        for alias in (name, field.alias, field.validation_alias)
+        for key in _alias_keys(alias)
+    ) | {_RESPONSE_FORMAT_KEY}
+
+
+def _alias_keys(alias: object) -> frozenset[str]:
+    """The top-level keys an alias reads: itself, a path's start, or each choice's."""
+
+    if isinstance(alias, AliasChoices):
+        return frozenset(key for choice in alias.choices for key in _alias_keys(choice))
+    if isinstance(alias, AliasPath):
+        return _alias_keys(alias.path[0]) if alias.path else frozenset()
+    return frozenset((alias,)) if isinstance(alias, str) else frozenset()
 
 
 def _reads_response_format_key(alias: object) -> bool:
@@ -229,6 +252,7 @@ def resolve_completion_extension(type_value: str) -> type[CompletionConfigBase] 
 __all__ = [
     "CompletionConfigBase",
     "UnsupportedCompletionProviderError",
+    "completion_config_keys",
     "declares_response_format_field",
     "resolve_completion_extension",
 ]

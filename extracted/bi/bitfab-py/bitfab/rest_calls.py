@@ -2,27 +2,19 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import functools
-import http.client
 import json
-import sys
-import threading
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass, field
-from typing import Any, NoReturn
+from typing import Any, NoReturn, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import requests
 from requests.structures import CaseInsensitiveDict
 
-from bitfab import service_calls, whole_objects
-from bitfab.client_patching import PatchingFinder
+from bitfab import patch_points, service_calls, transports, whole_objects
 from bitfab.recorded_states import update_recorded_state
 from bitfab.sandbox import current_session, fail_replay_item
 
-SESSIONS_MODULE = "requests.sessions"
-HTTPX_MODULE = "httpx"
-PATCHED_MODULES = frozenset({SESSIONS_MODULE, HTTPX_MODULE})
 DROPPED_HEADERS = ("content-length", "content-type", "transfer-encoding")
 REASONS = {200: "OK", 201: "Created", 204: "No Content", 404: "Not Found"}
 
@@ -62,6 +54,8 @@ class RestService:
     span_prefix: str
     marker: str
     owns: Callable[[str | None, str], bool]
+    hosts: Callable[[str], bool]
+    claims: Callable[[str, str], bool]
     route: Callable[[str, str], str | None]
     local_path: Callable[[str], str]
     touched_before: Callable[[RestCall], list[tuple[str, str]]]
@@ -73,12 +67,8 @@ class RestService:
     answered: str
 
 
-class RestCallRefusedError(RuntimeError):
+class RestCallRefusedError(service_calls.ServiceCallHeldBackError):
     pass
-
-
-_lock = threading.Lock()
-_services: dict[str, RestService] = {}
 
 
 def span_name(service: RestService, operation: str) -> str:
@@ -131,14 +121,11 @@ def call_from_params(service: RestService, params: dict[str, Any]) -> RestCall:
 
 
 def sandbox_on(service: RestService) -> bool:
-    session = current_session()
-    if session is not None and session.find_named(service.sandbox_name) is not None:
-        return True
-    if service_calls.lost_replay_context():
-        raise service_calls.held_back_without_replay_context(
-            f"A {service.sandbox_name} call"
-        )
-    return False
+    if not service_calls.sandbox_on(service.sandbox_name):
+        return False
+    if service_calls.replaying_without_context():
+        raise service_calls.held_back_without_context(f"A {service.sandbox_name} call")
+    return True
 
 
 def refuse(error: Exception) -> NoReturn:
@@ -167,8 +154,10 @@ def run_in_sandbox(service: RestService, call: RestCall) -> dict[str, Any]:
     client = getattr(session, "client", None)
     name = span_name(service, call.operation)
     if client is None:
-        raise service_calls.ServiceCallHeldBackError(
-            f"{name} was held back during replay: no Bitfab client is set up."
+        refuse(
+            service_calls.ServiceCallHeldBackError(
+                f"{name} was held back during replay: no Bitfab client is set up."
+            )
         )
     params = call.params()
     current = service_calls._current.set(
@@ -184,9 +173,11 @@ def run_in_sandbox(service: RestService, call: RestCall) -> dict[str, Any]:
     finally:
         service_calls._current.reset(current)
     if not isinstance(answer, dict) or not isinstance(answer.get("status"), int):
-        raise service_calls.ServiceCallHeldBackError(
-            f"{name} was held back during replay: the {service.sandbox_name} "
-            "sandbox gave no answer for it."
+        refuse(
+            service_calls.ServiceCallHeldBackError(
+                f"{name} was held back during replay: the {service.sandbox_name} "
+                "sandbox gave no answer for it."
+            )
         )
     return answer
 
@@ -338,23 +329,40 @@ def _requests_response(answer: dict[str, Any], request: Any) -> requests.Respons
     return response
 
 
-def _patched_send(service: RestService, original: Any) -> Any:
-    @functools.wraps(original)
-    def send(self: Any, request: Any, **kwargs: Any) -> Any:
-        parsed = urlsplit(request.url)
-        if not service.owns(parsed.hostname, parsed.path):
-            return original(self, request, **kwargs)
-        call = call_of(service, request.method or "GET", request.url, request.body)
-        if sandbox_on(service):
-            if call is None:
-                _refused(service, f"{request.method} {parsed.hostname}{parsed.path}")
-            return _requests_response(run_in_sandbox(service, call), request)
-        if call is None or not _should_record(service):
-            return original(self, request, **kwargs)
+def _owned(service: RestService, url: str) -> bool:
+    parsed = urlsplit(url)
+    return service.owns(parsed.hostname, parsed.path)
+
+
+def _in_sandbox(service: RestService, method: str, url: str) -> bool:
+    parsed = urlsplit(url)
+    host = service_calls.normal_host(parsed.hostname)
+    if not service.claims(host, parsed.path) or not sandbox_on(service):
+        return False
+    if call_of(service, method, url, None) is None or not service.owns(
+        host, parsed.path
+    ):
+        _refused(service, f"{method.upper()} {host}{parsed.path}")
+    return True
+
+
+def _requests_send(service: RestService) -> transports.RequestsSend:
+    def send(original: Any, session: Any, request: Any, kwargs: dict[str, Any]) -> Any:
+        method = request.method or "GET"
+        if _in_sandbox(service, method, request.url):
+            call = call_of(service, method, request.url, request.body)
+            return _requests_response(
+                run_in_sandbox(service, cast(RestCall, call)), request
+            )
+        if not _owned(service, request.url) or not _should_record(service):
+            return original(session, request, **kwargs)
+        call = call_of(service, method, request.url, request.body)
+        if call is None:
+            return original(session, request, **kwargs)
         held: list[Any] = []
 
         def send_real() -> dict[str, Any]:
-            response = original(self, request, **kwargs)
+            response = original(session, request, **kwargs)
             held.append(response)
             return answer_of(response.status_code, response.content)
 
@@ -366,7 +374,7 @@ def _patched_send(service: RestService, original: Any) -> Any:
             whole.method = fetch.method
             whole.url = fetch_url(request.url, service, fetch)
             whole.prepare_body(data=None, files=None, json=fetch.body)
-            response = original(self, whole, **{**kwargs, "stream": False})
+            response = original(session, whole, **{**kwargs, "stream": False})
             return answer_of(response.status_code, response.content)
 
         _capture(service, service.touched_before(call), send_fetch)
@@ -374,7 +382,6 @@ def _patched_send(service: RestService, original: Any) -> Any:
         _capture(service, service.touched_after(call, output), send_fetch)
         return held[-1]
 
-    setattr(send, service.marker, True)
     return send
 
 
@@ -403,30 +410,36 @@ def _httpx_fetch(client: Any, request: Any, service: RestService, fetch: Fetch) 
     return client.build_request(fetch.method, url, headers=headers, json=fetch.body)
 
 
-def _patched_httpx_send(service: RestService, original: Any, module: Any) -> Any:
-    @functools.wraps(original)
-    def send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+def _httpx_send(service: RestService) -> transports.HttpxSend:
+    def send(
+        module: Any,
+        original: Any,
+        client: Any,
+        request: Any,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> Any:
         url = str(request.url)
-        parsed = urlsplit(url)
-        if not service.owns(parsed.hostname, parsed.path):
-            return original(self, request, *args, **kwargs)
+        if _in_sandbox(service, request.method, url):
+            call = call_of(service, request.method, url, _httpx_body(request))
+            return _httpx_response(
+                module, run_in_sandbox(service, cast(RestCall, call)), request
+            )
+        if not _owned(service, url) or not _should_record(service):
+            return original(client, request, *args, **kwargs)
         call = call_of(service, request.method, url, _httpx_body(request))
-        if sandbox_on(service):
-            if call is None:
-                _refused(service, f"{request.method} {parsed.hostname}{parsed.path}")
-            return _httpx_response(module, run_in_sandbox(service, call), request)
-        if call is None or not _should_record(service):
-            return original(self, request, *args, **kwargs)
+        if call is None:
+            return original(client, request, *args, **kwargs)
         held: list[Any] = []
 
         def send_real() -> dict[str, Any]:
-            response = original(self, request, *args, **kwargs)
+            response = original(client, request, *args, **kwargs)
             response.read()
             held.append(response)
             return answer_of(response.status_code, response.content)
 
         def send_fetch(fetch: Fetch) -> dict[str, Any]:
-            response = original(self, _httpx_fetch(self, request, service, fetch))
+            response = original(client, _httpx_fetch(client, request, service, fetch))
             response.read()
             return answer_of(response.status_code, response.content)
 
@@ -435,32 +448,39 @@ def _patched_httpx_send(service: RestService, original: Any, module: Any) -> Any
         _capture(service, service.touched_after(call, output), send_fetch)
         return held[-1]
 
-    setattr(send, service.marker, True)
     return send
 
 
-def _patched_httpx_async_send(service: RestService, original: Any, module: Any) -> Any:
-    @functools.wraps(original)
-    async def send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+def _httpx_async_send(service: RestService) -> transports.HttpxAsyncSend:
+    async def send(
+        module: Any,
+        original: Any,
+        client: Any,
+        request: Any,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> Any:
         url = str(request.url)
-        parsed = urlsplit(url)
-        if not service.owns(parsed.hostname, parsed.path):
-            return await original(self, request, *args, **kwargs)
+        if _in_sandbox(service, request.method, url):
+            call = call_of(service, request.method, url, _httpx_body(request))
+            return _httpx_response(
+                module, run_in_sandbox(service, cast(RestCall, call)), request
+            )
+        if not _owned(service, url) or not _should_record(service):
+            return await original(client, request, *args, **kwargs)
         call = call_of(service, request.method, url, _httpx_body(request))
-        if sandbox_on(service):
-            if call is None:
-                _refused(service, f"{request.method} {parsed.hostname}{parsed.path}")
-            return _httpx_response(module, run_in_sandbox(service, call), request)
-        if call is None or not _should_record(service):
-            return await original(self, request, *args, **kwargs)
+        if call is None:
+            return await original(client, request, *args, **kwargs)
 
         async def send_fetch(fetch: Fetch) -> dict[str, Any]:
-            response = await original(self, _httpx_fetch(self, request, service, fetch))
+            response = await original(
+                client, _httpx_fetch(client, request, service, fetch)
+            )
             await response.aread()
             return answer_of(response.status_code, response.content)
 
         await _capture_async(service, service.touched_before(call), send_fetch)
-        response = await original(self, request, *args, **kwargs)
+        response = await original(client, request, *args, **kwargs)
         await response.aread()
         output = _recorded(
             service, call, lambda: answer_of(response.status_code, response.content)
@@ -468,71 +488,49 @@ def _patched_httpx_async_send(service: RestService, original: Any, module: Any) 
         await _capture_async(service, service.touched_after(call, output), send_fetch)
         return response
 
-    setattr(send, service.marker, True)
     return send
 
 
-def _patched_putrequest(service: RestService, original: Any) -> Any:
-    @functools.wraps(original)
-    def putrequest(self: Any, method: str, url: str, *args: Any, **kwargs: Any) -> Any:
-        host = getattr(self, "host", None)
-        path = urlsplit(url).path or url
-        if service.owns(host, path) and sandbox_on(service):
+def _refuses(service: RestService) -> transports.Refuses:
+    def refuses(host: str, path: str, method: str) -> None:
+        if service.claims(host, path) and sandbox_on(service):
             _refused(service, f"{method} {host}{path}")
-        return original(self, method, url, *args, **kwargs)
 
-    setattr(putrequest, service.marker, True)
+    return refuses
+
+
+def _putrequest(service: RestService) -> transports.PutRequest:
+    def putrequest(host: str, method: str, url: str) -> None:
+        path = transports.request_path(url)
+        if service.claims(host, path) and sandbox_on(service):
+            _refused(service, f"{method} {host}{path}")
+
     return putrequest
 
 
-def _patch_method(service: RestService, cls: Any, name: str, wrap: Any) -> None:
-    original = getattr(cls, name, None)
-    if original is not None and not getattr(original, service.marker, False):
-        setattr(cls, name, wrap(original))
-
-
-def _patch_module(service: RestService, module: Any) -> None:
-    name = getattr(module, "__name__", "")
-    with _lock:
-        if name == SESSIONS_MODULE:
-            _patch_method(
-                service,
-                getattr(module, "Session", None),
-                "send",
-                lambda original: _patched_send(service, original),
-            )
-        elif name == HTTPX_MODULE:
-            _patch_method(
-                service,
-                getattr(module, "Client", None),
-                "send",
-                lambda original: _patched_httpx_send(service, original, module),
-            )
-            _patch_method(
-                service,
-                getattr(module, "AsyncClient", None),
-                "send",
-                lambda original: _patched_httpx_async_send(service, original, module),
-            )
+def register(service: RestService) -> None:
+    transports.register(
+        transports.Route(
+            service=service.sandbox_name,
+            marker=service.marker,
+            owns=service.hosts,
+            requests_send=_requests_send(service),
+            httpx_send=_httpx_send(service),
+            httpx_async_send=_httpx_async_send(service),
+            putrequest=_putrequest(service),
+            refuses=_refuses(service),
+        )
+    )
+    patch_points.expect(
+        service.sandbox_name,
+        [
+            transports.REQUESTS_SEND,
+            *transports.HTTPX_SENDS,
+            transports.PUTREQUEST,
+            transports.AIOHTTP_REQUEST,
+        ],
+    )
 
 
 def install(service: RestService) -> None:
-    with _lock:
-        if service.integration in _services:
-            return
-        _services[service.integration] = service
-        _patch_method(
-            service,
-            http.client.HTTPConnection,
-            "putrequest",
-            lambda original: _patched_putrequest(service, original),
-        )
-    PatchingFinder(
-        lambda name: name in PATCHED_MODULES,
-        lambda module: _patch_module(service, module),
-    ).install()
-    for name in PATCHED_MODULES:
-        module = sys.modules.get(name)
-        if module is not None:
-            with contextlib.suppress(Exception):
-                _patch_module(service, module)
+    transports.install(service.sandbox_name)

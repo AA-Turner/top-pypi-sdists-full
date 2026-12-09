@@ -143,3 +143,40 @@ def test_oversized_values_still_mask_known_credentials(monkeypatch):
     padding = "x" * _PATTERN_SCAN_MAX_CHARS
     out = _redact_log_event(None, "info", {"event": f"{padding} FAKE-oversized-secret"})
     assert out["event"] == f"{padding} [REDACTED]"
+
+
+class TestCredentialsChangedAfterFirstLog:
+    def test_credential_set_after_first_line_is_redacted(self, monkeypatch):
+        monkeypatch.delenv("LATE_SERVICE_API_KEY", raising=False)
+        setup_logging(log_level=LogLevel.INFO, log_format=LogFormat.JSON)
+        console = logging.getLogger().handlers[0].formatter
+        assert console is not None
+        record = logging.LogRecord("sdk", logging.INFO, __file__, 1, "calling with FAKE-late-secret-value", (), None)
+        assert "FAKE-late-secret-value" in console.format(record)
+
+        monkeypatch.setenv("LATE_SERVICE_API_KEY", "FAKE-late-secret-value")
+        text = console.format(record)
+        assert "FAKE-late-secret-value" not in text and "[REDACTED]" in text
+
+    def test_text_seen_clean_before_is_redacted_once_it_holds_a_credential(self, monkeypatch):
+        monkeypatch.delenv("LATE_SERVICE_TOKEN", raising=False)
+        event = {"event": "FAKE-late-value", "FAKE-late-value": 1}
+        assert _redact_log_event(None, "info", dict(event)) == event
+
+        monkeypatch.setenv("LATE_SERVICE_TOKEN", "FAKE-late-value")
+        assert _redact_log_event(None, "info", dict(event)) == {"event": "[REDACTED]", "[REDACTED]": 1}
+
+    def test_changed_credential_value_is_redacted(self, monkeypatch):
+        monkeypatch.setenv("LATE_SERVICE_TOKEN", "FAKE-first-token")
+        assert _redact_log_event(None, "info", {"event": "FAKE-first-token"}) == {"event": "[REDACTED]"}
+
+        monkeypatch.setenv("LATE_SERVICE_TOKEN", "FAKE-second-token")
+        assert _redact_log_event(None, "info", {"event": "FAKE-second-token"}) == {"event": "[REDACTED]"}
+
+    def test_header_credential_set_after_first_line_is_redacted(self, monkeypatch):
+        monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS", raising=False)
+        event = {"event": "error FAKE-late-header"}
+        assert _redact_log_event(None, "info", dict(event)) == event
+
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=FAKE-late-header")
+        assert _redact_log_event(None, "info", dict(event)) == {"event": "error [REDACTED]"}

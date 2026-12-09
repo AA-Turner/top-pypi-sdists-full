@@ -198,6 +198,20 @@ OBSERVATIONS_TABLE_NAME: str
 RUNS_TABLE_NAME: str
 DYNAMIC_PAUSES_TABLE_NAME: str
 AUDIT_RESULTS_TABLE_NAME: str
+STAGING_RELATION_SUFFIX: str
+REPLACED_RELATION_SUFFIX: str
+TYPE_ENFORCEMENT_RELATION_SUFFIX: str
+DELTA_RELATION_SUFFIX: str
+SNAPSHOT_DELTA_RELATION_SUFFIX: str
+SWAP_STAGING_RELATION_SUFFIX: str
+REWRITE_STAGING_INFIX: str
+REWRITE_DELTA_INFIX: str
+SNAPSHOT_WORK_INFIX: str
+SNAPSHOT_REBUILD_INFIX: str
+DELETE_INSERT_RELATION_SUFFIX: str
+RETYPE_RELATION_SUFFIX: str
+REBUILD_RELATION_PREFIX: str
+PREVIOUS_RELATION_PREFIX: str
 JANITOR_EVENTS_TABLE_NAME: str
 COLUMN_NODE_TYPE: str
 COLUMN_NODE_NAME: str
@@ -4805,6 +4819,7 @@ def normalize_type(
     type_sql: str, dialect: str
 ) -> tuple[tuple[str, str, str | None, str | None, str | None], str | None]: ...
 def same_listed_column_type(dialect: str | None, declared: str, listed: str) -> bool: ...
+def stored_column_name(dialect: str | None, name: str, quoted: bool) -> str: ...
 def infer_first_arg_nullability(
     args: Sequence[InferredNullability | str],
 ) -> InferredNullability: ...
@@ -7081,6 +7096,7 @@ class JanitorCommandRequest(NativeRecord):
     as_target: str | None
     verbose: bool
     json_output: bool
+    discovered_inputs: DiscoveredProjectInputs | None
     def __init__(
         self,
         project_dir: Path | None,
@@ -7094,6 +7110,7 @@ class JanitorCommandRequest(NativeRecord):
         as_target: str | None = None,
         verbose: bool = False,
         json_output: bool = False,
+        discovered_inputs: DiscoveredProjectInputs | None = None,
     ) -> None: ...
 
 class LoadCommandRequest(NativeRecord):
@@ -10364,6 +10381,7 @@ class CompilePipelineOptions(NativeRecord):
     concurrency: int | None
     selection_diagnostics: bool
     plan_sql_tests: bool
+    configured_run_tests: tuple[str, bool] | None
     record_migration_fingerprints: bool
     accepts_unit_test_selectors: bool
     sql_test_selection: SqlTestSelection
@@ -10395,6 +10413,7 @@ class CompilePipelineOptions(NativeRecord):
         concurrency: int | None = ...,
         selection_diagnostics: bool = ...,
         plan_sql_tests: bool = ...,
+        configured_run_tests: tuple[str, bool] | None = ...,
         record_migration_fingerprints: bool = ...,
         accepts_unit_test_selectors: bool = ...,
         sql_test_selection: SqlTestSelection = ...,
@@ -12130,6 +12149,7 @@ class TargetConfig(NativeRecord):
     scenario_run_on: str | None
     catalog_connection: str | None
     ignore_audit_failures: bool | None
+    run_tests: bool | None
     plan_from: str | None
     pause_dynamic: bool | None
     env_file: str | None
@@ -12164,6 +12184,7 @@ class TargetConfig(NativeRecord):
         scenario_run_on: str | None = ...,
         catalog_connection: str | None = ...,
         ignore_audit_failures: bool | None = ...,
+        run_tests: bool | None = ...,
         plan_from: str | None = ...,
         pause_dynamic: bool | None = ...,
         env_file: str | None = ...,
@@ -12201,6 +12222,7 @@ class LocalTargetConfig(NativeRecord):
     scenario_run_on: str | None
     catalog_connection: str | None
     ignore_audit_failures: bool | None
+    run_tests: bool | None
     plan_from: str | None
     pause_dynamic: bool | None
     env_file: str | None
@@ -12236,6 +12258,7 @@ class LocalTargetConfig(NativeRecord):
         scenario_run_on: str | None = ...,
         catalog_connection: str | None = ...,
         ignore_audit_failures: bool | None = ...,
+        run_tests: bool | None = ...,
         plan_from: str | None = ...,
         pause_dynamic: bool | None = ...,
         env_file: str | None = ...,
@@ -12265,6 +12288,7 @@ class SettingsConfig(NativeRecord):
     allow_missing_secrets: bool
     allow_warehouse_round_trips: bool
     ignore_audit_failures: bool
+    run_tests: bool | None
     record_run_host: bool
     test_run_on: str
     scenario_run_on: str
@@ -12290,6 +12314,7 @@ class SettingsConfig(NativeRecord):
         allow_missing_secrets: bool = ...,
         allow_warehouse_round_trips: bool = ...,
         ignore_audit_failures: bool = ...,
+        run_tests: bool | None = ...,
         record_run_host: bool = ...,
         test_run_on: str = ...,
         scenario_run_on: str = ...,
@@ -14787,6 +14812,7 @@ class PlanOutput(NativeRecord):
     ignore_audit_failures: bool
     selected_audit_names: tuple[str, ...]
     audits_not_run: dict[str, tuple[str, ...]]
+    connection_functions: tuple[FunctionPlanEntry, ...]
     def __init__(
         self,
         execution_order: tuple[CompiledObjectKey, ...] = ...,
@@ -14827,6 +14853,7 @@ class PlanOutput(NativeRecord):
         ignore_audit_failures: bool = ...,
         selected_audit_names: tuple[str, ...] = ...,
         audits_not_run: dict[str, tuple[str, ...]] = ...,
+        connection_functions: tuple[FunctionPlanEntry, ...] = ...,
     ) -> None: ...
     @property
     def python_source_entries(self) -> dict[str, SourceEntry]: ...

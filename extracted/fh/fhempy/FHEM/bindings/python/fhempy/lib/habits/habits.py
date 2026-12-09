@@ -19,6 +19,7 @@ import re
 import time
 
 from .. import fhem, generic, utils
+from ..core import notify
 from ..timeline import classify
 from . import importer
 from . import miner as miner_mod
@@ -30,6 +31,8 @@ from .store import Store
 FLUSH_INTERVAL = 10
 # the learned rules (a few hundred kB), not too often on SD cards
 SAVE_INTERVAL = 3600
+# suggestions listed in the notification
+NOTIFY_SUGGESTIONS = 3
 # readings candidates and suggestions are updated at least this often
 COUNTERS_INTERVAL = 60
 # fhempy modules people use to switch devices, their set commands are user
@@ -184,7 +187,11 @@ TEXTS = {
         "computing": "habits rechnet noch, bitte in ein paar Sekunden nochmal fragen",
         "computing_linked": "(verknüpfte Werte der besten Kandidaten werden "
         "berechnet, bitte in einer Minute nochmal fragen)",
-        "importing": "lernt aus der Historie: {percent} % (Tag {day} von {days}{left})",
+        "importing": "lernt aus der Historie: {percent} % (Tag {day} von "
+        "{days}, {phase}{left})",
+        "reading": "liest die Logs",
+        "replaying": "spielt nach",
+        "evaluating": "wertet aus",
         "time_left": ", noch etwa {minutes} min",
         "imported": "aus {n} protokollierten Events von {days} Tagen gelernt",
         "no_twin": "{reading} ist kein Zwilling (siehe get twins)",
@@ -402,6 +409,8 @@ class habits(generic.FhemModule):
     def __init__(self, logger):
         super().__init__(logger)
         self.miner = Miner()
+        # open suggestions of the last notification (None: none sent yet)
+        self._notified = None
         self._stopping = False
         self._timer = None
         self._dirty = False
@@ -415,6 +424,7 @@ class habits(generic.FhemModule):
         self._lang = "EN"
         self._ignore_re = None
         self._loaded = False
+        self._loading = False
         # live records while the history is replayed
         self._importing = None
         # name of a get -> (task computing its answer, time it finished)
@@ -617,7 +627,9 @@ class habits(generic.FhemModule):
             await self.load_devices()
 
     def text(self, key, **fields):
-        return TEXTS[self._lang][key].format(**fields)
+        # a text missing in one language must not break the caller
+        texts = TEXTS.get(self._lang, TEXTS["EN"])
+        return texts.get(key, TEXTS["EN"][key]).format(**fields)
 
     # --- start ---
 
@@ -646,6 +658,22 @@ class habits(generic.FhemModule):
         """only the new values of the time series"""
         await self._write(False)
 
+    async def Get(self, hash, args, argsh):
+        # the miner is loaded in a thread, reading it meanwhile could see
+        # half loaded dicts
+        if self._loading and len(args) > 1 and args[1] != "?":
+            return self.text("busy")
+        return await super().Get(hash, args, argsh)
+
+    async def Set(self, hash, args, argsh):
+        if self._loading and len(args) > 1 and args[1] != "?":
+            return self.text("busy")
+        return await super().Set(hash, args, argsh)
+
+    def _load_miner(self, state, rows):
+        self.miner.load(state)
+        self.miner.load_history(rows)
+
     async def run(self):
         language = str(await fhem.AttrVal("global", "language", "EN")).upper()
         self._lang = "DE" if language == "DE" else "EN"
@@ -656,8 +684,16 @@ class habits(generic.FhemModule):
             self._store = store
             state, rows = await utils.run_blocking(functools.partial(store.load))
             state = state or None
-            self.miner.load(state)
-            self.miner.load_history(rows)
+            # building the model from the stored history blocked the event
+            # loop (and FHEM) for seconds on a Raspberry Pi; nothing uses the
+            # miner before _loaded is set
+            self._loading = True
+            try:
+                await utils.run_blocking(
+                    functools.partial(self._load_miner, state, rows)
+                )
+            finally:
+                self._loading = False
         except Exception:
             self.logger.exception("Failed to load what habits learned, starting new")
         self._loaded = True
@@ -694,7 +730,7 @@ class habits(generic.FhemModule):
             return
         await self.update_readings()
         self.schedule()
-        self.create_async_task(self.save_loop())
+        self.create_async_task(self.save_loop, restart=True)
         if fresh:
             self.create_async_task(self.import_history(importer.DAYS))
 
@@ -1176,6 +1212,54 @@ class habits(generic.FhemModule):
         )
         await fhem.readingsBulkUpdateIfChanged(self.hash, "state", state)
         await fhem.readingsEndUpdate(self.hash, 1)
+        await self.notify_suggestions(open_rules)
+
+    async def notify_suggestions(self, open_rules):
+        """open suggestions in the notification center: one entry, back
+        after dismiss when a new suggestion comes"""
+        numbers = [r.suggestion for r in open_rules]
+        if numbers == self._notified:
+            return
+        self._notified = numbers
+        if not numbers:
+            await notify.withdraw(self.hash, "suggestions")
+            return
+        name = self.hash["NAME"]
+        n = len(numbers)
+        if n == 1:
+            title = {
+                "DE": "Neue Automation vorgeschlagen",
+                "EN": "New automation suggested",
+            }
+        else:
+            title = {
+                "DE": f"{n} Automationen vorgeschlagen",
+                "EN": f"{n} automations suggested",
+            }
+        lines = [f"- {self.describe(r)}" for r in open_rules[:NOTIFY_SUGGESTIONS]]
+        if n > NOTIFY_SUGGESTIONS:
+            lines.append(f"- … +{n - NOTIFY_SUGGESTIONS}")
+        actions = []
+        if n == 1:
+            number = numbers[0]
+            actions = [
+                notify.action(
+                    {"DE": "Übernehmen", "EN": "Accept"}, f"set {name} accept {number}"
+                ),
+                notify.action(
+                    {"DE": "Ablehnen", "EN": "Reject"}, f"set {name} reject {number}"
+                ),
+            ]
+        actions.append(notify.link({"DE": "Ansehen", "EN": "Show"}, f"?detail={name}"))
+        await notify.publish(
+            self.hash,
+            "suggestions",
+            title,
+            "\n".join(lines),
+            level="info",
+            revision=max(numbers),
+            actions=actions,
+        )
 
     # --- set / get ---
 

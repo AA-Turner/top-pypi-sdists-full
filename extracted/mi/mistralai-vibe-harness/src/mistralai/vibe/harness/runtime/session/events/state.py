@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, model_validator
 
 from ....agent_messages import AgentInput
 from ....app_server.session import SessionEvent, SessionTokenUsage, ToolKind
@@ -31,6 +31,8 @@ class CompletionReasoningEntry(RuntimeModel):
     type: Literal["reasoning"] = "reasoning"
     entry_id: str
     entry_index: Annotated[int, Field(ge=0)]
+    # When this attempt opened the entry; at commit, the date a failed attempt showed it with wins.
+    created_at: int
     summary: list[str] = Field(default_factory=list)
     text: str = ""
 
@@ -39,6 +41,8 @@ class CompletionMessageEntry(RuntimeModel):
     type: Literal["message"] = "message"
     entry_id: str
     entry_index: Annotated[int, Field(ge=0)]
+    # When this attempt opened the entry; at commit, the date a failed attempt showed it with wins.
+    created_at: int
     text: str = ""
 
 
@@ -48,6 +52,8 @@ class CompletionToolCallEntry(RuntimeModel):
     type: Literal["tool_call"] = "tool_call"
     entry_id: str
     entry_index: Annotated[int, Field(ge=0)]
+    # When this attempt opened the entry; at commit, the date a failed attempt showed it with wins.
+    created_at: int
     call_id: str
     # The name and kind history gives the call, as on its completed entry.
     name: str
@@ -95,6 +101,28 @@ class CompletionEventState(RuntimeModel):
         default_factory=list,
         exclude_if=lambda entries: not entries,
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def fill_entry_created_at(cls, data: object) -> object:
+        """Date the entries of a state saved before each entry kept its own `created_at`.
+
+        Those entries were all dated at the model call's start.
+        """
+
+        if not isinstance(data, dict) or "created_at" not in data:
+            return data
+        filled = dict(data)
+        for name in ("entries", "abandoned_entries"):
+            entries = filled.get(name)
+            if isinstance(entries, list):
+                filled[name] = [
+                    {"created_at": data["created_at"], **entry}
+                    if isinstance(entry, dict)
+                    else entry
+                    for entry in entries
+                ]
+        return filled
 
 
 class InTurnOpenCompactionEntry(RuntimeModel):
@@ -228,6 +256,9 @@ class EventProducerState(RuntimeModel):
     next_history_index: Annotated[int, Field(ge=0)] = 0
     next_batch_sequence: Annotated[int, Field(ge=0)] = 0
     pending_public_user_messages: dict[str, PublicInputMessage] = Field(default_factory=dict)
+    pending_turn_history_entry_ids: dict[str, list[str]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     open_entries: dict[str, OpenHistoryEntry] = Field(default_factory=dict)
     completion_events: dict[str, CompletionEventState] = Field(default_factory=dict)
     active_turn: ProducerTurnState | None = None

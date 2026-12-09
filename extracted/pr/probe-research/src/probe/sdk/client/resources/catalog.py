@@ -57,15 +57,18 @@ class CatalogMixin:
 
     # -- the data catalog (plan data-catalog C1-C11; probe.sdk.catalog) -------
     # Datasets, checkpoints and sources as first-class things. These are the
-    # plain HTTP calls: they RAISE, for the CLI. The SDK's training-side verbs
+    # plain HTTP calls: they RAISE, for the CLI; with ``can_queue`` a send Probe did
+    # not answer is queued (`Client.write`) and None returned (outbox T9.13). The SDK's training-side verbs
     # (`probe.source`, `Run.use_dataset`, `Run.log_dataset`, ...) live in
     # `probe.sdk.catalog`, which warns once and never raises into a job.
 
-    def create_source(self, body: dict) -> dict:
+    def create_source(self, body: dict, *, can_queue: bool = False) -> dict | None:
         """``POST /v1/sources``: register an external source (a Hub dataset, a
         bucket, a URL, a base model) or get the one already registered for the
         same canonical uri and revision. ``{id, ref, canonical_key, provider,
         kind, revision, created}``."""
+        if can_queue:
+            return self.write("POST", "/v1/sources", body)
         return self.transport.post("/v1/sources", body)
 
     def create_environment(self, body: dict) -> dict:
@@ -83,9 +86,11 @@ class CatalogMixin:
         README and the runs that used it."""
         return self.transport.get(f"/v1/catalog/environments/{name.strip()}", params=_present({"version": version}))
 
-    def create_eval(self, body: dict) -> dict:
+    def create_eval(self, body: dict, *, can_queue: bool = False) -> dict | None:
         """``POST /v1/evals``: register an eval version, or get the one registered under the same name@version
         (409 when its harness, prompt hash or dataset differ). ``{id, ref, name, version, harness, created}``."""
+        if can_queue:
+            return self.write("POST", "/v1/evals", body)
         return self.transport.post("/v1/evals", body)
 
     def list_evals(self, **params: Any) -> dict:
@@ -106,11 +111,13 @@ class CatalogMixin:
         """``GET /v1/catalog/sources`` (``q``, ``provider``, ``kind``, ``cursor``, ``limit``)."""
         return self.transport.get("/v1/catalog/sources", params=_present(params))
 
-    def use_in_run(self, run_id: str, body: dict) -> dict:
+    def use_in_run(self, run_id: str, body: dict, *, can_queue: bool = False) -> dict | None:
         """``POST /v1/runs/{run}/uses``: what a run used, with its roles --
         ``{target, roles, share?}`` -- or a training mixture that replaces the
         run's train shares in one transaction, ``{mixture: [{target, share}],
         role}`` (V12)."""
+        if can_queue:
+            return self.write("POST", f"/v1/runs/{run_id}/uses", body)
         return self.transport.post(f"/v1/runs/{run_id}/uses", body)
 
     def put_manifest(self, digest: str, gz: bytes) -> None:
@@ -144,9 +151,11 @@ class CatalogMixin:
             return self.transport.post(f"/v1/shared/files/{artifact_id}/confirm", None)
         return self.transport.post(f"/v1/artifacts/{artifact_id}/confirm", None)
 
-    def register_dataset(self, body: dict) -> dict:
+    def register_dataset(self, body: dict, *, can_queue: bool = False) -> dict | None:
         """``POST /v1/catalog/datasets``: the next version of a team dataset,
         from a run's file, a reference or hosted bytes, in one request (Q9)."""
+        if can_queue:
+            return self.write("POST", "/v1/catalog/datasets", body)
         return self.transport.post("/v1/catalog/datasets", body)
 
     def dataset(self, ref: str) -> dict:
@@ -210,13 +219,15 @@ class CatalogMixin:
         content_type: str | None = None,
         label: str | None = None,
         meta: dict | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """Append the next version. Exactly one source: promote an existing artifact
         (``from_artifact_id``, zero-copy -- pins its hash + uri + size, the R2 object is
         shared, never re-uploaded) or name a pointer directly (``uri``).
 
         Re-sending content identical to the artifact's current live content is a no-op
-        that returns the existing version, so this is safe to retry."""
+        that returns the existing version, so this is safe to retry. ``can_queue``: as the catalog
+        calls' (outbox T9.13)."""
         if bool(from_artifact_id) == bool(uri):
             raise ValueError("create_artifact_version needs exactly one of from_artifact_id or uri")
         model = ArtifactVersionCreate(
@@ -228,6 +239,9 @@ class CatalogMixin:
             label=label,
             meta=meta,
         )
+        if can_queue:
+            return self.write(
+                "POST", f"/v1/artifacts/{artifact_id}/versions", model.model_dump(mode="json", exclude_none=True))
         return self.transport.post(
             f"/v1/artifacts/{artifact_id}/versions",
             model.model_dump(mode="json", exclude_none=True),

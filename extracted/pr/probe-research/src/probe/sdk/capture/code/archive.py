@@ -8,6 +8,7 @@ import stat
 from typing import Any, Literal
 from probe.sdk.capture.code.code import SnapshotError, SnapshotTooLarge, is_inside_tree
 from probe.sdk.capture.code.sources.directory import DEFAULT_MAX_UPLOAD_BYTES
+from probe.sdk.secret_gate import has_credential_in_path
 
 
 def _file_sha256(path: str) -> tuple[str, int]:
@@ -106,6 +107,11 @@ def build_pending_archive(
     # snapshot, so the archive is rebuilt ONCE with that file reported as
     # changed; a second such file in the rebuild is genuinely a tree that will
     # not hold still, and raises.
+    # A path the upload gate refuses (a credential in its name) never enters the archive, as it never goes up
+    # per file (`check_upload`): the archive is queued and sent whole (review of #6875, S3).
+    refused = sorted(str(e.get("path")) for e in pending if has_credential_in_path(str(e.get("path"))))
+    if refused:
+        pending = [e for e in pending if str(e.get("path")) not in set(refused)]
     exclude: set[str] = set()
     for _attempt in (1, 2):
         try:
@@ -127,8 +133,9 @@ def build_pending_archive(
         "uncompressed_bytes": written_bytes,
         "missing": missing,
         "changed": changed,
+        "refused": refused,
         "drift_message": (
-            _partial_archive_message(missing, changed) if (missing or changed) else None
+            _partial_archive_message(missing, changed, refused) if (missing or changed or refused) else None
         ),
     }
 
@@ -381,7 +388,7 @@ class _HashingReader:
 _PARTIAL_LIST_LIMIT = 5
 
 
-def _partial_archive_message(missing: list[str], changed: list[str]) -> str:
+def _partial_archive_message(missing: list[str], changed: list[str], refused: list[str] | tuple[str, ...] = ()) -> str:
     def _show(paths: list[str]) -> str:
         head = ", ".join(paths[:_PARTIAL_LIST_LIMIT])
         extra = len(paths) - _PARTIAL_LIST_LIMIT
@@ -392,8 +399,10 @@ def _partial_archive_message(missing: list[str], changed: list[str]) -> str:
         parts.append(f"{len(missing)} missing from the working tree ({_show(missing)})")
     if changed:
         parts.append(f"{len(changed)} changed since the manifest was taken ({_show(changed)})")
+    if refused:
+        parts.append(f"{len(refused)} whose path looks like it holds a credential (not named)")
     return (
-        "left out of the archive because the tree no longer matched its manifest: "
+        "left out of the archive because the tree no longer matched its manifest, or the upload gate refused it: "
         + "; ".join(parts)
         + ". Re-run the snapshot to capture them."
     )

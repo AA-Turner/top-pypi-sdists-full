@@ -1,7 +1,7 @@
 Metadata-Version: 2.4
 Name: databricks-sql-kernel
-Version: 1.5.0
-Requires-Dist: pyarrow>=23.0.1,<24 ; python_full_version >= '3.10'
+Version: 1.7.0
+Requires-Dist: pyarrow>=14.0.1,<27 ; python_full_version >= '3.10'
 Requires-Dist: pyarrow>=14,<19 ; python_full_version < '3.10'
 Summary: Python bindings for the Databricks SQL Kernel (PyO3)
 Author: Databricks

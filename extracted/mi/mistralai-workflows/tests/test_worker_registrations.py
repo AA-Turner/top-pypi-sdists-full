@@ -71,6 +71,27 @@ class TestWorkerRegistrationLookup:
         assert get_workflow_registration_ref("alpha") is None
         assert get_workflow_registration_ref("beta") == refreshed
 
+    def test_refresh_keeps_previous_registrations_visible_until_swapped(self) -> None:
+        previous = _make_ref()
+        set_worker_registrations({"alpha": previous})
+        seen_during_refresh: list[WorkflowRegistrationRef | None] = []
+
+        class _ReadingMapping(dict[str, WorkflowRegistrationRef]):
+            def keys(self):  # type: ignore[override]
+                seen_during_refresh.append(get_workflow_registration_ref("alpha"))
+                return super().keys()
+
+            def __iter__(self):  # type: ignore[override]
+                seen_during_refresh.append(get_workflow_registration_ref("alpha"))
+                return super().__iter__()
+
+        refreshed = _make_ref()
+        set_worker_registrations(_ReadingMapping(alpha=refreshed))
+
+        assert seen_during_refresh
+        assert all(ref == previous for ref in seen_during_refresh)
+        assert get_workflow_registration_ref("alpha") == refreshed
+
     def test_clear_drops_registrations_on_worker_shutdown(self) -> None:
         set_worker_registrations({"alpha": _make_ref()})
 

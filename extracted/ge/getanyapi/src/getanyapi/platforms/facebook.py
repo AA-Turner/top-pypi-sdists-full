@@ -374,6 +374,25 @@ class FacebookPageLookupInput(TypedDict, total=False):
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
 
+class FacebookPageReviewsInput(TypedDict, total=False):
+    """Input for Facebook Page Reviews."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    limit: NotRequired[int]
+    """Maximum number of reviews to return, newest first (1-100, default 100). You are billed per review returned, so a lower limit costs less. Range: 1 to 100."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    since: NotRequired[str]
+    """Only return reviews newer than this date, YYYY-MM-DD or a relative window like '3 months' (e.g. 2026-01-01)."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    url: Required[str]
+    """Facebook page URL, with or without /reviews (e.g. https://www.facebook.com/portosbakery). A profile.php?id= page link also works."""
+
+
 class FacebookPhotosInput(TypedDict, total=False):
     """Input for Facebook Page Photos."""
 
@@ -407,12 +426,16 @@ class FacebookPostInput(TypedDict, total=False):
     requireFields: NotRequired[
         list[
             Literal[
+                "audioId",
+                "authorHandle",
                 "authorImage",
+                "authorUrl",
                 "authorVerified",
                 "durationSeconds",
                 "feedbackId",
                 "reactions",
                 "sharedPostText",
+                "soundTitle",
                 "videoUrl",
                 "views",
             ]
@@ -531,11 +554,15 @@ class FacebookProfileReelsInput(TypedDict, total=False):
     requireFields: NotRequired[
         list[
             Literal[
+                "audioId",
+                "authorHandle",
+                "authorUrl",
                 "authorVerified",
                 "comments",
                 "feedbackId",
                 "likes",
                 "shares",
+                "soundTitle",
                 "videoUrl",
             ]
             | str
@@ -2139,6 +2166,53 @@ class FacebookPageLookupItem(BaseModel):
     )
 
 
+class FacebookPageReviewsData(BaseModel):
+    reviews: list[FacebookPageReviewsReview] = Field(
+        description="The page's reviews, newest first. Populated whenever the provider has data for the entity."
+    )
+
+
+class FacebookPageReviewsReview(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author: str | None = Field(default=None, description="Reviewer display name.")
+    author_id: str | None = Field(
+        default=None, alias="authorId", description="Reviewer's Facebook id."
+    )
+    author_url: str | None = Field(
+        default=None,
+        alias="authorUrl",
+        description="Reviewer's Facebook profile URL, when Facebook shows it.",
+    )
+    avatar_url: str | None = Field(
+        default=None, alias="avatarUrl", description="Reviewer's profile picture URL."
+    )
+    comments: int | None = Field(default=None, description="Comments on the review.")
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    id: str = Field(
+        description="Facebook review (post) id. Populated whenever the provider has data for the entity."
+    )
+    images: list[str] | None = Field(
+        default=None, description="Photo URLs attached to the review."
+    )
+    likes: int | None = Field(default=None, description="Reactions on the review.")
+    recommended: bool | None = Field(
+        default=None,
+        description="True when the reviewer recommends the page, false when they do not.",
+    )
+    tags: list[str] | None = Field(
+        default=None, description="Tags the reviewer picked, e.g. Cosy atmosphere."
+    )
+    text: str | None = Field(
+        default=None, description="Review text; empty when the reviewer left none."
+    )
+    url: str | None = Field(default=None, description="Link to the review on Facebook.")
+
+
 class FacebookPhotosData(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -2191,6 +2265,16 @@ class FacebookPhotosPhoto(BaseModel):
 class FacebookPostData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    audio_id: str | None = Field(
+        default=None,
+        alias="audioId",
+        description="Facebook id of the audio track on the post. Null when the post has no audio track or the serving source does not report it.",
+    )
+    author_handle: str | None = Field(
+        default=None,
+        alias="authorHandle",
+        description="Facebook username of the page or profile that posted, the name in its facebook.com/<username> address. Null when the account has no username or the serving source does not report it.",
+    )
     author_id: str | None = Field(
         default=None,
         alias="authorId",
@@ -2205,6 +2289,11 @@ class FacebookPostData(BaseModel):
         default=None,
         alias="authorName",
         description="Display name of the page or profile that posted.",
+    )
+    author_url: str | None = Field(
+        default=None,
+        alias="authorUrl",
+        description="Facebook profile or page URL of the account that posted. Null when the serving source does not report it.",
     )
     author_verified: bool | None = Field(
         default=None,
@@ -2244,6 +2333,11 @@ class FacebookPostData(BaseModel):
         description="Text of the post this post shares. Null when the post shares nothing, when the shared post has no readable text, or when the serving source does not report it. To be served by a source that reports it, name `sharedPostText` in `requireFields`.",
     )
     shares: int
+    sound_title: str | None = Field(
+        default=None,
+        alias="soundTitle",
+        description='Name of the audio track on the post, for example "Nike · Original audio" for the creator\'s own audio. Null when the post has no audio track or the serving source does not report it.',
+    )
     text: str = Field(
         description="Text of the post. On a post that shares another post, some sources return the shared post's text here instead of the words its author added; name `sharedPostText` in `requireFields` to be served by a source that returns the author's own words here and the shared post's text in `sharedPostText`. Populated whenever the provider has data for the entity."
     )
@@ -2560,6 +2654,16 @@ class FacebookProfileReelsData(BaseModel):
 class FacebookProfileReelsReel(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    audio_id: str | None = Field(
+        default=None,
+        alias="audioId",
+        description="Facebook id of the audio track on the reel. Null when the reel has no audio track or the serving source does not report it.",
+    )
+    author_handle: str | None = Field(
+        default=None,
+        alias="authorHandle",
+        description="Facebook username of the page or profile that posted the reel, the name in its facebook.com/<username> address. Null when the account has no username or the serving source does not report it.",
+    )
     author_id: str | None = Field(
         default=None,
         alias="authorId",
@@ -2574,6 +2678,11 @@ class FacebookProfileReelsReel(BaseModel):
         default=None,
         alias="authorName",
         description="Display name of the page or profile that posted the reel.",
+    )
+    author_url: str | None = Field(
+        default=None,
+        alias="authorUrl",
+        description="Facebook profile or page URL of the account that posted the reel. Null when the serving source does not report it.",
     )
     author_verified: bool | None = Field(
         default=None,
@@ -2611,6 +2720,11 @@ class FacebookProfileReelsReel(BaseModel):
     shares: int | None = Field(
         default=None,
         description="Number of times the reel was shared. Null when this source does not report it.",
+    )
+    sound_title: str | None = Field(
+        default=None,
+        alias="soundTitle",
+        description='Name of the audio track on the reel, for example "Nike · Original audio" for the creator\'s own audio. Null when the reel has no audio track or the serving source does not report it.',
     )
     thumbnail: str = Field(
         description="URL of the reel thumbnail image. Populated whenever the provider has data for the entity."
@@ -3343,6 +3457,26 @@ class FacebookNamespace:
             "facebook.page_lookup", dict(input), options
         )
         return parse_run_result(raw, FacebookPageLookupData)
+
+    def page_reviews(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[FacebookPageReviewsInput],
+    ) -> RunResult[FacebookPageReviewsData]:
+        """Facebook Page Reviews
+
+        List a Facebook page's public reviews (recommendations), newest first:
+        whether the reviewer recommends the page, review text, tags, reviewer, date,
+        likes and comments.
+
+        Example:
+            res = client.facebook.page_reviews(limit=3, url="https://www.facebook.com/portosbakery")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "facebook.page_reviews", dict(input), options
+        )
+        return parse_run_result(raw, FacebookPageReviewsData)
 
     def photos(
         self,
@@ -4145,6 +4279,26 @@ class AsyncFacebookNamespace:
             "facebook.page_lookup", dict(input), options
         )
         return parse_run_result(raw, FacebookPageLookupData)
+
+    async def page_reviews(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[FacebookPageReviewsInput],
+    ) -> RunResult[FacebookPageReviewsData]:
+        """Facebook Page Reviews
+
+        List a Facebook page's public reviews (recommendations), newest first:
+        whether the reviewer recommends the page, review text, tags, reviewer, date,
+        likes and comments.
+
+        Example:
+            res = client.facebook.page_reviews(limit=3, url="https://www.facebook.com/portosbakery")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "facebook.page_reviews", dict(input), options
+        )
+        return parse_run_result(raw, FacebookPageReviewsData)
 
     async def photos(
         self,

@@ -101,6 +101,18 @@ NI8_MIRROR(Ni8Params, Ni8HostParams, rel_r);
 NI8_MIRROR(Ni8Params, Ni8HostParams, rel_p);
 NI8_MIRROR(Ni8Params, Ni8HostParams, rel_e);
 NI8_MIRROR(Ni8Params, Ni8HostParams, sink_tok);
+NI8_MIRROR(Ni8Params, Ni8HostParams, sp_cnt);
+NI8_MIRROR(Ni8Params, Ni8HostParams, sp_idx);
+NI8_MIRROR(Ni8Params, Ni8HostParams, sp_kmask);
+NI8_MIRROR(Ni8Params, Ni8HostParams, sp_tfull);
+NI8_MIRROR(Ni8Params, Ni8HostParams, sp_tfw);
+NI8_MIRROR(Ni8Params, Ni8HostParams, sp_cap);
+NI8_MIRROR(Ni8Params, Ni8HostParams, sp_bs);
+NI8_MIRROR(Ni8Params, Ni8HostParams, sp_mw);
+NI8_MIRROR(Ni8Params, Ni8HostParams, sp_cidx);
+NI8_MIRROR(Ni8Params, Ni8HostParams, sp_upage);
+NI8_MIRROR(Ni8Params, Ni8HostParams, sp_ucnt);
+NI8_MIRROR(Ni8Params, Ni8HostParams, sp_ucap);
 static_assert(sizeof(Ni8Init) == sizeof(Ni8HostInit) && alignof(Ni8Init) == alignof(Ni8HostInit),
               "Ni8HostInit does not mirror Ni8Init");
 NI8_MIRROR(Ni8Init, Ni8HostInit, vmax);
@@ -154,6 +166,7 @@ constexpr Ni8Meta ni8_meta_value()
     m.fresh = NI8_FRESH ? 1 : 0;
     m.rq_k = RQ_K ? 1 : 0;
     m.rq_v = RQ_V ? 1 : 0;
+    m.sparse = NI8_SPARSE ? 1 : 0;
     return m;
 }
 
@@ -167,6 +180,13 @@ inline Ni8Kernels ni8_kernel_table()
     t.k[kNi8Vmax] = (const void*)ni8_vmax_kernel;
 #if NI8_PREDEC
     t.k[kNi8Predecode] = (const void*)ni8_predecode_kernel;
+#endif
+#if NI8_SPARSE
+    t.k[kNi8SparseTiles] = (const void*)ni8_sparse_tiles_kernel;
+    t.k[kNi8SparseMark] = (const void*)ni8_sparse_mark_kernel;
+#if NI8_PREDEC
+    t.k[kNi8SparseScan] = (const void*)ni8_sparse_scan_kernel;
+#endif
 #endif
 #if NI8_PAIR
     t.k[kNi8PrefillPair] = (const void*)ni8_prefill_pair_kernel;

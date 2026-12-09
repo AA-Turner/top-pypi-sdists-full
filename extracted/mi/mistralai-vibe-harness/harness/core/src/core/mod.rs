@@ -33,6 +33,8 @@ mod contract;
 pub(crate) mod testing;
 pub(crate) use checkpoint::Checkpoint;
 #[allow(unused_imports)]
+pub(crate) use checkpoint::checkpoint_requires_newer_reader;
+#[allow(unused_imports)]
 pub(crate) use checkpoint::decode_checkpoint;
 pub(crate) use config::HarnessConfig;
 pub(crate) use conversation::{ConversationCut, ConversationSeed, SpawnContext};

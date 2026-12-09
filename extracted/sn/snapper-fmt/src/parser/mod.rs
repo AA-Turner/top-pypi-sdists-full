@@ -1,3 +1,4 @@
+pub mod asciidoc;
 pub mod latex;
 pub mod markdown;
 pub mod org;
@@ -6,10 +7,11 @@ pub mod pandoc;
 pub mod plaintext;
 pub mod rst;
 pub mod span;
+pub mod typst;
 
 pub use span::{
-    ByteSpan, CodeSpans, Line, RegionOrigin, SpannedRegion, flush_prose_spanned, iter_lines,
-    join_prose_gap, push_prose_line,
+    ByteSpan, CodeSpans, Line, ProseBuf, RegionOrigin, SpannedRegion, flush_prose_spanned,
+    iter_lines, join_prose_gap, join_prose_gap_string, push_prose_line,
 };
 
 /// A region of text classified by a format parser.
@@ -108,6 +110,8 @@ pub fn parser_for_format_config(
         Format::Markdown => Box::new(markdown::MarkdownParser),
         Format::Rst => Box::new(rst::RstParser),
         Format::Plaintext => Box::new(plaintext::PlaintextParser),
+        Format::Typst => Box::new(typst::TypstParser),
+        Format::AsciiDoc => Box::new(asciidoc::AsciiDocParser),
     }
 }
 
@@ -187,6 +191,67 @@ mod tests {
     fn pragma_html_comment() {
         assert_eq!(check_pragma("<!-- snapper:off -->"), Some(false));
         assert_eq!(check_pragma("<!-- snapper:on -->"), Some(true));
+    }
+
+    #[test]
+    fn slash_pragmas_are_not_global() {
+        // Typst recognizes these in its own parser. Other formats must
+        // treat the text as they did before that syntax existed.
+        assert_eq!(check_pragma("// snapper:off"), None);
+        assert_eq!(check_pragma("// snapper:on"), None);
+        assert_eq!(check_pragma("/* snapper:off */"), None);
+        assert_eq!(check_pragma("/* snapper:on */"), None);
+        assert_eq!(check_pragma("// a comment"), None);
+    }
+
+    #[test]
+    fn slash_pragma_text_does_not_freeze_markdown_or_latex() {
+        use crate::format::Format;
+        use crate::{FormatConfig, format_text};
+
+        let md = concat!(
+            "Hello world. Goodbye world.\n",
+            "// snapper:off\n",
+            "Keep this. And this.\n",
+            "/* snapper:off */\n",
+            "More here. And there.\n",
+        );
+        let md_cfg = FormatConfig {
+            format: Format::Markdown,
+            ..Default::default()
+        };
+        let md_out = format_text(md, &md_cfg).unwrap();
+        assert!(
+            md_out.contains("Keep this.\nAnd this.\n"),
+            "markdown treated // as a pragma:\n{md_out}"
+        );
+        assert!(
+            md_out.contains("More here.\nAnd there.\n"),
+            "markdown treated the block marker as a pragma:\n{md_out}"
+        );
+
+        let tex = concat!(
+            "\\begin{document}\n",
+            "Hello world. Goodbye world.\n",
+            "// snapper:off\n",
+            "Keep this. And this.\n",
+            "/* snapper:off */\n",
+            "More here. And there.\n",
+            "\\end{document}\n",
+        );
+        let tex_cfg = FormatConfig {
+            format: Format::Latex,
+            ..Default::default()
+        };
+        let tex_out = format_text(tex, &tex_cfg).unwrap();
+        assert!(
+            tex_out.contains("Keep this.\nAnd this.\n"),
+            "latex treated // as a pragma:\n{tex_out}"
+        );
+        assert!(
+            tex_out.contains("More here.\nAnd there.\n"),
+            "latex treated the block marker as a pragma:\n{tex_out}"
+        );
     }
 
     #[test]

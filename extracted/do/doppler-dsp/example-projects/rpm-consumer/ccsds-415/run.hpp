@@ -96,6 +96,7 @@ struct FrameStats
 struct Result
 {
   double lock_s = NAN;   // arrival to the five lock flags sustained
+  double decl_s = NAN;   // arrival to the polarity declaration
   double esn0_db = NAN;  // the Es/N0 run
   double ber = NAN;      // over the locked stream
   double ber_lo = NAN, ber_hi = NAN; // its exact interval (the meter's)
@@ -217,6 +218,9 @@ private:
   static constexpr size_t N_LOCK_FLAGS = 5;
   std::array<std::vector<uint8_t>, N_LOCK_FLAGS> flags_;
   std::vector<size_t> emitted_;
+  // The outputs of the step in which the receiver first reports its polarity
+  // known: the declaration lies in [decl_from_, decl_to_). Unset until then.
+  size_t decl_from_ = SIZE_MAX, decl_to_ = 0;
   async_dsss_receiver_status_t st_{};
   uint64_t n_ = 0, total_ns_ = 0;
   double last_ns_ = 0.0, worst_ns_ = 0.0;

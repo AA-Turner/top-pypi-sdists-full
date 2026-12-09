@@ -17,8 +17,9 @@ class SendPolicy:
     2. ``strict`` beats ``sync``: a strict write raises, never queues.
     3. ``raise_permanent``: ``None`` takes the client's, read at call time (the CLI sets it after
        construction).
-    4. ``raise_permanent`` raises only what the classifier calls permanent or idempotent, and only
-       when the write is sent now; it never makes a write go now.
+    4. ``raise_permanent`` raises only what the classifier calls permanent or idempotent, and a 403 that is
+       not the credential's own refusal (an answer about this write: a team switch off, no edit access,
+       T9.14), only when the write is sent now; it never makes a write go now.
     5. ``durable=False`` wins over ``strict``: no sink, any failure raises, a non-JSON 2xx too.
     6. A body that fails the NUL check raises under strict, raise_permanent or durable=False;
        otherwise it is queued as a refused op.
@@ -37,7 +38,16 @@ class SendPolicy:
         """Whether a failed send raises ``exc`` instead of queueing the write (rules 2 and 4)."""
         if self.strict:
             return True
-        return self.raise_permanent and _journal_classify(exc) in ("permanent", "idempotent")
+        return self.raise_permanent and (_journal_classify(exc) in ("permanent", "idempotent")
+                                         or _is_refused_write(exc))
+
+
+def _is_refused_write(exc: BaseException) -> bool:
+    """A 403 about this one write, not the login: queued, it would park every write behind the credential."""
+    from ...errors import ScopeError
+    from ...settings.key_refusal import credential_refused
+
+    return isinstance(exc, ScopeError) and not credential_refused(403, str(exc))
 
 
 def resolve_policy(

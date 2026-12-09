@@ -394,8 +394,8 @@ def _ari_renewal_time(lineage: storage.RenewableCert,
         # We want to stop errors around ARI preventing renewal so we catch all exceptions here
         # with a warning asking users to tell us about any problems they are experiencing
         logger.warning("An error occurred requesting ACME Renewal Information (ARI). If this "
-                       "problem persists and you think it's a bug in Certbot, please open an "
-                       "issue at https://github.com/certbot/certbot/issues/new/choose.")
+                       "problem persists and you think it's a bug in Certbot, please open a "
+                       "discussion at https://github.com/certbot/certbot/discussions/new/choose.")
         logger.debug("Error while requesting ARI was:", exc_info=True)
         retry_after = datetime.datetime.now() + datetime.timedelta(seconds=60 * 60 * 6)
 
@@ -526,7 +526,8 @@ def _avoid_reuse_key_conflicts(config: configuration.NamespaceConfig,
     # The remaining cases where conflicts are present:
     # - --key-type is set on the CLI and doesn't match the stored private key
     # - It's an RSA key and --rsa-key-size is set and doesn't match
-    # - It's an ECDSA key and --eliptic-curve is set and doesn't match
+    # - It's an ECDSA key, the curves don't match, and it's not a case where we're
+    #   updating insecure P-256 keys to the new default.
     potential_conflicts = [
         ("--key-type",
          lambda: kt != lineage.private_key_type.lower()),
@@ -534,7 +535,9 @@ def _avoid_reuse_key_conflicts(config: configuration.NamespaceConfig,
          lambda: kt == "rsa" and config.rsa_key_size != lineage.rsa_key_size),
         ("--elliptic-curve",
          lambda: kt == "ecdsa" and lineage.elliptic_curve and \
-                 config.elliptic_curve.lower() != lineage.elliptic_curve.lower())
+                 config.elliptic_curve.lower() != lineage.elliptic_curve.lower() and \
+                 (config.set_by_user('elliptic_curve') or
+                  lineage.elliptic_curve.lower() != "secp256r1")),
     ]
 
     for conflict in potential_conflicts:

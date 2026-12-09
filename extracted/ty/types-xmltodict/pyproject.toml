@@ -4,7 +4,7 @@ requires = ["setuptools>=82.0.1"]
 
 [project]
 name = "types-xmltodict"
-version = "1.0.1.20261206"
+version = "1.1.1.20261209"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 description = "Typing stubs for xmltodict"
@@ -15,7 +15,7 @@ This is a [type stub package](https://typing.python.org/en/latest/tutorials/exte
 for the [`xmltodict`](https://github.com/martinblech/xmltodict) package. It can be used by type checkers
 to check code that uses `xmltodict`. This version of
 `types-xmltodict` aims to provide accurate annotations for
-`xmltodict~=1.0.1`.
+`xmltodict~=1.1.1`.
 
 This package is part of the [typeshed project](https://github.com/python/typeshed).
 All fixes for types and metadata should be contributed there.
@@ -28,10 +28,10 @@ This package was tested with the following type checkers:
 * [mypy](https://www.mypy-lang.org/) 2.4.1
 * [pyrefly](https://pyrefly.org/) 1.5.0
 * [pyright](https://microsoft.github.io/pyright/) 1.1.414
-* [ty](https://docs.astral.sh/ty/) 0.0.112
+* [ty](https://docs.astral.sh/ty/) 1.0.0
 
 It was generated from typeshed commit
-[`dfd3ec383b518324f18730cb75e15af49faaf68e`](https://github.com/python/typeshed/commit/dfd3ec383b518324f18730cb75e15af49faaf68e).
+[`9c6ca9fabdb9eaf00e4ba7437915795308ffdf74`](https://github.com/python/typeshed/commit/9c6ca9fabdb9eaf00e4ba7437915795308ffdf74).
 """, content-type = "text/markdown" }
 classifiers = [
   "Programming Language :: Python :: 3",

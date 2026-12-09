@@ -42,6 +42,7 @@ from unifi_core.redaction import (
     strip_origins_from_methods,
     strip_url_origins,
 )
+from unifi_core.request_paths import check_request_path
 from unifi_core.retry import RetryPolicy, retry_with_backoff
 from unifi_core.support_bundle import (
     ConnectivityProbe,
@@ -52,6 +53,7 @@ from unifi_core.support_bundle import (
     connection_attempt_succeeded,
     connectivity_http_outcome,
     connectivity_probe_result,
+    failure_label,
 )
 from unifi_core.support_transport import no_retry_support_request
 from unifi_core.tls import (
@@ -637,7 +639,7 @@ class AccessConnectionManager:
             # _unreachable_message() once every path has failed.
             logger.warning(
                 "[access-cm] API client auth failed (non-fatal, will try proxy): %s",
-                type(exc).__name__,
+                failure_label(exc),
             )
             # Clean up the failed session
             if self._api_session and not self._api_session.closed:
@@ -675,7 +677,7 @@ class AccessConnectionManager:
             self._proxy_support_attempt = connection_attempt_failed(exc)
             logger.warning(
                 "[access-cm] Proxy login failed (non-fatal if API client available): %s",
-                type(exc).__name__,
+                failure_label(exc),
             )
             if self._proxy_session and not self._proxy_session.closed:
                 await self._proxy_session.close()
@@ -738,6 +740,7 @@ class AccessConnectionManager:
                 f"The configured token did not authenticate on port {self._api_port}. {remediation}"
             )
 
+        check_request_path(path)
         url = f"https://{self.host}:{self._api_port}/api/v1/developer/{path.lstrip('/')}"
         headers = {
             "Accept": "application/json",
@@ -959,6 +962,7 @@ class AccessConnectionManager:
         if not self._proxy_available or self._proxy_session is None:
             raise self.unavailable_error("Proxy session is not available")
 
+        check_request_path(path)
         url = f"https://{self.host}:{self.port}/proxy/access/api/v2/{path.lstrip('/')}"
         return await self._proxy_request_impl(method, url, "Proxy", **kwargs)
 
@@ -992,6 +996,7 @@ class AccessConnectionManager:
         if not self._proxy_available or self._proxy_session is None:
             raise self.unavailable_error("Proxy session is not available")
 
+        check_request_path(path)
         url = f"https://{self.host}:{self.port}/proxy/access/ulp-go/api/v2/{path.lstrip('/')}"
         return await self._proxy_request_impl(method, url, "ULP proxy", **kwargs)
 
@@ -1024,6 +1029,7 @@ class AccessConnectionManager:
         if not self._proxy_available or self._proxy_session is None:
             raise self.unavailable_error("Proxy session is not available")
 
+        check_request_path(path)
         url = f"https://{self.host}:{self.port}/proxy/users/api/v2/{path.lstrip('/')}"
         return await self._proxy_request_impl(method, url, "Users proxy", **kwargs)
 

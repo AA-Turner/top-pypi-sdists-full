@@ -1,4 +1,5 @@
 import datetime
+import io
 import json
 import time
 import uuid
@@ -7,6 +8,8 @@ from typing import Any, Optional, Literal
 from urllib.parse import quote
 
 import requests
+
+import pandas as pd
 
 
 class ValidationError(ValueError):
@@ -407,6 +410,59 @@ class Operations(object):
         # which the endpoint's boolean coercion rejects.
         params = {"include_disabled": str(include_disabled).lower()}
         return json.loads(self.get("internal_api/orgs", params=params))
+
+    def pq_override_history(
+            self,
+            start_date: date,
+            end_date: date,
+            asset_name: str | None = None,
+            display_name: str | None = None,
+    ) -> pd.DataFrame:
+        """
+        Every PQ override revision entered for an ERCOT asset on operating days
+        ``[start_date, end_date)``, RT and DA. Requires a Tyba-internal (admin org) token.
+
+        One row per (revision, interval, product). Columns: ``asset_name``, ``market``
+        (``ERCOT_RT`` / ``ERCOT_DA``), ``operating_day``, ``interval_start_utc``,
+        ``interval_end_utc``, ``instrument`` (``energy``, ``reg_down``, ``online_reserves``),
+        ``product`` (``energy``, ``reg_down``, ``reg_up``, ``reserves``, ``ecrs``,
+        ``non_spin_reserves``), ``submitted_at_utc``, ``submitter``, ``is_clear``,
+        ``changed_from_previous``, ``curve`` (list of ``{"quantity_mw", "price"}``), and
+        ``interval_start_cpt`` / ``submitted_at_cpt`` in US/Central.
+
+        Editors resubmit unchanged curves (the RT editor resubmits every product of an
+        edited interval; a DA revision restates the whole day), so filter on
+        ``changed_from_previous`` to see actual edits. A clear has an empty ``product``
+        and curve; a DA clear covers the whole day and has an empty ``instrument``.
+        """
+        if not (asset_name or display_name):
+            raise ValidationError("Must provide either 'asset_name' or 'display_name'.")
+        if start_date >= end_date:
+            raise ValidationError("'start_date' must be before 'end_date'.")
+        params: dict[str, Any] = {"start_date": start_date, "end_date": end_date}
+        if asset_name:
+            params["asset_name"] = asset_name
+        else:
+            params["asset_display_name"] = display_name
+
+        df = pd.read_csv(
+            io.StringIO(self.get("internal_api/pq_overrides/history", params=params)),
+            keep_default_na=False,
+            dtype={
+                "instrument": str,
+                "product": str,
+                "submitter": str,
+                "is_clear": bool,
+                "changed_from_previous": bool,
+            },
+        )
+        df["operating_day"] = pd.to_datetime(df["operating_day"]).dt.date
+        for column in ("interval_start_utc", "interval_end_utc", "submitted_at_utc"):
+            df[column] = pd.to_datetime(df[column], utc=True, format="ISO8601")
+        df["interval_start_cpt"] = df["interval_start_utc"].dt.tz_convert("US/Central")
+        df["submitted_at_cpt"] = df["submitted_at_utc"].dt.tz_convert("US/Central")
+        df["curve"] = df["curve"].map(json.loads)
+        return df
 
     def outages(
             self,

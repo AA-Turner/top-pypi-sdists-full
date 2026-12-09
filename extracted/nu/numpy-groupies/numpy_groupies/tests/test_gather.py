@@ -7,9 +7,11 @@ they all answer the same.
 
 import numpy as np
 import pytest
+from numba.core.dispatcher import Dispatcher
 
 from numpy_groupies import npg_numba
 from numpy_groupies.npg_numba import gather, mt
+from numpy_groupies.npg_numba.gather import _gather_1d
 from numpy_groupies.tests.helpers import is_purepy, random_values
 
 
@@ -33,6 +35,7 @@ def test_unpack_answers_same(impl, rng, groups):
         assert isinstance(got, list)
 
 
+@pytest.mark.mt
 def test_parallel_path_answers_same(rng):
     """The gather of the numba implementation across the threads of the pool.
 
@@ -48,6 +51,7 @@ def test_parallel_path_answers_same(rng):
         np.testing.assert_array_equal(npg_numba.unpack(group_idx, vals), vals[group_idx])
 
 
+@pytest.mark.mt
 def test_parallel_path_keeps_shape_of_out(rng):
     """The gather writes into the array of the caller and not into a new one.
 
@@ -89,3 +93,24 @@ def test_parallelism_follows_model(rng):
     out = np.empty(1000)
     gather.unpack_into(group_idx, vals, out)
     np.testing.assert_array_equal(out, vals[group_idx])
+
+
+def test_gather_is_jitted():
+    """The gather of the results must stay jitted.
+
+    A plain python loop needs 220ms for a million values, the jitted one
+    0.8ms - and the docstring of ``unpack_into`` promises the latter.
+    """
+    assert isinstance(_gather_1d, Dispatcher)
+
+
+def test_uaggregate_gathers_collected_groups():
+    """The collecting function answers an object array, whose values no
+    compiled loop takes - it is gathered all the same."""
+    group_idx = np.array([0, 1, 0])
+    got = npg_numba.unpack(group_idx, npg_numba.aggregate(group_idx, np.array([1.0, 2.0, 3.0]), func="array"))
+    assert got.dtype == object
+    for values, expected in zip(got, ([1.0, 3.0], [2.0], [1.0, 3.0]), strict=True):
+        np.testing.assert_array_equal(values, expected)
+    out = np.empty(3, dtype=object)
+    assert npg_numba.unpack_into(group_idx, npg_numba.aggregate(group_idx, np.arange(3.0), func="array"), out) is out

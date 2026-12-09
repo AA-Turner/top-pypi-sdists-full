@@ -1,16 +1,14 @@
 Metadata-Version: 2.4
 Name: pyglm
-Version: 2.8.4
+Version: 2.8.5
 Summary: OpenGL Mathematics library for Python
-Author: Zuzu_Typ
-Author-email: zuzu.typ@gmail.com
-License: Zlib
+Author-email: Zuzu_Typ <zuzu.typ@gmail.com>
+License-Expression: Zlib AND MIT
 Project-URL: Source Code, https://github.com/Zuzu-Typ/PyGLM/
 Project-URL: Documentation, https://github.com/Zuzu-Typ/PyGLM/wiki
-Keywords: GLM,OpenGL,matrix,vector,vec,mat,Mathematics,3D,python,python3,3,library,python-c-api,c-api,math-library,numpy,pyrr,pip,pypi,matrix-manipulation,matrix-multiplication,matrix-functions,quaternion,c,glsl
+Keywords: GLM,OpenGL,matrix,vector,vec,mat,Mathematics,3D,python,python3,3,library,python-c-api,c-api,math-library,numpy,pyrr,pip,pypi,matrix-manipulation,matrix-functions,quaternion,c,glsl
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: zlib/libpng License
 Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.9

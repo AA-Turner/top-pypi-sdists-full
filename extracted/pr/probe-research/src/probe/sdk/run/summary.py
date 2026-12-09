@@ -44,13 +44,28 @@ def _one_summary(summary_metrics: dict | None, summary: dict | None) -> dict | N
     return summary_metrics if summary_metrics is not None else summary
 
 
+#: The summary key a run's close accounting goes under (`_with_finish_accounting`): never a headline metric.
+FINISH_KEY = "probe_finish"
+
+#: The facts a close itself puts under `FINISH_KEY` (`close_facts`): all `run end`'s close sends there, as it passes
+#: no accounting. The daemon keeps a queued run close only with these (review of #6886 R4-1).
+CLOSE_FACT_KEYS = frozenset({"deferred", "ended_at", "pending_at_exit", "session_id"})
+
+
+def close_facts(ended_at: str, session_id: str, pending_at_exit: int | None) -> dict[str, Any]:
+    """A close's own `CLOSE_FACT_KEYS`: `deferred` and `pending_at_exit` only when it waits on queued writes."""
+    deferred = {} if pending_at_exit is None else {"deferred": True}
+    pending = {} if pending_at_exit is None else {"pending_at_exit": pending_at_exit}
+    return {**deferred, "ended_at": ended_at, **pending, "session_id": session_id}
+
+
 def _with_finish_accounting(summary: dict | None, facts: dict[str, Any]) -> dict:
     """``summary`` with ``facts`` added to its ``probe_finish`` map, never in
     place of it: a caller's own close accounting (a reinit's ``closed_by``)
     survives the deferred and dead-letter branches, which write theirs into
     the same key."""
-    accounting = (summary or {}).get("probe_finish")
+    accounting = (summary or {}).get(FINISH_KEY)
     return {
         **(summary or {}),
-        "probe_finish": {**(accounting if isinstance(accounting, dict) else {}), **facts},
+        FINISH_KEY: {**(accounting if isinstance(accounting, dict) else {}), **facts},
     }

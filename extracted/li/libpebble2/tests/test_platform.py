@@ -182,22 +182,39 @@ def test_flexible_binary_alone(tmp_path):
         assert not PebbleBundle(path, platform=watch).should_permit_install()
 
 
-def _pbw_with_packs(tmp_path, packs):
+def test_one_binary_for_every_display(tmp_path):
+    table = TABLE['platforms']
+    path = _pbw(tmp_path, {'any/': table['any'], 'emery/': None})
+    # The watch's own binary first, then the one built for every display.
+    emery = PebbleBundle(path, platform=KNOWN_PLATFORMS['emery'])
+    assert emery._get_prefixes()[:2] == ('emery/', 'any/')
+    for name in ('flint', 'gabbro'):
+        bundle = PebbleBundle(path, platform=KNOWN_PLATFORMS[name])
+        assert bundle.get_app_path() == 'any/pebble-app.bin'
+        assert bundle.should_permit_install()
+    # A platform only the watch has described is meant too.
+    slate = PebbleBundle(path, platform=SLATE)
+    assert slate.get_app_path() == 'any/pebble-app.bin'
+    assert slate.should_permit_install()
+    # A frozen watch takes what it took.
+    assert not PebbleBundle(path, hardware=PebbleHardware.SNOWY_DVT).should_permit_install()
+
+
+def _pbw_with_packs(tmp_path, packs, name='rect-color'):
     path = str(tmp_path / 'packs.pbw')
-    flexible = {'version': 1, 'name': 'rect-color', 'abi': 'armv7m', 'flexible': True,
-                'display': {'shape': 'rect', 'color': True}, 'requires': [], 'limits': {'app_memory': 65536}}
+    flexible = dict(TABLE['platforms'][name], version=1)
     with zipfile.ZipFile(path, 'w') as z:
         z.writestr('appinfo.json', '{}')
         manifest = {'application': {'name': 'pebble-app.bin'}, 'platform': flexible,
                     'resources': {'name': 'app_resources.pbpack'}}
         if packs is not None:
             manifest['resourcePacks'] = packs
-        z.writestr('rect-color/manifest.json', json.dumps(manifest))
-        z.writestr('rect-color/pebble-app.bin', b'\0' * 200)
-        z.writestr('rect-color/app_resources.pbpack', b'default')
+        z.writestr(name + '/manifest.json', json.dumps(manifest))
+        z.writestr(name + '/pebble-app.bin', b'\0' * 200)
+        z.writestr(name + '/app_resources.pbpack', b'default')
         for pack in packs or ():
             if isinstance(pack, dict) and 'name' in pack and not pack.get('missing'):
-                z.writestr('rect-color/' + pack['name'], b'pack')
+                z.writestr(name + '/' + pack['name'], b'pack')
     return path
 
 
@@ -239,3 +256,46 @@ def test_barometer_is_a_feature_a_watch_reports():
     needs = Platform('rect-bw+barometer', None, None, flexible=True, requires=('barometer',))
     assert needs.fits(watch)
     assert not needs.fits(KNOWN_PLATFORMS['emery'])
+
+
+@pytest.mark.parametrize("watch,expected", [
+    (KNOWN_PLATFORMS['flint'], 'app_resources.pbpack'),
+    (KNOWN_PLATFORMS['emery'], 'app_resources~color~200w.pbpack'),
+    (Platform('small', 144, 168, color=True), 'app_resources~color.pbpack'),
+    # One for its shape before one for colour displays of every shape.
+    (KNOWN_PLATFORMS['gabbro'], 'app_resources~round.pbpack'),
+], ids=lambda value: getattr(value, 'name', value))
+def test_resource_pack_for_the_kind_of_display(tmp_path, watch, expected):
+    packs = [
+        dict(_pack(200), name='app_resources~color~200w.pbpack', color=True),
+        {'name': 'app_resources~color.pbpack', 'minWidth': 0, 'minHeight': 0, 'color': True},
+        {'name': 'app_resources~round.pbpack', 'minWidth': 0, 'minHeight': 0, 'shape': 'round'},
+        # A kind of display this does not know.
+        {'name': 'app_resources~hex.pbpack', 'minWidth': 0, 'minHeight': 0, 'shape': 'hexagon'},
+        {'name': 'app_resources~deep.pbpack', 'minWidth': 0, 'minHeight': 0, 'color': 'deep'},
+    ]
+    bundle = PebbleBundle(_pbw_with_packs(tmp_path, packs, 'any'), platform=watch)
+    assert bundle.get_resource_path() == 'any/' + expected
+
+
+def test_round_colour_pack_comes_first(tmp_path):
+    packs = [
+        {'name': 'app_resources~color~260w.pbpack', 'minWidth': 260, 'minHeight': 0, 'color': True},
+        {'name': 'app_resources~round.pbpack', 'minWidth': 0, 'minHeight': 0, 'shape': 'round'},
+        {'name': 'app_resources~round~color.pbpack', 'minWidth': 0, 'minHeight': 0, 'shape': 'round',
+         'color': True},
+    ]
+    bundle = PebbleBundle(_pbw_with_packs(tmp_path, packs, 'any'), platform=KNOWN_PLATFORMS['gabbro'])
+    assert bundle.get_resource_path() == 'any/app_resources~round~color.pbpack'
+
+
+def test_largest_display_of_a_flexible_binary():
+    limited = Platform.from_manifest(TABLE['platforms']['rect-bw<=240'])
+    assert (limited.max_width, limited.max_height) == (240, 240)
+    assert limited.drawn(PLATFORMS['wide']) == (240, 240)
+    assert limited.drawn(KNOWN_PLATFORMS['flint']) == (144, 168)
+    # None, or 0 for a side, is no limit.
+    assert Platform.from_manifest(TABLE['platforms']['rect-bw']).drawn(PLATFORMS['wide']) == (
+        PLATFORMS['wide'].width, PLATFORMS['wide'].height)
+    # A round display cannot show an app in a part of itself.
+    assert not Platform.from_manifest(TABLE['platforms']['round-color<=260']).fits(PLATFORMS['orb'])

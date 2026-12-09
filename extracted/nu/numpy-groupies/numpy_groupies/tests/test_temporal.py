@@ -12,15 +12,15 @@ skipped here.
 
 The exact arithmetic of the ticks has a module of its own
 (:mod:`.test_temporal_ticks`), and the bare kernels of the numba backend
-another (:mod:`.test_temporal_kernels`).
+another (:mod:`.kernels.test_temporal`).
 """
 
 import numpy as np
 import pytest
 
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.temporal import _temporal_fill_tick, _temporal_fill_value
 from numpy_groupies.tests.helpers import impl_name
-from numpy_groupies.tests.reference import aggregate_ref
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
 
@@ -172,7 +172,7 @@ def test_nan_argreductions_of_temporal_group_differ_from_numpy(impl):
 
 
 @pytest.mark.parametrize("trial", range(25))
-def test_nan_argreductions_of_temporal_group_match_reference(impl, trial):
+def test_nan_argreductions_of_temporal_group_match_reference(impl, rng, trial):
     # the reference of the suite computes the nan argreductions the way the
     # contract of the nan forms says: it filters the missing values out and
     # takes the plain argmin over the values that are left, at the positions
@@ -180,7 +180,6 @@ def test_nan_argreductions_of_temporal_group_match_reference(impl, trial):
     # datetime64 cannot stand for, since it does not skip.  Both backends
     # match it over data drawn at random, NaT included, whole NaT groups
     # included - those answer the fill value on both sides.
-    rng = np.random.default_rng(11 + trial)
     n = int(rng.integers(1, 30))
     groups = int(rng.integers(1, 6))
     group_idx = rng.integers(0, groups, n)
@@ -328,7 +327,7 @@ def test_timedelta_quantile_linear(impl, q, want):
 
 @pytest.mark.parametrize("method", ["linear", "lower", "higher", "nearest", "midpoint"])
 @pytest.mark.parametrize("q", [0.0, 0.1, 0.25, 1 / 3, 0.5, 0.6, 0.75, 0.9, 1.0])
-def test_temporal_quantile_answers_like_numpy(impl, method, q):
+def test_temporal_quantile_answers_like_numpy(impl, rng, method, q):
     # numpy computes the quantile of a temporal value (numpy/numpy#11620,
     # closed with numpy/numpy#11627): it interpolates between the two ticks
     # the quantile falls between, in the arithmetic of the ticks - the
@@ -337,7 +336,6 @@ def test_temporal_quantile_answers_like_numpy(impl, method, q):
     # backends answer the same as numpy does, tick for tick, over values of
     # every size - the ticks of a nanosecond timestamp are around 1.6e18,
     # far beyond the window a float64 holds exactly.
-    rng = np.random.default_rng(5)
     group_idx = rng.integers(0, 3, 24)
     scale = 10**18
     ticks = rng.integers(-scale, scale, 24).astype(np.int64)
@@ -688,7 +686,7 @@ def test_datetime_refusals(impl, func):
     kwargs = {"q": 0.5} if func in ("quantile", "percentile") else {}
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-01", "2011-03-01"], dtype="M8[s]")
-    ops = getattr(impl, "ops", None)
+    ops = getattr(impl, "dispatching", None)
     if ops is not None and ops._op_dict.get(func) is None:
         # a function the backend does not implement is one it cannot refuse
         # for a dtype either - the missing implementation is the answer
@@ -715,7 +713,7 @@ def test_datetime_refusals(impl, func):
 def test_timedelta_refusals(impl, func):
     group_idx = np.array([0, 0])
     a = np.array([1, 3], dtype="m8[s]")
-    ops = getattr(impl, "ops", None)
+    ops = getattr(impl, "dispatching", None)
     if ops is not None and ops._op_dict.get(func) is None:
         # a function the backend does not implement is one it cannot refuse
         # for a dtype either - the missing implementation is the answer
@@ -742,5 +740,35 @@ def test_custom_callable_sees_values(impl):
 
 
 def test_timedelta_scalar_sum(impl):
-    res = impl.aggregate(np.array([0]), np.timedelta64(5, "s"), func="sum", size=1)
-    assert res[0] == np.timedelta64(5, "s")
+    res = impl.aggregate(np.array([0, 0, 1]), np.timedelta64(5, "s"), func="sum", size=2)
+    np.testing.assert_array_equal(res, np.array([10, 5], dtype="m8[s]"))
+    assert res.dtype == np.dtype("m8[s]")
+
+
+def test_temporal_scalar_len(impl):
+    res = impl.aggregate(np.array([0, 0, 1]), np.datetime64("2021-01-01"), func="len", size=2)
+    np.testing.assert_array_equal(res, [2, 1])
+
+
+@pytest.mark.parametrize("func", ["mean", "median", "min", "first", "nansum"])
+@pytest.mark.parametrize("value", [np.timedelta64(5, "s"), np.datetime64("2021-01-01")], ids=["duration", "date"])
+def test_temporal_scalar_is_refused_like_number(impl, func, value):
+    """A single date or duration stands for a column where a single number
+    does - for the sum and the count, and for nothing that needs the values."""
+    with pytest.raises((ValueError, TypeError), match="scalar inputs are supported only|is not supported for"):
+        impl.aggregate(np.array([0, 0, 1]), value, func=func, size=2)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_sort_keeps_largest_tick_beside_nat(impl, reverse):
+    """The largest tick stands in for the NaT while a group is sorted - a group
+    that holds that very tick as a value keeps it, and as many NaT as it had."""
+    largest, nat = np.iinfo(np.int64).max, np.iinfo(np.int64).min
+    a = np.array([largest, nat, 0, 5, largest, nat, largest], dtype=np.int64).view("M8[ns]")
+    group_idx = np.array([0, 0, 1, 0, 2, 2, 2])
+    got = impl.aggregate(group_idx, a, func="sort", reverse=reverse).view(np.int64)
+    if reverse:
+        expected = [nat, largest, 0, 5, nat, largest, largest]
+    else:
+        expected = [5, largest, 0, nat, largest, largest, nat]
+    np.testing.assert_array_equal(got, expected)

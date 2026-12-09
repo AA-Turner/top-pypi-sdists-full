@@ -315,6 +315,15 @@ class WorkflowSessionHost:
                 f"must be below the {COMPLETION_DEADLINE_SECONDS:g} seconds this Workflow host "
                 "allows one model call."
             )
+        # Resolution must end before the call deadline, so a stuck image degrades to text
+        # instead of spending the call deadline and failing the Turn.
+        image_source_timeout_seconds = completion_policy.image_source_timeout_seconds
+        if image_source_timeout_seconds >= COMPLETION_DEADLINE_SECONDS:
+            raise ValueError(
+                f"The image source resolution limit ({image_source_timeout_seconds:g}s) "
+                f"must be below the {COMPLETION_DEADLINE_SECONDS:g} seconds this Workflow host "
+                "allows one model call."
+            )
         self._completion_policy = completion_policy
         # The Harness always records its API metrics next to the Host's own sink; like
         # every event, they are dropped on replay.
@@ -376,7 +385,8 @@ class WorkflowSessionHost:
 
         ``connector_listing`` is a ``list_mistral_connectors`` call the caller started while it
         prepared something else. A new Runtime awaits it, within the measured Session start,
-        instead of listing its connectors; a restored one ignores its result.
+        instead of listing its connectors. A restored Runtime still awaits it, then keeps its saved
+        connectors, so a caller restoring a Session passes none.
         """
 
         return await self._open(

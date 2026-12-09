@@ -19,6 +19,7 @@ from .definitions import (
     is_published_eval_suite,
 )
 from .models import (
+    AgentEndpoint,
     BooleanThreshold,
     BooleanVerdict,
     Counts,
@@ -43,6 +44,10 @@ from .models import (
     ScoreVerdict,
     Selection,
     SuiteResult,
+    SuiteRunVerdict,
+    SuiteRunVerdictCheck,
+    SuiteRunVerdictComparison,
+    SuiteVerdictCriteria,
     VerdictAssessment,
 )
 from .runner import (
@@ -90,6 +95,7 @@ __all__ = [
     "define_local_evaluator",
     "is_eval_suite_definition",
     "is_published_eval_suite",
+    "AgentEndpoint",
     "BooleanThreshold",
     "BooleanVerdict",
     "Counts",
@@ -114,6 +120,10 @@ __all__ = [
     "ScoreVerdict",
     "Selection",
     "SuiteResult",
+    "SuiteRunVerdict",
+    "SuiteRunVerdictCheck",
+    "SuiteRunVerdictComparison",
+    "SuiteVerdictCriteria",
     "VerdictAssessment",
     "EvalSuiteRunSession",
     "create_eval_suite_run",

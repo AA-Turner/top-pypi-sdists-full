@@ -13,10 +13,10 @@ use super::builders::{
     constant, default_gaps, lib_na, sec_read_call, sec_read_call_ltf, str_constant, write_block,
 };
 use super::collection::{
-    binding_counts, collect_hoisted, extract_args, extract_ltf_args, find_forbidden_strategy_state,
-    function_body, function_body_mut, hoistable_bindings, is_function, is_module_level_expr,
-    is_simple_chain, ohlcv_passthrough, referenced_names, resolved_at_runtime, scope_bindings,
-    walk_skip_funcs_body, walk_skip_funcs_post,
+    binding_counts, collect_hoisted, extract_args, extract_calc_bars_count, extract_ltf_args,
+    find_forbidden_strategy_state, function_body, function_body_mut, hoistable_bindings,
+    is_function, is_module_level_expr, is_simple_chain, ohlcv_passthrough, referenced_names,
+    resolved_at_runtime, scope_bindings, walk_skip_funcs_body, walk_skip_funcs_post,
 };
 use super::lift::reached_ids;
 use super::predicates::{is_security_call, is_security_lower_tf_call};
@@ -451,6 +451,27 @@ impl Security {
                 let entry = clone(ast, currency, &mut HashMap::new());
                 entries.insert("currency".into(), entry);
             }
+            // A call's ``calc_bars_count`` is resolved at runtime, through the
+            // signal. The runner has to know about every such call before the first
+            // bar (``has_calc_bars``): a count widens the one series its feed shares
+            // with the other calls reading it, and a static one limits the whole
+            // script when it names the chart's own feed (see
+            // [`Security::mark_static`]).
+            let calc_bars = if is_ltf { None } else { extract_calc_bars_count(ast, call) };
+            if let Some(calc_bars) = calc_bars {
+                let copy = clone(ast, calc_bars, &mut HashMap::new());
+                self.signal_calc_bars.insert(sec_id.clone(), copy);
+                entries.insert("has_calc_bars".into(), constant(ast, Constant::Bool(true)));
+                // A count known at module level makes the call's request known before
+                // any bar runs whenever its feed is too
+                if is_module_level_expr(ast, calc_bars) {
+                    let count = clone(ast, calc_bars, &mut HashMap::new());
+                    entries.insert("calc_bars_count".into(), count);
+                }
+            }
+            if !is_ltf && self.static_calls.contains(&call) {
+                self.static_sids.insert(sec_id.clone());
+            }
             // Plain-OHLCV fast path: the security child serves the expression
             // straight from each bar without running main()
             if let Some((fields, is_tuple)) = ohlcv_passthrough(ast, expression) {
@@ -513,7 +534,12 @@ impl Security {
                 runtime_sec_ids.insert(sid.clone());
                 continue;
             }
-            let exprs: Vec<NodeId> = self.signal_args[sid].iter().flatten().copied().collect();
+            let exprs: Vec<NodeId> = self.signal_args[sid]
+                .iter()
+                .chain([&self.signal_calc_bars.get(sid).copied()])
+                .flatten()
+                .copied()
+                .collect();
             if exprs.iter().all(|&expr| is_simple_chain(ast, expr, &available)) {
                 top_sec_ids.push(sid.clone());
                 for expr in exprs {

@@ -50,6 +50,14 @@ struct Kernels {
         tkv_launch::launch(k[role], stubs, checked[role], file.c_str(), role, grid, block, smem,
                            stream, args...);
     }
+
+    template <typename... A>
+    void launch_cooperative(int role, dim3 grid, dim3 block, size_t smem, cudaStream_t stream,
+                            A... args) const
+    {
+        tkv_launch::launch_as(true, k[role], stubs, checked[role], file.c_str(), role, grid,
+                              block, smem, stream, args...);
+    }
 };
 
 using PageMetaKernels = Kernels<kPmRoleCount>;
@@ -65,6 +73,8 @@ using CombineVariant = Single<TkvCombineMeta>;
 // fused indexer score-select (TkvTopkRole).
 struct TopkVariant : Kernels<kTopkRoleCount> {
     TkvTopkMeta m{};
+    // The ring kernel's carveout is set to max shared once, on first use.
+    mutable std::atomic<bool> ring_carved{false};
 };
 using MlaGatherVariant = Single<TkvMlaGatherMeta>;
 using PooledVariant = Single<TkvPooledMeta>;
@@ -351,19 +361,21 @@ inline void sparse_index_plan(const TopkVariant& v, const torch::Tensor& cu_seql
 }
 
 // tensors (each may be None where noted):
-//   0 q (T,H,D)  1 keys (P,D) bf16  2 block_table (R,W) int32  3 head_weights? (T,H) f32
+//   0 q (T,H,D)  1 keys (P,D) bf16 or (P,bytes) uint8 FP4 slots  2 block_table (R,W) int32
+//   3 head_weights? (T,H) f32
 //   4 key_cos?  5 key_sin? (R|1, W', rot) view, strides honoured  6 q_cos?  7 q_sin? (., rot)
 //   8 q_pos? (T,) int32/int64  9 row_of  10 live  11 tail  12 group_start
 //   13 counters (G * (1 + max_chunks),) for G = len(group_start)
 //   14 workspace: contiguous 4-byte scratch, any width-independent size (see below)  15 ids_in? (T,k) int64  16 ids_out? (T,k) int64
-//   17 indptr?  18 indices?  19 bt_out? (T, k+1) int32
-// floats: scale.  ints: rot, k, group.
+//   17 indptr?  18 indices?  19 bt_out? (T, k+1) int32  20 col_map? (T, M) int32
+//   21 key_freq? (rot/2,) fp32 inverse frequencies, in place of 4/5
+// floats: scale.  ints: rot, k, group, key_group, unit, map_block, round_bf16, key_pos_stride.
 inline void sparse_index_score(const TopkVariant& v,
                                const std::vector<c10::optional<torch::Tensor>>& t,
                                const std::vector<double>& floats,
                                const std::vector<int64_t>& ints)
 {
-  TORCH_CHECK(t.size() == 20 && floats.size() == 1 && ints.size() == 3,
+  TORCH_CHECK(t.size() == 22 && floats.size() == 1 && ints.size() == 8,
               "sparse_index_score: malformed argument lists");
   auto req = [&](int i, const char* what) -> const torch::Tensor& {
     TORCH_CHECK(t[i].has_value() && t[i]->defined(), what, " is required");
@@ -382,15 +394,39 @@ inline void sparse_index_score(const TopkVariant& v,
   const int64_t rot = ints[0];
   const int64_t k = ints[1];
   const int64_t group = ints[2];
+  const int64_t key_group = ints[3];
+  const int64_t unit = ints[4];
+  const int64_t map_block = ints[5];
+  const bool round_bf16 = ints[6] != 0;
+  const bool fp4 = keys.scalar_type() == at::kByte;
+  const bool s8 = keys.scalar_type() == at::kChar;
   TORCH_CHECK(q.dim() == 3 && q.stride(2) == 1, "q must be (tokens, heads, dim), contiguous in dim");
   TORCH_CHECK(q.scalar_type() == at::kFloat || q.scalar_type() == at::kBFloat16
                   || q.scalar_type() == at::kHalf,
               "q must be float32, bfloat16 or float16");
   TORCH_CHECK(D % 16 == 0 && D <= v.m.max_dim, "index head_dim ", D,
               " is not served: it must be a multiple of 16 and at most ", v.m.max_dim);
-  TORCH_CHECK(keys.dim() == 2 && keys.size(1) == D && keys.stride(1) == 1
-                  && keys.scalar_type() == at::kBFloat16,
-              "keys must be bfloat16 (pages, dim), contiguous in dim");
+  if (s8) {
+    TORCH_CHECK(D == 128, "int8 index keys take the 128-point Hadamard: dim must be 128");
+    TORCH_CHECK(keys.dim() == 2 && keys.stride(1) == 1 && keys.size(1) >= D + 4 * (D / 32)
+                    && keys.stride(0) % 8 == 0 && ((uintptr_t)keys.data_ptr() & 7u) == 0u,
+                "int8 keys must be int8 (pages, slot bytes) holding dim codes and dim / 32 "
+                "float32 scales (sparse_index_key_store), slots 8-byte aligned");
+  } else if (fp4) {
+    TORCH_CHECK(key_group > 0 && key_group % 8 == 0 && D % key_group == 0,
+                "FP4 keys take a scale group that is a multiple of 8 and divides dim");
+    TORCH_CHECK(keys.dim() == 2 && keys.stride(1) == 1 && keys.size(1) >= D / 2 + D / key_group
+                    && keys.stride(0) % 4 == 0 && ((uintptr_t)keys.data_ptr() & 3u) == 0u,
+                "FP4 keys must be uint8 (pages, slot bytes) holding dim / 2 code bytes and their "
+                "scales, slots 4-byte aligned");
+  } else {
+    TORCH_CHECK(keys.dim() == 2 && keys.size(1) == D && keys.stride(1) == 1
+                    && keys.scalar_type() == at::kBFloat16,
+                "keys must be bfloat16 (pages, dim), contiguous in dim, uint8 FP4 slots or int8 "
+                "slots");
+  }
+  TORCH_CHECK(unit >= 1 && unit <= 32 && (unit & (unit - 1)) == 0 && v.m.score_cols % unit == 0,
+              "unit must be a power of two of at most 32 columns");
   TORCH_CHECK(bt.dim() == 2 && bt.scalar_type() == at::kInt && bt.stride(1) == 1,
               "block_table must be int32 (rows, width), contiguous along width");
   TORCH_CHECK(group >= 1 && group * H <= v.m.max_rows, "group ", group, " x heads ", H,
@@ -398,6 +434,19 @@ inline void sparse_index_score(const TopkVariant& v,
   TORCH_CHECK(rot >= 0 && rot <= D && rot % 2 == 0, "rot must be even and at most dim");
   TORCH_CHECK(k > 0, "k must be positive");
   const int64_t W = bt.size(1);
+  const auto* cm = opt(20);
+  if (cm != nullptr) {
+    TORCH_CHECK(cm->is_cuda() && cm->scalar_type() == at::kInt && cm->dim() == 2
+                    && cm->size(0) >= T && cm->stride(1) == 1,
+                "col_map must be int32 (tokens, blocks), contiguous along blocks");
+    TORCH_CHECK(map_block >= 1, "map_block must be positive");
+    TORCH_CHECK(group == 1 && unit == 1, "a column map scores one token per CTA, by column");
+  }
+  TORCH_CHECK((unit == 1 && cm == nullptr) || (opt(15) == nullptr && opt(17) == nullptr),
+              "unit and column-mapped selections emit ids_out only");
+  // Columns a token may score, and the units it selects among.
+  const int64_t cols = cm != nullptr ? cm->size(1) * map_block : W;
+  const int64_t ucols = (cols + unit - 1) / unit;
 
   TqIndexScoreArgs a{};
   a.q = q.data_ptr();
@@ -406,6 +455,15 @@ inline void sparse_index_score(const TopkVariant& v,
   a.q_dtype = q.scalar_type() == at::kBFloat16 ? 1 : (q.scalar_type() == at::kHalf ? 2 : 0);
   a.keys = keys.data_ptr();
   a.key_s0 = keys.stride(0);
+  a.key_fmt = s8 ? 2 : (fp4 ? 1 : 0);
+  a.key_group = (int)key_group;
+  a.unit = (int)unit;
+  a.round_bf16 = round_bf16 ? 1 : 0;
+  if (cm != nullptr) {
+    a.col_map = cm->data_ptr<int>();
+    a.cm_s0 = cm->stride(0);
+    a.map_block = (int)map_block;
+  }
   a.block_table = bt.data_ptr<int>();
   a.bt_s0 = bt.stride(0);
   if (const auto* hw = opt(3)) {
@@ -430,6 +488,9 @@ inline void sparse_index_score(const TopkVariant& v,
   const auto* kc = opt(4);
   const auto* ksn = opt(5);
   TORCH_CHECK((kc == nullptr) == (ksn == nullptr), "key_cos and key_sin go together");
+  TORCH_CHECK(kc == nullptr || (!fp4 && !s8 && cm == nullptr),
+              "key RoPE applies to bf16 keys addressed by column; FP4 and int8 keys are stored "
+              "rotated");
   if (kc != nullptr) {
     rope_check(*kc, "key_cos");
     rope_check(*ksn, "key_sin");
@@ -464,6 +525,18 @@ inline void sparse_index_score(const TopkVariant& v,
     } else {
       TORCH_CHECK(qc->size(0) >= T, "q_cos without q_pos needs one row per token");
     }
+  }
+  if (const auto* kf = opt(21)) {
+    TORCH_CHECK(kc == nullptr, "key_freq replaces the key RoPE tables; pass one or the other");
+    TORCH_CHECK(!fp4 && !s8 && cm == nullptr,
+                "key_freq rotates bf16 keys at their block-table column, as the key tables do");
+    TORCH_CHECK(qc != nullptr, "key_freq takes its dtype from the query RoPE tables; pass them");
+    TORCH_CHECK(kf->scalar_type() == at::kFloat && kf->dim() == 1 && kf->size(0) * 2 == rot
+                    && kf->stride(0) == 1,
+                "key_freq must be a contiguous float32 (rot / 2,) vector");
+    TORCH_CHECK(ints[7] >= 1, "key_pos_stride must be positive");
+    a.key_freq = kf->data_ptr<float>();
+    a.key_pos_stride = (int)ints[7];
   }
   a.rope_is_bf16 = rope_dtype == at::kBFloat16 ? 1 : 0;
   const auto& row_of = req(9, "row_of");
@@ -522,22 +595,24 @@ inline void sparse_index_score(const TopkVariant& v,
   a.rot = (int)rot;
   a.heads = (int)H;
   a.dim = (int)D;
-  a.width = (int)W;
+  a.width = (int)cols;
   a.num_pages = (int)keys.size(0);
   a.num_tokens = (int)T;
   a.k = (int)k;
   a.group = (int)group;
   {
     auto al16 = [](const void* p) { return ((uintptr_t)p & 15u) == 0u; };
-    bool ok = al16(a.keys) && a.key_s0 % 8 == 0;
-    if (a.key_cos != nullptr) {
+    bool ok = al16(a.keys) && a.key_s0 % (s8 ? 16 : 8) == 0;
+    if (a.key_freq != nullptr) {
+      ok = ok && rot % 16 == 0;
+    } else if (a.key_cos != nullptr) {
       const int64_t per = 16 / (a.rope_is_bf16 ? 2 : 4);
       ok = ok && rot % 16 == 0 && al16(a.key_cos) && al16(a.key_sin) && a.kr_s0 % per == 0
            && a.kr_s1 % per == 0;
     }
     a.vec8 = ok ? 1 : 0;
   }
-  if (T == 0 || W == 0) {
+  if (T == 0 || cols == 0) {
     return;
   }
   TORCH_CHECK(k <= v.m.max_bins, "k = ", k, " exceeds the ", v.m.max_bins,
@@ -554,6 +629,7 @@ inline void sparse_index_score(const TopkVariant& v,
   TORCH_CHECK(smem <= 48u * 1024u, "the score-select tile needs ", smem,
               " bytes of shared memory, over the 48 KiB a block gets without an opt-in");
   int resident = 1;
+  int resident_occ = 1;
   {
     int occ = 0;
     if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, v.k[kTopkIndexScore], v.m.threads,
@@ -566,18 +642,117 @@ inline void sparse_index_score(const TopkVariant& v,
     cudaGetDevice(&dev);
     cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev);
     resident = (occ < 1 ? 1 : occ) * (sms < 1 ? 1 : sms);
+    resident_occ = occ < 1 ? 1 : occ;
   }
   a.resident = resident;
   const int64_t groups = gs.size(0);
   const int64_t words = ws.numel();
-  if (words >= T * W) {
+  if (words >= T * ucols) {
     // Every row fits whole: score each tile in a CTA of its own and select
     // over the materialised rows, which is what a step of few groups needs
     // to fill the device.
-    a.sc_s0 = W;
+    a.sc_s0 = ucols;
     a.n_chunks = 0;
-    const int col_tiles = (int)((W + v.m.score_cols - 1) / v.m.score_cols);
+    const int col_tiles = (int)((cols + v.m.score_cols - 1) / v.m.score_cols);
     cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+    // Persistent when the groups leave each at least two resident CTAs, each
+    // walking two tiles or more: one CTA per tile would leave the selection
+    // of every token of the group to its last CTA alone (persist_group).
+    const int64_t per = resident / groups;
+    const int64_t persist =
+        std::min<int64_t>(std::min<int64_t>(per, col_tiles / 2), kIndexMaxPersist);
+    const int64_t sel_words = T * (kIndexPersistHistWords + 2 * persist + 1);
+    // One score per column only: a unit or column-mapped selection keeps its own path.
+    if (unit == 1 && cm == nullptr && a.max_chunks >= 1 && persist >= 2 && W > 2 * k
+        && col_tiles >= 2 * persist && words >= T * W + sel_words) {
+      a.persist = (int)persist;
+      // bf16 keys staged in runs double-buffer their tiles in the ring
+      // instantiation (TqIndexScoreArgs::ring) when both slots fit without
+      // costing a resident CTA: on the 4090 it wins from 2 tiles per CTA up.
+      int role = kTopkIndexScore;
+      size_t launch_smem = smem;
+      size_t head = qbytes;
+      auto fits = [&](const void* kern, size_t bytes) {
+        if (bytes > 48u * 1024u) {
+          return false;
+        }
+        int occ = 0;
+        if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, kern, v.m.threads, bytes)
+            != cudaSuccess) {
+          (void)cudaGetLastError();
+          return false;
+        }
+        return occ >= resident_occ;
+      };
+      auto carve_ring = [&]() {
+        const void* kern = v.k[kTopkIndexScoreRing];
+        if (!v.ring_carved.exchange(true)) {
+          cudaFuncSetAttribute(kern, cudaFuncAttributePreferredSharedMemoryCarveout,
+                               (int)cudaSharedmemCarveoutMaxShared);
+        }
+        return kern;
+      };
+      const size_t acc = (size_t)rows_pad * (v.m.score_cols + 4) * 4;
+      const size_t bins = (size_t)v.m.max_bins * 4;
+      const size_t l0_bytes = group == 1 ? (size_t)kIndexL0Bins * 4 : 0;
+      if (a.vec8 && a.key_fmt == 2 && a.ids_in == nullptr) {
+        // int8 slots ring through as many as fit without costing a resident
+        // CTA (TqIndexScoreArgs::ring_n), the level-0 histogram first: it
+        // saves a pass over the scores and a grid barrier.
+        const void* kern = carve_ring();
+        const size_t slot = (size_t)v.m.score_cols * kIndexS8Slot;
+        const size_t qhead = qbytes + (size_t)rows_pad * kIndexS8Slot;
+        int best_n = 0;
+        size_t best_smem = 0;
+        bool best_l0 = false;
+        for (const bool with_l0 : {true, false}) {
+          for (int n = 4; n >= 2 && best_n == 0; --n) {
+            const size_t bytes =
+                qhead + std::max((size_t)n * slot + acc, bins) + (with_l0 ? l0_bytes : 0);
+            if ((with_l0 ? l0_bytes > 0 : true) && fits(kern, bytes)) {
+              best_n = n;
+              best_smem = bytes;
+              best_l0 = with_l0 && l0_bytes > 0;
+            }
+          }
+        }
+        if (best_n > 0) {
+          role = kTopkIndexScoreRing;
+          a.ring = (int)slot;
+          a.ring_n = best_n;
+          head = qhead;
+          launch_smem = best_smem;
+          if (best_l0) {
+            a.l0_off = (int)(launch_smem - l0_bytes - head);
+          }
+        }
+      } else if (a.vec8 && a.key_fmt == 0 && a.ids_in == nullptr) {
+        // bf16 keys staged in runs double-buffer their tiles in the ring
+        // instantiation (TqIndexScoreArgs::ring) when both slots fit without
+        // costing a resident CTA: on the 4090 it wins from 2 tiles per CTA up.
+        const size_t slot = (std::max((size_t)v.m.score_cols * ld * 2, acc) + 127) / 128 * 128;
+        const size_t ring_smem = qbytes + std::max(2 * slot, bins);
+        if (fits(carve_ring(), ring_smem)) {
+          role = kTopkIndexScoreRing;
+          a.ring = (int)slot;
+          a.ring_n = 2;
+          launch_smem = ring_smem;
+        }
+      }
+      // One-token groups sum their level-0 histogram while scoring
+      // (TqIndexScoreArgs::l0_off), past the key tile(s), when it costs no
+      // resident CTA: one pass and one grid barrier fewer.
+      if (l0_bytes > 0 && !(role == kTopkIndexScoreRing && a.key_fmt == 2)) {
+        if (fits(v.k[role], launch_smem + l0_bytes)) {
+          a.l0_off = (int)(launch_smem - head);
+          launch_smem += l0_bytes;
+        }
+      }
+      v.launch_cooperative(role, dim3((int)groups, (int)persist), dim3(v.m.threads),
+                           launch_smem, stream, a);
+      C10_CUDA_KERNEL_LAUNCH_CHECK();
+      return;
+    }
     v.launch(kTopkIndexScore, dim3((int)groups, col_tiles), dim3(v.m.threads), smem, stream, a);
     C10_CUDA_KERNEL_LAUNCH_CHECK();
     return;
@@ -589,9 +764,9 @@ inline void sparse_index_score(const TopkVariant& v,
   // least k). A wider slot only compacts less often, up to 4k.
   const int64_t min_cap = std::max<int64_t>(2 * k, k + v.m.score_cols);
   const int64_t max_cap = std::max<int64_t>(4 * k, min_cap);
-  const int64_t min_span = kIndexMinChunkPerK * k;
+  const int64_t min_span = kIndexMinChunkPerK * k * unit;
   int64_t want = (resident + groups - 1) / groups;
-  want = std::min<int64_t>(want, (W + min_span - 1) / min_span);
+  want = std::min<int64_t>(want, (cols + min_span - 1) / min_span);
   want = std::max<int64_t>(1, std::min<int64_t>(want, kIndexMaxChunks));
   int64_t chunks = want;
   int64_t cap = 0;
@@ -602,12 +777,88 @@ inline void sparse_index_score(const TopkVariant& v,
     }
   }
   TORCH_CHECK(chunks >= 1, "workspace holds ", words, " words; ", T, " tokens need at least ",
-              T * (2 * min_cap + 1), " (", 2 * min_cap + 1, " per token) or ", T * W,
+              T * (2 * min_cap + 1), " (", 2 * min_cap + 1, " per token) or ", T * ucols,
               " to hold every row whole");
   a.cand_cap = (int)std::min(cap, max_cap);
   a.n_chunks = (int)chunks;
   cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
   v.launch(kTopkIndexScore, dim3((int)groups, a.n_chunks), dim3(v.m.threads), smem, stream, a);
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
+}
+
+// Pooled index keys into int8 slots (TqIndexKeyStoreArgs).
+// tensors: 0 rows (n, 128) bf16  1 pages (n,) int32  2 out (P, >= kIndexS8Slot) int8
+//   3 positions? (n,) int32 with 4 inv_freq? (rot / 2,) fp32, or 5 cos? 6 sin? (n, rot)
+// ints: rot, rope_is_bf16 (for inv_freq: round the cosine and sine to bf16).
+inline void sparse_index_key_store(const TopkVariant& v,
+                                   const std::vector<c10::optional<torch::Tensor>>& t,
+                                   const std::vector<int64_t>& ints)
+{
+  TORCH_CHECK(t.size() == 7 && ints.size() == 2,
+              "sparse_index_key_store: malformed argument lists");
+  auto opt = [&](int i) -> const torch::Tensor* {
+    return (t[i].has_value() && t[i]->defined()) ? &*t[i] : nullptr;
+  };
+  TORCH_CHECK(opt(0) && opt(1) && opt(2), "rows, pages and out are required");
+  const auto& rows = *opt(0);
+  const auto& pages = *opt(1);
+  const auto& out = *opt(2);
+  const int64_t n = rows.size(0);
+  const int64_t rot = ints[0];
+  TORCH_CHECK(rows.is_cuda() && rows.scalar_type() == at::kBFloat16 && rows.dim() == 2
+                  && rows.size(1) == 128 && rows.stride(1) == 1 && rows.stride(0) % 4 == 0
+                  && ((uintptr_t)rows.data_ptr() & 7u) == 0u,
+              "rows must be bfloat16 (n, 128), contiguous in dim");
+  check_i32_vec(pages, n, "pages");
+  TORCH_CHECK(out.is_cuda() && out.scalar_type() == at::kChar && out.dim() == 2
+                  && out.size(1) >= kIndexS8Slot && out.stride(1) == 1 && out.stride(0) % 16 == 0
+                  && ((uintptr_t)out.data_ptr() & 15u) == 0u,
+              "out must be int8 (pages, >= ", kIndexS8Slot, " bytes), slots 16-byte aligned");
+  TORCH_CHECK(rot >= 0 && rot <= 128 && rot % 8 == 0, "rot must be a multiple of 8, at most 128");
+  TqIndexKeyStoreArgs a{};
+  a.rows = rows.data_ptr();
+  a.rows_s0 = rows.stride(0);
+  a.pages = pages.data_ptr<int>();
+  a.out = (unsigned char*)out.data_ptr();
+  a.out_s0 = out.stride(0);
+  a.n = (int)n;
+  a.num_pages = (int)out.size(0);
+  a.rot = (int)rot;
+  a.rope_is_bf16 = ints[1] != 0 ? 1 : 0;
+  const auto* pos = opt(3);
+  const auto* inv = opt(4);
+  const auto* cs = opt(5);
+  const auto* sn = opt(6);
+  TORCH_CHECK((pos == nullptr) == (inv == nullptr), "positions and inv_freq go together");
+  TORCH_CHECK((cs == nullptr) == (sn == nullptr), "cos and sin go together");
+  TORCH_CHECK(inv == nullptr || cs == nullptr, "pass inv_freq or the tables, not both");
+  if (inv != nullptr) {
+    check_i32_vec(*pos, n, "positions");
+    TORCH_CHECK(inv->is_cuda() && inv->scalar_type() == at::kFloat && inv->dim() == 1
+                    && inv->size(0) * 2 == rot && inv->stride(0) == 1,
+                "inv_freq must be a contiguous float32 (rot / 2,) vector");
+    a.positions = pos->data_ptr<int>();
+    a.inv_freq = inv->data_ptr<float>();
+  }
+  if (cs != nullptr) {
+    TORCH_CHECK(cs->is_cuda() && (cs->scalar_type() == at::kFloat
+                                  || cs->scalar_type() == at::kBFloat16)
+                    && cs->dim() == 2 && cs->size(0) >= n && cs->size(1) >= rot
+                    && cs->stride(1) == 1 && cs->sizes() == sn->sizes()
+                    && cs->strides() == sn->strides() && cs->scalar_type() == sn->scalar_type(),
+                "cos/sin must be matching float32 or bfloat16 (n, rot) tables");
+    a.cos = cs->data_ptr();
+    a.sin = sn->data_ptr();
+    a.rope_s0 = cs->stride(0);
+    a.rope_is_bf16 = cs->scalar_type() == at::kBFloat16 ? 1 : 0;
+  }
+  if (n == 0) {
+    return;
+  }
+  const int warps = v.m.threads / 32;
+  cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+  v.launch(kTopkIndexKeyStore, dim3((int)((n + warps - 1) / warps)), dim3(v.m.threads), 0, stream,
+           a);
   C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 

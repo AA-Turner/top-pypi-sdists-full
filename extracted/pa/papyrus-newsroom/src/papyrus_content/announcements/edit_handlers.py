@@ -152,7 +152,7 @@ def preview(client: Any, arguments: dict, caller: Caller, policy: AgentPolicySto
     """A Delivery's words (or words not yet saved) as the channel shows them, with the checks that apply. Reads only: nothing is saved, sent or spent.
 
     ``rules(client, section, language, channel)`` reads the writing guidelines resolved for the channel; the site's own guideline store when None."""
-    from . import channel_preview, link_reads
+    from . import channel_preview, link_reads, thread
     from .delivery_text import versions_of
     from .deliveries import Deliveries
     from .delivery_versions import Versions
@@ -177,6 +177,10 @@ def preview(client: Any, arguments: dict, caller: Caller, policy: AgentPolicySto
         break   # a Delivery is about one Story, or about the several of an issue, whose publication-level rules are the same
     resolved = (rules or channel_preview.resolve_rules)(client, section, arguments.get("language"), row["channel"])
     answer = channel_preview.preview(row["channel"], str(text), resolved["document"], language=arguments.get("language"))
+    planned = thread.plan_of(row)
+    if planned is not None:
+        # What the words do not say: each post's kind and picture, and what the whole thread would cost at the prices it was drafted under.
+        answer["plan"] = {"posts": planned["posts"], "estimate": planned["estimate"]}
     answer.update(id=row["id"], version=int(arguments["version"]) if arguments.get("version") is not None else int(row["version"]), saved=arguments.get("text") is None,
                   guidelines=[{key: layer.get(key) for key in ("scope", "itemId", "versionNumber", "contentHash")} for layer in resolved["layers"]])
     return Outcome(answer, _publication(client))
@@ -242,7 +246,7 @@ EDIT_HANDLERS: dict[str, Callable[..., Outcome]] = {"announcements_draft": draft
 
 
 def signed_in_handlers(client_factory: Callable[[], Any] | None = None, policy_factory: Callable[[Any], AgentPolicyStore] | None = None, files: Any = None,
-                       clock: Callable[[], str] | None = None, rules: Callable[[Any, str | None, str | None, str], dict] | None = None) -> dict[str, Handler]:
+                       clock: Callable[[], str] | None = None, rules: Callable[[Any, str | None, str | None, str], dict] | None = None, door: bool | None = None) -> dict[str, Handler]:
     """Each call opens the signed-in person's own client. ``files`` is where a Delivery's words are read and written (the Delivery's own attachments when None); ``clock`` answers the time as UTC text (the real time when None); a spec passes fakes for both."""
     def factory():
         if client_factory is not None:
@@ -251,12 +255,12 @@ def signed_in_handlers(client_factory: Callable[[], Any] | None = None, policy_f
 
         return create_authoring_client()[0]
 
-    from .review_handlers import DOOR_WRITE_OPERATIONS, signed_in_lane, through_write_door
+    from .review_handlers import through_write_door, uses_write_door
 
     def wrap(function, name):
         def handler(arguments: dict, caller: Caller) -> Outcome:
             client = factory()
-            if name in DOOR_WRITE_OPERATIONS and client_factory is None and signed_in_lane():
+            if uses_write_door(name, client_factory, door):
                 # A person's credential may not write Delivery records (PPY-e7a232): the announcements write door writes them with its own role.
                 return through_write_door(name, arguments, caller, client)
             return function(client, arguments, caller, policy_factory(client) if policy_factory else None, files, clock() if clock else None)

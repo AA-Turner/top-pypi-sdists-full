@@ -2,13 +2,20 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 
-from bitfab import github_calls, google_calls, linear_calls, slack_calls
+from bitfab import (
+    github_calls,
+    google_calls,
+    linear_calls,
+    network_guard,
+    slack_calls,
+    transports,
+)
 from bitfab.github_sandbox import GITHUB_SANDBOX_NAME
 from bitfab.gmail_sandbox import GMAIL_SANDBOX_NAME
 from bitfab.jira_sandbox import JIRA_SANDBOX_NAME, install_jira_interception
 from bitfab.linear_sandbox import LINEAR_SANDBOX_NAME
 from bitfab.notion_sandbox import NOTION_SANDBOX_NAME, install_notion_interception
-from bitfab.sandbox import Sandbox
+from bitfab.sandbox import Sandbox, is_sandbox_off
 from bitfab.slack_sandbox import SLACK_SANDBOX_NAME
 
 INSTALLERS: dict[str, Callable[[], None]] = {
@@ -41,3 +48,8 @@ def install_for_sandboxes(sandboxes: Iterable[Sandbox] | None) -> None:
         integration = INTEGRATION_FOR_SANDBOX.get(sandbox.name)
         if integration is not None:
             INSTALLERS[integration]()
+            transports.install_refusals(sandbox.name)
+        if sandbox.name in network_guard.GUARDED_SANDBOXES and not is_sandbox_off(
+            sandbox
+        ):
+            network_guard.install()

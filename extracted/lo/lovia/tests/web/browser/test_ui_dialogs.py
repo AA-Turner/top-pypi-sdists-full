@@ -156,6 +156,7 @@ def test_question_mark_opens_the_keyboard_shortcuts(page: Any, site: Site) -> No
     expect(help.locator("dt kbd")).to_have_text(
         [
             "Enter",
+            re.compile(r"^(⌥|Alt) \+ Enter$"),
             "Shift + Enter",
             re.compile(r"^(⌘|Ctrl) \+ K$"),
             re.compile(r"^(⌘|Ctrl) \+ Shift \+ O$"),
@@ -167,9 +168,10 @@ def test_question_mark_opens_the_keyboard_shortcuts(page: Any, site: Site) -> No
     )
     expect(help.locator("dd")).to_have_text(
         [
-            "Send message (queues while a run is streaming)",
+            "Send message (steers a running chat)",
+            "Send when the run is done",
             "New line",
-            "Filter chats",
+            "Search chats",
             "New chat",
             "Collapse / show the sidebar",
             "Go to file",

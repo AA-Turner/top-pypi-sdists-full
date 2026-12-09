@@ -24,6 +24,7 @@ Usage::
         ListResourcesPaginator,
         ListServiceEventsPaginator,
         ListServiceFunctionsPaginator,
+        ListServiceScoreEventsPaginator,
         ListServiceTopologyEdgesPaginator,
         ListServicesPaginator,
         ListSystemEventsPaginator,
@@ -63,6 +64,7 @@ Usage::
     list_resources_paginator: ListResourcesPaginator = client.get_paginator("list_resources")
     list_service_events_paginator: ListServiceEventsPaginator = client.get_paginator("list_service_events")
     list_service_functions_paginator: ListServiceFunctionsPaginator = client.get_paginator("list_service_functions")
+    list_service_score_events_paginator: ListServiceScoreEventsPaginator = client.get_paginator("list_service_score_events")
     list_service_topology_edges_paginator: ListServiceTopologyEdgesPaginator = client.get_paginator("list_service_topology_edges")
     list_services_paginator: ListServicesPaginator = client.get_paginator("list_services")
     list_system_events_paginator: ListSystemEventsPaginator = client.get_paginator("list_system_events")
@@ -93,6 +95,7 @@ from .paginator import (
     ListResourcesPaginator,
     ListServiceEventsPaginator,
     ListServiceFunctionsPaginator,
+    ListServiceScoreEventsPaginator,
     ListServicesPaginator,
     ListServiceTopologyEdgesPaginator,
     ListSystemEventsPaginator,
@@ -131,6 +134,7 @@ __all__ = (
     "ListResourcesPaginator",
     "ListServiceEventsPaginator",
     "ListServiceFunctionsPaginator",
+    "ListServiceScoreEventsPaginator",
     "ListServiceTopologyEdgesPaginator",
     "ListServicesPaginator",
     "ListSystemEventsPaginator",

@@ -186,6 +186,8 @@ def _build_lt_options(entry: dict) -> dict:
         lt["preCmdVisual"] = True
     else:
         lt["visual"] = _env_bool("VISUAL", True)
+    if _env_bool("KANE_MOBILE_FRAME_STREAM", False):
+        lt["deviceFrameScreenshot"] = True
     lt["video"] = _env_bool("VIDEO", True)
     lt["screenshot"] = _env_bool("SCREENSHOT", True)
     lt["network"] = _env_bool("NETWORK", False) or network_capture

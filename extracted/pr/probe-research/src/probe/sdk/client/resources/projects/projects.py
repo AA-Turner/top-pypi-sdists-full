@@ -78,7 +78,8 @@ class ProjectsMixin:
         tags: list[str] | None = None,
         metadata: dict | None = None,
         authored_by: str | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """Create a project. Raises ``ConflictError`` if the slug is taken.
 
         ``kind`` is REQUIRED and declares what the project is for:
@@ -109,7 +110,11 @@ class ProjectsMixin:
         dashboard renders that repository's README there, refreshed on push, and
         for a private repo too when the team's GitHub App is installed on that
         account. The LINK TEXT is what makes it an embed, and ``project.repo`` is
-        derived from it -- see :meth:`update_project`."""
+        derived from it -- see :meth:`update_project`.
+
+        ``can_queue``: a send Probe did not answer is queued (`Client.write`) and None returned, addressed by the
+        slug, so a later queued write naming it lands after it (outbox T9.13). Only with its workspace known
+        here: queued without one, the server would refuse it later in a team of several workspaces."""
         body: dict[str, Any] = {"slug": slug, "kind": kind}
         # OMITTED, not `name or slug`. The server nulls a name byte-identical to
         # the slug (`app/core/naming.py::chosen_name`), so sending it was already
@@ -142,9 +147,14 @@ class ProjectsMixin:
         if metadata is not None:
             body["metadata"] = metadata
         try:
-            row = post_keyed(
-                self, "/v1/projects", lambda idempotent: self.transport.post("/v1/projects", body, idempotent=idempotent)
-            )
+            if can_queue and "workspace_id" in body:
+                row = self.write("POST", "/v1/projects", body)
+                if row is None:
+                    return None
+            else:
+                row = post_keyed(
+                    self, "/v1/projects", lambda idempotent: self.transport.post("/v1/projects", body, idempotent=idempotent)
+                )
         except errors.WorkspaceRequired:
             # No workspace on this computer: pin the person's home here, then send
             # it again (every time, unless they ran `probe workspace use --clear`).
@@ -184,7 +194,10 @@ class ProjectsMixin:
         `(customer_id, slug)` is UNIQUE, so ``?slug=`` returns 0 or 1 row and an
         empty result is an unambiguous "absent" rather than "not on this page".
         Nothing is hidden from this read: a deleted project is gone, and its slug
-        is free again."""
+        is free again. A slug whose create this outbox holds is never read (`refuse_held_slug`)."""
+        from ....delivery.ops.awaited import PROJECT, refuse_held_slug
+
+        refuse_held_slug(self, slug, PROJECT)
         rows = self.transport.get("/v1/projects", params={"slug": slug})
         return _exactly(rows, slug, strict=strict)
 

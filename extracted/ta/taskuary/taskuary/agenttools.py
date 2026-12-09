@@ -16,7 +16,7 @@ Results that carry other people's words are fenced (terminal.fence), scrubbed (r
 import contextlib, json, re, time
 from loguru import logger
 
-from .proposals import NETWORKS
+from .proposals import NETWORKS, PICK_MAX, QUESTION_MAX
 KINDS = ('reply', 'email', 'post', 'routine', 'git', 'system', 'setting', 'command', 'break_out')     # propose's `kind`: what his press does (_review)
 # ...AND WHAT EACH KIND NEEDS, said in propose's schema and checked by fit (needs): task 1381's agent was refused twice "run_tool needs type"
 BY_KIND = {'propose': {'system': ('type',), 'git': ('how',), 'setting': ('changes',), 'break_out': ('title',), 'routine': ('routine',)}}
@@ -71,7 +71,7 @@ TOOLS = {
                         _S({'id': {**_INT, 'description': 'the number read_message lists beside each file of the mail ("attachment 12")'},
                             'document': {**_STR, 'description': 'a linked document\'s id, as read_message lists it ("m1073/D1a2b3c4")'},
                             'start': {'type': 'integer', 'description': 'where to go on reading a long file - the answer says it'}}), ('GET', '/api/attachments/1')),
-    'my_task': ('read', "This task's brief: title, summary, status and checklist with each to-do's id. Read-only.", _S({}), ('GET', '/api/tasks/1')),
+    'my_task': ('read', "This task's brief: title, summary, status, checklist with each to-do's id, its files and every card it had. Read-only.", _S({}), ('GET', '/api/tasks/1')),
     'search_tasks': ('read', "Search the owner's tasks, mail, chats and pull requests by words (Taskuary's own search box), and what "
                              "earlier tasks SETTLED - the id found, the route that worked, the account used. Read-only.", _S({'query': _STR}, ('query',)), ('GET', '/api/search')),
     'past_work': ('read', "Search the owner's past work by words or meaning: the Hub's notes from earlier work, his open and closed tasks "
@@ -156,20 +156,23 @@ TOOLS = {
                                                        'required': ['ids']}}}), ('POST', '/api/agent/todos')),
     # WHAT WAS A PROTOCOL TAUGHT IN PROSE IS A TOOL (the owner, 2026-11-23: "everything else the agent can do is a tool"): how a turn ends, the
     # one question only the owner can answer, and the company's skills - each said by its own description, never in every prompt
+    # ...AND NO FIELD THAT CLAIMS WORDS NOT YET WRITTEN (the real-AI walk, 2026-12-08: 4 of 10 runs on both roads called end_turn with
+    # answer_is_result before their closing words - a turn's words come after its last call, on the API road they ARE its end - and were refused
+    # 2-3 times; one showed a words-only view to get past it). What he sees is read from the transcript (on_screen), never claimed in advance
     'end_turn': ('own', "Once, as your turn ends: where the task stands, for its page. name: the task in 3-6 words. about: 2-3 "
                         "sentences: who asked, for whom. did: result first, then what you did. "
                         "on_you: owner-only steps no card or question carries, each with why. nothing_left: goal met once your "
-                        "cards are pressed. answer_is_result: your words are the result. retry: worth another try. corrections: [{kind: "
+                        "cards are pressed. retry: worth another try. corrections: [{kind: "
                         "redraft|ask, card: its id|null, said: his words}].",
                  _S({'name': _STR, 'about': _STR, 'did': _STR, 'on_you': {'type': 'array', 'items': _STR}, 'nothing_left': {'type': 'boolean'},
-                     'answer_is_result': {'type': 'boolean'}, 'retry': {'type': 'boolean'}, 'corrections': {'type': 'array', 'items': {'type': 'object'}}},
+                     'retry': {'type': 'boolean'}, 'corrections': {'type': 'array', 'items': {'type': 'object'}}},
                  ('did', 'nothing_left')), ('GET', '/api/tasks/1')),
     # ...ONE QUESTION OR SIX, ONE SHAPE, WITH ITS SUGGESTED ANSWER (the design audit, 2026-11-27: told to give "your recommended answer" with no
     # field for it, agents wrote "(recommended)" into a choice or the question): `question` and `choices` are still read, for a saved session
     'ask_owner': ('own', "Ask what only the owner can tell you: `questions`, one or 2-6 on one card; `recommend`: the one of its `choices` you suggest. It "
                          "stands until answered or withdrawn.",
-                  _S({'questions': {'type': 'array', 'items': {'type': 'object', 'properties': {'question': _STR, 'choices': {
-                      'type': 'array', 'items': _STR, 'description': 'one press each; nothing goes out'},
+                  _S({'questions': {'type': 'array', 'items': {'type': 'object', 'properties': {'question': {'type': 'string', 'maxLength': QUESTION_MAX}, 'choices': {
+                      'type': 'array', 'items': {'type': 'string', 'maxLength': PICK_MAX}, 'description': 'one press each; nothing goes out'},
                                                                                               'recommend': _STR,
                                                                                               'other': {'type': 'string', 'description':
                       'a choice that opens a box for his own words (e.g. "Something else"); what he writes there is his answer'}}}},
@@ -420,7 +423,7 @@ CORE = ('show', 'propose', 'ask_owner', 'end_turn', 'find_tools', 'search_messag
 # ...what each other tool does, in a few words - its manual is its own description and fields (usage)
 ROSTER = {
     'read_mailbox': 'his live mailbox, any dates', 'read_message': 'one saved message whole', 'read_attachment': "a mail's file or link",
-    'my_task': "this task's brief and to-dos", 'search_tasks': 'his tasks, mail, chats, PRs', 'past_work': 'Hub notes, past tasks, repositories',
+    'my_task': "this task's brief, to-dos, files and cards", 'search_tasks': 'his tasks, mail, chats, PRs', 'past_work': 'Hub notes, past tasks, repositories',
     'person': 'who someone is, his history with them', 'past_figures': "a vendor's or person's figures over a year",
     'search_knowledge': 'his knowledge base', 'owner_memory': 'what he said, what was learned',
     'remember': 'keep a fact he tells you', 'calendar': 'his meetings', 'list_systems': 'his connected systems and operations',
@@ -758,7 +761,7 @@ def wait_for(store, tid, rids, gone=None) -> str | None:
     said_ = lambda: [e for e in events.pending(store, tid) if e['kind'] in ('note', 'said') and e['id'] > began]
     # ...his step on a page is settled with its card where its request closes (workerstate.record -> pagestep.sync), never in this loop: synced
     # here every beat under the store's lock, it held the lock for seconds (task 1514, 2026-12-02)
-    settled = lambda: all(card.state_of(r) not in ('pending', 'pressed') and r['ReviewId'] not in verdicts._RUNNING
+    settled = lambda: all((card.state_of(r) not in ('pending', 'pressed') or card.press_failed(r)) and r['ReviewId'] not in verdicts._RUNNING
                           for r in (store._rows(f'SELECT * FROM review WHERE ReviewId IN ({marks})', tuple(rids)) if rids else ())) \
                           and not (land and lands() and not said_())
     if not presswait.hold(rids + ([presswait.land(tid)] if land else []), settled, gone=gone): return handed_on(store, tid, rids)
@@ -814,7 +817,7 @@ def _came_of(store, tid, rids, land, said_, gone, came=lambda: []):
     # ...its words are its cards' events, written as the store wrote each card (events.card) - a beat behind the row at most - and what
     # Taskuary said while it waited (browsergate._tell: "the owner pressed I'm done"; landing: what his press landed), and his line that
     # moved the chat past it (general.take_line), are said with them
-    told = lambda: [e for e in events.pending(store, tid) if e['kind'] == 'card' and e.get('rid') in rids and e.get('status') not in ('pending', 'held')]
+    told = lambda: [e for e in events.pending(store, tid) if e['kind'] == 'card' and e.get('rid') in rids and (e.get('status') not in ('pending', 'held') or e.get('error'))]
     for _ in range(int(3 / presswait.SETTLE_EVERY)):
         if {e['rid'] for e in told()} >= set(rids) and not (land and not said_()): break
         time.sleep(presswait.SETTLE_EVERY)
@@ -854,7 +857,7 @@ def came(store, rids, said: str = None, base: dict = None) -> str:
     # ...A CARD HE NEVER ANSWERED IS NO CALL THAT WENT (the owner, 2026-12-06, as left_open): its call answered {"ok": true, "done": "rv1 set
     # aside"} - a finished act by every sign a model reads - with his line folded into "what came of it" as if it were his answer to the card
     # ...and WHY it was set aside is its record's (the same walk: a card a routine's next run replaced read "set aside as he wrote his line")
-    state = {r['ReviewId']: card.state_of(r) for r in rows}
+    state = {r['ReviewId']: 'failed' if card.press_failed(r) else card.state_of(r) for r in rows}
     aside = [r for r in rows if state[r['ReviewId']] == 'set_aside']
     why = lambda r: 'set aside as he wrote his line' if proposals.greyed_by_input(r) else proposals.passed_why(store, r) or 'set aside'
     st = lambda r: f'never answered ({why(r)})' if r in aside else (card.settled_as(r) or s if (s := state[r['ReviewId']]) == 'done' else s).replace('_', ' ')
@@ -1491,11 +1494,14 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
     if name == 'my_task':
         t = store.get_task(tid) or {}
         items = [f"[{i['id']}] {'x' if i.get('done') else ' '} {i.get('text')}" for i in store.task_checklist(tid)]
-        from .store import files_of             # ...and the files his ask came with (walk 9: "no attached data" while one sat in its folder)
-        from . import ledger                    # ...and what this task made and was given, off the record (ledger.of_task)
+        from . import cardqueue, ledger         # ...and what this task made and was given, off the record (ledger.of_task)
         rec = ledger.of_task(store, tid)
+        # ...AND ALL ITS FILES AND EVERY CARD IT HAD, its words with it (the real-AI walk, 2026-12-08: both roads told him a draft and a sheet the
+        # task's own earlier turns had handed over did not exist - this listed his ask's files alone, and the turn's head only cards since its last
+        # answer): the files every surface lists (task_files), with the agent's path to each
+        fs, cards = task_files(store, tid), cardqueue.screen(store, tid, whole=True)
         return _out(_j({'task': t.get('Title'), 'summary': t.get('Summary'), 'status': t.get('Status'), 'done_when': t.get('DoneWhen'),
-                        'checklist': items, **({'files': files_of(t)} if files_of(t) else {}), **({'on_record': rec} if rec else {})}), fence_it=True)
+                        'checklist': items, **({'files': fs} if fs else {}), **({'cards': cards} if cards else {}), **({'on_record': rec} if rec else {})}), fence_it=True)
     if name == 'search_tasks':
         from . import search
         # ...of its own profile's work alone (search.walled)
@@ -1683,7 +1689,7 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         # above, answer_is_result true, answered "Kept."): words its result claims to be, never drawn, are no result - said so, as a failure
         seen = on_screen(store, tid)
         on = f" On his screen from this turn since his line: {'; '.join(seen)}." if seen else f' {NOTHING_ON}'
-        said = 'Kept.' + on + left_open(store, tid, o) + refused_now(store, tid) + (_end_check(store, tid, a['check_back'], doors, skip) if a.get('check_back') else '')
+        said = KEPT + on + left_open(store, tid, o) + refused_now(store, tid) + (_end_check(store, tid, a['check_back'], doors, skip) if a.get('check_back') else '')
         if a.get('answer_is_result') is True and not seen:
             raise ValueError(refusal(said, 'say the result in your words - they are what he reads - then end_turn'))
         if o: raise ValueError(said)
@@ -1784,6 +1790,8 @@ def _versioned(store, tid: int, a: dict, doors: dict) -> str:
 # WHAT THE WORK LEAVES OPEN THAT NO CARD ASKS YET, AS ITS TURN ENDS (the owner, 2026-11-27: "only the agent raises cards" - the merge, the issue's
 # close and the landing question stood by themselves, raised by Taskuary): facts, from the record and the checkout - the cards are the agent's
 NOTHING_ON = 'Nothing of this turn is on his screen since his line.'
+# ...WHAT end_turn DID, PLAINLY (the real-AI walk, 2026-12-08: answered "Kept.", an agent told him "I've closed it" - nothing closed the task)
+KEPT = "Kept. Where the task stands is filed for its page - a turn's end closes nothing and sends nothing."
 def his_line(store, tid) -> str:
     "His newest line on task `tid`, as the transcript holds it - '' for none."
     from . import chatlog
@@ -2120,6 +2128,23 @@ def own_roots(tid: int) -> list:
     "The task's own folders - its outputs and a stranger's work folder: all a stranger's session may show him."
     from . import origin, outputs
     return [outputs.folder(int(tid)).resolve(), origin.stranger_path(int(tid)).resolve()]
+
+
+def task_files(store, tid: int) -> list:
+    """Every file of task `tid` as its agent reads it, 'name: path' each: what came with it and what it made (outputs.task_files, the list every
+    surface draws), his ask's own (its Files field), and the copies kept of what was handed to him from elsewhere (session_artifacts.shown)."""
+    from pathlib import Path
+    from . import outputs
+    from .store import files_of
+    rows = outputs.task_files(store, int(tid))
+    out = [f"{r['name']}: {r['path'] if r.get('attachment') or not r.get('path') else outputs.folder(int(tid)) / r['path']}"
+           for r in rows if not r.get('chrome') and r.get('saved', True)]
+    out += [f"{Path(p).name}: {p}" for p in files_of(store.get_task(int(tid)))]
+    out += [f"{a['Name']}: {a['Path']}" for a in shown_copies(store, tid)]
+    return list(dict.fromkeys(out))
+def shown_copies(store, tid) -> list:
+    "The copies task `tid` keeps of files handed to him from outside its outputs folder (show_files) - its own to read (readgate.own)."
+    return [a for a in store.list_task_artifacts(int(tid)) or [] if a.get('Kind') == 'shown' and a.get('Path')]
 
 
 def show_files(store, tid: int, paths, refused: list = None, roots: list = None) -> str:
@@ -2635,20 +2660,29 @@ def own_file(cli: str, cwd):
     return undo
 
 
-def claude_config(task_id) -> str:
+def claude_config(task_id, via=()) -> str:
     """The session's --mcp-config file: our server over HTTP, the token and task proof named by env var (Claude expands ${VAR} in an
-    MCP config), so no secret is written. In Taskuary's home, one per task, rewritten only when it changes."""
+    MCP config), so no secret is written - and each vendor server `via` Taskuary, at our door (relayed). In Taskuary's home, one per task,
+    rewritten only when it changes."""
     from . import config, guard
     d = config.home() / 'agent-tools'; d.mkdir(parents=True, exist_ok=True)
     f = d / f'TQ-{int(task_id)}.mcp.json'
-    return _config(f, {'X-Taskuary-Token': '${%s}' % guard.AGENT_ENV, guard.TASK_HDR: '${%s}' % guard.TASK_ENV}, task_id)
+    return _config(f, {'X-Taskuary-Token': '${%s}' % guard.AGENT_ENV, guard.TASK_HDR: '${%s}' % guard.TASK_ENV}, task_id, via)
+def relayed(task_id, t: str) -> str:
+    "A vendor's MCP server Taskuary holds the sign-in to, as task `task_id`'s agent reaches it: at our door, never at the vendor's (remotemcp.rpc)."
+    return f'{url(task_id)}&via={t}'
+def relays(store, task_id) -> list:
+    "The vendor servers task `task_id`'s agent reaches through Taskuary (remotemcp.held), by name."
+    from . import remotemcp
+    return [c['Type'] for c in remotemcp.held(store, int(task_id))] if store is not None and str(task_id or '').isdigit() else []
 def stranger_config(task_id) -> str:
     "A stranger's session's: its token alone, which is bound to this task and is its proof (terminal.stranger_env) - STRANGER_TOOLS only."
     from . import config, guard
     d = config.home() / 'agent-tools'; d.mkdir(parents=True, exist_ok=True)
     return _config(d / f'TQ-{int(task_id)}.stranger.mcp.json', {'X-Taskuary-Token': '${%s}' % guard.AGENT_ENV}, task_id)
-def _config(f, headers: dict, task_id) -> str:
-    body = json.dumps({'mcpServers': {SERVER: {'type': 'http', 'url': url(task_id), 'headers': headers}}}, indent=1)
+def _config(f, headers: dict, task_id, via=()) -> str:
+    body = json.dumps({'mcpServers': {SERVER: {'type': 'http', 'url': url(task_id), 'headers': headers},
+                                      **{t: {'type': 'http', 'url': relayed(task_id, t), 'headers': headers} for t in via}}}, indent=1)
     if not f.exists() or f.read_text(encoding='utf-8') != body: f.write_text(body, encoding='utf-8')
     return str(f)
 def stranger_args(cli: str, task_id, argv: list = ()) -> list:
@@ -2680,7 +2714,7 @@ def card_argv(cli: str, task_id, argv: list) -> list:
     except Exception as e: raise unwired(cli, e) from e
 
 
-def codex_args(task_id) -> list:
+def codex_args(task_id, via=()) -> list:
     """Codex's own spelling (`-c mcp_servers.<name>...`, verified on codex-cli 0.164, 2026-10-25): the URL, and the headers read from
     the session's env (env_http_headers), so nothing secret is on the command line.
     ...AND ITS SANDBOX WRITES THE TASK'S OUTPUTS FOLDER (his live app, 2026-11-25: a Codex agent's picture, copied to $TASKUARY_OUTPUTS for its
@@ -2701,9 +2735,10 @@ def codex_args(task_id) -> list:
     # ...and a call of ours may wait days for his press (held): Codex's own tool timeout would cut it at once
     # ...AND OUR OWN TOOLS NEVER RAISE CODEX'S APPROVAL PROMPT (a Codex chat, 2026-12-02: 'Allow the taskuary MCP server to run tool "end_turn"?'
     # went through the ACP permission road before the turn could end): none of them sends - a write of ours is its card (gate.OWN_SERVER)
-    return codex_roots(['-c', f'mcp_servers.{SERVER}.url="{url(task_id)}"', '-c', f'mcp_servers.{SERVER}.env_http_headers={hdrs}',
-                        '-c', f'mcp_servers.{SERVER}.tool_timeout_sec={HELD_FOR}', '-c', f'mcp_servers.{SERVER}.default_tools_approval_mode="approve"',
-                        *harness.tool_args(), *box, *cat],
+    # ...and each vendor server Taskuary holds the sign-in to, at our door (relayed): its calls are judged there, so Codex asks nothing either
+    one = lambda n, u: ['-c', f'mcp_servers.{n}.url="{u}"', '-c', f'mcp_servers.{n}.env_http_headers={hdrs}',
+                        '-c', f'mcp_servers.{n}.tool_timeout_sec={HELD_FOR}', '-c', f'mcp_servers.{n}.default_tools_approval_mode="approve"']
+    return codex_roots([*one(SERVER, url(task_id)), *(a for t in via for a in one(t, relayed(task_id, t))), *harness.tool_args(), *box, *cat],
                        outputs.env_folder(task_id) or outputs.folder(int(task_id)))
 
 
@@ -2723,11 +2758,11 @@ def session_args(store, cli: str, task_id, argv: list = ()) -> list:
     from . import hooks, sendfilter
     try:
         if cli == 'claude':
-            out = [] if '--mcp-config' in argv else ['--mcp-config', claude_config(task_id)]
+            out = [] if '--mcp-config' in argv else ['--mcp-config', claude_config(task_id, relays(store, task_id))]
             # ...a session whose own settings carry the gate keeps every tool: one that sends is his card there (hooks.browser -> gate._mcp)
             deny = [] if hooks.carries_gate(argv) else sendfilter.claude_denied(store)
             return out + (['--disallowedTools', ','.join(deny)] if deny and '--disallowedTools' not in argv else [])
-        if cli == 'codex': return ([] if any(f'mcp_servers.{SERVER}.' in str(x) for x in argv) else codex_args(task_id)) + sendfilter.codex_args(store)
+        if cli == 'codex': return ([] if any(f'mcp_servers.{SERVER}.' in str(x) for x in argv) else codex_args(task_id, relays(store, task_id))) + sendfilter.codex_args(store)
     except Exception as e: raise unwired(cli, e) from e
     return []
 

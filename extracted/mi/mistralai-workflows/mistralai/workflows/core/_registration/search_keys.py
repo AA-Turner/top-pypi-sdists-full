@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import collections.abc
 import inspect
+from collections.abc import Callable, Mapping
 from datetime import date
 from enum import Enum
 from types import NoneType, UnionType
-from typing import Any, Sequence, Union, get_args, get_origin
+from typing import Any, NamedTuple, Sequence, TypeAlias, Union, get_args, get_origin
+from uuid import UUID
 
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
@@ -27,6 +29,9 @@ from mistralai.workflows.core.logging import extract_error_context
 from mistralai.workflows.exceptions import ErrorCode, WorkflowsException
 
 logger = get_logger(__name__)
+
+SearchKeyValue: TypeAlias = str | int | float | bool | Enum | UUID | date | None
+SearchKeyBuilder: TypeAlias = Callable[[Any], Mapping[str, SearchKeyValue]]
 
 # str/bytes are Collections too, but are valid scalar leaves.
 _SCALAR_COLLECTION_TYPES = (str, bytes, bytearray)
@@ -76,6 +81,36 @@ def _has_alias(field: FieldInfo) -> bool:
         if isinstance(attr, str) and attr:
             return True
     return False
+
+
+class SearchKeyEntries(NamedTuple):
+    paths: tuple[str, ...]
+    builders: tuple[SearchKeyBuilder, ...]
+
+
+def split_search_key_entries(entries: Sequence[Any], workflow_name: str | None = None) -> SearchKeyEntries:
+    """Separate dot paths from key builders; the 20-entry cap counts each builder once."""
+    if len(entries) > MAX_SEARCH_KEYS:
+        raise WorkflowsException(
+            code=ErrorCode.WORKFLOW_DEFINITION_ERROR,
+            message=f"A workflow may declare at most {MAX_SEARCH_KEYS} search_keys, got {len(entries)}.",
+        )
+    paths: list[str] = []
+    builders: list[SearchKeyBuilder] = []
+    for entry in entries:
+        if isinstance(entry, str):
+            paths.append(entry)
+        elif callable(entry) and not isinstance(entry, type):
+            builders.append(entry)
+        else:
+            raise WorkflowsException(
+                code=ErrorCode.WORKFLOW_DEFINITION_ERROR,
+                message=(
+                    f"search_keys of workflow `{workflow_name}` must be dot paths or key builders, "
+                    f"got {type(entry).__name__}."
+                ),
+            )
+    return SearchKeyEntries(tuple(paths), tuple(builders))
 
 
 def validate_search_key_paths(

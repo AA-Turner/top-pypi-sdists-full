@@ -1,5 +1,4 @@
 from pathlib import Path
-from typing import Union
 from polylith_cli.polylith import info, interactive, sync
 
 def is_project_without_bricks(project_data: dict) -> bool:
@@ -7,7 +6,7 @@ def is_project_without_bricks(project_data: dict) -> bool:
     components = project_data['components']
     return not bases and (not components)
 
-def choose_base(root: Path, ns: str, project_data: dict) -> Union[str, None]:
+def choose_base(root: Path, ns: str, project_data: dict) -> str | None:
     possible_bases = info.find_unused_bases(root, ns)
     if not possible_bases:
         return None

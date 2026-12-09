@@ -70,17 +70,19 @@ class MaterializedFeatureView:
         lower_bound: Fixed, inclusive lower bound on the feature times of observations
             included in the materialized feature view. Observations with earlier feature
             times continue to be retained in the observation tables, but are not copied
-            to the view. Queries using wide table acceleration are therefore not aware
-            of these observations. Defaults to ``None``, which applies no fixed lower
-            bound.
+            to the view and are excluded from accelerated reads of this feature through
+            this view, even when ``CHALK_PLANNER_FORCE_OFFLINE_STORE_RECENT_OBSERVATIONS_READ``
+            is true. Defaults to ``None``, which applies no fixed lower bound.
         lookback_retention_period: Moving retention window on the feature times of
             observations included in the materialized feature view, measured back from
             the current execution time. Observations outside this window are deleted
             from the view. As with observations earlier than ``lower_bound``, they
-            continue to be retained in the observation tables, but queries using wide
-            table acceleration are not aware of them. When both retention parameters
-            are set, the later lower bound applies. Defaults to ``None``, which applies
-            no moving retention window, and therefore retains data indefinitely.
+            continue to be retained in the observation tables, but are excluded from
+            accelerated reads of this feature through this view, even when
+            ``CHALK_PLANNER_FORCE_OFFLINE_STORE_RECENT_OBSERVATIONS_READ`` is true.
+            When both retention parameters are set, the later lower bound applies. Defaults
+            to ``None``, which applies no moving retention window, and therefore retains
+            data indefinitely.
         queryable: Whether the planner includes this MaterializedFeatureView (MFV) as a candidate during planning
             for any query. Defaults to ``True``. ``False`` excludes it from reads and
             serves queries from observation tables while the MFV continues to be refreshed.

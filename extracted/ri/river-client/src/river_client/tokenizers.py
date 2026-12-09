@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 from huggingface_hub import hf_hub_download
 from huggingface_hub.errors import StrictDataclassClassValidationError
+from tokenizers import AddedToken
 from transformers import AutoTokenizer, PreTrainedTokenizerFast
 
 # Canonical model roots. Any deployment name of the form "<root>-<suffix>"
@@ -21,8 +23,15 @@ MODEL_TOKENIZER_ALIASES: dict[str, str] = {
     "Qwen/Qwen3.6-35B-A3B-FP8": "Qwen/Qwen3.6-35B-A3B",
     "Qwen/Qwen3.5-397B-A17B-FP8": "Qwen/Qwen3.5-397B-A17B-FP8",
     "Qwen/Qwen3.8-Flash-Next": "Qwen/Qwen3.8-Flash-Next",
+    # Self-mappings so context-suffixed deployment names resolve cleanly, and
+    # BF16/FP8 stay separate roots so offline caches holding only FP8 never
+    # fetch BF16.
+    "Qwen/Qwen4-35B-A3B": "Qwen/Qwen4-35B-A3B",
+    "Qwen/Qwen4-35B-A3B-FP8": "Qwen/Qwen4-35B-A3B-FP8",
     "nvidia/Kimi-K2.6-NVFP4": "nvidia/Kimi-K2.6-NVFP4",
     "moonshotai/Kimi-K3": "moonshotai/Kimi-K3",
+    "moonshotai/Kimi-K3.1-Pro": "moonshotai/Kimi-K3.1-Pro",
+    "kimi-k31-pro": "moonshotai/Kimi-K3.1-Pro",
     "nvidia/GLM-5.1-NVFP4": "nvidia/GLM-5.1-NVFP4",
     "nvidia/GLM-5.2-NVFP4": "nvidia/GLM-5.2-NVFP4",
     "GLM-5.3": "nvidia/GLM-5.3-NVFP4",
@@ -55,6 +64,12 @@ MODEL_TOKENIZER_ALIASES: dict[str, str] = {
     "meta-models/Muse-Spark-Open-816B-A42B-NVFP4": (
         "meta-models/Muse-Spark-Open-816B-A42B-NVFP4"
     ),
+    # Amazon Ergo canonical root and short config keys so suffixed aliases
+    # (e.g. ``Amazon-FMR/Ergo-bf16``, ``Amazon-FMR/Ergo-262k``) resolve to the
+    # base tokenizer repo.
+    "Amazon-FMR/Ergo": "Amazon-FMR/Ergo",
+    "ergo_mxfp4": "Amazon-FMR/Ergo",
+    "ergo_bf16": "Amazon-FMR/Ergo",
 }
 
 
@@ -77,6 +92,25 @@ def resolve_tokenizer_name(model_name: str) -> str:
 def _is_glm5_model(model_name: str) -> bool:
     lowered = model_name.lower()
     return "glm-5" in lowered or "glm5" in lowered
+
+
+def _is_qwen4_model(model_name: str) -> bool:
+    lowered = model_name.lower()
+    return "qwen4" in lowered and "qwen3.8" not in lowered
+
+
+def _has_local_qwen4_compat(tokenizer_name: str) -> bool:
+    path = Path(tokenizer_name)
+    if not path.is_dir():
+        return False
+    return (path / "tokenizer-compat" / "tokenizer.json").is_file() or (
+        (path / "tokenization_qwen4.py").is_file()
+        and (path / "tokenizer.json").is_file()
+    )
+
+
+def _is_qwen4_tokenizer_source(tokenizer_name: str) -> bool:
+    return _is_qwen4_model(tokenizer_name) or _has_local_qwen4_compat(tokenizer_name)
 
 
 def _tokenizer_asset_path(
@@ -154,6 +188,122 @@ def _load_glm5_tokenizer(
     return tokenizer
 
 
+def _load_qwen4_compat_tokenizer(
+    tokenizer_name: str,
+    *,
+    revision: str | None = None,
+    local_files_only: bool = False,
+):
+    """Load Qwen4's fast compat tokenizer when ``Qwen4Tokenizer`` cannot load.
+
+    Qwen4 checkpoints ship ``tiktoken.model`` + ``tokenization_qwen4.py`` at the
+    root alongside a Hugging Face ``tokenizer-compat/`` bundle
+    (``tokenizer.json``, ``tokenizer_config.json``, ``chat_template.jinja``).
+    When ``AutoTokenizer.from_pretrained`` fails (missing ``tiktoken.model`` in
+    a compat-only staging directory, missing ``tiktoken``, unsupported
+    ``qwen4_moe`` config validation, or ``TokenizersBackend``), initialize a
+    standard ``PreTrainedTokenizerFast`` from the compat assets.
+    """
+    tokenizer_path = Path(tokenizer_name)
+    cfg_path: Path | None = None
+    template_path: Path | None = None
+    if tokenizer_path.exists():
+        if revision is not None:
+            raise ValueError("revision cannot be combined with a local tokenizer path")
+        if tokenizer_path.is_file():
+            tok_json = tokenizer_path
+            asset_dir = tokenizer_path.parent
+        elif (tokenizer_path / "tokenizer-compat" / "tokenizer.json").is_file():
+            asset_dir = tokenizer_path / "tokenizer-compat"
+            tok_json = asset_dir / "tokenizer.json"
+        elif (tokenizer_path / "tokenizer.json").is_file():
+            asset_dir = tokenizer_path
+            tok_json = asset_dir / "tokenizer.json"
+        else:
+            raise FileNotFoundError(
+                f"Qwen4 compat tokenizer.json not found under {tokenizer_name}"
+            )
+        candidate_cfg = asset_dir / "tokenizer_config.json"
+        if candidate_cfg.is_file():
+            cfg_path = candidate_cfg
+        candidate_tmpl = asset_dir / "chat_template.jinja"
+        if candidate_tmpl.is_file():
+            template_path = candidate_tmpl
+    else:
+        prefix = "tokenizer-compat/"
+        try:
+            tok_json = _tokenizer_asset_path(
+                tokenizer_name,
+                f"{prefix}tokenizer.json",
+                revision=revision,
+                local_files_only=local_files_only,
+            )
+        except Exception:
+            prefix = ""
+            tok_json = _tokenizer_asset_path(
+                tokenizer_name,
+                "tokenizer.json",
+                revision=revision,
+                local_files_only=local_files_only,
+            )
+        try:
+            cfg_path = _tokenizer_asset_path(
+                tokenizer_name,
+                f"{prefix}tokenizer_config.json",
+                revision=revision,
+                local_files_only=local_files_only,
+            )
+        except Exception:
+            cfg_path = None
+        try:
+            template_path = _tokenizer_asset_path(
+                tokenizer_name,
+                f"{prefix}chat_template.jinja",
+                revision=revision,
+                local_files_only=local_files_only,
+            )
+        except Exception:
+            template_path = None
+
+    cfg: dict[str, Any] = (
+        json.loads(cfg_path.read_text(encoding="utf-8"))
+        if cfg_path is not None and cfg_path.is_file()
+        else {}
+    )
+    added_decoder: dict[int, AddedToken] = {}
+    for raw_id, spec in (cfg.get("added_tokens_decoder") or {}).items():
+        if isinstance(spec, dict) and "content" in spec:
+            added_decoder[int(raw_id)] = AddedToken(
+                content=str(spec["content"]),
+                lstrip=bool(spec.get("lstrip", False)),
+                rstrip=bool(spec.get("rstrip", False)),
+                single_word=bool(spec.get("single_word", False)),
+                normalized=bool(spec.get("normalized", False)),
+                special=bool(spec.get("special", False)),
+            )
+
+    fast_kwargs: dict[str, Any] = {
+        "tokenizer_file": str(tok_json),
+        "bos_token": cfg.get("bos_token"),
+        "eos_token": cfg.get("eos_token", "<|im_end|>"),
+        "unk_token": cfg.get("unk_token"),
+        "pad_token": cfg.get("pad_token", "<|endoftext|>"),
+        "clean_up_tokenization_spaces": bool(
+            cfg.get("clean_up_tokenization_spaces", False)
+        ),
+    }
+    if "model_max_length" in cfg:
+        fast_kwargs["model_max_length"] = cfg["model_max_length"]
+    if added_decoder:
+        fast_kwargs["added_tokens_decoder"] = added_decoder
+
+    tokenizer = PreTrainedTokenizerFast(**fast_kwargs)
+    if template_path is not None and template_path.is_file():
+        tokenizer.chat_template = template_path.read_text(encoding="utf-8")
+    tokenizer.name_or_path = tokenizer_name
+    return tokenizer
+
+
 def _load_tokenizer_name(
     tokenizer_name: str,
     *,
@@ -170,38 +320,58 @@ def _load_tokenizer_name(
             **kwargs,
         )
     except StrictDataclassClassValidationError:
-        # Transformers validates newer GLM-5 model configurations before it
+        # Transformers validates newer model configurations before it
         # resolves the tokenizer implementation. River only needs the tokenizer assets,
         # including the checkpoint's tool and multimodal chat template.
-        if not _is_glm5_model(tokenizer_name):
-            raise
-        return _load_glm5_tokenizer(
-            tokenizer_name,
-            revision=revision,
-            local_files_only=local_files_only,
-        )
-    except ValueError as exc:
+        if _is_glm5_model(tokenizer_name):
+            return _load_glm5_tokenizer(
+                tokenizer_name,
+                revision=revision,
+                local_files_only=local_files_only,
+            )
+        if _is_qwen4_tokenizer_source(tokenizer_name):
+            return _load_qwen4_compat_tokenizer(
+                tokenizer_name,
+                revision=revision,
+                local_files_only=local_files_only,
+            )
+        raise
+    except (ImportError, KeyError, OSError, TypeError, ValueError) as exc:
         # Observed with the locked transformers 4.57.1/5.6.0 paths when GLM-5
         # returns a TokenizersBackend object instead of a PreTrainedTokenizer.
-        if not _is_glm5_model(tokenizer_name) or "TokenizersBackend" not in str(exc):
-            raise
-        return _load_glm5_tokenizer(
-            tokenizer_name,
-            revision=revision,
-            local_files_only=local_files_only,
-        )
+        if (
+            isinstance(exc, ValueError)
+            and _is_glm5_model(tokenizer_name)
+            and "TokenizersBackend" in str(exc)
+        ):
+            return _load_glm5_tokenizer(
+                tokenizer_name,
+                revision=revision,
+                local_files_only=local_files_only,
+            )
+        if _is_qwen4_tokenizer_source(tokenizer_name):
+            return _load_qwen4_compat_tokenizer(
+                tokenizer_name,
+                revision=revision,
+                local_files_only=local_files_only,
+            )
+        raise
 
     # The same locked transformers paths can also return TokenizersBackend
     # successfully, so normalize that case before River uses chat templating.
-    if (
-        _is_glm5_model(tokenizer_name)
-        and type(tokenizer).__name__ == "TokenizersBackend"
-    ):
-        return _load_glm5_tokenizer(
-            tokenizer_name,
-            revision=revision,
-            local_files_only=local_files_only,
-        )
+    if type(tokenizer).__name__ == "TokenizersBackend":
+        if _is_glm5_model(tokenizer_name):
+            return _load_glm5_tokenizer(
+                tokenizer_name,
+                revision=revision,
+                local_files_only=local_files_only,
+            )
+        if _is_qwen4_tokenizer_source(tokenizer_name):
+            return _load_qwen4_compat_tokenizer(
+                tokenizer_name,
+                revision=revision,
+                local_files_only=local_files_only,
+            )
     return tokenizer
 
 

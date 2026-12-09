@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 from ..models.runtime import Runtime
 from ..models.site_create_application_licence_source import SiteCreateApplicationLicenceSource
 from ..models.site_create_canonical_host import SiteCreateCanonicalHost
+from ..models.site_create_schedule import SiteCreateSchedule
 from ..models.site_source import SiteSource
 from ..models.stack_type import StackType
 from ..types import UNSET, Unset
@@ -171,6 +172,8 @@ class SiteCreate:
             prevent.
 
             Omit it, or send an empty string, to use Zinn®'s pool.
+        schedule (SiteCreateSchedule | Unset): `cleaner_schedule` only. How often each site is cleaned automatically;
+            `off` stops it. A site without the cleaner add-on is skipped `needs_addon`.
         canonical_host (SiteCreateCanonicalHost | Unset): Which of the site's two hostnames serves; the other is
             published and permanently redirects to it, so the site is never reachable at two addresses at once. Chosen **at
             deploy** rather than corrected afterwards: the alias is attached and redirected as part of bringing the site up,
@@ -292,6 +295,7 @@ class SiteCreate:
     use_own_dns: bool | Unset = UNSET
     cdn_tier: str | Unset = UNSET
     cdn_account_id: str | Unset = UNSET
+    schedule: SiteCreateSchedule | Unset = UNSET
     canonical_host: SiteCreateCanonicalHost | Unset = UNSET
     create_mailbox: bool | Unset = UNSET
     site_title: str | Unset = UNSET
@@ -405,6 +409,10 @@ class SiteCreate:
 
         cdn_account_id = self.cdn_account_id
 
+        schedule: str | Unset = UNSET
+        if not isinstance(self.schedule, Unset):
+            schedule = self.schedule.value
+
         canonical_host: str | Unset = UNSET
         if not isinstance(self.canonical_host, Unset):
             canonical_host = self.canonical_host.value
@@ -514,6 +522,8 @@ class SiteCreate:
             field_dict["cdn_tier"] = cdn_tier
         if cdn_account_id is not UNSET:
             field_dict["cdn_account_id"] = cdn_account_id
+        if schedule is not UNSET:
+            field_dict["schedule"] = schedule
         if canonical_host is not UNSET:
             field_dict["canonical_host"] = canonical_host
         if create_mailbox is not UNSET:
@@ -714,6 +724,13 @@ class SiteCreate:
 
         cdn_account_id = d.pop("cdn_account_id", UNSET)
 
+        _schedule = d.pop("schedule", UNSET)
+        schedule: SiteCreateSchedule | Unset
+        if isinstance(_schedule, Unset):
+            schedule = UNSET
+        else:
+            schedule = SiteCreateSchedule(_schedule)
+
         _canonical_host = d.pop("canonical_host", UNSET)
         canonical_host: SiteCreateCanonicalHost | Unset
         if isinstance(_canonical_host, Unset):
@@ -824,6 +841,7 @@ class SiteCreate:
             use_own_dns=use_own_dns,
             cdn_tier=cdn_tier,
             cdn_account_id=cdn_account_id,
+            schedule=schedule,
             canonical_host=canonical_host,
             create_mailbox=create_mailbox,
             site_title=site_title,

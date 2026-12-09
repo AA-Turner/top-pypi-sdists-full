@@ -455,6 +455,9 @@ def turbo_prefill_from_paged_cache_varlen(
     # SIMT decode and verify kernels do. The CuTeDSL route has no ring read.
     ring=None,
     out: torch.Tensor | None = None,  # (total_q, H_q, D) rows either route writes in place
+    # Per-token KV block selections (tkv.kernels.cuda.prefill.block_sparse.BlockSparseKV):
+    # the int8 route's block-sparse walk, which has no CuTeDSL twin.
+    block_sparse=None,
     num_stages: int = 1,  # CuTeDSL route: the packed-code ring depth (TurboAttnCute.codec_ring)
     tile_n: int | None = None,  # CuTeDSL route: keys per block; None is prefill_tile_n(head_dim)
 ) -> torch.Tensor:
@@ -714,8 +717,14 @@ def turbo_prefill_from_paged_cache_varlen(
                 ancestor_mask=ancestor_mask,
                 ring=ring,
                 out=out,
+                block_sparse=block_sparse,
             )
         report_fallback(_why)
+    if block_sparse is not None:
+        raise RuntimeError(
+            "block-sparse prefill runs only on the int8 route, which this launch did not take "
+            "(TKV_PREFILL_INT8 off, or turbo_attn_int8_unsupported_reason named a cause above)"
+        )
     _record_route("cutedsl", k_bit_width, v_bit_width, kv_cache)
     _decline = _hybrid or window_size_left is not None or window_size_right is not None
     if num_splits == 1:  # an under-filled grid splits its KV walk (cute_prefill_split)

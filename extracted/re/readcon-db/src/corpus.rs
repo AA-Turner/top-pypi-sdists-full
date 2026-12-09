@@ -458,6 +458,7 @@ impl ConCorpus {
                 )));
             }
         } else {
+            reject_remote_lmdb_path(&path)?;
             fs::create_dir_all(&path)?;
         }
         let mut opts = EnvOpenOptions::new();
@@ -3282,6 +3283,146 @@ impl<'a> IngestSession<'a> {
     }
 }
 
+/// Leading mount roots that are write-once or lack POSIX mmap/flock coherence
+/// for live LMDB environments (`data.mdb` + `lock.mdb`).
+const DISALLOWED_REMOTE_ROOTS: &[&str] = &["dcache", "pnfs"];
+
+/// Filesystem types reported in `/proc/self/mountinfo` that corrupt or refuse
+/// live LMDB write environments.
+const DISALLOWED_REMOTE_FSTYPES: &[&str] = &[
+    "nfs",
+    "nfs4",
+    "davfs",
+    "fuse.davfs",
+    "fuse.rclone",
+    "fuse.webdav",
+    "fuse.s3fs",
+    "fuse.gcsfuse",
+    "cifs",
+    "smb3",
+    "dcache",
+    "pnfs",
+];
+
+fn is_disallowed_remote_fstype(fstype: &str) -> bool {
+    let lower = fstype.to_ascii_lowercase();
+    DISALLOWED_REMOTE_FSTYPES.iter().any(|t| *t == lower)
+}
+
+fn unescape_mountinfo_field(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 3 < bytes.len() {
+            let d0 = bytes[i + 1];
+            let d1 = bytes[i + 2];
+            let d2 = bytes[i + 3];
+            if (b'0'..=b'7').contains(&d0)
+                && (b'0'..=b'7').contains(&d1)
+                && (b'0'..=b'7').contains(&d2)
+            {
+                let val = ((d0 - b'0') << 6) | ((d1 - b'0') << 3) | (d2 - b'0');
+                out.push(val);
+                i += 4;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Find the filesystem type of the longest-prefix mount containing `target`
+/// from `/proc/self/mountinfo` contents.
+fn mountinfo_fstype_for_path(mountinfo: &str, target: &Path) -> Option<(String, String)> {
+    let mut best: Option<(usize, String, String)> = None;
+    for line in mountinfo.lines() {
+        let Some((pre, post)) = line.split_once(" - ") else {
+            continue;
+        };
+        let mut pre_fields = pre.split_whitespace();
+        let Some(mount_raw) = pre_fields.nth(4) else {
+            continue;
+        };
+        let Some(fstype) = post.split_whitespace().next() else {
+            continue;
+        };
+        let mount_str = unescape_mountinfo_field(mount_raw);
+        let mount_path = Path::new(&mount_str);
+        if target == mount_path || target.starts_with(mount_path) {
+            let depth = mount_str.len();
+            if best.as_ref().is_none_or(|(b, _, _)| depth > *b) {
+                best = Some((depth, mount_str, fstype.to_string()));
+            }
+        }
+    }
+    best.map(|(_, mp, fs)| (mp, fs))
+}
+
+fn check_known_remote_prefix(path: &Path) -> Option<&'static str> {
+    let mut comps = path.components();
+    if !matches!(comps.next(), Some(std::path::Component::RootDir)) {
+        return None;
+    }
+    if let Some(std::path::Component::Normal(first)) = comps.next() {
+        if let Some(s) = first.to_str() {
+            for &root in DISALLOWED_REMOTE_ROOTS {
+                if s.eq_ignore_ascii_case(root) {
+                    return Some(root);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Refuse live writable LMDB environments on write-once or remote filesystems
+/// such as dCache (`/dcache`), pNFS (`/pnfs`), NFS, or WebDAV FUSE mounts.
+pub(crate) fn reject_remote_lmdb_path(path: &Path) -> Result<()> {
+    if let Some(root) = check_known_remote_prefix(path) {
+        return Err(Error::Message(format!(
+            "refusing live LMDB ingest under /{root} ({}): dCache/pNFS and remote filesystems lack POSIX mmap/flock coherence; ingest on local storage, close writers, then drain/stage data.mdb",
+            path.display()
+        )));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut probe = Some(path);
+        let mut resolved = None;
+        while let Some(cur) = probe {
+            if cur.exists() {
+                if let Ok(canon) = fs::canonicalize(cur) {
+                    resolved = Some(canon);
+                    break;
+                }
+            }
+            probe = cur.parent();
+        }
+        if let Some(canon) = resolved {
+            if let Some(root) = check_known_remote_prefix(&canon) {
+                return Err(Error::Message(format!(
+                    "refusing live LMDB ingest under /{root} ({} -> {}): dCache/pNFS and remote filesystems lack POSIX mmap/flock coherence; ingest on local storage, close writers, then drain/stage data.mdb",
+                    path.display(),
+                    canon.display()
+                )));
+            }
+            if let Ok(mountinfo) = fs::read_to_string("/proc/self/mountinfo") {
+                if let Some((mp, fstype)) = mountinfo_fstype_for_path(&mountinfo, &canon) {
+                    if is_disallowed_remote_fstype(&fstype) {
+                        return Err(Error::Message(format!(
+                            "refusing live LMDB ingest on remote filesystem type {fstype} mounted at {mp} ({}): LMDB requires local POSIX mmap/flock; ingest locally, close writers, then drain/stage data.mdb",
+                            path.display()
+                        )));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5257,5 +5398,90 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn con_spec_v4_ingest_and_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ConCorpus::open(dir.path()).unwrap();
+        let src = std::fs::read_to_string(fixture("tiny_cuh2.convel")).unwrap();
+        let mut lines: Vec<&str> = src.lines().collect();
+        let v4_meta = r#"{"con_spec_version":4,"time":25.0,"timestep":0.5,"sections":["velocities"],"units":{"length":"angstrom","energy":"eV","mass":"amu","time":"ps"}}"#;
+        lines[1] = v4_meta;
+        let v4_text = format!("{}\n", lines.join("\n"));
+
+        assert_eq!(db.append_trajectory_str(77, &v4_text, "v4-rt").unwrap(), 1);
+        let key = FrameKey {
+            traj_id: 77,
+            frame_idx: 0,
+        };
+        assert_eq!(db.get_frame_text(key).unwrap(), v4_text);
+        let frame = db.get_frame(key).unwrap();
+        assert_eq!(frame.header.spec_version, 4);
+        assert_eq!(frame.header.time(), Some(25.0));
+        assert_eq!(frame.header.timestep(), Some(0.5));
+        assert!(frame.has_velocities());
+    }
+
+    #[test]
+    fn rejects_dcache_and_pnfs_paths_without_creating_dir() {
+        for bad in [
+            "/dcache/proj/campaign/corpus",
+            "/pnfs/grid.sara.nl/data/proj/corpus",
+            "/dcache",
+            "/pnfs",
+        ] {
+            let err = ConCorpus::open(bad)
+                .err()
+                .expect("expected ConCorpus::open to refuse remote path")
+                .to_string();
+            assert!(
+                err.contains("refusing live LMDB ingest"),
+                "expected remote refusal for {bad}, got: {err}"
+            );
+            let err_shard = crate::ShardedConCorpus::open(bad, 4)
+                .err()
+                .expect("expected ShardedConCorpus::open to refuse remote path")
+                .to_string();
+            assert!(
+                err_shard.contains("refusing live LMDB ingest"),
+                "expected shard remote refusal for {bad}, got: {err_shard}"
+            );
+        }
+    }
+
+    #[test]
+    fn local_paths_named_like_dcache_substrings_remain_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let ok_path = dir.path().join("dcache_staging_local").join("pnfs_copy");
+        reject_remote_lmdb_path(&ok_path).unwrap();
+        let _db = ConCorpus::open(&ok_path).unwrap();
+    }
+
+    #[test]
+    fn mountinfo_parser_detects_remote_lmdb_mounts_by_longest_prefix() {
+        let sample = "\
+22 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw
+55 22 0:42 / /mnt/remote rw,relatime - nfs4 server:/export rw
+56 22 0:43 / /mnt/remote/local_scratch rw,relatime - xfs /dev/nvme0n1 rw
+57 22 0:44 / /mnt/webdav\\040store rw,relatime - fuse.davfs https://webdav.example/ rw
+";
+        let (mp, fs) =
+            mountinfo_fstype_for_path(sample, Path::new("/mnt/remote/campaign/db")).unwrap();
+        assert_eq!(mp, "/mnt/remote");
+        assert_eq!(fs, "nfs4");
+        assert!(is_disallowed_remote_fstype(&fs));
+
+        let (mp_local, fs_local) =
+            mountinfo_fstype_for_path(sample, Path::new("/mnt/remote/local_scratch/db")).unwrap();
+        assert_eq!(mp_local, "/mnt/remote/local_scratch");
+        assert_eq!(fs_local, "xfs");
+        assert!(!is_disallowed_remote_fstype(&fs_local));
+
+        let (mp_dav, fs_dav) =
+            mountinfo_fstype_for_path(sample, Path::new("/mnt/webdav store/corpus")).unwrap();
+        assert_eq!(mp_dav, "/mnt/webdav store");
+        assert_eq!(fs_dav, "fuse.davfs");
+        assert!(is_disallowed_remote_fstype(&fs_dav));
     }
 }

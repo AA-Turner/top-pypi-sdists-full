@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: great-tables
-Version: 1.2.0
+Version: 1.3.0
 Summary: Easily generate information-rich, publication-quality tables from Python.
 Author-email: Richard Iannone <rich@posit.co>
 License: MIT License
@@ -26,7 +26,9 @@ License: MIT License
         SOFTWARE.
         
 Project-URL: homepage, https://github.com/posit-dev/great-tables
+Project-URL: repository, https://github.com/posit-dev/great-tables
 Project-URL: documentation, https://posit-dev.github.io/great-tables/
+Project-URL: bug_tracker, https://github.com/posit-dev/great-tables/issues
 Keywords: tables
 Classifier: Intended Audience :: End Users/Desktop
 Classifier: Intended Audience :: Financial and Insurance Industry
@@ -49,11 +51,9 @@ Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: multimark>=0.1.3
-Requires-Dist: importlib-metadata
 Requires-Dist: nokap>=0.1.0
-Requires-Dist: typing_extensions>=3.10.0.0
 Requires-Dist: Babel>=2.13.1
-Requires-Dist: importlib-resources
+Requires-Dist: narwhals>=2.11
 Provides-Extra: all
 Requires-Dist: great_tables[extra]; extra == "all"
 Requires-Dist: great_tables[widget]; extra == "all"
@@ -62,34 +62,33 @@ Requires-Dist: great_tables[panel]; extra == "all"
 Requires-Dist: great_tables[solara]; extra == "all"
 Requires-Dist: great_tables[marimo]; extra == "all"
 Requires-Dist: great_tables[gridwell]; extra == "all"
+Requires-Dist: great_tables[brand]; extra == "all"
 Requires-Dist: great_tables[dev]; extra == "all"
 Provides-Extra: extra
-Requires-Dist: css-inline<0.21,>=0.20.2; extra == "extra"
+Requires-Dist: css-inline<0.26,>=0.22.0; extra == "extra"
 Requires-Dist: selenium>=4.18.1; extra == "extra"
 Requires-Dist: Pillow>=10.2.0; extra == "extra"
 Provides-Extra: widget
 Requires-Dist: anywidget>=0.9; extra == "widget"
-Requires-Dist: narwhals; extra == "widget"
 Provides-Extra: gridwell
 Requires-Dist: gridwell>=0.1.0; extra == "gridwell"
 Provides-Extra: streamlit
 Requires-Dist: streamlit>=1.56; extra == "streamlit"
-Requires-Dist: narwhals; extra == "streamlit"
 Provides-Extra: panel
 Requires-Dist: panel>=1.6.2; extra == "panel"
-Requires-Dist: narwhals; extra == "panel"
 Provides-Extra: solara
 Requires-Dist: solara>=1.40; extra == "solara"
 Requires-Dist: anywidget>=0.9; extra == "solara"
-Requires-Dist: narwhals; extra == "solara"
 Provides-Extra: marimo
 Requires-Dist: marimo>=0.19.8; extra == "marimo"
 Requires-Dist: anywidget>=0.9; extra == "marimo"
-Requires-Dist: narwhals; extra == "marimo"
+Provides-Extra: brand
+Requires-Dist: brand_yml>=0.2.0; extra == "brand"
 Provides-Extra: dev
 Requires-Dist: great_tables[dev-no-pandas]; extra == "dev"
 Requires-Dist: ibis-framework[duckdb]; extra == "dev"
-Requires-Dist: pandas; extra == "dev"
+Requires-Dist: sqlglot!=30.34.0; extra == "dev"
+Requires-Dist: pandas>=2.1.0; extra == "dev"
 Requires-Dist: plotnine; extra == "dev"
 Requires-Dist: numpy>=1.22.4; extra == "dev"
 Requires-Dist: streamlit; extra == "dev"
@@ -102,15 +101,15 @@ Requires-Dist: python-fasthtml; extra == "dev"
 Provides-Extra: dev-no-pandas
 Requires-Dist: ruff==0.17.4; extra == "dev-no-pandas"
 Requires-Dist: anywidget; extra == "dev-no-pandas"
+Requires-Dist: brand_yml>=0.2.0; extra == "dev-no-pandas"
 Requires-Dist: duckdb; extra == "dev-no-pandas"
 Requires-Dist: jupyter; extra == "dev-no-pandas"
 Requires-Dist: gt-extras>=0.0.7; extra == "dev-no-pandas"
 Requires-Dist: hypothesis; extra == "dev-no-pandas"
 Requires-Dist: jsonschema; extra == "dev-no-pandas"
-Requires-Dist: narwhals; extra == "dev-no-pandas"
-Requires-Dist: polars; extra == "dev-no-pandas"
+Requires-Dist: polars>=0.20.31; extra == "dev-no-pandas"
 Requires-Dist: pre-commit>=3.2.0; extra == "dev-no-pandas"
-Requires-Dist: pyarrow; extra == "dev-no-pandas"
+Requires-Dist: pyarrow>=14.0.0; extra == "dev-no-pandas"
 Requires-Dist: pyright>=1.1.244; extra == "dev-no-pandas"
 Requires-Dist: pytest>=3; extra == "dev-no-pandas"
 Requires-Dist: pytest-cov; extra == "dev-no-pandas"
@@ -148,8 +147,6 @@ With **Great Tables** anyone can make wonderful-looking tables in Python. The ph
 
 <div align="center">
 <a href="https://posit-dev.github.io/great-tables/examples/"><img src="https://posit-dev.github.io/great-tables/assets/readme_showcase.webp" width="880px" alt="An animation that cycles through eight tables made with Great Tables: country populations with flags and nanoplots, S&P 500 months with line and bar nanoplots, the fastest cars in gtcars with spanners and a footnote, a heatmap of solar zenith angles, Paris Métro stations with line logos, gas-phase reaction rates with chemical formulas, best-selling pizzas with summary rows, and an interactive table of Ontario's municipalities with column filters and profiles."></a>
-<br>
-<sub>Every table here is made with <b>Great Tables</b> from its own datasets (<a href="https://github.com/posit-dev/great-tables/blob/main/scripts/make_readme_showcase.py">see the code</a>).</sub>
 </div>
 
 ## What You Can Do
@@ -158,16 +155,16 @@ With **Great Tables** anyone can make wonderful-looking tables in Python. The ph
 - **Format values** with nearly 30 `fmt_*()` methods: numbers, currencies, percentages, dates and times, durations, scientific notation, units, chemical formulas, Markdown, icons, flags, and images, in any of over 500 locales ([User Guide](https://posit-dev.github.io/great-tables/user-guide/formatting-values.html)).
 - **Plot in cells** with nanoplots: small line, bar, and box plots made from a cell's values ([User Guide](https://posit-dev.github.io/great-tables/user-guide/nanoplots.html)).
 - **Color cells by their values** with `data_color()`, for heatmaps and highlights ([User Guide](https://posit-dev.github.io/great-tables/user-guide/colorizing-with-data.html)).
-- **Style anything**, from a single cell to the whole table, with `tab_style()`, `tab_options()`, and premade themes from `opt_stylize()` ([User Guide](https://posit-dev.github.io/great-tables/user-guide/premade-themes.html)).
+- **Style anything**, from a single cell to the whole table, with `tab_style()`, `tab_options()`, and premade themes from `opt_stylize()` ([User Guide](https://posit-dev.github.io/great-tables/user-guide/themes.html)).
 - **Summarize** groups of rows, and the whole table, with summary rows ([User Guide](https://posit-dev.github.io/great-tables/user-guide/summary-rows.html)).
 - **Make it interactive** with `GTI`: sorting, searching, column filters, column profiles, pagination, and row selection, in the browser or in Shiny, Streamlit, Panel, Solara, and marimo apps ([User Guide](https://posit-dev.github.io/great-tables/user-guide/interactive-tables.html)).
-- **Export** to HTML, LaTeX, or an image or PDF file ([User Guide](https://posit-dev.github.io/great-tables/user-guide/exporting-and-saving.html)).
+- **Export** to HTML, LaTeX, or an image or PDF file, and save as a Word document, an Excel workbook, a PowerPoint slide, Typst, RTF, or SVG ([User Guide](https://posit-dev.github.io/great-tables/user-guide/exporting-and-saving.html)).
 
 <div align="center">
 <img src="https://posit-dev.github.io/great-tables/assets/the_components_of_a_table.svg" width="800px">
 </div>
 
-It all begins with **table data** in the form of a Polars or Pandas DataFrame, or a PyArrow table. You then decide how to compose your output table with the elements and formatting you need for the task at hand. Finally, the table is rendered to HTML (the default option), to LaTeX, or to an image file.
+It all begins with **table data** in the form of a Polars or Pandas DataFrame, or a PyArrow table. You then decide how to compose your output table with the elements and formatting you need for the task at hand. Finally, the table is rendered to HTML (the default option), to LaTeX, to an image file, or to a document, spreadsheet, or slide of its own.
 
 ## A Quick Example
 
@@ -238,11 +235,34 @@ cars = data.pl.gtcars.select(
 
 <div align="center">
 <a href="https://posit-dev.github.io/great-tables/user-guide/interactive-tables.html"><img src="https://posit-dev.github.io/great-tables/assets/readme_gti_demo.webp" width="880px" alt="An animation of a GTI table of the cars in gtcars being used: the cars are sorted by horsepower, filtered to convertibles with the Body column's filter, searched for Ferrari, the two cars left are downloaded as a CSV file, and the filters are shown as text, before the view is reset. Profiles of the HP and Price columns change with the rows shown."></a>
-<br>
-<sub>A <code>GTI</code> table, sorted, filtered, searched, and downloaded as CSV in the browser (<a href="https://github.com/posit-dev/great-tables/blob/main/scripts/make_readme_gti_demo.py">see the code</a>).</sub>
 </div>
 
-The table works on its own in the browser (in a notebook, a Quarto document, or a saved HTML file), and in Python apps, where the app can read and set what the reader filters, sorts, and selects. See [Interactive Tables](https://posit-dev.github.io/great-tables/user-guide/interactive-tables.html) in the User Guide to get started.
+Beyond that, a few more `i_*()` methods give readers:
+
+- **Filters and profiles** for each column: facets, ranges, dates, and text, with small charts of each column's values that follow the rows kept (`i_cols_filter()`, `i_cols_profile()`).
+- **A starting view**, set as a filter query, a sort, and row groups, like `i_view(filter='mfr in ("Ferrari", "Lamborghini")', sort="-hp")`. Readers can see the view as that same text and edit it.
+- **Row selection, row details, and linked tables**: details (a text or a whole `GT` table) open under a row, and the rows selected in one table filter another on the same page, with no server (`i_selection()`, `i_row_details()`, `i_link()`).
+- **Wide tables made to fit**: pinned columns, and narrow screens that scroll the table, stack its rows as cards, or hide the less important columns (`i_cols_pin()`, `i_responsive()`).
+- **Exports** of the rows shown, or only those selected, to the clipboard or as CSV, TSV, or JSON files (`i_export()`).
+
+The table works on its own in the browser: in a notebook, a Quarto document, or a saved HTML file. It also works in Python apps, where the app can read and set what the reader filters, sorts, and selects. There's a notebook widget, and components for marimo, Shiny, Streamlit, Panel, and Solara. Flask, Django, and FastHTML can serve it in their own pages. An existing `GT` table can also get sorting, searching, and paging with `opt_interactive()`.
+
+To get started, see [Making Tables Interactive](https://posit-dev.github.io/great-tables/user-guide/interactive-tables.html) in the User Guide. [GTI Tables](https://posit-dev.github.io/great-tables/user-guide/gti-tables.html) goes through each feature. [GTI in Python and Apps](https://posit-dev.github.io/great-tables/user-guide/gti-in-python-and-apps.html) has an app for each framework, and most of them run right in your browser.
+
+## Word, Excel, PowerPoint, Typst, and SVG
+
+A table can leave the web page, too. With [gridwell](https://github.com/rich-iannone/gridwell) installed, `gtsave()` saves it as a Word document, an Excel workbook, a PowerPoint slide, Typst, RTF, or SVG, and the file's extension picks the format. Each file has a table of that format's own kind, written without a browser:
+
+- **Word and PowerPoint** get native tables that can be edited. In Word, the title and notes have paragraph styles of their own, so the document's look can be changed there.
+- **Excel** gets cells that hold the numbers behind the formatted text, with number formats to show them, so the values can still be summed and sorted.
+- **Typst** gets a `#table()` to include in a Typst document, or in a Quarto document rendered to PDF with Typst.
+- **SVG** gets a vector image of the table that stays sharp at any size, with its text kept as text.
+
+<div align="center">
+<a href="https://posit-dev.github.io/great-tables/user-guide/exporting-and-saving.html#saving-documents"><img src="https://posit-dev.github.io/great-tables/assets/readme_formats.webp" width="880px" alt="One table of pizza sales by type and quarter, saved by gtsave() in six file formats. It is shown as a Word page, an Excel sheet with its row and column headings, a PowerPoint slide, a Typst page, and an SVG image. Each has the title, the Quarter spanner, the colored Total column, the All types grand summary row, and the source note."></a>
+</div>
+
+The table's code, and each of these files to download, are in [Exporting and Saving Tables](https://posit-dev.github.io/great-tables/user-guide/exporting-and-saving.html#saving-documents) in the User Guide.
 
 ## Datasets
 
@@ -290,6 +310,12 @@ You can also install [Great Tables from Conda-Forge](https://anaconda.org/conda-
 
 ```bash
 conda install conda-forge::great_tables
+```
+
+Saving a table as a Word, Excel, PowerPoint, RTF, Typst, or SVG file needs the `gridwell` extra:
+
+```bash
+pip install "great_tables[gridwell]"
 ```
 
 Some ways of using interactive tables from Python need an extra: `great_tables[widget]` for a Jupyter widget, or `great_tables[streamlit]`, `great_tables[panel]`, `great_tables[solara]`, or `great_tables[marimo]` for those apps (e.g., `pip install "great_tables[widget]"`).

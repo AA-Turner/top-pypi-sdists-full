@@ -109,13 +109,7 @@ class TerminalMixin:
         # Behind the open's snapshot writes too: an interrupted close may get here before
         # `_close_finalize` settled them, so shut that gate now, without waiting (plan O3).
         self._settle_open_snapshot(time.monotonic())
-        block: dict[str, Any] = {**(accounting or {})}
-        if deferred:
-            block["deferred"] = True
-        block["ended_at"] = ended_at
-        if deferred:
-            block["pending_at_exit"] = pending_count
-        block["session_id"] = self.session_id
+        block = {**(accounting or {}), **close_facts(ended_at, self.session_id, pending_count if deferred else None)}
         body: dict[str, Any] = {
             "status": status,
             "ended_at": ended_at,
@@ -331,4 +325,4 @@ def _is_final_letter_at(path: Any) -> bool:
     return isinstance(op, dict) and is_final_letter(op, str(op.get("last_error") or ""))
 from probe.sdk.run.closing.status import _TERMINAL_STATUSES  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.metrics.values import _now  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.run.summary import _summary_wire, _with_finish_accounting  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.run.summary import _summary_wire, _with_finish_accounting, close_facts  # noqa: E402 -- pieces need each other; the front door loads this one first

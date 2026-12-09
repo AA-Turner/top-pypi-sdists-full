@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from typing import cast as typing_cast
 
 from snap7.util import get_real, get_int, set_int
-from snap7.error import check_error, S7ProtocolError, S7StalePacketError, S7PacketLostError
+from snap7.error import check_error, S7Error, S7ProtocolError, S7StalePacketError, S7PacketLostError
 from snap7.s7protocol import S7Protocol
 from snap7.server import Server
 from snap7.client import Client
@@ -194,6 +194,90 @@ class TestClient(unittest.TestCase):
         self.assertEqual(result_values[1], test_values[1])
         self.assertEqual(result_values[2], test_values[2])
 
+    def test_read_multi_vars_optimizer_counters_and_timers(self) -> None:
+        """With the optimizer on, counter and timer items read the same elements as without it."""
+        self.client.db_write(1, 0, bytearray(b"\xaa\xbb\xcc\xdd"))
+        self.client.ct_write(3, 2, bytearray(b"\x01\x02\x03\x04"))
+        self.client.tm_write(5, 1, bytearray(b"\x05\x06"))
+        layouts = [
+            # A counter and a timer next to a DB item: one multi-item request.
+            [
+                {"area": Area.DB, "db_number": 1, "start": 0, "size": 4},
+                {"area": Area.CT, "db_number": 0, "start": 3, "size": 2},
+                {"area": Area.TM, "db_number": 0, "start": 5, "size": 1},
+            ],
+            # Two adjacent counters that the optimizer would merge into one block.
+            [
+                {"area": Area.CT, "db_number": 0, "start": 3, "size": 1},
+                {"area": Area.CT, "db_number": 0, "start": 4, "size": 1},
+            ],
+        ]
+        for items in layouts:
+            self.client.use_optimizer = False
+            _, expected = self.client.read_multi_vars(items)
+            self.client.use_optimizer = True
+            _, optimized = self.client.read_multi_vars(items)
+            self.assertEqual(expected, optimized)
+        self.assertEqual(
+            [bytearray(b"\xaa\xbb\xcc\xdd"), bytearray(b"\x01\x02\x03\x04"), bytearray(b"\x05\x06")],
+            self.client.read_multi_vars(layouts[0])[1],
+        )
+
+    def test_read_multi_vars_ctypes_uses_word_len(self) -> None:
+        """Amount counts elements of the item's WordLen, as in native Cli_ReadMultiVars."""
+        db = 1
+        payload = bytearray(range(1, 25))
+        self.client.db_write(db, 100, payload)
+
+        # (WordLen, Start, Amount, expected bytes)
+        specs = [
+            (WordLen.Word, 100, 2, payload[0:4]),
+            (WordLen.DWord, 104, 2, payload[4:12]),
+            (WordLen.Real, 112, 2, payload[12:20]),
+            (WordLen.Byte, 120, 4, payload[20:24]),
+        ]
+        data_items = (S7DataItem * len(specs))()
+        buffers = []
+        for di, (word_len, start, amount, expected) in zip(data_items, specs):
+            di.Area = c_int32(Area.DB.value)
+            di.WordLen = c_int32(word_len.value)
+            di.DBNumber = c_int32(db)
+            di.Start = c_int32(start)
+            di.Amount = c_int32(amount)
+            buffer = create_string_buffer(len(expected))
+            buffers.append(buffer)
+            di.pData = cast(pointer(buffer), POINTER(c_uint8))
+
+        result, data_items = self.client.read_multi_vars(data_items)
+        self.assertEqual(0, result)
+        for di, (_, _, _, expected) in zip(data_items, specs):
+            self.assertEqual(bytes(expected), bytes(di.pData[: len(expected)]))
+
+    def test_read_multi_vars_ctypes_counters_and_timers(self) -> None:
+        """As in native Cli_ReadMultiVars, CT and TM items are read as counters and timers whatever their WordLen."""
+        self.client.ct_write(3, 2, bytearray(b"\x01\x02\x03\x04"))
+        self.client.tm_write(5, 1, bytearray(b"\x05\x06"))
+        # (Area, WordLen, Start, Amount, expected bytes)
+        specs = [
+            (Area.CT, WordLen.Byte, 3, 2, b"\x01\x02\x03\x04"),
+            (Area.TM, 0, 5, 1, b"\x05\x06"),
+        ]
+        data_items = (S7DataItem * len(specs))()
+        buffers = []
+        for di, (area, word_len, start, amount, expected) in zip(data_items, specs):
+            di.Area = c_int32(area.value)
+            di.WordLen = c_int32(word_len)
+            di.Start = c_int32(start)
+            di.Amount = c_int32(amount)
+            buffer = create_string_buffer(len(expected))
+            buffers.append(buffer)
+            di.pData = cast(pointer(buffer), POINTER(c_uint8))
+
+        result, data_items = self.client.read_multi_vars(data_items)
+        self.assertEqual(0, result)
+        for di, (_, _, _, _, expected) in zip(data_items, specs):
+            self.assertEqual(expected, bytes(di.pData[: len(expected)]))
+
     def test_upload(self) -> None:
         """Test uploading a block from PLC using real S7 protocol."""
         # Write some data to DB1 first
@@ -206,13 +290,25 @@ class TestClient(unittest.TestCase):
         # The uploaded data should contain what we wrote
         self.assertEqual(result[0:4], test_data)
 
-    @unittest.skip("Async upload not fully implemented")
     def test_as_upload(self) -> None:
-        """Test async upload (not fully implemented)."""
+        self.client.db_write(db_number, 0, bytearray([0x11, 0x22, 0x33, 0x44]))
+        expected = self.client.upload(db_number)
         _buffer = typing_cast(Array[c_int32], buffer_type())
-        size = sizeof(_buffer)
-        self.client.as_upload(1, _buffer, size)
-        self.assertRaises(RuntimeError, self.client.wait_as_completion, 500)
+        self.assertEqual(0, self.client.as_upload(db_number, _buffer, sizeof(_buffer)))
+        self.assertEqual(0, self.client.wait_as_completion(500))
+        self.assertEqual(bytes(_buffer)[: len(expected)], bytes(expected))
+
+    def test_as_upload_small_buffer(self) -> None:
+        self.client.db_write(db_number, 0, bytearray([0x11, 0x22, 0x33, 0x44]))
+        # The second size is larger than the buffer itself: nothing may be written past its end.
+        for size in (2, 600):
+            backing = (c_uint8 * 8)(*[0xEE] * 8)
+            data = (c_uint8 * 2).from_buffer(backing)
+            with self.assertRaises(S7Error) as caught:
+                self.client.as_upload(db_number, data, size)
+            self.assertEqual(caught.exception.error_code, 0x02100000)
+            self.assertEqual(list(backing), [0x11, 0x22] + [0xEE] * 6)
+            self.assertRaises(RuntimeError, self.client.wait_as_completion, 500)
 
     def test_download(self) -> None:
         """Test downloading a block to PLC using real S7 protocol."""
@@ -664,13 +760,31 @@ class TestClient(unittest.TestCase):
 
     def test_as_full_upload(self) -> None:
         # Cli_AsFullUpload
-        self.client.as_full_upload(Block.DB, 1)
-        self.assertRaises(RuntimeError, self.client.wait_as_completion, 500)
+        with patch.object(self.client, "full_upload", wraps=self.client.full_upload) as full_upload:
+            self.assertEqual(0, self.client.as_full_upload(Block.DB, 1))
+        full_upload.assert_called_once_with(Block.DB, 1)
+        self.assertEqual(0, self.client.wait_as_completion(500))
 
     def test_as_list_blocks_of_type(self) -> None:
-        data = typing_cast(Array[c_int], (c_uint16 * 10)())
-        self.client.as_list_blocks_of_type(Block.DB, data, 0)
-        self.assertRaises(RuntimeError, self.client.wait_as_completion, 500)
+        expected = self.client.list_blocks_of_type(Block.DB, 10)
+        self.assertIn(1, expected)
+        data = (c_uint16 * 10)()
+        self.assertEqual(0, self.client.as_list_blocks_of_type(Block.DB, data, 10))
+        self.assertEqual(0, self.client.wait_as_completion(500))
+        self.assertEqual(list(data)[: len(expected)], expected)
+
+    def test_as_list_blocks_of_type_small_buffer(self) -> None:
+        expected = self.client.list_blocks_of_type(Block.DB, 10)
+        self.assertGreater(len(expected), 1)
+        # The second count is larger than the buffer itself: nothing may be written past its end.
+        for count in (1, 10):
+            backing = (c_uint16 * 4)(*[0xEEEE] * 4)
+            data = (c_uint16 * 1).from_buffer(backing)
+            with self.assertRaises(S7Error) as caught:
+                self.client.as_list_blocks_of_type(Block.DB, data, count)
+            self.assertEqual(caught.exception.error_code, 0x02100000)
+            self.assertEqual(list(backing), [expected[0]] + [0xEEEE] * 3)
+            self.assertRaises(RuntimeError, self.client.wait_as_completion, 500)
 
     def test_as_mb_read(self) -> None:
         # Cli_AsMBRead
@@ -995,7 +1109,9 @@ class TestClient(unittest.TestCase):
             item.WordLen = c_int32(wordlen.value)
             item.DBNumber = c_int32(1)
             item.Start = c_int32(0)
-            item.Amount = c_int32(4)
+            # Counter and timer items are written as counters and timers whatever
+            # their WordLen, so Amount 2 is two of them: four bytes, as for the DB item.
+            item.Amount = c_int32(4 if areas[i] == Area.DB else 2)
             data = (i + 1).to_bytes(1, byteorder="big") * 4
             array_class = c_uint8 * len(data)
             cdata = array_class.from_buffer_copy(data)
@@ -1009,10 +1125,31 @@ class TestClient(unittest.TestCase):
         self.assertEqual(expected_list[2], self.client.tm_read(0, 2))
 
     def test_set_as_callback(self) -> None:
-        def event_call_back(op_code: int, op_result: int) -> None:
-            logging.info(f"callback event: {op_code} op_result: {op_result}")
+        events: list[Tuple[int, int]] = []
+        data = (c_uint8 * 4)()
+        self.client.as_db_read(1, 0, 4, data)  # no callback set
+        self.assertEqual(0, self.client.set_as_callback(lambda op_code, op_result: events.append((op_code, op_result))))
+        self.client.as_db_read(1, 0, 4, data)
+        self.client.as_db_write(1, 0, 4, data)
+        self.client.as_mb_read(0, 1, data)
+        self.client.as_full_upload(Block.DB, 1)
+        self.client.as_list_blocks_of_type(Block.DB, (c_uint16 * 10)(), 10)
+        self.client.db_read(1, 0, 4)  # not an as_* method
+        # Operation codes of native Snap7: ReadArea, WriteArea, ReadArea, Upload, ListBlocksOfType.
+        self.assertEqual(events, [(1, 0), (2, 0), (1, 0), (6, 0), (11, 0)])
 
-        self.client.set_as_callback(event_call_back)
+    def test_set_as_callback_not_called_on_error(self) -> None:
+        callback = MagicMock()
+        self.client.set_as_callback(callback)
+        with self.assertRaises(S7Error):
+            self.client.as_upload(1, (c_uint8 * 2)(), 2)
+        callback.assert_not_called()
+
+    def test_set_as_callback_exception_is_logged(self) -> None:
+        self.client.set_as_callback(MagicMock(side_effect=ValueError("boom")))
+        with self.assertLogs("snap7.client", level="ERROR"):
+            self.assertEqual(0, self.client.as_db_read(1, 0, 4, (c_uint8 * 4)()))
+        self.assertEqual(0, self.client.wait_as_completion(500))
 
     def test_context_manager(self) -> None:
         """Test client as context manager."""

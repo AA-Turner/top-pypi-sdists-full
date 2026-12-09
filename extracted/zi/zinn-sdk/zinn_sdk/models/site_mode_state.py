@@ -7,6 +7,7 @@ from uuid import UUID
 
 from attrs import define as _attrs_define
 
+from ..models.site_mode_state_layout_item import SiteModeStateLayoutItem
 from ..models.site_mode_state_mode import SiteModeStateMode
 
 T = TypeVar("T", bound="SiteModeState")
@@ -27,6 +28,9 @@ class SiteModeState:
         accent_colour (str): `#rrggbb`, or empty for the design's own.
         logo (str): Inline image data URI
         launch_at (datetime.datetime | None): Countdown target (coming soon only).
+        layout (list[SiteModeStateLayoutItem]): The order of the page's blocks, top to bottom; empty (the design's own
+            order) or each of logo, headline, message, countdown and signup exactly once. A block with nothing to show is
+            not drawn. Anything else is a 400.
         pending (bool): Chosen on the create-site form and not yet on the box; it goes up when the site is first live
             (Save applies it at once).
         capture_signups (bool): The coming-soon page shows an e-mail sign-up form for the site owner's own list
@@ -46,6 +50,7 @@ class SiteModeState:
     accent_colour: str
     logo: str
     launch_at: datetime.datetime | None
+    layout: list[SiteModeStateLayoutItem]
     pending: bool
     capture_signups: bool
     preview_url: None | str
@@ -78,6 +83,11 @@ class SiteModeState:
         else:
             launch_at = self.launch_at
 
+        layout = []
+        for layout_item_data in self.layout:
+            layout_item = layout_item_data.value
+            layout.append(layout_item)
+
         pending = self.pending
 
         capture_signups = self.capture_signups
@@ -106,6 +116,7 @@ class SiteModeState:
                 "accent_colour": accent_colour,
                 "logo": logo,
                 "launch_at": launch_at,
+                "layout": layout,
                 "pending": pending,
                 "capture_signups": capture_signups,
                 "preview_url": preview_url,
@@ -153,6 +164,13 @@ class SiteModeState:
 
         launch_at = _parse_launch_at(d.pop("launch_at"))
 
+        layout = []
+        _layout = d.pop("layout")
+        for layout_item_data in _layout:
+            layout_item = SiteModeStateLayoutItem(layout_item_data)
+
+            layout.append(layout_item)
+
         pending = d.pop("pending")
 
         capture_signups = d.pop("capture_signups")
@@ -191,6 +209,7 @@ class SiteModeState:
             accent_colour=accent_colour,
             logo=logo,
             launch_at=launch_at,
+            layout=layout,
             pending=pending,
             capture_signups=capture_signups,
             preview_url=preview_url,

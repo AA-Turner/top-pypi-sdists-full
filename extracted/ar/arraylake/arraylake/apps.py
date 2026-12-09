@@ -198,14 +198,19 @@ async def set_thumbnail(api: AppsHttpClient, org: str, app: str, source: Path) -
     return dict(await api.json("PATCH", f"/orgs/{org}/apps/{app}", json={"thumbnail_url": uploaded["url"]}))
 
 
+# What an app's pages may do as the viewer. write:data: commit to repos the viewer can write;
+# run:compute: run zax queries on the org's service, through the gateway.
+APP_SCOPES = ("read:data", "write:data", "run:compute")
+
+
 def parse_scopes(value: str | None) -> dict[str, Any]:
-    """``read:data`` or ``read:data,write:data`` as the API's scopes field."""
+    """``read:data``, plus ``write:data`` and ``run:compute``, as the API's scopes field."""
     if value is None:
         return {}
     scopes = sorted({s.strip() for s in value.split(",") if s.strip()} | {"read:data"})
-    unknown = set(scopes) - {"read:data", "write:data"}
+    unknown = set(scopes) - set(APP_SCOPES)
     if unknown:
-        raise AppsError("invalid", f"--scopes takes read:data and write:data, not {', '.join(sorted(unknown))}")
+        raise AppsError("invalid", f"--scopes takes {', '.join(APP_SCOPES)}, not {', '.join(sorted(unknown))}")
     return {"scopes": scopes}
 
 
@@ -284,7 +289,6 @@ class Plan:
             "create": self.create is not None,
             "app_settings": self.create or self.changes,
             "url": (self.existing or {}).get("url"),
-            "web_url": (self.existing or {}).get("web_url"),
             "files": len(self.files),
             "bytes": sum(f.size for f in self.files),
             "unchanged": self.unchanged,
@@ -443,9 +447,8 @@ async def apply(api: AppsHttpClient, plan: Plan, *, activate: bool, log: Callabl
     return {
         "app": app,
         "deploy": done,
+        # Where people open and share it.
         "url": app.get("url"),
-        # Its page in the web app: where people open and share it.
-        "web_url": app.get("web_url"),
         "created": plan.create is not None,
         "uploaded": len(uploads),
         "unchanged": len(plan.files) - len(uploads),

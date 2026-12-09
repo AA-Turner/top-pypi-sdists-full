@@ -21,14 +21,18 @@ class TopLogprobs(_message.Message):
     def __init__(self, rows: _Optional[int] = ..., width: _Optional[int] = ..., token_ids: _Optional[bytes] = ..., logprobs: _Optional[bytes] = ..., row_counts: _Optional[_Iterable[int]] = ...) -> None: ...
 
 class NativeGenerateItem(_message.Message):
-    __slots__ = ("metadata_json", "top_logprobs", "prompt_top_logprobs")
+    __slots__ = ("metadata_json", "top_logprobs", "prompt_top_logprobs", "routed_experts", "routed_expert_weights")
     METADATA_JSON_FIELD_NUMBER: _ClassVar[int]
     TOP_LOGPROBS_FIELD_NUMBER: _ClassVar[int]
     PROMPT_TOP_LOGPROBS_FIELD_NUMBER: _ClassVar[int]
+    ROUTED_EXPERTS_FIELD_NUMBER: _ClassVar[int]
+    ROUTED_EXPERT_WEIGHTS_FIELD_NUMBER: _ClassVar[int]
     metadata_json: bytes
     top_logprobs: TopLogprobs
     prompt_top_logprobs: TopLogprobs
-    def __init__(self, metadata_json: _Optional[bytes] = ..., top_logprobs: _Optional[_Union[TopLogprobs, _Mapping]] = ..., prompt_top_logprobs: _Optional[_Union[TopLogprobs, _Mapping]] = ...) -> None: ...
+    routed_experts: bytes
+    routed_expert_weights: bytes
+    def __init__(self, metadata_json: _Optional[bytes] = ..., top_logprobs: _Optional[_Union[TopLogprobs, _Mapping]] = ..., prompt_top_logprobs: _Optional[_Union[TopLogprobs, _Mapping]] = ..., routed_experts: _Optional[bytes] = ..., routed_expert_weights: _Optional[bytes] = ...) -> None: ...
 
 class NativeGenerateFrame(_message.Message):
     __slots__ = ("results",)

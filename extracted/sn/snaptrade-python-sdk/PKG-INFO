@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: snaptrade-python-sdk
-Version: 13.4.20
+Version: 13.4.22
 Summary: Client for SnapTrade
 License: MIT
 Author: SnapTrade
@@ -87,7 +87,7 @@ See https://docs.snaptrade.com/docs/ratelimiting.
 
 
 
-[![PyPI](https://img.shields.io/badge/PyPI-v13.4.20-blue)](https://pypi.org/project/snaptrade-python-sdk/13.4.20)
+[![PyPI](https://img.shields.io/badge/PyPI-v13.4.22-blue)](https://pypi.org/project/snaptrade-python-sdk/13.4.22)
 [![README.md](https://img.shields.io/badge/README-Click%20Here-green)](https://github.com/passiv/snaptrade-sdks/tree/master/sdks/python#readme)
 [![More Info](https://img.shields.io/badge/More%20Info-Click%20Here-orange)](https://snaptrade.com/)
 
@@ -186,7 +186,7 @@ Python >=3.8
 ## Installation<a id="installation"></a>
 
 ```sh
-pip install snaptrade-python-sdk==13.4.20
+pip install snaptrade-python-sdk==13.4.22
 ```
 
 ## Authentication<a id="authentication"></a>
@@ -2339,18 +2339,6 @@ Required credentials for this mode:
 ```python
 disable_brokerage_authorization_response = (
     personal_api_key_client.connections.disable_brokerage_authorization(
-        authorization_id="87b24961-b51e-4db8-9226-f198f6518a89",
-    )
-)
-```
-
-The client identifies the user in this mode. Do not pass `user_id` `user_secret` to this method.
-
-##### OAuth Auth<a id="oauth-auth"></a>
-
-```python
-disable_brokerage_authorization_response = (
-    oauth_client.connections.disable_brokerage_authorization(
         authorization_id="87b24961-b51e-4db8-9226-f198f6518a89",
     )
 )

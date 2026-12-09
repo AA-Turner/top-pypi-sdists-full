@@ -13,6 +13,10 @@ if sys.platform != "win32":
 COMMAND_SHELL_ENV = "MISTRALAI_SANDBOX_COMMAND_SHELL"
 """Set by a host to the shell its sandbox definition configures."""
 
+COMMAND_MARKER_ENV = "MISTRALAI_SANDBOX_COMMAND"
+"""Set to ``1`` in the environment of every command the helper starts for a tool, and so of the
+processes those start: a host that must free a sandbox stops them, and never the sandbox's own."""
+
 type WindowsCommandShell = Literal["git_bash", "powershell"]
 """The shells that run model commands on Windows, named as the command environments."""
 

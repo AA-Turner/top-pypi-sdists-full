@@ -851,6 +851,12 @@ Run::step ()
         }
     }
   emitted_.push_back (syms_.size ());
+  if (decl_from_ == SIZE_MAX
+      && dp_async_dsss_receiver_get_polarity_known (rx_.get ()) == 1)
+    {
+      decl_from_ = from;
+      decl_to_   = syms_.size ();
+    }
   // The frames, read from what this chunk decided: outside the timed span.
   reader_->feed (syms_.data () + from, syms_.size () - from);
   n_ += o_.chunk;
@@ -900,14 +906,30 @@ Run::finish ()
 
   // Score: the window opens where the lock is sustained (window_start()),
   // and the meter finds where the stream sits in the payload from a marker.
-  const int64_t lo = window_start ();
-  check (lo >= 0, "[" + name_ + "] the five lock flags never all sustained");
-  size_t at = 0;
-  while (emitted_[at] <= static_cast<size_t> (lo))
-    at++;
-  r.lock_s = (static_cast<double> (at + 1) * o_.chunk
-              - static_cast<double> (Scene::lead_in ()))
-             / DP_CCSDS_415_FS;
+  const int64_t lock_lo = window_start ();
+  check (lock_lo >= 0, "[" + name_ + "] the five lock flags never all sustained");
+  // The polarity is unknown until the receiver declares it, from the first
+  // code-only window after lock. Outputs before the declaration are raw, so
+  // scoring and the frame verdicts open at its end, never before it.
+  check (decl_from_ != SIZE_MAX,
+         "[" + name_ + "] the receiver never declared its polarity: no "
+         "code-only window passed");
+  const int64_t lo = std::max<int64_t> (lock_lo,
+                                        static_cast<int64_t> (decl_to_));
+  // The time a symbol index is reached, in seconds from the arrival: the
+  // chunk that emitted it, less the lead-in before the signal.
+  const auto arrival_s = [&] (size_t index) {
+    size_t c = 0;
+    while (emitted_[c] <= index)
+      c++;
+    return (static_cast<double> (c + 1) * o_.chunk
+            - static_cast<double> (Scene::lead_in ()))
+           / DP_CCSDS_415_FS;
+  };
+  r.lock_s = arrival_s (static_cast<size_t> (lock_lo));
+  // The declaration's last symbol: decl_to_ is one past it, and one past the
+  // last emitted symbol would be past every chunk.
+  r.decl_s = arrival_s (decl_to_ - 1);
   Owned<dp_ber_meter_state_t, dp_ber_meter_destroy> meter (
       dp_ber_meter_create (2, 0, 0.0));
   check (meter != nullptr, "the BER meter opens");
@@ -954,6 +976,33 @@ Run::finish ()
   // be what comparing the frame with what was sent says. A frame read
   // where no period begins is a wrong verdict too.
   const long lag = dp_ber_meter_get_lag (meter.get ());
+  // The declaration must land in a code-only gap of the stimulus: the gap
+  // is the only stretch before a frame that carries no data, so an edge
+  // inside a frame means the detector declared on data. The failing case is
+  // that, and the check names the period and the offset.
+  {
+    const long d0 = static_cast<long> (decl_from_) + lag;
+    const long d1 = static_cast<long> (decl_to_) - 1 + lag;
+    size_t hit = stim_.at.size ();
+    for (size_t i = 0; i < stim_.at.size (); i++)
+      if (static_cast<long> (stim_.at[i]) <= d0
+          && d0 < static_cast<long> (stim_.at[i] + stim_.len[i]))
+        {
+          hit = i;
+          break;
+        }
+    check (hit < stim_.at.size (),
+           "[" + name_ + "] the polarity declaration is in no period");
+    const size_t gap = Period (static_cast<unsigned> (stim_.data_len[hit] / 8))
+                           .off ("acq");
+    const long gap_end = static_cast<long> (stim_.at[hit] + gap);
+    check (d1 < gap_end,
+           "[" + name_ + "] the polarity declaration (stimulus "
+           + std::to_string (d0) + ".." + std::to_string (d1)
+           + ") falls in a frame, not in a code-only gap: the period at "
+           + std::to_string (stim_.at[hit]) + " has its gap to "
+           + std::to_string (gap_end));
+  }
   const auto in_window = [&] (long at, size_t len) {
     return at >= lo && at + static_cast<long> (len) <= static_cast<long> (syms_.size ());
   };
@@ -1174,11 +1223,11 @@ report (const std::string &name, const Result &r, size_t chunk)
   // more than the loss fails once the bits scored show it.
   const double bound
       = dp_ber_theory_ber (2, std::pow (10.0, (r.esn0_db - LOSS_DB) / 10.0));
-  std::printf ("%s: locked %.2f s after arrival (allocation %.0f s); BER "
-               "%.1e (%zu errors in %zu bits; %.0f%% interval %.1e to "
-               "%.1e)\n",
-               name.c_str (), r.lock_s, DP_CCSDS_415_LOCK_S, r.ber, r.errors,
-               r.bits, 100.0 * r.conf, r.ber_lo, r.ber_hi);
+  std::printf ("%s: locked %.2f s after arrival (allocation %.0f s); "
+               "polarity declared %.2f s after arrival; BER %.1e (%zu errors "
+               "in %zu bits; %.0f%% interval %.1e to %.1e)\n",
+               name.c_str (), r.lock_s, DP_CCSDS_415_LOCK_S, r.decl_s, r.ber,
+               r.errors, r.bits, 100.0 * r.conf, r.ber_lo, r.ber_hi);
   // The loss the rate implies: the Es/N0 the bound needs for it, less the
   // Es/N0 run. None with no errors, which no finite Es/N0 gives.
   const double needs = dp_ber_esn0_db_for_ser (2, r.ber);

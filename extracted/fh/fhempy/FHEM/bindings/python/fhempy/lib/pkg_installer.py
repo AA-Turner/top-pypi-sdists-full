@@ -14,6 +14,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from importlib.metadata import PackageNotFoundError, distribution, version
 from pathlib import Path
 from subprocess import PIPE, Popen, SubprocessError, run
@@ -266,6 +267,13 @@ def uv_overrides_file():
     return path
 
 
+# uv doesn't write .pyc files like pip does, without them the first start after
+# an update compiled every imported file again (twice the import time, on a
+# Raspberry Pi several seconds while the devices are defined). Compiling during
+# the installation runs in the installer's process, outside the event loop.
+UV_COMPILE_ARGS = ["--compile-bytecode"]
+
+
 def install_args(package, upgrade, constraints, find_links, no_cache_dir, use_uv=True):
     """Return the command to install package, with uv if available, else pip."""
     uv = find_uv() if use_uv else None
@@ -273,6 +281,7 @@ def install_args(package, upgrade, constraints, find_links, no_cache_dir, use_uv
         return pip_args(package, upgrade, constraints, find_links, no_cache_dir)
 
     args = [uv, "pip", "install", "--python", sys.executable, "--quiet", package]
+    args += UV_COMPILE_ARGS
     if no_cache_dir:
         args.append("--no-cache")
     if upgrade:
@@ -348,9 +357,22 @@ def platform_requirement(req):
     return req
 
 
+# apt packages needed to build these requirements from source
+BUILD_APT_PACKAGES = {
+    "dbus-python": "libdbus-1-dev libglib2.0-dev pkg-config",
+    "pybluez": "libbluetooth-dev",
+}
+
+
 def system_packages_hint(req):
     """apt packages needed to build a requirement, None if not known."""
-    if requirement_name(req) != "pygobject":
+    name = requirement_name(req)
+    if name is None and "#" in req:
+        # git+https://...#pybluez==0.30
+        name = requirement_name(req.rsplit("#", 1)[1])
+    if name in BUILD_APT_PACKAGES:
+        return BUILD_APT_PACKAGES[name]
+    if name != "pygobject":
         return None
     if has_girepository2():
         return PYGOBJECT_GIREPOSITORY2_APT
@@ -362,6 +384,99 @@ _VERIFIED_MODULES = set()
 _MANIFEST_CACHE = {}
 # requirements which failed to install, not retried until fhempy restarts
 _FAILED_REQUIREMENTS = set()
+# packages whose build from source failed: the same build fails again, a retry
+# only costs minutes of CPU on a Raspberry Pi
+_BUILD_FAILED = set()
+BUILD_FAILED_MARKERS = ("Failed to build", "subprocess-exited-with-error")
+# a failed build is remembered across restarts of fhempy (they happen often
+# on an overloaded system), it's built again after this time, with another
+# fhempy or Python version or once the needed system packages are installed
+BUILD_RETRY_AFTER = 7 * 86400
+
+
+def build_failed_file():
+    return os.path.join(os.getcwd(), ".fhempy", "build_failed.json")
+
+
+def _build_key():
+    from fhempy.lib.version import __version__
+
+    return {"fhempy": __version__, "python": platform.python_version()}
+
+
+def _read_build_failed():
+    try:
+        data = _read_json(build_failed_file())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_build_failed(data):
+    path = build_failed_file()
+    if not os.path.isdir(os.path.dirname(path)):
+        # not fhempy's working directory (e.g. tests)
+        return
+    try:
+        with open(path + ".tmp", "w") as f:
+            json.dump(data, f, indent=1)
+        os.replace(path + ".tmp", path)
+    except OSError as err:
+        logger.debug("Failed to write %s: %s", path, err)
+
+
+def remember_build_result(package, failed):
+    data = _read_build_failed()
+    if failed:
+        data[package] = {"time": time.time(), **_build_key()}
+    elif package not in data:
+        return
+    else:
+        del data[package]
+    _write_build_failed(data)
+
+
+def apt_packages_installed(packages):
+    """all of these Debian packages are installed (False if unknown)"""
+    if not shutil.which("dpkg-query"):
+        return False
+    try:
+        result = run(
+            ["dpkg-query", "-W", "-f=${db:Status-Status}\\n", *packages.split()],
+            stdout=PIPE,
+            stderr=PIPE,
+            timeout=30,
+        )
+    except (OSError, SubprocessError):
+        return False
+    states = result.stdout.decode(errors="replace").split()
+    return len(states) == len(packages.split()) and all(
+        state == "installed" for state in states
+    )
+
+
+def build_failed_before(req):
+    """the build of req failed in an earlier run of fhempy and would fail
+    again: date of the failure, else None"""
+    entry = _read_build_failed().get(req)
+    if not isinstance(entry, dict):
+        return None
+    if any(entry.get(k) != v for k, v in _build_key().items()):
+        return None
+    if time.time() - entry.get("time", 0) > BUILD_RETRY_AFTER:
+        return None
+    hint = system_packages_hint(req)
+    if hint and apt_packages_installed(hint):
+        return None
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(entry["time"]))
+
+
+@functools.cache
+def pip_available():
+    """venvs created by uv have no pip"""
+    import importlib.util
+
+    return importlib.util.find_spec("pip") is not None
 
 
 def invalidate_dependency_cache():
@@ -399,8 +514,7 @@ def unsupported_python(module, python_version=None):
         logger.warning("Invalid requires_python %r in %s manifest", spec, module)
         return None
     return (
-        f"{module} doesn't run on Python {python_version} yet "
-        f"(requires Python {spec})"
+        f"{module} doesn't run on Python {python_version} yet (requires Python {spec})"
     )
 
 
@@ -490,6 +604,24 @@ async def check_and_install_dependencies(module):
                         functools.partial(is_installed, req)
                     )
                     if installed is False:
+                        failed_on = await utils.run_blocking(
+                            functools.partial(build_failed_before, req)
+                        )
+                        if failed_on:
+                            _BUILD_FAILED.add(req)
+                            _FAILED_REQUIREMENTS.add(req)
+                            hint = system_packages_hint(req)
+                            logger.error(
+                                "%s is not built again, its build failed on %s.%s",
+                                req,
+                                failed_on,
+                                f" Install the system packages with 'sudo apt "
+                                f"install {hint}' and restart fhempy."
+                                if hint
+                                else " It's tried again after an update of "
+                                "fhempy or in a week.",
+                            )
+                            continue
                         # a failed build doesn't succeed on a retry
                         max_tries = 1 if system_packages_hint(req) else 3
                         inst_tries = 0
@@ -499,7 +631,7 @@ async def check_and_install_dependencies(module):
                                     pool,
                                     functools.partial(install_package, req, **kwargs),
                                 )
-                            if ret:
+                            if ret or req in _BUILD_FAILED:
                                 break
                             inst_tries += 1
                         if not ret:
@@ -627,7 +759,12 @@ def install_package(
             args += ["--prefix="]
     process = Popen(args, stdin=PIPE, stdout=PIPE, stderr=PIPE, env=env)
     _, stderr = process.communicate()
-    if process.returncode != 0 and not target and args[0] != sys.executable:
+    if (
+        process.returncode != 0
+        and not target
+        and args[0] != sys.executable
+        and pip_available()
+    ):
         logger.warning(
             "Unable to install package %s with uv, trying pip: %s",
             package,
@@ -641,11 +778,11 @@ def install_package(
         process = Popen(args, stdin=PIPE, stdout=PIPE, stderr=PIPE, env=env)
         _, stderr = process.communicate()
     if process.returncode != 0:
-        logger.error(
-            "Unable to install package %s: %s",
-            package,
-            stderr.decode("utf-8").lstrip().strip(),
-        )
+        error = stderr.decode("utf-8", errors="replace").lstrip().strip()
+        if any(marker in error for marker in BUILD_FAILED_MARKERS):
+            _BUILD_FAILED.add(package)
+            remember_build_result(package, failed=True)
+        logger.error("Unable to install package %s: %s", package, error)
         hint = system_packages_hint(package)
         if hint:
             logger.error(
@@ -657,5 +794,6 @@ def install_package(
         return False
 
     invalidate_dependency_cache()
+    remember_build_result(package, failed=False)
     logger.info("Successfully installed " + package + " update!")
     return True

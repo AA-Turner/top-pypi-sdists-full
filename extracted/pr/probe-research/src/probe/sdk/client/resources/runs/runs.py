@@ -4,10 +4,11 @@ create, resume or attach, wrap the Run handle, auto snapshot (twin: app/runs).""
 from __future__ import annotations
 
 import builtins
+from contextvars import ContextVar
 import os
 import sys
 import warnings
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -42,12 +43,14 @@ from ....delivery.transport.deadlines import pause_patience, without_patience
 
 # Late import to avoid a cycle at module load (Run needs Client, Client returns Run).
 from ....run.run import Run  # noqa: E402
+from ....run.closing.pod_spill import save_spill_url  # noqa: E402
 from probe.sdk.client.ids import _id_ref, is_new_slug, to_kebab_slug
 from probe.sdk.client.resources.runs.logs import LogsResource
 from probe.sdk.client.resources.runs.ordering import DEFAULT_ORDER, parse_run_order
 from probe.sdk.client.resources.runs.listing import RECENT_ORDER
 from probe.sdk.client.resources.runs.table import RunTable
 from probe.sdk.client.resources.projects.experiment_locator import _walks_once
+from probe.sdk.delivery.ops.awaited import skip_held_slug_checks_in
 from probe.sdk.client.resources.runs.home import (
     ProjectFromEnv,
     explain_missing_home,
@@ -55,6 +58,7 @@ from probe.sdk.client.resources.runs.home import (
     mark_home_source,
     print_notice,
     resolve_run_home,
+    _say,
 )
 
 
@@ -87,6 +91,7 @@ class RunsMixin:
         """``should_start_beat`` off: a process-bound handle whose beat its caller starts once it knows the lease (a
         producer's no-request attach, `attach_run_without_request`)."""
         run = Run(self, data)
+        save_spill_url(run, data)  # T9.24: a run-open answer's spill URL, kept before any read replaces the row
         run._lease_registered = lease_registered
         # Which rules the run follows, as far as this process knows: `leases`
         # for a create that carried the lease, else unknown until a lease beat
@@ -281,24 +286,28 @@ class RunsMixin:
                 ignore = _ignore.normalize(ignore)
             except ValueError as exc:
                 raise errors.ValidationError(str(exc)) from None
-        handle = self._run_impl(
-            experiment=experiment,
-            question=question,
-            name=name,
-            project=project,
-            experiment_name=experiment_name,
-            on_conflict=on_conflict,
-            snapshot=snapshot,
-            ignore=ignore,
-            workspace=workspace,
-            # Only forwarded when set: `_run_impl` splats run_kw into `create_run`,
-            # and an unconditional `parent_run_id=None` would make every ordinary
-            # run look like it declared a null parent.
-            **({"parent_run_id": parent_run_id} if parent_run_id is not None else {}),
-            **({"parent_relation": parent_relation} if parent_relation is not None else {}),
-            **({"started_at": started_at} if started_at is not None else {}),
-            **run_kw,
+        handle = self._open_run_past_held_home(
+            dict(
+                snapshot=snapshot,
+                ignore=ignore,
+                experiment=experiment,
+                question=question,
+                name=name,
+                project=project,
+                experiment_name=experiment_name,
+                on_conflict=on_conflict,
+                workspace=workspace,
+                # Only forwarded when set: `_run_impl` splats run_kw into `create_run`,
+                # and an unconditional `parent_run_id=None` would make every ordinary
+                # run look like it declared a null parent.
+                **({"parent_run_id": parent_run_id} if parent_run_id is not None else {}),
+                **({"parent_relation": parent_relation} if parent_relation is not None else {}),
+                **({"started_at": started_at} if started_at is not None else {}),
+                **run_kw,
+            ),
         )
+        if getattr(handle, "is_deferred", False):
+            return handle  # behind its home's pending create: it records into the outbox until that lands
         if pinned is not None:
             handle._send_key_metrics(pinned, run_type=run_kw.get("run_type"))
         from probe.sdk.hardware import wiring as hw_integration
@@ -325,6 +334,25 @@ class RunsMixin:
                 handle._start_capture(outputs=outputs, capture_outputs=capture_outputs)
         return handle
 
+    def _open_run_past_held_home(self, run_arguments: dict) -> Run:
+        """`_run_impl`, through `open_past_held_home` unless its caller already is (`probe.init`, `probe exec`): a
+        direct `Client.run` or `probe run start` opens deferred behind its home's pending create, as init does
+        (review of #6849 R5-4)."""
+
+        def open_live() -> Run:
+            return self._run_impl(**run_arguments)
+
+        if _can_defer_held_home.get():
+            return open_live()
+        from ....delivery.offline.deferred import open_deferred_run
+
+        # `auto` is the default, as `probe.init`'s unnamed one (with an `external_id` it still cannot wait).
+        deferred = {k: v for k, v in run_arguments.items()
+                    if k not in ("snapshot", "ignore") and not (k == "on_conflict" and v == "auto")}
+        return open_past_held_home(self, open_live, lambda waits_for: open_deferred_run(
+            dict(deferred), client=self, sent=None, waits_for=waits_for))
+
+    @skip_held_slug_checks_in  # its home's held create is settled first (`settle_held_home`)
     def _run_impl(
         self,
         *,
@@ -356,6 +384,7 @@ class RunsMixin:
             _refuse_group_without_experiment(run_kw, "a project-direct run")
         self.ensure_authenticated()
         mark_home_source(home, run_kw)
+        settle_held_home(self, project, experiment)
         with explain_missing_home(home):
             project_row = self._resolve_run_project(project, experiment, question, workspace, run_kw)
         project_id = project_row["id"] if project_row is not None else None
@@ -682,3 +711,89 @@ def _get_row_model(filters: dict) -> type[BaseModel]:
     if filters.get("view") == "light":
         return RunListLightRowOut if has_metrics else RunListLightOut
     return RunListRowOut if has_metrics else RunDetailOut
+
+
+# -- a home whose create is pending in this outbox (review of #6849 R4-1, R4-2, R5) ---------------------------
+
+#: True inside `open_past_held_home`: its caller opens the run deferred behind a pending create (`HeldHomeWaits`).
+_can_defer_held_home: ContextVar[bool] = ContextVar("probe_held_home_deferrable", default=False)
+
+
+class HeldHomeWaits(errors.WaitsInOutbox, errors.TransportError):
+    """`Client.run`'s project or experiment slug is free and its create is still pending here: the caller opens the
+    run deferred behind that create (`open_past_held_home`). A run that cannot wait meets it as Probe not answering:
+    a `TransportError` marked unreachable, as a "Probe is down, retry" wrapper catches (review of #6849 R6-5)."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        setattr(self, "unreachable", True)  # `TransportError`'s own flag, as `held_creates.HeldSlugUnsent` sets it
+
+
+def open_past_held_home(client: Any, open_live: Callable[[], Any], open_deferred: Callable[[str], Any]) -> Any:
+    """``open_live()`` (a `Client.run`); on `HeldHomeWaits`, ``open_deferred(why)``, the run deferred behind that
+    create. A run that cannot wait (`is_deferrable`, a `ValidationError`) gets `HeldHomeWaits` back, which its caller
+    meets as Probe not answering (defer, or offline): never a second create of the slug (R5-6)."""
+    from ....delivery.offline.deferred import is_deferrable
+
+    token = _can_defer_held_home.set(True)
+    try:
+        return open_live()
+    except HeldHomeWaits as held:
+        if not is_deferrable(held, client):
+            raise
+        try:
+            with without_patience():
+                return open_deferred(str(held))
+        except errors.ValidationError:
+            raise held from None  # an `on_conflict`, a hand-off or a keyword a queued create cannot carry
+    finally:
+        _can_defer_held_home.reset(token)
+
+
+def settle_held_home(client: Any, project: Any, experiment: Any) -> None:
+    """Before `Client.run` looks its home up: each slug it names whose create is pending here is sent now
+    (`held_creates.send_held_create`). Landed, refused or set aside: the slug is looked up live, as online. Still
+    pending: Probe's own slug takes the run, said once; a free one raises `HeldHomeWaits`. Never a second create of a
+    pending slug (R5-6)."""
+    journal = getattr(client, "journal", None)
+    if journal is None:
+        return
+    from ....delivery.ops.awaited import EXPERIMENT, PROJECT
+
+    for ref, kinds in ((project, PROJECT), (experiment, EXPERIMENT)):
+        slug = _get_slug(ref)
+        if slug:
+            _settle_create(client, journal, slug, kinds)
+
+
+def _get_slug(ref: Any) -> str | None:
+    """The slug a run's project or experiment ref names, or None for an id (`Client._project_named`)."""
+    if not isinstance(ref, str) or not ref:
+        return None
+    if ref.startswith("slug:"):
+        return ref[len("slug:"):]
+    return None if _id_ref(ref) else ref
+
+
+def _settle_create(client: Any, journal: Any, slug: str, kinds: tuple[str, ...]) -> None:
+    from ....delivery.ops.awaited import CreateStanding, get_held_create_line
+    from ....delivery.ops.held_creates import is_slug_taken, send_held_create
+
+    sent = send_held_create(client, journal, slug, kinds)
+    if sent is None or sent.standing is CreateStanding.SET_ASIDE:
+        return  # none pending, or set aside now: it holds nothing (its set-aside line says why)
+    kind = kinds[0]
+    if sent.standing is CreateStanding.REFUSED:
+        # Refused as it was sent now: said this once; a create settled before holds nothing and says nothing.
+        where = f"the existing {kind} {slug}" if is_slug_taken(client, slug, kinds) else f"{kind} {slug}, made now"
+        _say(f"probe: your queued create of {kind} {slug} was refused (op {sent.op_id}), so this run went to {where}; "
+             f"`probe outbox discard {sent.op_id}` drops the refused create")
+        return
+    if not sent.is_pending:
+        return  # landed: the slug is ours
+    line = (get_held_create_line(journal, slug, kinds) or (sent.op_id, "waits in the outbox to be created"))[1]
+    if not sent.is_unreachable and is_slug_taken(client, slug, kinds):
+        _say(f"probe: your create of {kind} {slug} {line}; Probe already has {slug}, so this run went to the "
+             "existing one")
+        return
+    raise HeldHomeWaits(f"{kind} {slug} {line}")

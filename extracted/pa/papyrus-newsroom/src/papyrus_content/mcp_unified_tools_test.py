@@ -2,7 +2,8 @@ import pytest
 
 from .command_grammar import parse_command, tokenize
 from .command_registry import GRAMMAR, REGISTRY, STAFF
-from .mcp_tools import Principal, StaffReads, ToolForbidden, call_tool, list_tools, run_command
+from features_backend.fixtures.tool_session import call_tool
+from .mcp_tools import Principal, StaffReads, ToolForbidden, list_tools, run_command
 
 PRINCIPAL = Principal("staff", "someone", is_agent=True)
 READER = Principal("reader", "someone", site_subject="reader-1")
@@ -31,6 +32,9 @@ for _command in REGISTRY:
 
 
 def run(staff, tool, **arguments):
+    if tool == "papyrus_write":
+        arguments.setdefault("provenance", {"actorKind": "agent", "executionMode": "interactive", "agentVendor": "Test",
+                                           "agentProduct": "Test client", "modelName": "Test model", "modelVersionStatus": "unavailable"})
     return call_tool(PRINCIPAL, tool, arguments, staff=staff)
 
 
@@ -67,6 +71,15 @@ def test_papyrus_refuses_a_write_and_names_papyrus_write():
     assert answer["error"]["code"] == "wrong_tool"
     assert answer["error"]["message"] == "papyrus references approve writes. Run it with papyrus_write."
     assert answer["error"]["usage"].startswith("papyrus references approve <id>")
+    assert staff.calls == []
+
+
+def test_the_wrong_tool_is_named_before_missing_flags_are():
+    staff = Recorder()
+    answer = run(staff, "papyrus", command="stories set-rating story-1 --stars 3")
+    assert answer["error"]["code"] == "wrong_tool" and "Run it with papyrus_write." in answer["error"]["message"]
+    assert run(staff, "papyrus_write", command="stories show")["error"]["code"] == "wrong_tool"
+    assert run(staff, "papyrus", command="stories set-rating story-1")["error"]["code"] == "wrong_tool"
     assert staff.calls == []
 
 
@@ -109,7 +122,7 @@ def test_approve_and_reject_send_accept_and_reject_to_the_decide_handler():
     staff = Recorder()
     run(staff, "papyrus_write", command="references approve r1 --version-id v --revision t")
     run(staff, "papyrus_write", argv=["references", "reject", "r1", "--version-id", "v", "--revision", "t", "--note", "no"])
-    assert [(name, arguments["decision"]) for name, arguments in staff.calls] == [("reference_decide", "accept"), ("reference_decide", "reject")]
+    assert [(name, arguments["decision"]) for name, arguments in staff.calls] == [("reference_approve", "accept"), ("reference_reject", "reject")]
 
 
 def test_a_command_not_in_available_commands_is_unavailable():
@@ -151,7 +164,7 @@ def test_site_must_match_the_server_site():
 
 def test_a_failure_from_the_site_carries_the_commands_usage_line():
     class Stale(Recorder):
-        def reference_decide(self, principal, **arguments):
+        def reference_approve(self, principal, **arguments):
             raise ValueError("stale_revision: changed")
 
     with pytest.raises(ValueError) as raised:
@@ -288,3 +301,14 @@ def test_the_card_commands_list_only_what_the_site_runs():
     offered = meta["papyrus"]["availableCommands"]
     assert "references approve" not in offered and "reviews answer" not in offered and "stories list-evidence" not in offered
     assert {"stories show", "references reject", "stories set-rating"} <= set(offered)
+
+
+def test_a_guide_is_listed_and_served_only_where_the_site_offers_the_commands_it_teaches():
+    staff = Recorder()
+    staff.available_commands = frozenset(words for words in staff.available_commands if not words.startswith("reviews "))
+    listed = {topic["name"] for topic in run(staff, "papyrus", command="guide --list")["result"]["topics"]}
+    assert "answer-reviews" not in listed and {"getting-started", "curate-references", "revise-story"} <= listed
+    refused = run(staff, "papyrus", command="guide answer-reviews")
+    assert refused["error"]["code"] == "unavailable" and refused["error"]["usage"] == "papyrus guide --list"
+    assert run(staff, "papyrus", command="guide curate-references")["result"]["topic"] == "curate-references"
+    assert run(Recorder(), "papyrus", command="guide answer-reviews")["result"]["topic"] == "answer-reviews"

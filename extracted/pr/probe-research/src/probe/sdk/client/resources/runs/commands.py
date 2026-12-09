@@ -48,9 +48,10 @@ class RunCommandsMixin:
             raise
 
     def answer_run_command(self, run_id: str, command_id: str, session_id: str, *, state: str,
-                           reason: str | None = None, result: dict | None = None) -> dict:  # fmt: skip
-        """The claiming session's answer: ``done`` with its ``result``, or ``refused`` with why."""
+                           reason: str | None = None, result: dict | None = None) -> dict | None:  # fmt: skip
+        """The claiming session's answer: ``done`` with its ``result``, or ``refused`` with why. Sent now; when Probe
+        does not answer it is queued (None) and lands once Probe is back (outbox T9.17); a refusal raises."""
         body: dict[str, Any] = {"session_id": session_id, "state": state, "result": result or {}}
         if reason:
             body["reason"] = reason[:1024]
-        return self.transport.post(f"/v1/runs/{run_id}/commands/{command_id}", body)
+        return self.send("POST", f"/v1/runs/{run_id}/commands/{command_id}", body, raise_permanent=True)

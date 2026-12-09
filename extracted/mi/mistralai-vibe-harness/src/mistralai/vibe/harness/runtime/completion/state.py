@@ -4,7 +4,7 @@ from enum import StrEnum
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, field_validator
 
 from ...core import protocol as core_protocol
 from ..model import RuntimeModel
@@ -29,10 +29,17 @@ class ModelInputCache(RuntimeModel):
     # replace the list or a message whole, never change a message in place.
     messages: list[core_protocol.Message] = Field(default_factory=list)
     message_revision: int | None = None
+    # The two update keys are never set. States saved by older Runtimes carry them; they stay
+    # declared so those states read strictly, and reading drops their value.
     message_update_key: str | None = None
     tools: list[core_protocol.ToolDefinition] = Field(default_factory=list)
     tool_revision: int | None = None
     tool_update_key: str | None = None
+
+    @field_validator("message_update_key", "tool_update_key", mode="after")
+    @classmethod
+    def _drop_update_keys(cls, _value: str | None) -> None:
+        return None
 
 
 class CompletionHistoryMode(StrEnum):
@@ -53,11 +60,19 @@ class CompletionHistoryRef(RuntimeModel):
     data: dict[str, JsonValue]
 
 
+class CompletionHistoryPrefix(RuntimeModel):
+    """Count and rolling digest of the Core messages stored up to a completion history head."""
+
+    message_count: Annotated[int, Field(ge=0)]
+    sha256: Annotated[str, Field(min_length=1)]
+
+
 class CompletionHistoryHead(RuntimeModel):
     """The model messages a Session stored outside its state, up to one Core message revision."""
 
     ref: CompletionHistoryRef
     revision: Annotated[int, Field(ge=0)]
+    prefix: CompletionHistoryPrefix | None = Field(default=None, exclude_if=_unset)
 
 
 class CompletionHistoryRequest(RuntimeModel):
@@ -151,6 +166,7 @@ __all__ = [
     "CompletionCatalogueSnapshot",
     "CompletionHistoryHead",
     "CompletionHistoryMode",
+    "CompletionHistoryPrefix",
     "CompletionHistoryRef",
     "CompletionHistoryRequest",
     "ModelInputCache",

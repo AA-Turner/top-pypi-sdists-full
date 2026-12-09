@@ -1,0 +1,83 @@
+"""When each of the daemon's own notices is settled (`PushService.notices`), so a push can name it for its
+notification to go, as a session's goes once it is seen or answered.
+
+- login: the Claude login works again (Remote Control polls without the expired error).
+- plan_usage:<provider>:<key>: that account is no longer limited: its reset time has passed, or its usage, read
+  again, shows the limit lifted. Each account has its own notification. `plan_usage` alone, the tag an older
+  app shows every account's under, goes once no account is limited (`PushService.notify_plan` keeps both).
+- recovery: no session here waits to be started again: each interrupted one was recovered or archived.
+- inbox: the item is handled: done, deleted, its due date changed or removed, or the item changed after the
+  notification came (any write of it, the owner's or the hub's).
+- trigger: the trigger is gone or paused, or its news is TRIGGER_NEWS_SECONDS old: a trigger's push is news
+  of an event, never a question, and no later state says the owner saw it.
+
+Each check is blocking (a database read at most) and runs in the push dispatcher's thread; one that
+raises counts as not settled (`PushService._is_settled`)."""
+
+import time
+from collections.abc import Callable
+from datetime import datetime
+from typing import Protocol
+
+from muxtower.errors import NotFound
+from muxtower.notify.service import NoticeSettled
+
+TRIGGER_NEWS_SECONDS = 12 * 3600
+
+
+class InboxRow(Protocol):
+    @property
+    def status(self) -> str: ...
+    @property
+    def updated_at(self) -> datetime: ...
+    @property
+    def due_fired_at(self) -> datetime | None: ...
+
+
+class TriggerLike(Protocol):
+    @property
+    def enabled(self) -> bool: ...
+
+
+def login(expired: Callable[[], bool]) -> NoticeSettled:
+    return lambda _about, _at: not expired()
+
+
+def plan_usage(limited: Callable[[str], bool]) -> NoticeSettled:
+    """`limited(about)`: whether that account (`<provider>:<key>`) is limited; "" any account."""
+    return lambda about, _at: not limited(about)
+
+
+def recovery(waiting: Callable[[], int]) -> NoticeSettled:
+    return lambda _about, _at: waiting() == 0
+
+
+def inbox(item: Callable[[int], InboxRow]) -> NoticeSettled:
+    """`item` raises NotFound for an item deleted."""
+
+    def settled(about: str, shown_at: float) -> bool:
+        try:
+            item_id = int(about)
+        except ValueError:
+            return True  # not an item's key: nothing to keep it for
+        try:
+            row = item(item_id)
+        except NotFound:
+            return True
+        return row.status == "done" or row.due_fired_at is None or row.updated_at.timestamp() > shown_at
+
+    return settled
+
+
+def trigger(by_name: Callable[[str], TriggerLike], clock: Callable[[], float] = time.time) -> NoticeSettled:
+    """`by_name` raises NotFound for a trigger deleted (or renamed)."""
+
+    def settled(about: str, shown_at: float) -> bool:
+        if clock() - shown_at >= TRIGGER_NEWS_SECONDS:
+            return True
+        try:
+            return not by_name(about).enabled
+        except NotFound:
+            return True
+
+    return settled

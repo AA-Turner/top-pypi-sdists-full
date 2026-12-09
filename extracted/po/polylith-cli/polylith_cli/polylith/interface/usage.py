@@ -1,5 +1,4 @@
 from pathlib import Path
-from typing import Dict, FrozenSet, Set
 from polylith_cli.polylith import imports
 from polylith_cli.polylith.interface.collect import get_brick_imports, get_brick_interface
 from polylith_cli.polylith.workspace.paths import collect_bases_paths, collect_components_paths
@@ -11,11 +10,11 @@ def extract_endpoint(usage: str) -> str:
     _ns, _brick, *rest = str.split(usage, separator)
     return rest[0]
 
-def unified_usages(usages: dict) -> Set[str]:
+def unified_usages(usages: dict) -> set[str]:
     filtered = {k for k, v in usages.items() if not v}
     return {extract_endpoint(f) for f in filtered}
 
-def to_imported_api(brick_imports: Set[str]) -> Set[str]:
+def to_imported_api(brick_imports: set[str]) -> set[str]:
     return {imports.extract_api_part(b) for b in brick_imports}
 
 def equals_or_starts_with(brick_import: str, brick: str, ns: str) -> bool:
@@ -23,16 +22,16 @@ def equals_or_starts_with(brick_import: str, brick: str, ns: str) -> bool:
     brick_ns_part = f'{brick_ns}.'
     return brick_import == brick_ns or str.startswith(brick_import, brick_ns_part)
 
-def filter_by_brick(brick_imports: Set[str], brick: str, ns: str) -> Set[str]:
+def filter_by_brick(brick_imports: set[str], brick: str, ns: str) -> set[str]:
     return {b for b in brick_imports if equals_or_starts_with(b, brick, ns)}
 
-def is_within_namespace(current: str, namespaces: Set[str]) -> bool:
+def is_within_namespace(current: str, namespaces: set[str]) -> bool:
     return any((current.startswith(i) for i in namespaces))
 
-def check_usage(usings: Set[str], brick_interface: Set[str]) -> dict:
+def check_usage(usings: set[str], brick_interface: set[str]) -> dict:
     return {u: is_within_namespace(u, brick_interface) for u in usings}
 
-def frozen(data: Dict[str, Set[str]], key: str) -> FrozenSet[str]:
+def frozen(data: dict[str, set[str]], key: str) -> frozenset[str]:
     return frozenset(data.get(key) or set())
 
 def check_brick_interface_usage(root: Path, ns: str, brick: str, bricks: dict) -> dict:

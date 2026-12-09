@@ -3,7 +3,7 @@ name = "river-client-core"
 # river-client's version (python/river-client/pyproject.toml): maturin builds
 # this crate into the river-client wheel as `river_client._ext`, the
 # package's only compiled module.
-version = "0.24.0"
+version = "0.25.0"
 edition = "2024"
 description = "river-client's native code: the Rust rollout core, the RL checkpoint store and backward requests, and their Python bindings"
 license = "Apache-2.0"

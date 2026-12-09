@@ -113,7 +113,7 @@ class TestBrands:
                 ]
             },
             idempotency_key="order-ORD-456-user-123",
-            x_idempotency_expiration="1785312000",
+            x_idempotency_expiration="604800",
         )
         assert_matches_type(Brand, brand, path=["response"])
 
@@ -330,6 +330,7 @@ class TestBrands:
     def test_method_list_with_all_params(self, client: Courier) -> None:
         brand = client.brands.list(
             cursor="cursor",
+            limit=1,
         )
         assert_matches_type(BrandListResponse, brand, path=["response"])
 
@@ -496,7 +497,7 @@ class TestAsyncBrands:
                 ]
             },
             idempotency_key="order-ORD-456-user-123",
-            x_idempotency_expiration="1785312000",
+            x_idempotency_expiration="604800",
         )
         assert_matches_type(Brand, brand, path=["response"])
 
@@ -713,6 +714,7 @@ class TestAsyncBrands:
     async def test_method_list_with_all_params(self, async_client: AsyncCourier) -> None:
         brand = await async_client.brands.list(
             cursor="cursor",
+            limit=1,
         )
         assert_matches_type(BrandListResponse, brand, path=["response"])
 

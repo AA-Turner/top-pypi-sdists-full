@@ -26,7 +26,10 @@ from sagemaker_studio.utils.spark.session.spark_config_builder import (
     extract_connection_spark_configs,
     generate_s3_access_grants_configs,
 )
-from sagemaker_studio.utils.spark.session.spark_session_manager import SparkSessionManager
+from sagemaker_studio.utils.spark.session.spark_session_manager import (
+    SparkSessionManager,
+    region_from_arn,
+)
 
 _parent_logger = logging.getLogger("SparkConnect")
 SparkSessionManager.setup_logger(_parent_logger, SPARK_CONNECT_LOG_FILE)
@@ -47,8 +50,7 @@ def _parse_emr_cluster_arn(arn: str):
     """
     if not arn:
         return None, ""
-    parts = arn.split(":")
-    region = parts[3] if len(parts) > 3 else ""
+    region = region_from_arn(arn)
     cluster_id = arn.split("/")[-1] if "/" in arn else None
     return cluster_id, region
 
@@ -315,6 +317,7 @@ class EmrEc2SparkSessionManager(SparkSessionManager):
             service_configs=service_configs,
             connection_configs=self.connection_spark_configs,
             user_configs=self._user_spark_conf,
+            region=self.region,
         )
         return user_id, spark_configs
 

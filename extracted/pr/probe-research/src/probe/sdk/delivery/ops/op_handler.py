@@ -2,9 +2,11 @@
 attribution scope."""
 
 from __future__ import annotations
+import functools
 import importlib
 import json
 import os
+import re
 from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Protocol
@@ -21,7 +23,7 @@ from ...values import unstorable
 from ...own_credentials import to_redacted_json
 from ....foundation.idempotency import idempotency as idempotency_routes
 from .ignored_points import record_ignored
-from .ops import CHILD_CREATE_KIND
+from .ops import AFTER_KEY, CHILD_CREATE_KIND, CREATES_KEY
 
 if TYPE_CHECKING:
     from probe.sdk.delivery.journal.journal import Journal
@@ -34,19 +36,29 @@ class OpHandler(Protocol):
     def __call__(self, journal: Journal, client: Any, *args: Any) -> dict | None: ...
 
 
-#: What the drain calls whose code lives above it, "module:function": four op kinds'
-#: handlers (an offline run's create, a multipart upload's slice, a queued note change, a debug log), the offline
-#: create's two hooks (bind local ids -> None; hold lineage until the run exists -> bool)
-#: the samples batch's send-time gate (client, body -> body; `gate_samples_body`) and the stall report's
+#: What the drain calls whose code lives above it, "module:function": six op kinds'
+#: handlers (an offline run's create, a multipart upload's slice, a queued note or tag change, a debug log, a hosted
+#: dataset's bytes), a run
+#: record's old way (a server without its route), the offline create's two hooks (bind local ids -> None; hold
+#: lineage until the run exists -> bool), a queued summary push's two (its checkout follows its landing; it goes on
+#: top of its own earlier push -> bool), the samples batch's send-time gate (client, body -> body;
+#: `gate_samples_body`) and the stall report's
 #: (client, method, path, body -> body; `gate_write_body`).
 #: Looked up per call so the drain never imports them.
 OP_HANDLERS = {
     "create_run": "probe.sdk.delivery.ops.op_handlers.create_run:deliver_create",
+    "execution_record": "probe.sdk.run.files.record_route:deliver_record_old_way",
     "diagnostic_bundle": "probe.sdk.delivery.ops.op_handlers.diagnostic_bundle:deliver_bundle",
+    "catalog_host": "probe.sdk.delivery.ops.op_handlers.catalog_host:deliver_host",
     "local_run_refs": "probe.sdk.delivery.ops.op_handlers.create_run:bind_local_refs",
+    "awaited_refs": "probe.sdk.delivery.ops.awaited:bind_awaited",
+    "awaited_landed": "probe.sdk.delivery.ops.awaited:record_landing",
     "lineage_gate": "probe.sdk.delivery.offline.lineage:lineage_gate",
     "multipart_upload": "probe.sdk.delivery.ops.op_handlers.multipart_upload:execute_op",
     "note_change": "probe.sdk.delivery.ops.op_handlers.note_change:deliver_note_change",
+    "page_landed": "probe.sdk.delivery.ops.op_handlers.page_push:record_page_landing",
+    "page_rebase": "probe.sdk.delivery.ops.op_handlers.page_push:move_onto_own_push",
+    "tag_change": "probe.sdk.delivery.ops.op_handlers.tag_change:deliver_tag_change",
     "samples_gate": "probe.sdk.run.samples.wire:gate_samples",
     "stall_gate": "probe.sdk.delivery.outbox.stall.stall:gate_stall_report",
 }
@@ -125,6 +137,10 @@ def _execute(
     """Deliver one op; raises the transport/client error on failure. Field guards raise
     ValidationError (permanent -> dead letter): a KeyError would classify transient and
     wedge the FIFO on a malformed op forever."""
+    if not has_plain_names(op):
+        # Its op id or blob would be joined to `blobs/` or `catalog/` and read, moved or deleted outside the queue (a
+        # corrupted journal, a pod's spill, review of #6879 N1): set aside, never sent.
+        raise errors.ValidationError(f"op {str(op.get('op_id'))[:80]!r} names a file outside its queue", status=422)
     _refuse_unsafe_body(op)
     _refuse_expired_key(op)
     run_ids = {} if run_ids is None else run_ids
@@ -142,14 +158,33 @@ def _execute(
             # A read/write list this server does not take (`run_inputs`/`run_outputs`):
             # dropped as delivered, never sent to 404.
             return {"dropped": "lineage feature not declared"}
+    if op.get(AFTER_KEY):
+        # A write queued behind a queued create or manifest (T9.13): its slugs name what that create made. Raises
+        # OfflineRunNotCreated while it waits, RunNeverCreated when that op was refused or discarded.
+        op_handler("awaited_refs")(journal, op, client)
     if is_http_op(op):
-        response = _send_http(client, op, run_ids)
+        try:
+            response = _send_http(client, op, run_ids)
+        except errors.ConflictError as exc:
+            # A queued summary push that 409s only because this checkout's earlier queued push landed: sent on
+            # top of it (`page_push.py`, review of #6873 F1). Anything else stays the 409.
+            if not (op.get(PAGE_CHECKOUT_KEY) and op_handler("page_rebase")(client, op, op_path, exc)):
+                raise
+            response = _send_http(client, op, run_ids)
+        if op.get(PAGE_CHECKOUT_KEY):
+            op_handler("page_landed")(client, op, response)  # its checkout's base moves to the text sent
         # What a metrics answer ignored, for the training process to warn about (`ignored_points.py`).
         record_ignored(journal.dir, op["method"], op["path"], response)
+        if op.get(CREATES_KEY):
+            op_handler("awaited_landed")(journal, client, op, response)  # before the op leaves ops/
         return response
-    if op.get("kind") == NOTE_CHANGE:
-        # A note write queued while Probe was unreachable: re-read, re-apply, never overwrite.
+    if op.get("kind") in (NOTE_CHANGE, SUB_NOTE_CHANGE):
+        # A note write queued while Probe was unreachable: re-read, re-apply, never overwrite (a sub-note's
+        # create or rename too, `sub_note_change.py`).
         return op_handler(NOTE_CHANGE)(journal, client, op, op_path)
+    if op.get("kind") == TAG_CHANGE:
+        # A tag change queued while Probe did not answer (T9.14): read the tags, apply it, write the list.
+        return op_handler(TAG_CHANGE)(journal, client, op, op_path)
     if op.get("kind") == "multipart_upload":
         # Plan (g): an artifact over 64 MiB, one slice per visit (see
         # `sdk/artifact/storage_handlers/multipart/multipart.py`); raises OpInProgress until done.
@@ -157,9 +192,16 @@ def _execute(
     if op.get("kind") == DIAGNOSTIC_BUNDLE:
         # A debug log `probe doctor --bundle --send` could not send (T9.23): slot, zip, complete.
         return op_handler(DIAGNOSTIC_BUNDLE)(journal, client, op_path, op)
+    if op.get("kind") == CATALOG_HOST:
+        # A hosted dataset's bytes from `blobs/`, behind its manifest and ahead of its registration (T9.22).
+        op_handler(CATALOG_HOST)(journal, client, op_path, op)
+        op_handler("awaited_landed")(journal, client, op, None)
+        return None
     if op.get("kind") == CATALOG_MANIFEST:
-        # A folder dataset's manifest, ahead of its registration (Q9).
-        return _send_catalog_manifest(journal, client, op)
+        # A folder dataset's manifest, ahead of its registration (Q9), which a refusal of it set aside (T9.13).
+        _send_catalog_manifest(journal, client, op)
+        op_handler("awaited_landed")(journal, client, op, None)
+        return None
     if op.get("kind") != "upload":
         raise errors.ValidationError(
             f"unknown journal op kind {op.get('kind')!r}", status=422
@@ -260,16 +302,46 @@ def _send_http(client, op: dict, run_ids: dict[str, str]) -> dict | None:
     key = op.get("idempotency_key")
     # Every attempt of one keyed write carries its one key, the live send's (T9.1): a retry replays.
     with use_idempotency_key(key) if isinstance(key, str) else nullcontext():
-        return _send_http_request(client, op, body, ack, run_ids)
+        try:
+            return _send_http_request(client, op, body, ack, run_ids)
+        except errors.ConflictError as exc:
+            if exc.existing_id and isinstance(key, str):
+                _mark_keyed_conflict(client, op, exc)
+            raise
+        except errors.NotFoundError as exc:
+            if queued_kind is not routes.WriteOp.EXECUTION_RECORD or not errors.is_route_absent(exc):
+                raise
+    # A run's record queued for a server without its route (T9.11, review of #6875 B1): the old two writes.
+    return op_handler("execution_record")(client, op["path"], body)
+
+
+def _mark_keyed_conflict(client, op: dict, exc: errors.ConflictError) -> None:
+    """A 409 naming `existing_id` on a keyed op, on a server that keys the route, names ANOTHER row (T9.13, review
+    of #6849 finding 2): had this op's earlier send landed, the server would replay its stored answer under the
+    key, never run the route again. `classify` then reads it as a refusal, never as this op already there. What
+    this client already read of the server's features decides first, with no request; a client that cannot ask
+    (no `supports_feature`) keeps the old rule (`existing_id` on a retry is this op's own delivery)."""
+    from ..sender.resend_rule import is_list_version_known
+
+    route = idempotency_routes.find_keyed_route(op["method"], op["path"])
+    if route is None:
+        return
+    is_known = is_list_version_known(client, route.since)
+    if is_known is None:
+        supports = getattr(client, "supports_feature", None)
+        is_known = bool(supports(idempotency_routes.get_feature_name(route.since))) if callable(supports) else False
+    exc.is_another_row = is_known
 
 
 def _send_http_request(client, op: dict, body: Any, ack: dict, run_ids: dict[str, str]) -> dict | None:
-    """`_send_http`'s request, its run ref resolved once on a 422 and a command write's 403 named."""
-    placed = _placed(client, op)
-    if placed is not None:
-        return placed["response"]
+    """`_send_http`'s request, placed (`_placed`) or with its run ref resolved once on a 422. Around every send: a
+    command write's 403 named, and a page write refused for its text stamped (`_stamp_page_refusal`)."""
+    op.pop(PAGE_REFUSAL_KEY, None)  # a stale stamp never outlives this send: only its own answer may set one
     try:
-        return client.transport.request(op["method"], op["path"], json_body=body, **ack)
+        placed = _placed(client, op)
+        if placed is not None:
+            return placed["response"]
+        return _send_resolving_refs(client, op, body, ack, run_ids)
     except errors.ScopeError as exc:
         from ...settings.key_refusal import credential_refused
 
@@ -282,6 +354,15 @@ def _send_http_request(client, op: dict, body: Any, ack: dict, run_ids: dict[str
             op[SETTING_REFUSAL_KEY] = refusal.reason  # waits for an admin: never re-sent by itself
         raise refusal from None
     except errors.ValidationError as exc:
+        _stamp_page_refusal(op, exc)
+        raise
+
+
+def _send_resolving_refs(client, op: dict, body: Any, ack: dict, run_ids: dict[str, str]) -> dict | None:
+    """The request; on a 422, sent once more with its run ref, edge ends or scope slugs named by id."""
+    try:
+        return client.transport.request(op["method"], op["path"], json_body=body, **ack)
+    except errors.ValidationError as exc:
         if errors.get_idempotency_code(exc) is not None:
             from ..sender.resend_rule import is_key_kept
             from ..transport.transport import is_own_key
@@ -291,13 +372,23 @@ def _send_http_request(client, op: dict, body: Any, ack: dict, run_ids: dict[str
             exc.is_own_key = (errors.get_idempotency_code(exc) == errors.IDEMPOTENCY_KEY_REUSED and is_own_key(op)
                               and is_key_kept(client, op["method"], op["path"]))
             raise  # the key's answer, never a petname to resolve
-        resolved = _resolve_queued_run_ref(client, routes.run_ref_of(op["path"]), run_ids)
-        if resolved is None:
-            ends = _resolve_queued_edge_ends(client, op["method"], op["path"], body, run_ids)
-            if ends is None:
-                raise
+        try:
+            resolved = _resolve_queued_run_ref(client, routes.run_ref_of(op["path"]), run_ids)
+            ends = None if resolved is not None else _resolve_queued_edge_ends(
+                client, op["method"], op["path"], body, run_ids)
+            scoped = None if resolved is not None or ends is not None else _resolve_queued_scope_refs(
+                client, op["path"], body, run_ids)
+        except RefNotFound:
+            # Its run, edge end or slug has no row yet: the 422 may pass once it lands, never a shape refusal (D8).
+            exc.awaits_ref = True
+            raise exc from None
+        if ends is not None:
             # As a petname below: this attempt only, the op file keeps the ends as queued.
             return client.transport.request(op["method"], op["path"], json_body=ends, **ack)
+        if scoped is not None:
+            return client.transport.request(op["method"], scoped[0], json_body=scoped[1], **ack)
+        if resolved is None:
+            raise
         # Rewritten for THIS attempt only; the op file keeps the queued ref. Persisting
         # it would rewrite history, and `run_ref` is the barrier-drain scoping key: a
         # queued petname must keep matching the barrier armed on the same petname.
@@ -307,6 +398,60 @@ def _send_http_request(client, op: dict, body: Any, ack: dict, run_ids: dict[str
             json_body=body,
             **ack,
         )
+
+
+_SUMMARY_PATH = re.compile(r"^/v1/projects/[^/]+(?:/experiments/[^/]+)?/summary$")
+_PANE_PATH = re.compile(r"^/v1/projects/[^/]+/panes/[^/]+$")
+
+
+@functools.cache
+def _get_page_rule_codes() -> tuple[tuple[re.Pattern, frozenset[str]], ...]:
+    """Per page write route (PUT), the 422 codes that refuse its text alone, so the same text is refused again. Not
+    the ones that read Probe's data, which can pass once queued runs or metrics land: a summary's `series_refused` and
+    `no_chart`, any `visuals_refused` (one code for both kinds), a pane that failed in the browser (its draw reads
+    data). Lazy: the generated enums stay off the service's start path."""
+    from ....generated.enums import PaneErrorCode, PaneRule, SummaryRefusalCode as Summary
+
+    summary = (Summary.kept_block_missing, Summary.kept_block_reordered, Summary.too_long, Summary.credential_shape,
+               Summary.empty, Summary.page_refused, Summary.script_refused)
+    # `preview_shape`: a `--preview` page that is not one outer <svg viewBox> (static, judged on the HTML alone).
+    pane = (PaneErrorCode.pane_refused, PaneRule.preview_shape)
+    return ((_SUMMARY_PATH, frozenset(code.value for code in summary)),
+            (_PANE_PATH, frozenset(code.value for code in pane)))
+
+
+def get_page_text_refusal(op: dict, exc: BaseException) -> str | None:
+    """The page rule's code when ``exc`` is Probe refusing a queued page write for its text alone (sent again, the
+    same text is refused again), else None. Judged on this answer: the stamp and the dead letter both read it."""
+    if not isinstance(exc, errors.ValidationError) or errors.get_idempotency_code(exc) is not None:
+        return None
+    if str(op.get("method")).upper() != "PUT":
+        return None
+    detail = exc.detail if isinstance(exc.detail, dict) else {}
+    code = detail.get("code")
+    path = str(op.get("path") or "").split("?", 1)[0]
+    if not isinstance(code, str) or not any(pattern.match(path) and code in codes
+                                            for pattern, codes in _get_page_rule_codes()):
+        return None  # a non-string code (a list) would raise in the set lookup, inside the dead letter
+    from ....generated.enums import PaneErrorCode, PaneRule
+
+    violations = detail.get("violations") if isinstance(detail.get("violations"), list) else []
+    if any(isinstance(item, dict) and item.get("rule") == PaneRule.failed_in_browser.value for item in violations):
+        return None
+    # The one code a pane's text rules and its in-browser draw share: only its `violations` tell them apart.
+    if code == PaneErrorCode.pane_refused.value and not violations:
+        return None  # no violations to prove it was the text, not the draw: never assume (fail closed)
+    return str(code)
+
+
+def _stamp_page_refusal(op: dict, exc: errors.ValidationError) -> None:
+    """A queued command's page write the page rules refused for its text (an older CLI's op too) waits for the person
+    (`PAGE_REFUSAL_KEY`): sent again by itself, the same text would be refused the same way. Only this answer sets
+    it (`_send_http_request` drops an older CLI's, which its `probe outbox retry` keeps): a stale one would park a
+    refusal that can pass."""
+    code = get_page_text_refusal(op, exc) if op.get("tag") in (COMMAND_WRITE_TAG, HANDOFF_TAG) else None
+    if code is not None:
+        op[PAGE_REFUSAL_KEY] = code
 
 
 def _send_catalog_manifest(journal: Journal, client, op: dict) -> None:
@@ -360,16 +505,20 @@ def _send_upload(
 
     try:
         return _upload(upload["anchor_id"])
-    except errors.ValidationError:
+    except errors.ValidationError as exc:
         # `artifact add --from-manifest` rows anchored on a petname reported
         # `anchors_resolved: 0` and `failed: 0`, then dead-lettered here. Same
         # 422-then-resolve retry as the http ops, for the RUN anchor only: project and
         # experiment slugs resolve at enqueue; workspace/shared anchors have ids only.
-        resolved = (
-            _resolve_queued_run_ref(client, upload["anchor_id"], run_ids)
-            if upload["anchor"] == "run"
-            else None
-        )
+        try:
+            resolved = (
+                _resolve_queued_run_ref(client, upload["anchor_id"], run_ids)
+                if upload["anchor"] == "run"
+                else None
+            )
+        except RefNotFound:
+            exc.awaits_ref = True  # its run has no row yet: as `_send_resolving_refs`
+            raise exc from None
         if resolved is None:
             raise
         return _upload(resolved[1])
@@ -435,11 +584,13 @@ def _hash_deferred_upload(
             fsync_directory(journal.blobs_dir)
         source = hashed
     return digest, size, source
-from probe.sdk.delivery.ops.classify import SETTING_REFUSALS, _resolve_queued_edge_ends, _resolve_queued_run_ref, get_access_refusal  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.classify import SETTING_REFUSALS, RefNotFound, _resolve_queued_edge_ends, _resolve_queued_run_ref, _resolve_queued_scope_refs, get_access_refusal  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handlers.http import _placed  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.contract import has_plain_names  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import routes  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ingest_queue import build_async_ack_kwargs  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import (  # noqa: E402 -- pieces need each other; the front door loads this one first
+    CATALOG_HOST,
     CATALOG_MANIFEST,
     COMMAND_WRITE_TAG,
     DIAGNOSTIC_BUNDLE,
@@ -447,7 +598,11 @@ from probe.sdk.delivery.ops.ops import (  # noqa: E402 -- pieces need each other
     HANDOFF_TAG,
     KEY_EXPIRED_KEY,
     NOTE_CHANGE,
+    PAGE_CHECKOUT_KEY,
+    PAGE_REFUSAL_KEY,
     SETTING_REFUSAL_KEY,
+    SUB_NOTE_CHANGE,
+    TAG_CHANGE,
     _attempts,
     _queued_at,
     is_http_op,

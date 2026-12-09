@@ -8,6 +8,7 @@ import math
 import os
 import re
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -64,25 +65,39 @@ def stamp_dead_letter(op: dict, now: float) -> None:
 
 def get_next_retry_at(op: dict, version: str, now: float | None = None) -> float | None:
     """When ``op`` (a dead letter) is due: 0.0 for now (no stamp, or one an older CLI wrote), None
-    for never: no retry can deliver it (`is_final_letter`), a takeover holds it or retired it, or
-    it opens what a newer write of its own may have closed (`_is_superseded_by_its_close`)."""
+    for never: no retry can deliver it (`is_final_letter`), a takeover holds it or retired it, it
+    opens what a newer write of its own may have closed (`_is_superseded_by_its_close`), or it is a
+    dataset's registration Probe refused, whose next version may already have gone."""
     from probe.sdk.delivery.journal.failures.discards import is_final_letter
-    from probe.sdk.delivery.ops.ops import (KEY_EXPIRED_KEY, NOTE_CHANGE, NOTE_REFUSAL_KEY, SETTING_REFUSAL_KEY,
-                                            TAKEOVER_HOLD_KEY)
+    from probe.sdk.delivery.ops.awaited import get_registered_dataset
+    from probe.sdk.delivery.ops.ops import (CREATE_DISCARDED_KEY, KEY_EXPIRED_KEY, NOTE_CHANGE, NOTE_REFUSAL_KEY,
+                                            PAGE_REFUSAL_KEY, REFUSED_STATUS_KEY, SETTING_REFUSAL_KEY, SHAPE_REFUSAL_KEY,
+                                            SUB_NOTE_CHANGE, TAG_CHANGE, TAKEOVER_HOLD_KEY)
 
     last_error = str(op.get("last_error") or "")
     if (
         op.get(TAKEOVER_HOLD_KEY) is not None
         or is_final_letter(op, last_error)
-        # A refused note change waits for the person (`NOTE_REFUSAL_KEY`); never `is_final_letter`,
-        # which the rescuer discards unasked: its text is kept for `probe outbox retry`.
-        or (op.get("kind") == NOTE_CHANGE and op.get(NOTE_REFUSAL_KEY))
+        # A refused note or tag change waits for the person (`NOTE_REFUSAL_KEY`); never `is_final_letter`,
+        # which the rescuer discards unasked: its change is kept for `probe outbox retry`.
+        or (op.get("kind") in (NOTE_CHANGE, SUB_NOTE_CHANGE, TAG_CHANGE) and op.get(NOTE_REFUSAL_KEY))
         # Refused for a team setting only an admin changes (`decisions_off`): the same 403 until then.
         or op.get(SETTING_REFUSAL_KEY)
+        # A page write whose text the page rules refused: the same text is refused again.
+        or op.get(PAGE_REFUSAL_KEY)
+        # Refused for its shape (D8): the stored body is resent unchanged, so no retry or newer CLI can fix it.
+        or op.get(SHAPE_REFUSAL_KEY)
+        # A dataset's registration Probe refused (a 4xx, e.g. 402 at the hosted-bytes cap) released the version
+        # behind it (`awaited._get_letter_standing`), which may have landed: sent by itself later, it would land
+        # after that one and become `@latest` (review of #6884 R5-2). It waits for `probe outbox retry`.
+        or (op.get(REFUSED_STATUS_KEY) and get_registered_dataset(op) is not None)
         # Past the server's key life (D2): resent, it could be written twice; a person decides.
         or op.get(KEY_EXPIRED_KEY)
+        # What it waits for was discarded (L-f): no create will come, so it is never held in the queue for one.
+        or op.get(CREATE_DISCARDED_KEY)
         or _is_retired_by_takeover(last_error)
         or _is_superseded_by_its_close(op)
+        or get_refused_name(op) is not None
     ):
         return None
     marker = op.get(AUTO_RETRY_KEY)
@@ -97,6 +112,102 @@ def get_next_retry_at(op: dict, version: str, now: float | None = None) -> float
     if not math.isfinite(tried) or tried > now + MAX_LOOK_SECONDS:
         return 0.0  # written under a clock that has since stepped back: never wait for it
     return tried + delay
+
+
+def get_refused_name(op: dict) -> str | None:
+    """The artifact name ``op`` writes that this CLI's own rule refuses (`validate_artifact_name`, the
+    server's 422: an absolute path, a `..` segment, ...), or None. Every resend is refused again, so it
+    is never re-sent by itself. The fallback for a letter no drain stamped (`SHAPE_REFUSAL_KEY`, an older
+    CLI's): an unstamped one a newer CLI's rule takes is retried then. A hosted dataset's blob is named
+    under the reserved prefix on purpose (`catalog.hosting`), never a refused name."""
+    from probe.generated.artifact_names import validate_artifact_name
+
+    upload = op.get("upload") if isinstance(op.get("upload"), dict) else {}
+    if upload.get("hosted"):
+        return None
+    body = op.get("body") if isinstance(op.get("body"), dict) else {}
+    path = str(op.get("path") or "").split("?", 1)[0].rstrip("/")
+    name = upload.get("name") if "name" in upload else (
+        body.get("name") if op.get("method") == "POST" and path.endswith("/artifacts") else None)
+    if not isinstance(name, str):
+        return None
+    try:
+        validate_artifact_name(name)
+    except ValueError:
+        return name
+    return None
+
+
+def describe_failures(letters: list) -> list[dict]:
+    """`probe outbox status --failed`: one short row per dead letter -- what it writes, why it failed,
+    and when it is re-sent by itself ("never" when nothing will, with what to do instead)."""
+    from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY
+
+    version = get_cli_version()
+    now = time.time()
+    rows = []
+    for path, op in letters:
+        if not isinstance(op, dict):
+            continue
+        upload = op.get("upload") if isinstance(op.get("upload"), dict) else {}
+        # The automatic retry and `probe outbox discard <id>` read failed/ only; a refused multipart
+        # upload kept no bytes (`settle`).
+        is_multipart = path is not None and Path(path).parent.parent.name == "multipart"
+        at = None if is_multipart else get_next_retry_at(op, version, now)
+        resent = ("never" if at is None else "soon" if at <= now else
+                  datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))
+        if is_multipart and op.get(WAITS_FOR_RUN_KEY) and not op.get(CREATE_DISCARDED_KEY):
+            resent = "when its run is created"  # back in line once that run lands (`retry_failed(waits_for_run=)`)
+        row = {
+            "op_id": op.get("op_id"),
+            "run_ref": op.get("run_ref"),
+            "write": (f"upload {upload['name']!r}" if "name" in upload else
+                      f"{op['method']} {op['path']}" if op.get("method") and op.get("path") else op.get("kind")),
+            "error": str(op.get("last_error") or "").strip().split("\n", 1)[0][:_ERROR_CHARS],
+            "resent": resent,
+        }
+        if get_refused_name(op) is not None:
+            row["next"] = "its name is refused on every resend: add the file again with a relative --name" + (
+                "" if is_multipart else
+                f", then `probe outbox discard {op.get('op_id')}` (discarding drops its staged copy)")
+        elif op.get(SHAPE_REFUSAL_KEY) and is_multipart:
+            row["next"] = f"Probe refused its {op[SHAPE_REFUSAL_KEY]}: fix it and add the file again"
+        elif op.get(SHAPE_REFUSAL_KEY):
+            row["next"] = (f"Probe refused its {op[SHAPE_REFUSAL_KEY]} and refuses it the same way on every resend: "
+                           f"`probe outbox retry {op.get('op_id')}` sends it once more, "
+                           f"`probe outbox discard {op.get('op_id')}` drops it")
+        rows.append(row)
+    return rows
+
+
+def read_multipart_letters(queues: list) -> tuple[list, int]:
+    """Each queue's dead multipart uploads, which `settle` moves to ``multipart/failed/``, where
+    `read_failed` (``failed/`` only) never looks, and how many files there are torn, counted as `read_failed`
+    counts them (empty, unparseable or unreadable for good)."""
+    from probe.sdk.delivery.journal.failures.failures import _READ_LATER_ERRNOS
+
+    letters = []
+    torn = 0
+    for queue in queues:
+        folder = Path(queue.dir) / "multipart" / "failed"
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
+            try:
+                letter = json.loads(path.read_text())
+            except FileNotFoundError:
+                continue  # gone meanwhile
+            except OSError as exc:
+                torn += exc.errno not in _READ_LATER_ERRNOS
+                continue
+            except ValueError:
+                torn += 1
+                continue
+            if isinstance(letter, dict):
+                letters.append((path, letter))
+    return letters, torn
+
+
+#: A dead letter's error in `describe_failures`, at most: its first line, cut here.
+_ERROR_CHARS = 200
 
 
 def _is_newer(version: str, than: object) -> bool:
@@ -144,15 +255,27 @@ def get_drain_dir(queue_dir: Path, root: Path) -> Path:
     return root
 
 
+#: How long after now a dead letter no pass has counted yet is due: the next look, which `retry_dead_letters`
+#: paces to `MIN_LOOK_SECONDS` anyway; the Probe service starts the pass that counts it (`_is_stranded`).
+_AFTER_ITS_COUNT_S = 1.0
+
+
 def _retry_queue_letters(queue, root: Path, now: float, version: str) -> tuple[int, float | None]:
     """Move ``queue``'s due dead letters back to ops/ under their own names (their FIFO place),
     each counted as a retry, and leave `DRAIN_OWED` where a drainer must start for them.
     Returns (moved, when the next one left is due)."""
+    from probe.sdk.delivery.journal.failures.dead_letters import UNREPORTED
+
     letters, _ = queue.read_failed()
+    # One no worker pass has counted yet (a waiting upload's, D1) waits for that count: requeued first, its record
+    # would be forgotten as retried and the loss never reported (review of #6877, its merge group).
+    uncounted = {r.get("op_id") for r in queue.recent_dead_letters() if r.get(UNREPORTED) is True}
     due: list = []
     soonest: float | None = None
     for path, op in letters:
         at = get_next_retry_at(op, version, now) if isinstance(op, dict) else None
+        if at is not None and op.get("op_id") in uncounted:
+            at = max(at, now + _AFTER_ITS_COUNT_S)  # the next look (paced), after a worker's pass counted it
         if at is not None and at <= now:
             due.append(path)
         elif at is not None:
@@ -188,6 +311,11 @@ def _move_letter_back(queue, path: Path, now: float, version: str) -> bool:
     if at is None or at > now:
         return False
     op[AUTO_RETRY_KEY] = _get_next_marker(op.get(AUTO_RETRY_KEY), version, now)
+    # Back in line it waits for nothing (L-e): a takeover hold or an older drain putting it back in failed/ must
+    # not leave a stale mark that a run's landing would requeue it by.
+    from probe.sdk.delivery.ops.ops import WAITS_FOR_RUN_KEY
+
+    op.pop(WAITS_FOR_RUN_KEY, None)
     write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
     os.replace(path, queue.ops_dir / path.name)
     return True
@@ -286,19 +414,53 @@ def describe_set_aside(letters: list) -> dict | None:
 
 def describe_setting_refusals(letters: list) -> dict | None:
     """`probe outbox status`'s entry for the dead letters Probe refused for a team setting (`setting_refusal`,
-    `decisions_off`): how many, which, the codes, and what to do. None are re-sent by themselves."""
+    `decisions_off`). None are re-sent by themselves."""
     from probe.sdk.delivery.ops.ops import SETTING_REFUSAL_KEY
 
-    held = [op for _, op in letters if isinstance(op, dict) and op.get(SETTING_REFUSAL_KEY)]
+    return _describe_held_refusals(
+        letters, SETTING_REFUSAL_KEY,
+        lambda codes: (f"Probe refused these for a team setting ({codes}), so they are not re-sent by themselves: once "
+                       "an admin turns it on, `probe outbox retry` sends them, or `probe outbox discard <op id>` drops "
+                       "one"))
+
+
+def describe_page_refusals(letters: list) -> dict | None:
+    """`probe outbox status`'s entry for the queued page writes Probe's page rules refused for their text
+    (`page_refusal`). None are re-sent by themselves."""
+    from probe.sdk.delivery.ops.ops import PAGE_REFUSAL_KEY
+
+    return _describe_held_refusals(
+        letters, PAGE_REFUSAL_KEY,
+        lambda codes: (f"Probe's page rules refused the text of these ({codes}), so they wait for you and are not "
+                       "re-sent by themselves: fix the page and push it again, then `probe outbox discard <op id>`; "
+                       "or `probe outbox retry <op id>` sends one as it is"))
+
+
+def describe_shape_refusals(letters: list) -> dict | None:
+    """`probe outbox status`'s entry for the dead letters Probe refused for their shape (`shape_refusal`, D8): the
+    fields each named. None are re-sent by themselves."""
+    from probe.sdk.delivery.ops.ops import SHAPE_REFUSAL_KEY
+
+    return _describe_held_refusals(
+        letters, SHAPE_REFUSAL_KEY,
+        lambda codes: (f"Probe refused these for their shape ({codes}) and refuses them the same way on every resend, "
+                       "so they are not re-sent by themselves: `probe outbox retry <op id>` sends one once more, "
+                       "`probe outbox discard <op id>` drops it"))
+
+
+def _describe_held_refusals(letters: list, key: str, get_advice: Callable[[str], str]) -> dict | None:
+    """The dead letters stamped ``key`` with a refusal code: how many, which, the codes, and what to do
+    (``get_advice(codes)``, the codes joined); None when there are none. The ids and codes are the first
+    `_SET_ASIDE_NAMED`; the advice says how many more codes there are."""
+    held = [op for _, op in letters if isinstance(op, dict) and op.get(key)]
     if not held:
         return None
-    codes = sorted({str(op[SETTING_REFUSAL_KEY]) for op in held})
+    codes = sorted({str(op[key]) for op in held})
+    named = codes[:_SET_ASIDE_NAMED]
+    more = f" and {len(codes) - len(named)} more" if len(codes) > len(named) else ""
     return {
         "count": len(held),
         "op_ids": [str(op.get("op_id")) for op in held][:_SET_ASIDE_NAMED],
-        "codes": codes,
-        "advice": (f"Probe refused these for a team setting ({', '.join(codes)}), so they are not re-sent by "
-                   "themselves: once an admin turns it on, `probe outbox retry` sends them, or "
-                   "`probe outbox discard <op id>` drops one"),
+        "codes": named,
+        "advice": get_advice(", ".join(named) + more),
     }
-

@@ -34,7 +34,7 @@ Example usage:
 # the server, so it must exist on the partially-initialized module. Also the
 # version source for hatch (`[tool.hatch.version]` in pyproject.toml) and
 # the release-tag guard in `.github/workflows/river-client-release.yml`.
-__version__ = "0.24.0"
+__version__ = "0.25.0"
 
 from river_client.capacity import CapacityStatus
 from river_client.images import ImageHandle
@@ -91,7 +91,7 @@ from river_client.sampling import (
     TransportOptions,
 )
 
-from river_client import rl
+from river_client import ptq, rl
 
 __all__ = [
     "Loss",
@@ -100,6 +100,7 @@ __all__ = [
     "ServerCapabilities",
     "ImageHandle",
     "ImageStore",
+    "ptq",
     "rl",
     "AuthenticationError",
     "AttestedTrainingDataArtifact",

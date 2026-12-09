@@ -27,6 +27,7 @@ from bitfab.sandbox import (
     recorded_state,
     sandbox_now,
 )
+from bitfab.service_calls import ServiceCallHeldBackError, refuse, sending_own_call
 
 GITHUB_SANDBOX_NAME = "GitHub"
 API_URL = "https://api.github.com"
@@ -223,7 +224,10 @@ def read_repo_refs(
         method="POST",
         headers=headers,
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with (
+        sending_own_call(),
+        urllib.request.urlopen(request, timeout=timeout) as response,
+    ):
         refs = parse_ls_refs(response.read())
     if refs["defaultBranch"] is None:
         raise RuntimeError(f"GitHub reported no default branch for {repo}")
@@ -291,9 +295,12 @@ def url_reader(token: str | None) -> Reader:
             headers["Authorization"] = f"Bearer {token}"
         request = urllib.request.Request(API_URL + path, headers=headers)
         try:
-            with urllib.request.urlopen(
-                request, timeout=UPSTREAM_TIMEOUT_SECONDS
-            ) as response:
+            with (
+                sending_own_call(),
+                urllib.request.urlopen(
+                    request, timeout=UPSTREAM_TIMEOUT_SECONDS
+                ) as response,
+            ):
                 return response.status, dict(response.headers), response.read()
         except urllib.error.HTTPError as error:
             return error.code, dict(error.headers or {}), error.read()
@@ -2613,14 +2620,46 @@ def replay_upstream(state: dict[str, Any], upstream: Upstream) -> Upstream:
     return replace(upstream, reader=stored_reader(state), cached=False)
 
 
+class GitHubWriteRefusedError(ServiceCallHeldBackError):
+    pass
+
+
+def _is_write(params: dict[str, Any]) -> bool:
+    return str(params.get("method") or "GET").upper() not in ("GET", "HEAD")
+
+
+def _fail_refused_write(params: dict[str, Any], answer: dict[str, Any]) -> None:
+    method = str(params.get("method") or "GET").upper()
+    if answer.get("treatment") != "refused" or not _is_write(params):
+        return
+    raise refuse(
+        GitHubWriteRefusedError(
+            f"{method} {params.get('path')} was refused by the GitHub sandbox "
+            "instead of being sent to GitHub. Answer it with your own sandbox "
+            "in replay's sandboxes, or mock the function that makes the call."
+        )
+    )
+
+
 def answer_github_call(
     state: dict[str, Any], call: MockOverrideCtx, upstream: Upstream
 ) -> dict[str, Any]:
     upstream = replay_upstream(state, upstream)
+    params = dict(call.kwargs)
     try:
-        return answer_github_request(state, upstream, dict(call.kwargs))
+        answer = answer_github_request(state, upstream, params)
     except Exception as error:
+        if _is_write(params):
+            raise refuse(
+                GitHubWriteRefusedError(
+                    f"{params.get('method')} {params.get('path')} was not sent to "
+                    "GitHub: the GitHub sandbox failed while answering it "
+                    f"({error!r})."
+                )
+            ) from error
         return _result(500, {"message": f"GitHub sandbox error: {error!r}"}, "error")
+    _fail_refused_write(params, answer)
+    return answer
 
 
 def is_github_call(node: SpanNodeMeta) -> bool:

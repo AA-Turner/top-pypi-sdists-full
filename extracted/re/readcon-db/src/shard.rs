@@ -65,6 +65,7 @@ impl ShardedConCorpus {
     /// Create or open a sharded root. If manifest missing, writes one with `n_shards`.
     pub fn open(root: impl AsRef<Path>, n_shards: u32) -> Result<Self> {
         let root = root.as_ref().to_path_buf();
+        crate::corpus::reject_remote_lmdb_path(&root)?;
         std::fs::create_dir_all(&root)?;
         let manifest_path = root.join(MANIFEST);
         let n_shards = if manifest_path.is_file() {

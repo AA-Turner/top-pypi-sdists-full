@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pympp
-Version: 0.30.0
+Version: 0.31.0
 Summary: Python SDK for the Machine Payments Protocol (MPP)
 Project-URL: Homepage, https://mpp.dev
 Project-URL: Documentation, https://mpp.dev/sdk/python
@@ -477,7 +477,11 @@ Nonces prevent identical challenges across callers even with fixed expirations,
 but do not authenticate a presenter who stole the entire credential. Low-level
 `Challenge.create()` remains deterministic; custom issuance must provide its own
 unique authenticated context. Nonce-free challenges remain valid when their
-other bindings match. HTTP credentials lacking method scope or using the old custom-scope representation
+other bindings match, but Tempo charge accepts only pull (`transaction`)
+credentials for them and rejects push (`hash`, Zone) and proof credentials, as
+mppx does. Custom issuance that offers those must put a fresh random `_mpp_nonce`
+in the challenge's `meta`, or advertise `supported_modes=["pull"]`. A zero-amount
+charge takes only a proof credential, so it always needs that nonce. HTTP credentials lacking method scope or using the old custom-scope representation
 will be rejected after upgrading. Keep credentials confidential and share an
 atomic replay store across workers and replicas.
 
@@ -495,6 +499,10 @@ custom-scope, or metadata bindings. Mixing versions can reject already settled
 hash payments and cause a client to pay again. Nonce-only staging is useful only
 when all other challenge bindings already match; it temporarily retains the
 fixed-expiry collision risk. Shared application authentication is still required.
+While it is off, Tempo charge accepts only pull credentials, so set its
+`supported_modes` to `["pull"]`. Zero-amount Tempo charges accept only proof
+credentials, so they can't be paid while it is off: keep `unique_challenges=True`
+on any server with zero-amount routes.
 
 Fixed Tempo split memos must not use the MPP attribution format: such a transfer
 can otherwise also pay the challenge named by its memo. Omit a split's memo to
@@ -539,18 +547,30 @@ Failed conditional cleanup retains the claim rather than deleting another
 request's reservation. Without a configured store these claims are process-local,
 so use a shared atomic store across server instances.
 
-### Session top-up sponsorship limits
+### Session sponsorship limits
 
-Sponsored session top-ups use a rolling 24-hour allowance: five attempts per payer
-across its channels, 100 attempts across all payers, and an aggregate fee allowance
-of 100 default maximum envelope fees. After successful simulation, each submission reserves its full configured
-maximum fee for the window, even after success, a mined revert, or an uncertain result.
-Retries of the same sender-signed transaction reuse the reservation, including
-concurrent retries on different instances. Invalid signatures and failed simulations
-consume no allowance. Sponsored top-ups
-must be signed by the channel payer.
-This is conservative: unused fee allowance is not refunded. Unsponsored top-ups
-and server settlement/close transactions are unaffected.
+Sponsored session transactions use rolling 24-hour allowances tracked per sponsor in
+two separate buckets so channel opens and closes do not starve top-ups:
+
+- **Top-ups**: five attempts per payer across its channels, 100 attempts across all
+  payers, and an aggregate fee allowance of 100 default maximum envelope fees.
+- **Channel opens and zero-capture closes**: five attempts per payer across its
+  channels, 1,000 attempts across all payers, and an aggregate fee allowance of
+  1,000 default maximum envelope fees. Sponsored opens also require a content
+  request (bare `POST` and `HEAD` requests are rejected).
+
+After sender-side simulation succeeds, each sponsored open or top-up reserves its
+full configured maximum fee for the window before sponsor simulation or broadcast,
+even after success, a mined revert, or an uncertain result. Retries of the same
+sender-signed transaction reuse the reservation, including concurrent retries on
+different instances. Invalid signatures and failed sender-side simulations consume
+no allowance. Sponsored top-ups must be signed by the channel payer. For
+zero-capture closes, each distinct signed close transaction reserves a slot before
+broadcast: rebroadcasting the exact same signed close transaction reuses its
+reservation, while signing a fresh close transaction (for example after a mined
+revert) consumes a new slot. This is conservative: unused fee allowance is not
+refunded. Unsponsored opens and top-ups, and positive-capture server settlement
+and close transactions, are unaffected.
 
 ```python
 from mpp.methods.tempo.session.server import SessionSponsorshipLimit
@@ -563,13 +583,17 @@ method = tempo.session(
 )
 ```
 
-Use the same shared compare-and-set store and policy on every instance using a
-sponsor; the default in-memory store protects only one process. The policy is
-operator-owned: route inputs cannot increase its limits. Reaching a limit rejects
-the top-up before broadcast. Raising the count does not raise the separate fee
+Passing `top_up_sponsorship_limit` applies that `SessionSponsorshipLimit` policy
+to both buckets (top-ups, and opens/zero-capture closes). Use the same shared
+compare-and-set store and policy on every instance using a sponsor; the default
+in-memory store protects only one process. The policy is operator-owned: route
+inputs cannot increase its limits. Reaching a limit rejects the sponsored
+transaction before broadcast. Raising the count does not raise the separate fee
 allowance; configure `max_total_fee` explicitly when needed. The aggregate cap is a
-sponsor-wide availability limit: once exhausted, new sponsored top-ups are rejected
-for every payer until capacity returns. Payers can submit their own fee-paying
-transactions through an unsponsored route. A signed `0x78` sponsorship envelope
-cannot be automatically converted to a payer-funded transaction without a new
-payer signature.
+sponsor-wide availability limit: once exhausted for opens, new challenges omit
+`feePayer` and valid self-paid (`0x76`) open transactions remain accepted on
+sponsored routes until capacity returns. Co-sponsored zero-capture closes fall back
+to unsponsored closes paid by the payee account when the allowance is exhausted,
+while same-account closes (`fee_payer=True`) do not use sponsorship quota. A
+signed `0x78` sponsorship envelope cannot be automatically converted to a
+payer-funded transaction without a new payer signature.

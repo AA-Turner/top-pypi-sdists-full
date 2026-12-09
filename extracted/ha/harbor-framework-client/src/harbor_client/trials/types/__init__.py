@@ -21,6 +21,10 @@ from .trials_get_options_request_retried import TrialsGetOptionsRequestRetried
 from .trials_get_options_request_attempts import TrialsGetOptionsRequestAttempts
 from .trials_get_options_request_failed_only import TrialsGetOptionsRequestFailedOnly
 from .trials_get_options_request_terminal import TrialsGetOptionsRequestTerminal
+from .trials_pause_response import TrialsPauseResponse
+from .trials_pause_response_id import TrialsPauseResponseId
+from .trials_resume_response import TrialsResumeResponse
+from .trials_resume_response_id import TrialsResumeResponseId
 
 __all__ = [
     "TrialsListRequestOutcome",
@@ -44,4 +48,8 @@ __all__ = [
     "TrialsGetOptionsRequestAttempts",
     "TrialsGetOptionsRequestFailedOnly",
     "TrialsGetOptionsRequestTerminal",
+    "TrialsPauseResponse",
+    "TrialsPauseResponseId",
+    "TrialsResumeResponse",
+    "TrialsResumeResponseId",
 ]

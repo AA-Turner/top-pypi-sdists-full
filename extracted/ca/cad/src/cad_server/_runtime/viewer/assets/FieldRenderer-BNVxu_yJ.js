@@ -1,0 +1,183 @@
+import{r as e}from"./rolldown-runtime-BLXQ4ufn.js";import{i as t,t as n}from"./vendor-react-CtCHDbmr.js";import{f as r,j as i}from"./vendor-icons-CQ3Ob9bu.js";import{d as a}from"./viewSettings-mHABUHME.js";import{b as o,c as s,l as c,o as l,s as u,u as d,v as f}from"./useStageViewport-C78ntdYl.js";import{d as p,i as m,l as h,n as g,r as _}from"./ModelTools-juIyip40.js";import{S as v}from"./index-D7vcYizh.js";import{V as y,W as b,q as x}from"./dom-WQA_fANj.js";import{h as S}from"./progressEvent-qVWgos1g.js";import{dt as C,et as w,ft as T,it as E,pt as D,r as O,ut as k}from"./useBoxSelectGesture-BTMLOqaG.js";import{a as ee,n as te,r as A,t as ne}from"./useWorkspaceDocument-DTn_qu_t.js";import{n as re,t as j}from"./sceneTools-BQWFhAEG.js";import{i as M,n as ie,r as ae,t as N}from"./sceneReferences-DHmPyCXP.js";import{n as oe}from"./DoubleClickFit-aM2D2dGD.js";import{t as se}from"./useSceneSelection-BlVvMz7n.js";import{n as P,t as ce}from"./SceneTreeSection-C4hBC-_T.js";import{t as le}from"./VisibilityRow-BZFCR1qK.js";import{X as ue}from"./viewerDisplaySettings-vy384kpm.js";import{a as de,c as fe,i as F,o as pe,r as I,t as me}from"./ParametersSection-Ctv2TEjy.js";import{d as he,r as ge}from"./panelRows-roDKBMKg.js";import{n as L,t as R}from"./usePlaybackFrames-Dk1kUWk_.js";import{v as z}from"./vendor-three-CYDlBhHw.js";var B=e(t(),1),V=n(),H=Object.freeze([Object.freeze({stepScale:.35,pixelRatio:.5}),Object.freeze({stepScale:.5,pixelRatio:.75}),Object.freeze({stepScale:.75,pixelRatio:1}),Object.freeze({stepScale:1,pixelRatio:null})]),U=H.length-1,W=250,G=2,_e=8;function ve({now:e,budgetMs:t=42,draft:n=2}={}){let r=Math.min(Math.max(n,0),U),i=U,a=null,o=!1,s=0,c=0;return{get draft(){return r},get level(){return i},frame(n){let l=e(),u=a===null?1/0:l-a;a=l;let d=!1;return n&&o&&u<W?(u>t?(s+=1,c=0):u<t/3?(c+=1,s=0):(s=0,c=0),s>=G&&r>0&&(--r,s=0,d=!0),c>=_e&&r<U&&(r+=1,c=0,d=!0)):n&&(s=0,c=0),o=n,i=n?r:Math.min(U,i+1),{stepScale:H[i].stepScale,refine:i<U,draftChanged:d}},pixelRatioCap(e){return e?H[r].pixelRatio:null}}}var ye={f32:1,"vec2<f32>":2,"vec3<f32>":3,"vec4<f32>":4},be=`void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`,K=Object.freeze({full:Object.freeze({rungs:Object.freeze([0,0,0,0]),steps:1}),balanced:Object.freeze({rungs:Object.freeze([128,16,32,4]),steps:1}),fast:Object.freeze({rungs:Object.freeze([256,32,64,8]),steps:.75})}),q=`balanced`,J=`
+uniform vec4 uClip[4];
+uniform int uClipCount;
+bool fieldClipped(vec3 origin, vec3 direction, inout float tEntry, inout float tExit, out vec3 cap) {
+  cap = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    if (i >= uClipCount) { break; }
+    float side = dot(uClip[i].xyz, origin) + uClip[i].w;
+    float along = dot(uClip[i].xyz, direction);
+    if (abs(along) < 1e-9) { if (side < 0.0) { return true; } continue; }
+    float t = -side / along;
+    if (along > 0.0) { if (t > tEntry) { tEntry = t; cap = uClip[i].xyz; } } else { tExit = min(tExit, t); }
+  }
+  return uClipCount > 0 && tExit <= tEntry;
+}
+`;function xe(e){return{uClip:{value:Array.from({length:4},()=>new e.Vector4)},uClipCount:{value:0}}}function Se(e,t,n,r){let i=(n||[]).slice(0,4),a=new e.Matrix3().getNormalMatrix(r);i.forEach((e,n)=>{let i=e.clone().applyMatrix4(r,a);t.uClip.value[n].set(i.normal.x,i.normal.y,i.normal.z,i.constant)}),t.uClipCount.value=i.length}var Ce=`
+uniform vec3 uBoxMin;
+uniform vec3 uBoxMax;
+uniform float uOrthographic;
+uniform vec4 uDetail;
+uniform float uDetailSteps;
+bool fieldCut = false;
+
+bool fieldCast(vec3 origin, vec3 direction, float pixelScale, float stepScale, out float t, out vec3 normal, out int shape) {
+  vec3 a = (uBoxMin - origin) / direction;
+  vec3 b = (uBoxMax - origin) / direction;
+  vec3 lower = min(a, b);
+  vec3 upper = max(a, b);
+  float tEntry = max(max(lower.x, lower.y), lower.z);
+  float tExit = min(min(upper.x, upper.y), upper.z);
+  vec3 cap;
+  shape = -1;
+  t = 0.0;
+  normal = vec3(0.0);
+  if (fieldClipped(origin, direction, tEntry, tExit, cap)) { return false; }
+#ifdef FIELD_CAPS
+  if (cap != vec3(0.0)) {
+    // The cut through the solid: the plane itself, facing what was cut away, in its body's colour.
+    gsl_shape cut = gsl_field(origin + direction * tEntry);
+    if (cut.distance_ < 0.0) { t = tEntry; normal = -cap; shape = int(cut.shapeIndex); fieldCut = true; return true; }
+  }
+#endif
+  gsl_hit hit = gsl_march(origin, direction, tEntry, tExit, pixelScale, uOrthographic, stepScale * uDetailSteps, uDetail);
+  if (!hit.hit) { return false; }
+  t = hit.t;
+  normal = normalize(hit.gradient);
+  shape = int(hit.shapeIndex);
+  return true;
+}
+`,we=`
+uniform mat4 uProjectionInverse;
+uniform mat4 uCameraToScene;
+uniform mat4 uSceneToClip;
+uniform vec4 uViewport;
+uniform float uStepScale;
+uniform vec3 uSurface[32];
+
+void fieldSurface(out vec3 point, out vec3 normal, out vec3 direction, out int shape) {
+  vec2 ndc = (gl_FragCoord.xy - uViewport.xy) / uViewport.zw * 2.0 - 1.0;
+  vec4 nearView = uProjectionInverse * vec4(ndc, -1.0, 1.0);
+  vec4 farView = uProjectionInverse * vec4(ndc, 1.0, 1.0);
+  vec3 nearPoint = (uCameraToScene * vec4(nearView.xyz / nearView.w, 1.0)).xyz;
+  vec3 farPoint = (uCameraToScene * vec4(farView.xyz / farView.w, 1.0)).xyz;
+  vec3 eye = (uCameraToScene * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  direction = normalize(farPoint - nearPoint);
+  vec3 origin = mix(eye, nearPoint, uOrthographic);
+  float pixelScale = 2.0 * abs(uProjectionInverse[1][1]) / uViewport.w;
+  float t;
+  if (!fieldCast(origin, direction, pixelScale, uStepScale, t, normal, shape)) { discard; }
+  point = origin + direction * t;
+  vec4 clip = uSceneToClip * vec4(point, 1.0);
+  gl_FragDepth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
+}
+`,Te=`
+uniform mat4 uSceneToView;
+
+void main() {
+  vec3 point;
+  vec3 normal;
+  vec3 direction;
+  int shape;
+  fieldSurface(point, normal, direction, shape);
+  gl_FragColor = vec4(-(uSceneToView * vec4(point, 1.0)).z, 0.0, 0.0, 1.0);
+}
+`,Ee=`
+uniform vec3 uRayOrigin;
+uniform vec3 uRayDirection;
+uniform float uRayPixelScale;
+
+void main() {
+  float t;
+  vec3 normal;
+  int shape;
+  if (!fieldCast(uRayOrigin, uRayDirection, uRayPixelScale, 1.0, t, normal, shape)) { gl_FragColor = vec4(0.0); return; }
+  gl_FragColor = gl_FragCoord.x < 1.0 ? vec4(t, float(shape), 1.0, 0.0) : vec4(normal, 1.0);
+}
+`,Y=`
+uniform mat4 uSceneToView;
+uniform float uLift;
+uniform float uFlat;
+uniform float uCapSection;
+uniform vec3 uCapColor;
+uniform float uOwnColors;
+uniform float uOwnRaw;
+uniform float uOwnFinish;
+uniform vec4 uGrade;
+uniform vec4 uTint;
+uniform float uTintBlend;
+uniform vec4 uBodyLit[32];
+
+vec3 fieldLinear(vec3 srgb) {
+  vec3 c = clamp(srgb, 0.0, 1.0);
+  return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+vec3 fieldGraded(vec3 color) {
+  vec3 c = uTintBlend > 0.5 ? mix(color, uTint.rgb, uTint.w) : mix(color, color * uTint.rgb, uTint.w);
+  // HSL's saturation scaled at its hue and lightness: each channel's distance from the lightness, scaled.
+  float high = max(max(c.r, c.g), c.b), low = min(min(c.r, c.g), c.b);
+  float light = (high + low) * 0.5, span = 1.0 - abs(2.0 * light - 1.0);
+  if (high > low && span > 0.0) {
+    float saturation = (high - low) / span;
+    c = vec3(light) + (c - vec3(light)) * (min(saturation * uGrade.x, 1.0) / saturation);
+  }
+  return clamp(((c - 0.5) * uGrade.y + 0.5) * uGrade.z, 0.0, 1.0);
+}
+`,De=Object.freeze([[`varying vec3 vViewPosition;`,`vec3 vViewPosition;`],[`void main() {`,`void main() {
+  vec3 fieldPoint;
+  vec3 fieldNormal;
+  vec3 fieldDirection;
+  int fieldShape;
+  fieldSurface(fieldPoint, fieldNormal, fieldDirection, fieldShape);
+  bool fieldSection = fieldCut && uCapSection > 0.5;
+  vec3 fieldColor = fieldSection ? uCapColor : uSurface[fieldShape % 32];
+  bool fieldFinish = false;
+#ifdef FIELD_OWN_MATERIAL
+  gsl_material fieldMaterial = cad_bodyMaterial(fieldPoint, uint(fieldShape));
+  fieldFinish = !fieldSection && uOwnFinish > 0.5 && fieldMaterial.present > 0.5;
+#endif
+#ifdef FIELD_OWN_COLOR
+  if (!fieldSection && uOwnColors > 0.5) {
+    vec4 fieldOwn = cad_bodyColor(fieldPoint, uint(fieldShape));
+    if (fieldOwn.a > 0.0) {
+      vec3 fieldWorn = fieldLinear(fieldOwn.rgb);
+      if (uOwnRaw < 0.5) fieldWorn = fieldGraded(fieldWorn);
+      if (!fieldFinish) fieldWorn = pow(fieldWorn, vec3(uGrade.w));
+      vec4 fieldLit = uBodyLit[fieldShape % 32];
+      fieldColor = mix(fieldWorn, fieldLit.rgb, fieldLit.a);
+    }
+  }
+#endif
+  vViewPosition = -(uSceneToView * vec4(fieldPoint, 1.0)).xyz;
+  fieldNormal = normalize(mat3(uSceneToView) * fieldNormal);`],[`vec4 diffuseColor = vec4( diffuse, opacity );`,`vec4 diffuseColor = vec4( fieldColor, opacity );`],[`#include <roughnessmap_fragment>`,`#include <roughnessmap_fragment>
+#ifdef FIELD_OWN_MATERIAL
+	if ( fieldFinish ) roughnessFactor = clamp( fieldMaterial.surface.x, 0.045, 1.0 );
+#endif`],[`#include <metalnessmap_fragment>`,`#include <metalnessmap_fragment>
+#ifdef FIELD_OWN_MATERIAL
+	if ( fieldFinish ) metalnessFactor = clamp( fieldMaterial.surface.y, 0.0, 1.0 );
+#endif`],[`#include <clipping_planes_fragment>`,``],[`vec3 totalEmissiveRadiance = emissive;`,`vec3 totalEmissiveRadiance = diffuseColor.rgb * uLift;
+#ifdef FIELD_OWN_MATERIAL
+	if ( fieldFinish ) totalEmissiveRadiance += fieldLinear( fieldMaterial.emissive.rgb ) * fieldMaterial.emissive.w;
+#endif`],[`#include <normal_fragment_begin>`,`float faceDirection = 1.0;
+	vec3 normal = fieldNormal;
+	vec3 nonPerturbedNormal = normal;`],[`#include <opaque_fragment>`,`if ( uFlat > 0.5 ) { outgoingLight = diffuseColor.rgb; }
+	#include <opaque_fragment>`]]),Oe=Object.freeze([[`#include <project_vertex>`,`vec4 mvPosition = vec4( transformed, 1.0 );
+	gl_Position = vec4( position.xy, 0.0, 1.0 );`]]);function ke(e,t){for(let[n,r]of t){if(!e.includes(n))throw Error(`A field is drawn by three's physical program, and this three's has no \`${n}\`.`);e=e.replace(n,r)}return e}function Ae(e){let t=0x811c9dc5;for(let n=0;n<e.length;n+=1)t=Math.imul(t^e.charCodeAt(n),16777619);return`${(t>>>0).toString(16)}:${e.length}`}function je(e,t,n,r){let i=new e.MeshPhysicalMaterial({name:`field`,side:e.FrontSide,roughness:1,metalness:0}),a=Ae(r),o=null;return i.uniforms=t,i.uniformsGroups=[n],i.onBeforeCompile=(e,n)=>{Object.assign(e.uniforms,t),e.vertexShader=ke(e.vertexShader,Oe),e.fragmentShader=`${r}
+${Y}
+${ke(e.fragmentShader,De)}`,o?.onBeforeCompile(e,n)},i.customProgramCacheKey=()=>`field:${a}:${o?o.customProgramCacheKey():``}`,{material:i,setModel(e=null){o!==e&&(o=e,i.needsUpdate=!0)}}}var X=(e,t=0)=>{let n=Number(e);return Number.isFinite(n)?Math.min(Math.max(n,0),1):t},Z=[.72,.74,.77],Me=[[.86,.55,.33],[.36,.6,.84],[.48,.74,.47],[.8,.48,.66],[.83,.76,.4],[.45,.72,.74]],Ne=Array.from({length:32},(e,t)=>t<2?Z:Me[(t-2)%Me.length]),Pe=/bool gsl_isShapeVisible\(uint shapeIndex\) \{\s*return true;\s*\}/,Fe=`uniform int uFieldHidden;
+bool gsl_isShapeVisible(uint shapeIndex) {
+  return shapeIndex > 30u || (uFieldHidden & (1 << int(shapeIndex))) == 0;
+}`,Ie=/^[A-Za-z_][A-Za-z0-9_]*$/;function Le(e){let t=(Array.isArray(e)?e:[]).filter(e=>Number.isInteger(e?.index)&&e.index>0).map(e=>({index:e.index,name:typeof e.name==`string`&&e.name.trim()?e.name.trim():`Body ${e.index}`})),n=t.length?t:[{index:1,name:`Body 1`}],r=new Map;for(let{name:e}of n)r.set(e,(r.get(e)||0)+1);return n.map(e=>({...e,id:Ie.test(e.name)&&r.get(e.name)===1&&!/^b\d+$/.test(e.name)?e.name:`b${e.index}`}))}function Re(e){if(e?.schema!==1)throw Error(`The viewer received a field at schema ${JSON.stringify(e?.schema)}, but this build of the app reads schema 1.`);if(e.target!==`glsl-es300`||typeof e.code!=`string`||e.entry?.march!==`gsl_march`)throw Error(`The field is not a GLSL ES 3.00 library that defines gsl_march.`);if(!ze(e.region))throw Error(`The field names no box to march.`)}function ze(e){if(!Array.isArray(e)||e.length!==6||!e.every(Number.isFinite))return null;let[t,n,r,i,a,o]=e;return i<t||a<n||o<r||i===t&&a===n&&o===r?null:{min:[t,n,r],max:[i,a,o]}}function Be(e,t,n){let[r,i,a]=t.size,o=t.format===`r16float`,s=o?new Uint16Array(n):new Uint8Array(n);if(s.length!==r*i*a*(o?1:4))throw Error(`The field's texture ${t.name} is ${s.byteLength} bytes, not the ${r} x ${i} x ${a} of ${t.format} it is described as.`);let c=new e.Data3DTexture(s,r,i,a);return c.format=o?e.RedFormat:e.RGBAFormat,c.type=o?e.HalfFloatType:e.UnsignedByteType,c.minFilter=c.magFilter=t.filter===`linear`?e.LinearFilter:e.NearestFilter,c.wrapS=c.wrapT=c.wrapR=e.ClampToEdgeWrapping,c.unpackAlignment=1,c.needsUpdate=!0,c}function Ve(e,t){let n=t.textures||[],r=[[`MAX_3D_TEXTURE_SIZE`,Math.max(0,...n.flatMap(e=>e.size||[]))],[`MAX_UNIFORM_BLOCK_SIZE`,Number(t.blockBytes)||0],[`MAX_TEXTURE_IMAGE_UNITS`,n.length]];for(let[t,n]of r){let r=Number(e.getParameter(e[t]));if(n>0&&Number.isFinite(r)&&r>0&&n>r)return{limit:t,needs:n,has:r}}return null}function He(e,t,n={},{now:r=()=>globalThis.performance?.now?.()??Date.now()}={}){Re(t);let[i,a,m,g,_,y]=t.region,b=[...(t.uniforms||[]).map(e=>({...e,slider:null})),...(t.sliders||[]).map(e=>({name:e.uniform,type:e.type,offset:e.offset,value:[e.value],slider:e}))].sort((e,t)=>e.offset-t.offset),x=new e.UniformsGroup;x.setName(t.uniformBlock);let S=new Map,C=0;for(let t of b){let n=ye[t.type];if(!n)throw Error(`The field's uniform ${t.name} is a ${t.type}, which this viewer cannot bind.`);let r=n===1?4:n===2?8:16;if(C=Math.ceil(C/r)*r,t.offset!==C)throw Error(`The field's uniform ${t.name} is at byte ${t.offset}, where its block's layout puts it at ${C}.`);C+=n*4;let i=t.value.map(Number);t.uniform=new e.Uniform(n===1?i[0]:n===2?new e.Vector2(...i):n===3?new e.Vector3(...i):new e.Vector4(...i)),x.add(t.uniform),t.slider&&S.set(t.slider.name,t)}let w={uProjectionInverse:{value:new e.Matrix4},uCameraToScene:{value:new e.Matrix4},uSceneToClip:{value:new e.Matrix4},uViewport:{value:new e.Vector4(0,0,1,1)},uBoxMin:{value:new e.Vector3(i,a,m)},uBoxMax:{value:new e.Vector3(g,_,y)},uOrthographic:{value:0},uStepScale:{value:1},uDetail:{value:new e.Vector4(...K[q].rungs)},uDetailSteps:{value:K[q].steps},uSceneToView:{value:new e.Matrix4},uRayOrigin:{value:new e.Vector3},uRayDirection:{value:new e.Vector3(0,0,-1)},uRayPixelScale:{value:.001},uLift:{value:0},uFlat:{value:0},uCapSection:{value:1},uCapColor:{value:new e.Color(l)},uOwnColors:{value:1},uOwnRaw:{value:1},uOwnFinish:{value:1},uGrade:{value:new e.Vector4(1,1,1,1)},uTint:{value:new e.Vector4(1,1,1,0)},uTintBlend:{value:1},uBodyLit:{value:Array.from({length:32},()=>new e.Vector4)},uSurface:{value:Ne.map(t=>new e.Vector3(...t))},uFieldHidden:{value:0},...xe(e)},T=[],E=b.find(e=>!e.slider&&e.name===`time`)||null,D=[];for(let r of t.textures||[]){let t=n[r.name];if(!t)throw Error(`The field reads the texture ${r.name}, which was not loaded.`);let i=Be(e,r,t);D.push(i),w[r.uniform]={value:i}}let O=Pe.test(t.code),k=O?t.code.replace(Pe,Fe):t.code,ee=`precision highp sampler3D;
+${[t.entry?.field===`gsl_field`?`FIELD_CAPS`:``,t.entry?.color===`cad_bodyColor`?`FIELD_OWN_COLOR`:``,t.entry?.material===`cad_bodyMaterial`?`FIELD_OWN_MATERIAL`:``].filter(Boolean).map(e=>`#define ${e}
+`).join(``)}${k}
+${J}`,te=je(e,w,x,`${ee}
+${Ce}
+${we}`),A=te.material,ne=new e.ShaderMaterial({name:`field depth`,uniforms:w,uniformsGroups:[x],vertexShader:be,fragmentShader:`${ee}
+${Ce}
+${we}
+${Te}`,depthTest:!0,depthWrite:!0,toneMapped:!1}),re=new e.ShaderMaterial({name:`field pick`,uniforms:w,uniformsGroups:[x],vertexShader:be,fragmentShader:`${ee}
+${Ce}
+${Ee}`,depthTest:!1,depthWrite:!1,toneMapped:!1}),j=new e.BufferGeometry;j.setAttribute(`position`,new e.BufferAttribute(new Float32Array([-1,-1,0,3,-1,0,-1,3,0]),3)),j.boundingBox=new e.Box3(new e.Vector3(i,a,m),new e.Vector3(g,_,y)),j.boundingSphere=j.boundingBox.getBoundingSphere(new e.Sphere);let M=new e.Mesh(j,A);M.name=`field`,M.frustumCulled=!1,M.castShadow=!1,M.receiveShadow=!1,M.raycast=(e,t)=>{let n=B(e.ray);n&&n.distance>=e.near&&n.distance<=e.far&&t.push({distance:n.distance,point:n.point,object:M,face:{a:0,b:0,c:0,normal:n.normal,materialIndex:0}})},M.userData.partId=`field`,M.userData.depthMaterial=ne,M.userData.capsItself=!0;let ie=new e.Matrix4,ae=new e.Matrix4,N=new e.Vector4,oe=null,se=.001,P=null,ce=null,le=e=>{P||(P=e,ce?.(e))},ue=new WeakSet;M.onBeforeRender=(n,r,i)=>{if(!ue.has(n)){ue.add(n);let e=n.getContext?.(),r=e&&!e.isContextLost()?Ve(e,t):null;r&&le({kind:`unsupported`,detail:`${r.limit} is ${r.has}; the field needs ${r.needs}.`})}if(ae.copy(M.matrixWorld).invert(),w.uProjectionInverse.value.copy(i.projectionMatrixInverse),w.uCameraToScene.value.multiplyMatrices(ae,i.matrixWorld),ie.multiplyMatrices(i.projectionMatrix,i.matrixWorldInverse),w.uSceneToClip.value.multiplyMatrices(ie,M.matrixWorld),w.uSceneToView.value.multiplyMatrices(i.matrixWorldInverse,M.matrixWorld),Se(e,w,T,ae),w.uOrthographic.value=+!!i.isOrthographicCamera,n.getCurrentViewport(N),w.uViewport.value.copy(N),oe=n,n.getRenderTarget?.()==null){se=2*Math.abs(i.projectionMatrixInverse.elements[5])/Math.max(N.w,1);let e=de.frame(I(i));w.uStepScale.value=e.stepScale,(e.refine||e.draftChanged)&&fe?.(e)}},M.onAfterRender=(e,t,n,r,i)=>{let a=P?null:e.properties?.get(i)?.currentProgram?.diagnostics;a&&a.runnable===!1&&le({kind:`shader`,detail:[a.programLog,a.fragmentShader?.log,a.vertexShader?.log].filter(Boolean).join(`
+`)})};let de=ve({now:r}),fe=null,F=null,pe=(e,t)=>Math.abs(e-t)<=1e-9*Math.max(1,Math.abs(e),Math.abs(t)),I=e=>{let t=[...e.matrixWorld.elements,...e.projectionMatrix.elements,N.x,N.y,N.z,N.w,...b.flatMap(e=>typeof e.uniform.value==`number`?[e.uniform.value]:e.uniform.value.toArray()),w.uClipCount.value,...w.uClip.value.flatMap(e=>e.toArray())],n=F!==null&&(F.length!==t.length||t.some((e,t)=>!pe(e,F[t])));return F=t,n},me=new e.Scene,he=new e.Mesh(j,re);he.frustumCulled=!1,me.add(he);let ge=new e.OrthographicCamera,L=null,R=new Float32Array(8),z=new e.Matrix4;function B(t){let n=oe;if(!M.visible||!n?.capabilities?.isWebGL2||!n.extensions?.has?.(`EXT_color_buffer_float`)||!t)return null;M.updateWorldMatrix(!0,!1),z.copy(M.matrixWorld).invert();let r=t.origin.clone().applyMatrix4(z),i=t.origin.clone().add(t.direction).applyMatrix4(z).sub(r).normalize();if(![r.x,r.y,r.z,i.x,i.y,i.z].every(Number.isFinite))return null;w.uRayOrigin.value.copy(r),w.uRayDirection.value.copy(i),w.uRayPixelScale.value=se,L||=new e.WebGLRenderTarget(2,1,{type:e.FloatType,minFilter:e.NearestFilter,magFilter:e.NearestFilter,depthBuffer:!1});let a=n.getRenderTarget(),o=n.xr?.enabled===!0;try{n.xr&&(n.xr.enabled=!1),n.setRenderTarget(L),n.render(me,ge),n.readRenderTargetPixels(L,0,0,2,1,R)}finally{n.setRenderTarget(a),n.xr&&(n.xr.enabled=o)}if(!(R[2]>.5)||!Number.isFinite(R[0]))return null;let s=r.addScaledVector(i,R[0]).applyMatrix4(M.matrixWorld),c=new e.Vector3(R[4],R[5],R[6]);return{point:s,normal:c.lengthSq()>0?c.normalize():new e.Vector3(0,0,1),distance:s.distanceTo(t.origin),body:Math.round(R[1])}}let V=Le(t.bodies),H=new Map(V.map(e=>[e.id,e])),U=new Map(V.map(e=>[e.index,e])),W=new Set,G=new Set,_e=e=>!W.has(e)&&(!G.size||G.has(e)),Y=e=>(Array.isArray(e)?e:[]).map(String).filter(e=>H.has(e)),De=()=>{let e=0;for(let t of V)!_e(t.id)&&t.index<=30&&(e|=1<<t.index);w.uFieldHidden.value=e,M.visible=V.some(e=>_e(e.id))},Oe=Ne.map(t=>new e.Color(...t)),ke=`light`,Ae={hovered:[],selected:[]},Z=q,Me=()=>{let t=v(ke),n=new e.Color(t.hover),r=new e.Color(t.meshFill),i=new Map;for(let e of Ae.hovered)i.set(e,[n,h]);for(let e of Ae.selected)i.set(e,[r,p]);Oe.forEach((e,t)=>{let n=[...i.keys()].map(e=>H.get(e)).find(e=>e.index%32===t),r=n?e.clone().lerp(...i.get(n.id)):e;w.uSurface.value[t].set(r.r,r.g,r.b);let[a,o]=n?i.get(n.id):[e,0];w.uBodyLit.value[t].set(a.r,a.g,a.b,o)})},Ie=new e.Group;Ie.name=`field`,Ie.add(M);let Q=ze(t.bounds)||{min:[i,a,m],max:[g,_,y]};return{object3D:Ie,bounds:Q,restBounds:Q,bodyCount:(t.bodies||[]).length,units:d,pick(e){let t=B(e),n=t?U.get(t.body)||V[0]:null;return n?{id:n.id,name:n.name,point:t.point}:null},nodeTree:V.map(e=>({id:e.id,label:e.name,part:e.id,children:[]})),hasPart:e=>H.has(e),nameOf:e=>H.get(e)?.name||``,describePart(e){let t=H.get(e);return t?{name:t.name,facts:[{label:`Body`,key:`part.body`,value:`${V.indexOf(t)+1} of ${V.length}`}]}:null},shownBounds:()=>M.visible?Q:null,hideable:O,setHiddenParts(e){W.clear();for(let t of Y(e))W.add(t);De()},hiddenParts:()=>[...W],setFocusedParts(e){G.clear();for(let t of Y(e))G.add(t);De()},setHighlight({hovered:e=[],selected:t=[]}={}){Ae={hovered:Y(e),selected:Y(t)},Me()},parameters:[...S.values()].map(({slider:e})=>({name:e.name,value:e.value,min:e.min,max:e.max,integer:e.integer===!0})),parameterValue:e=>Number(S.get(e)?.uniform.value),setParameter(e,t){let n=S.get(e);return!n||!Number.isFinite(t)?!1:(n.uniform.value=Math.min(Math.max(t,n.slider.min),n.slider.max),!0)},timed:t.timed===!0&&!!E,setTime(e){return!E||!Number.isFinite(e)||E.uniform.value===e?!1:(E.uniform.value=e,!0)},setClipPlanes(e,t=null){T=Array.isArray(e)?e:[],w.uCapSection.value=t?.partColors===!0?0:1},capColors(){return w.uCapSection.value>.5?`section`:`parts`},setSurfaceLook(t){ke=t?.scheme===`dark`?`dark`:`light`;let n=t?.materialSettings||{},r=Number(t?.colorPower)>0?Number(t.colorPower):1,i=!t||t.authored===!0,a=!!t&&n.overrideSourceColors===!0;Oe.forEach((o,c)=>{if(o.setRGB(...Ne[c]),!t)return;let l=a?u(e,n,n.cycleColors===!0?Math.max(c-1,0):0):i?o:s(e,o,n);o.setRGB(l.r**r,l.g**r,l.b**r)});let l=(e,t)=>e!=null&&Number.isFinite(Number(e))?Number(e):t,d=c(t&&!i?n:{}),p=t&&!i;w.uOwnColors.value=+!a,w.uOwnRaw.value=+!p,w.uGrade.value.set(d.saturation,d.contrast,d.brightness,r);let m=f(e,n.defaultColor,`#ffffff`);w.uTint.value.set(m.r,m.g,m.b,p?X(Number(n.tintStrength)||0):0),w.uTintBlend.value=+(n.tintMode===`blend`),A.roughness=t?X(n.roughness):1,A.metalness=t?X(n.metalness):0,A.clearcoat=t?X(n.clearcoat):0,A.clearcoatRoughness=t?X(n.clearcoatRoughness):0,A.specularIntensity=t&&n.specularIntensity!==void 0?X(n.specularIntensity):1,A.envMapIntensity=t?Math.max(l(n.envMapIntensity,0),0):1,w.uLift.value=t?X(n.emissiveIntensity):0,w.uFlat.value=+(t?.surface?.style===`flat`);let h=t?.surface?X(t.surface.opacity,1):1,g=h<.999;A.transparent!==g&&(A.transparent=g,A.needsUpdate=!0),A.opacity=h,A.depthWrite=!g,w.uOwnFinish.value=i||t.finishes!==!1&&!a&&!g?1:0;let _=t?.brdf&&o[t.brdf]||null;_?.prepare(e),te.setModel(_),Me()},setShadowReception(){},createSibling(){let i=He(e,t,n,{now:r});for(let[e,t]of S)i.setParameter(e,Number(t.uniform.value));return E&&i.setTime(Number(E.uniform.value)),i.setDetail(Z),i},setDetail(e){Z=Object.hasOwn(K,e)?e:q,w.uDetail.value.set(...K[Z].rungs),w.uDetailSteps.value=K[Z].steps},detail:()=>Z,quality:de,setFrameRequest(e){fe=typeof e==`function`?e:null},setFailureListener(e){ce=typeof e==`function`?e:null,P&&ce?.(P)},dispose(){j.dispose(),A.dispose(),ne.dispose(),re.dispose(),L?.dispose(),x.dispose();for(let e of D)e.dispose()}}}var Q=Object.freeze({SELECT:`select`,PENCIL:`pencil`,SHAPES:`shapes`,MEASURE:`measure`}),Ue=O({defaultMode:Q.SELECT,modes:Object.fromEntries(Object.values(Q).map(e=>[e,{}]))}),We=Object.freeze({select:`A GSL model's bodies are picked by a person in the viewport under Select, and Quick Edit names them by the names the model returns (model.gsl#gear1); a command cannot select one. Control the camera and display settings instead.`});function Ge({viewport:e,scene:t}){let n=e.viewerReadyTick;return(0,B.useEffect)(()=>{let n=e.runtimeRef.current;if(!n||!t?.quality||typeof t.setFrameRequest!=`function`)return;let r={renderOnDemandOnly:n.renderOnDemandOnly,resolveExtraPixelRatioCap:n.resolveExtraPixelRatioCap};n.renderOnDemandOnly=!0,n.resolveExtraPixelRatioCap=e=>t.quality.pixelRatioCap(e);let i=0;return t.setFrameRequest(({refine:e,draftChanged:t})=>{t&&n.interactionState?.active&&(window.clearTimeout(i),i=window.setTimeout(()=>{n.refreshRenderQuality?.(),n.requestFrame?.()},0)),e&&n.requestFrame?.()}),()=>{window.clearTimeout(i),t.setFrameRequest(null),Object.assign(n,r)}},[e.runtimeRef,t,n]),null}var Ke=Object.freeze({lost:`The WebGL context was lost while the field's shader ran.`,unavailable:`No WebGL context could be had to run the field's shader in.`,shader:`The field's shader did not compile or link on this GPU.`,unsupported:`This GPU allows less than the field's shader needs.`});function qe(e,{file:t=``,t:n}){let r=Object.hasOwn(Ke,e?.kind)?e.kind:`lost`;return{severity:`error`,blocking:!0,summary:n(`gsl.device.summary`),title:n(`gsl.device.title`),message:n(`gsl.device.${r}`),recovery:n(`gsl.device.recovery`),reload:!0,retryLabel:n(`update.retry`),reportable:r===`shader`,details:[t&&`File: ${t}`,`Cause: ${Ke[r]}`,e?.detail].filter(Boolean).join(`
+`)}}function Je(){try{let e=document.createElement(`canvas`).getContext(`webgl2`),t=!e||e.isContextLost();return e?.getExtension(`WEBGL_lose_context`)?.loseContext(),t}catch{return!0}}function Ye({viewport:e,scene:t,onFailure:n}){let r=(0,B.useRef)(n);r.current=n;let i=e.viewerReadyTick;return(0,B.useEffect)(()=>{let n=e.runtimeRef.current?.renderer?.domElement;if(!n||!t)return;let i=()=>r.current({kind:`lost`});return n.addEventListener(`webglcontextlost`,i,!1),t.setFailureListener?.(e=>r.current(e)),()=>{n.removeEventListener(`webglcontextlost`,i,!1),t.setFailureListener?.(null)}},[e.runtimeRef,t,i]),null}var $=`field:time`,Xe=Object.freeze({enabled:!1,playing:!1,elapsedSec:0,speed:1,loopEnabled:!0});function Ze(e,t,n,r=``){let i=(0,B.useMemo)(()=>he(),[]),a=!!e?.timed,o=(0,B.useMemo)(()=>a?[{id:$,label:t,duration:60}]:[],[a,t]),[s,c]=(0,B.useState)(Xe),l=(0,B.useRef)(s);l.current=s;let u=(0,B.useRef)(n);u.current=n;let d=(0,B.useCallback)(e=>{let t={...l.current,...e};l.current=t,c(t)},[]);(0,B.useLayoutEffect)(()=>{i.resetAnimationClock(),d({enabled:!1,playing:!1,elapsedSec:0})},[e,i,d]);let f=(0,B.useCallback)(e=>{e===$&&(i.resetAnimationClock(),d({enabled:!0,playing:!1,elapsedSec:0}))},[i,d]),p=(0,B.useCallback)(()=>{if(!a)return;if(l.current.playing){d({playing:!1,elapsedSec:T(i.getAnimationClock(),60)});return}let e=l.current.elapsedSec>=60?0:l.current.elapsedSec;i.setAnimationClock(e),d({enabled:!0,playing:!0,elapsedSec:e})},[a,i,d]),m=(0,B.useCallback)(()=>{i.resetAnimationClock(),d({enabled:!0,playing:!1,elapsedSec:0})},[i,d]),h=(0,B.useCallback)(()=>{(l.current.enabled||l.current.playing)&&(i.resetAnimationClock(),d({enabled:!1,playing:!1,elapsedSec:0}))},[i,d]),g=(0,B.useCallback)(e=>{let t=T(e,60);i.setAnimationClock(t),d({enabled:!0,elapsedSec:t})},[i,d]),_=(0,B.useCallback)(()=>{let{enabled:e,playing:t,elapsedSec:n,speed:r,loopEnabled:a}=l.current;return{activeClipId:$,enabled:e,playing:t,elapsedSec:t?i.getAnimationClock():n,speed:r,loopEnabled:a}},[i]),v=(0,B.useCallback)(()=>{h(),d({speed:Xe.speed,loopEnabled:Xe.loopEnabled})},[h,d]),y=(0,B.useCallback)(e=>{if(e?.activeClipId!==$)return;let t=e.enabled===!0,n=T(e.elapsedSec,60);i.setAnimationClock(n),d({enabled:t,playing:t&&e.playing===!0,elapsedSec:n,speed:D(e.speed),loopEnabled:e.loopEnabled!==!1})},[i,d]);(0,B.useEffect)(()=>{if(!a||!s.playing)return;let e=0,t=C(),n=r=>{let a=l.current;if(!a.playing)return;let o=k({elapsedSec:i.getAnimationClock(),deltaSec:Math.max(r-t,0)/1e3,speed:a.speed,duration:60,loopEnabled:a.loopEnabled});t=r,i.setAnimationClock(o.elapsedSec),o.playing?e=window.requestAnimationFrame(n):d({playing:!1,elapsedSec:o.elapsedSec})};return e=window.requestAnimationFrame(n),()=>window.cancelAnimationFrame(e)},[a,s.playing,i,d]);let b=(0,B.useRef)(null);return L(i,s.playing,b),(0,B.useEffect)(()=>{if(e&&a)return b.current=t=>{e.setTime(t)&&u.current?.()},b.current(s.enabled?R(i,l.current):0),()=>{b.current=null}},[e,a,s.enabled,i]),(0,B.useEffect)(()=>{s.playing||b.current?.(s.enabled?s.elapsedSec:0)},[s.elapsedSec,s.playing,s.enabled]),(0,B.useMemo)(()=>o.length?{clips:o,tabTitle:r,activeClipId:$,enabled:s.enabled,playing:s.playing,elapsedSec:s.elapsedSec,speed:s.speed,loopEnabled:s.loopEnabled,clock:i,showRestart:!1,onClipSelect:f,onPlayToggle:p,onRestart:m,onScrub:g,onRelease:h,savePlayback:_,resetPlayback:v,restorePlayback:y,onSpeedChange:e=>d({speed:D(e)}),onLoopToggle:e=>d({loopEnabled:e!==!1})}:null,[o,r,s,i,p,m,g,h,_,v,y,d])}var Qe=Object.freeze({}),$e=Object.freeze([]);function et(e){return e?.length?Object.freeze(e.map(e=>Object.freeze({name:e.name,value:Number(e.value),kind:e.integer===!0?`int`:`float`,min:Number(e.min),max:Number(e.max),step:null,unit:null,writable:!0,reason:null,source:null}))):$e}function tt({file:e,sliders:t,scene:n,onChange:r=null}){let i=(0,B.useMemo)(()=>et(t),[t]),[a,o]=(0,B.useState)(Qe),s=(0,B.useRef)(null);s.current={drafts:a,parameters:i,file:e,onChange:r},(0,B.useEffect)(()=>{if(n){for(let e of i)n.setParameter(e.name,Object.hasOwn(a,e.name)?a[e.name]:e.value);s.current.onChange?.()}},[n,i,a]);let c=(0,B.useRef)(i);(0,B.useEffect)(()=>{c.current!==i&&(c.current=i,o(e=>fe(i,e)))},[i]);let l=(0,B.useMemo)(()=>I(i,a),[i,a]),u=(0,B.useCallback)((e,t)=>{let n=s.current.parameters.find(t=>t.name===e);if(!n)return;let r=de(n,t);r!==null&&o(t=>{let i={...t};return pe(n,r,n.value)?delete i[e]:i[e]=r,i})},[]),d=(0,B.useCallback)(()=>o(Qe),[]),f=(0,B.useCallback)(()=>{},[]),p=(0,B.useMemo)(()=>({take(){let{drafts:e,parameters:t,file:n}=s.current,r=F(t,I(t,e),n);return r?{text:r,done:()=>{},cancel:()=>{}}:null}}),[]);return(0,B.useMemo)(()=>({parameters:i,drafts:a,changed:l,dirty:Object.keys(l).length>0,saving:!1,saved:!1,error:null,locked:null,ofModel:!0,savable:!1,saves:!1,setDraft:u,commit:u,reset:d,save:f,notes:p}),[i,a,l,u,d,f,p])}var nt=Object.freeze({phase:`read`,label:`Compiling field`,done:0,total:0,determinate:!1});function rt({client:e,file:t,revision:n=``,enabled:r=!0}){let[i,a]=(0,B.useState)({scene:null,payload:null,file:``,revision:``,busy:!0,progress:nt,error:null}),o=(0,B.useRef)(null),s=e=>{let t=o.current;o.current=e,t?.dispose()};return(0,B.useEffect)(()=>()=>s(null),[]),(0,B.useEffect)(()=>{if(!r){s(null),a({scene:null,payload:null,file:t,revision:n,busy:!1,progress:null,error:null});return}if(!t){s(null),a({scene:null,payload:null,file:t,revision:n,busy:!1,progress:null,error:Error(`This model has no file to read.`)});return}let i=new AbortController,{signal:o}=i;return a(e=>({...e,busy:!0,progress:e.scene&&e.file===t?e.progress:nt,error:null})),(async()=>{let r=await e.fieldPayload(t,{signal:o});if(o.aborted)return;a(e=>({...e,payload:r})),await new Promise(e=>requestAnimationFrame(()=>requestAnimationFrame(e)));let i=Object.fromEntries(await Promise.all((r.textures||[]).map(async n=>[n.name,await e.fieldTexture(t,n.name,{signal:o})])));if(o.aborted)return;let c=He(z,r,i);s(c),a({scene:c,payload:r,file:t,revision:n,busy:!1,progress:null,error:null})})().catch(e=>{o.aborted||a(r=>({scene:r.file===t?r.scene:null,payload:r.file===t||r.payload?r.payload:null,file:t,revision:n,busy:!1,progress:null,error:e}))}),()=>i.abort()},[e,t,n,r]),i}var it=(0,V.jsx)(i,{className:`size-3`,strokeWidth:2,"aria-hidden":`true`}),at=Object.freeze([]),ot=a(`gsl`),st=`full,balanced,fast`,ct=()=>{};function lt({view:e,data:t,failure:n=null,onDeviceFailure:i}){let{t:a}=x(),o=te({view:e,data:t}),s=rt({client:o.client,file:e.file.path,revision:o.resource?.revision||``,enabled:!n}),c=s.scene,l=(0,B.useMemo)(()=>n?qe(n,{file:o.modelKey||e.file.path,t:a}):A({catalogError:o.catalogError,error:null,modelKey:o.modelKey,hasScene:!!c,t:a})||(s.error?ee(o.modelKey,s.error?.message||s.error,s.error?.failure):null),[n,e.file.path,o.catalogError,s.error,o.modelKey,c,a]),u=(0,B.useRef)(null),d=(0,B.useCallback)(()=>u.current?.requestFrame?.(),[]),f=Ze(c,a(`animation.time`),d,a(`animation.motionTab`)),p=ge(),h=p.previewing,v=j({toolModes:Ue,previewing:h,fileKey:o.modelKey,revision:s.revision,measurable:!0,resource:o.resource}),{measure:C}=v,T=(0,B.useRef)(C);T.current=C;let D=(0,B.useRef)(c);D.current=c;let O=se({scene:c,requestRender:d}),k=(0,B.useRef)(O);k.current=O;let[de]=(0,B.useState)(()=>e.state),fe=(0,B.useCallback)(()=>{u.current?.requestRender(),u.current?.scheduleStateSave()},[]),F=P({scene:c,selection:O,stored:de,revision:s.revision,requestRender:fe}),pe=(0,B.useRef)(F);pe.current=F;let[I,he]=(0,B.useState)(()=>{let e=E(de,{detail:st}).renderer.detail;return Object.hasOwn(K,e)?e:q}),L=(0,B.useMemo)(()=>F.rendererState?{signatures:{...F.rendererState.signatures,detail:st},read:()=>({...F.rendererState.read(),detail:I})}:null,[F.rendererState,I]),R=(0,B.useMemo)(()=>({declined:We,commands:{clearSelection:()=>k.current.clear()},state:()=>({selectedObjects:[...k.current.selected]})}),[]),z=(0,B.useMemo)(()=>({active:O.active||C.drafting||C.selected.length>0||F.isolated.length>0,handle:({toolInHand:e=!1}={})=>{let t=T.current;return t.drafting?(t.cancelDraft(),!0):e?!1:t.selected.length?(t.select([]),!0):k.current.active?(k.current.clear(),!0):pe.current.isolated.length?(pe.current.exitIsolate(),!0):!1}}),[O.active,C.drafting,C.selected.length,F.isolated.length]),H=(0,B.useCallback)(e=>i(e),[i]),U=(0,B.useMemo)(()=>({onInitializationError:()=>{!n&&Je()&&H({kind:`unavailable`})}}),[n,H]),W=_({view:e,services:o.services,resource:o.resource,modelKey:o.modelKey,revisionKey:s.revision,features:ot,toolModes:Ue,tool:v.tool,previewable:!0,preview:p,scene:c,sceneEffects:!0,load:{busy:s.busy&&!c,updating:s.busy&&!!c,progress:s.progress,alert:l},animation:f,live:R,escape:z,deleteSelection:C.removeSelected,rendererState:L,runtimeLifecycle:U,onRuntimeAlert:n?ct:null});u.current=W,ne(o);let G=g(c,h),_e=(0,B.useMemo)(()=>({scene:G,runtimeLifecycle:U,overlay:e=>(0,V.jsxs)(V.Fragment,{children:[(0,V.jsx)(Ge,{viewport:e,scene:G}),(0,V.jsx)(Ye,{viewport:e,scene:G,onFailure:H})]})}),[G,U,H]);(0,B.useEffect)(()=>{for(let e of[c,G])e?.setDetail?.(I);W.requestRender()},[c,G,I]);let ve=(0,B.useMemo)(()=>[{id:`detail`,label:a(`gsl.detail`),menuHeading:a(`render.quality`),Icon:r,value:I,data:`data-display-detail`,options:Object.keys(K).map(e=>({value:e,label:a(`gsl.detail.${e}`)})),onChange:e=>{he(e),u.current?.scheduleStateSave()}}],[I,a]),ye=tt({file:e.file.path,sliders:s.payload?.sliders||null,scene:c,onChange:d}),be=ye.parameters.length?(0,V.jsx)(me,{parameters:ye}):null,J=re({shell:W,scene:c,features:ot,state:v,measurable:!0,clearParts:O.clear}),xe=!h&&!!c&&W.toolMode===Q.SELECT,Se=[W.tools.own({id:Q.SELECT,label:a(`tool.select`),shortcut:ue.select,icon:it}),...J.tools],{references:Ce,chips:we}=M({scene:c,selection:O,resource:W.frame.resource}),Te=W.frame.resource?.path,Ee=(0,B.useCallback)(e=>{let t=e?.resource?.path===Te&&e.target?.kind===`cad-selector`?e.target.selectors[0]:``,n=t?D.current?.describePart?.(t):null;return n?{name:n.name,kind:`solid`}:``},[Te]),Y=(0,B.useCallback)((e,t)=>{O.pick(e,t),e&&!t?.multiSelect&&T.current.select([])},[O.pick]),De=S(),Oe=(0,B.useRef)(null),ke=c&&!h&&W.toolMode===Q.SELECT?e=>oe({press:e,viewport:Oe.current,scene:c,selected:k.current.selected,t:a,copyText:e=>N(W.frame.resource,[...new Set([...k.current.selected,e.id])]),onCopy:e=>{Promise.resolve(De.clipboard.writeText(e)).catch(()=>{})},onSelect:(e,t)=>O.select(e.id,{multiSelect:t}),viewer:()=>u.current?.frame.viewerRef.current||null,visibility:F}):null,Ae=ie(c),je=ae({scene:h?null:c,selection:O,describe:Ae}),X=(0,V.jsx)(ce,{tree:c?c.nodeTree:null,selection:O,active:!h,visibility:F,onPick:()=>{u.current?.toolMode!==Q.SELECT&&u.current?.selectTool(Q.SELECT)}}),Z=y(),Me=b(),Ne=xe&&Me?(0,V.jsx)(le,{hiddenCount:F.hidden.length,disabled:W.idle,onShowAll:()=>{Z.used(`hidden_show_all`),F.showAll()},onUndo:F.undoable?()=>{Z.used(`hidden_undo`),F.undoHide()}:null,isolatedCount:F.isolated.length,onExitIsolate:()=>{Z.used(`hidden_exit_isolate`),F.exitIsolate()}}):null;return(0,V.jsx)(m,{shell:W,tools:Se,sidebar:X,fileSections:be,promptNotes:ye.notes,previewView:_e,displayGroups:ve,contextMenuItems:ke,inspect:je,subToolbar:J.subToolbar??Ne,references:h?at:Ce,referenceChips:h?at:we,nameReference:Ee,onClearReferences:()=>{O.clear(),C.select([])},onSelectPress:J.onSelectPress,onSelectHover:J.onSelectHover,viewportOverlay:e=>(Oe.current=e,(0,V.jsxs)(V.Fragment,{children:[J.overlay(e),(0,V.jsx)(w,{viewport:e,scene:c,enabled:xe,onPick:Y,onHover:O.hoverHit,takesAway:O.takesAway,touchAdds:!0}),(0,V.jsx)(Ge,{viewport:e,scene:c}),(0,V.jsx)(Ye,{viewport:e,scene:c,onFailure:H})]}))})}function ut(e){let{data:t,...n}=e,r=JSON.stringify([n.source.id,n.file.path]),[i,a]=(0,B.useState)(null),o=(0,B.useCallback)(e=>a(t=>t?.key===r?t:{key:r,...e}),[r]),s=i?.key===r?i:null;return(0,V.jsx)(lt,{view:n,data:t,failure:s,onDeviceFailure:o},s?`${r}:failed`:r)}export{ut as default};
+//# debugId=247ddf0d-d170-451c-b7c5-9f74c491ff03

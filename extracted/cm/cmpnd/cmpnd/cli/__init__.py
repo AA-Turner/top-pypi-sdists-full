@@ -278,7 +278,9 @@ def main() -> None:
     try:
         # `login` / `logout` opt out of resolve_config: they don't have a key yet
         # (login) or don't need one (logout). They handle their own endpoint.
-        if getattr(args, "_skip_resolve_config", False):
+        # A command that needs no key only with some flags names a predicate.
+        skip = getattr(args, "_skip_resolve_config", False)
+        if skip(args) if callable(skip) else skip:
             result = args.func(None, args)
         else:
             api_key, endpoint = api_client.resolve_config(args)

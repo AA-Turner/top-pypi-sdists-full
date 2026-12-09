@@ -2,4 +2,4 @@
 
 import typing
 
-JobCategory = typing.Union[typing.Literal["read_only", "write"], typing.Any]
+JobCategory = typing.Union[typing.Literal["read_only", "write", "parser"], typing.Any]

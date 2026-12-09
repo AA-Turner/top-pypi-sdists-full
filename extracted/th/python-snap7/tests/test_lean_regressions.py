@@ -7,7 +7,7 @@ These are differential tests, not a formal verification of Python.
 
 import struct
 from collections.abc import Callable
-from ctypes import POINTER, c_uint8, cast
+from ctypes import POINTER, Array, c_uint8, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -245,6 +245,40 @@ def test_ctypes_writes_keep_type_and_all_elements(word_len: WordLen, payload: by
         assert int.from_bytes(peer.requests[0][26:28], "big") == expected_length
 
 
+@pytest.mark.parametrize(
+    "area,word_len",
+    [
+        (Area.CT, WordLen.Byte),
+        (Area.CT, WordLen.Counter),
+        (Area.TM, WordLen.Byte),
+        (Area.TM, 0),
+    ],
+    ids=["counter-as-byte", "counter", "timer-as-byte", "timer-without-word-length"],
+)
+def test_ctypes_counter_and_timer_writes_use_their_word_length(area: Area, word_len: int) -> None:
+    """As in native opWriteMultiVars, a CT or TM item is written as counters or timers whatever its
+    WordLen: Amount counts counters or timers (two bytes each) and Start is the element number.
+    """
+    peer = Peer(lambda _: (b"\x05\x01", b"\xff"))
+    client = client_for(peer, False)
+    assert isinstance(client, Client)
+    payload = b"\x01\x02\x03\x04"
+    buffer = (c_uint8 * len(payload))(*payload)
+    item = S7DataItem()
+    item.Area, item.DBNumber, item.Start = area, 0, 5
+    item.WordLen, item.Amount = word_len, 2
+    item.pData = cast(buffer, POINTER(c_uint8))
+    assert client.write_multi_vars([item]) == 0
+    expected = WordLen.Counter if area == Area.CT else WordLen.Timer
+    assert len(peer.requests) == 1
+    request = peer.requests[0]
+    assert request[15] == expected
+    assert int.from_bytes(request[16:18], "big") == 2
+    assert request[20] == area
+    assert int.from_bytes(request[21:24], "big") == 5
+    assert request[28:] == payload
+
+
 def test_word_writes_do_not_split_elements() -> None:
     peer = Peer(lambda _: (b"\x05\x01", b"\xff"))
     client = client_for(peer, False, 240)
@@ -262,6 +296,75 @@ def test_word_writes_do_not_split_elements() -> None:
     with pytest.raises(ValueError, match="element width"):
         client.write_area(Area.DB, 1, 0, bytearray(3), WordLen.Word)
     assert not peer.requests
+
+
+def _ctypes_read_item(word_len: WordLen, start: int, amount: int, buffer: "Array[c_uint8]") -> S7DataItem:
+    item = S7DataItem()
+    item.Area, item.DBNumber, item.Start = Area.DB, 1, start
+    item.WordLen, item.Amount = word_len, amount
+    item.pData = cast(buffer, POINTER(c_uint8))
+    return item
+
+
+def test_ctypes_bit_read_uses_bit_address() -> None:
+    """A WordLen.Bit item's Start is a bit address, as in native Cli_ReadMultiVars."""
+    peer = Peer(lambda _: (b"\x04\x01", b"\xff\x03\x00\x01\x01"))
+    client = client_for(peer, False)
+    assert isinstance(client, Client)
+    # The last bit of the last byte that fits the 24-bit address field.
+    start = 0xFFFFFF
+    buffer = (c_uint8 * 1)()
+    items = (S7DataItem * 1)(_ctypes_read_item(WordLen.Bit, start, 1, buffer))
+    assert client.read_multi_vars(items)[0] == 0
+    assert len(peer.requests) == 1
+    request = peer.requests[0]
+    assert request[15] == WordLen.Bit
+    assert int.from_bytes(request[16:18], "big") == 1
+    assert int.from_bytes(request[21:24], "big") == start
+    assert bytes(buffer) == b"\x01"
+
+
+def test_ctypes_word_read_counts_elements() -> None:
+    """A WordLen.Word item's Amount counts words: the request asks for words and pData gets every byte."""
+    payload = b"\x11\x22\x33\x44\x55\x66"
+    peer = Peer(lambda _: (b"\x04\x01", b"\xff\x04" + struct.pack(">H", len(payload) * 8) + payload))
+    client = client_for(peer, False)
+    assert isinstance(client, Client)
+    buffer = (c_uint8 * len(payload))()
+    items = (S7DataItem * 1)(_ctypes_read_item(WordLen.Word, 10, 3, buffer))
+    assert client.read_multi_vars(items)[0] == 0
+    request = peer.requests[0]
+    assert request[15] == WordLen.Word
+    assert int.from_bytes(request[16:18], "big") == 3
+    assert int.from_bytes(request[21:24], "big") == 10 * 8
+    assert bytes(buffer) == payload
+
+
+def test_ctypes_read_checks_range_with_word_len() -> None:
+    """Two words from the second-to-last byte address end beyond the address field: nothing is sent."""
+    peer = Peer(lambda _: (b"\x04\x01", b"\xff\x04\x00\x10\x00\x00"))
+    client = client_for(peer, False)
+    assert isinstance(client, Client)
+    buffer = (c_uint8 * 4)()
+    items = (S7DataItem * 2)(
+        _ctypes_read_item(WordLen.Byte, 0, 1, buffer),
+        _ctypes_read_item(WordLen.Word, 0x1FFFFF - 2, 2, buffer),
+    )
+    with pytest.raises(ValueError, match="24-bit S7 address field"):
+        client.read_multi_vars(items)
+    assert peer.requests == []
+
+
+def test_ctypes_read_rejects_invalid_word_len() -> None:
+    peer = Peer(lambda _: (b"\x04\x01", b"\xff\x04\x00\x08\x00"))
+    client = client_for(peer, False)
+    assert isinstance(client, Client)
+    buffer = (c_uint8 * 1)()
+    items = (S7DataItem * 1)(_ctypes_read_item(WordLen.Byte, 0, 1, buffer))
+    items[0].WordLen = 0
+    with pytest.raises(ValueError, match="word length"):
+        client.read_multi_vars(items)
+    assert peer.requests == []
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])

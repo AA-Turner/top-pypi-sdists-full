@@ -23,7 +23,8 @@ COMMAND_EVENT_KIND = "samples.command"
 SAMPLE_KINDS = frozenset({CommandKind.CANCEL.value, CommandKind.RETRY.value, CommandKind.WATCH.value})
 #: Commands remembered as handled, so a notice and a backstop list never run one twice.
 HANDLED_REMEMBERED = 10_000
-#: An answer that cannot be sent is tried this many times; then the command reads `lost` once the lease ends.
+#: An answer that raises is tried this many times. One Probe does not take raises nothing: it is queued and lands
+#: once Probe is back (outbox T9.17); only a read that already marked the command `lost` refuses it for good.
 ANSWER_TRIES = 3
 #: The live route's refusal of a producer stream whose writer lease is not live (`app/live/router.py`).
 WRITER_NOT_LIVE = "writer_not_live"
@@ -193,7 +194,7 @@ class CommandListener:
                     reason=answer.reason, result=answer.result,
                 )  # fmt: skip
                 return
-            except Exception as exc:  # noqa: BLE001 -- unanswered, it reads `lost` once this lease ends
+            except Exception as exc:  # noqa: BLE001 -- refused (a read marked it `lost`): tried again, then given up
                 if attempt == ANSWER_TRIES - 1:
                     log.debug("probe: run %s: answering command %s failed: %s", self._run.id, command_id, exc)
 

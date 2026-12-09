@@ -26,6 +26,13 @@ def _decode_view(attn_metadata: Any, s0: int, s1: int, kv_lens) -> Any:
     hit = views.get((s0, s1))
     if hit is not None:
         return hit
+    view = _new_view(attn_metadata, s0, s1, kv_lens, 1)
+    views[(s0, s1)] = view
+    return view
+
+
+def _new_view(attn_metadata, s0, s1, kv_lens, width):
+    """Build an independent CSR view for a uniform-width contiguous run."""
     n = s1 - s0
     table = attn_metadata.block_table[s0:s1]
     dev = table.device
@@ -35,19 +42,18 @@ def _decode_view(attn_metadata: Any, s0: int, s1: int, kv_lens) -> Any:
             delattr(view, stamp)
     view.seq_lens = attn_metadata.seq_lens[s0:s1]
     view.block_table = table
-    view.query_start_loc = torch.arange(n + 1, device=dev, dtype=torch.int32)
-    view.max_query_len = 1
+    view.query_start_loc = torch.arange(0, (n + 1) * width, width, device=dev, dtype=torch.int32)
+    view.max_query_len = width
     view.max_seq_len = max(int(k) for k in kv_lens[s0:s1])
-    view.num_actual_tokens = n
-    view._tq_min_query_len = 1
-    view._tq_query_lens = (1,) * n
+    view.num_actual_tokens = n * width
+    view._tq_min_query_len = width
+    view._tq_query_lens = (width,) * n
     view._tq_seq_lens = tuple(int(k) for k in kv_lens[s0:s1])
     view._tq_bypass_safe = False
     i32 = dict(device=dev, dtype=torch.int32)
     view._tq_indptr = torch.empty(n + 1, **i32)
     view._tq_indices = torch.empty(int(table.numel()), **i32)
     view._tq_lpl = torch.empty(n, **i32)
-    views[(s0, s1)] = view
     return view
 
 

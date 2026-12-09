@@ -201,11 +201,11 @@ STATE_KEYS = (
 )
 
 
-class LinearNotRecordedError(RuntimeError):
+class LinearNotRecordedError(service_calls.ServiceCallHeldBackError):
     pass
 
 
-class LinearCallRefusedError(RuntimeError):
+class LinearCallRefusedError(service_calls.ServiceCallHeldBackError):
     pass
 
 
@@ -1450,11 +1450,6 @@ MUTATIONS: dict[
 }
 
 
-def _refuse(error: Exception) -> NoReturn:
-    fail_replay_item(error)
-    raise error
-
-
 def _mutate(walk: _Walk, field_node: Field) -> Any:
     args = arguments_of(field_node, walk.variables)
     handler = MUTATIONS.get(field_node.name)
@@ -1464,7 +1459,7 @@ def _mutate(walk: _Walk, field_node: Field) -> Any:
         payload_type = None
         payload = {"success": True, "lastSyncId": _sync_id(walk.state)}
     else:
-        _refuse(
+        raise _refused(
             LinearCallRefusedError(
                 f"The Linear sandbox does not know the {field_node.name} mutation, "
                 "so it refused the call instead of sending it to Linear. Answer it "
@@ -1476,6 +1471,16 @@ def _mutate(walk: _Walk, field_node: Field) -> Any:
         {"mutation": field_node.name, "arguments": copy.deepcopy(args)}
     )
     return _project(walk, payload_type, payload, field_node.selections or [], True)
+
+
+def _refused(
+    error: service_calls.ServiceCallHeldBackError,
+) -> service_calls.ServiceCallHeldBackError:
+    return service_calls.refuse(error, fail_replay_item)
+
+
+def _refuse_not_recorded(what: str, operation: str) -> NoReturn:
+    raise _refused(_not_recorded(what, operation))
 
 
 def _not_recorded(what: str, operation: str) -> LinearNotRecordedError:
@@ -1602,7 +1607,7 @@ def answer_linear_request(
             ]
         }
     if operation.kind == "subscription":
-        _refuse(
+        raise _refused(
             LinearCallRefusedError(
                 "The Linear sandbox does not answer subscriptions; it refused the "
                 "call instead of sending it to Linear."
@@ -1639,7 +1644,7 @@ def answer_linear_request(
             if not is_mutation:
                 state["readsFromTrace"].append(_read_entry(field_node, args, False))
             if not whole_only:
-                _refuse(_not_recorded(str(missing), name))
+                _refuse_not_recorded(str(missing), name)
             errors.append(_not_in_store(str(missing)).as_error([field_node.key]))
             data[field_node.key] = None
     if errors:

@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import errno
 import json
 import os
 import shutil
@@ -15,21 +16,31 @@ from pydantic import ConfigDict, Field
 
 from ...runtime.agents.control_plane import (
     SESSION_IN_USE,
-    SESSION_LOCK_UNSUPPORTED,
     SESSION_UNREADABLE,
+    STORE_REQUIRES_NEWER_READER,
     SessionControlPlaneError,
 )
-from ...runtime.hosts.local.journal import replace_file_atomically
+from ...runtime.hosts.local.journal import (
+    SavedByNewerBuildError,
+    check_saved_versions,
+    replace_file_atomically,
+)
 from ...runtime.logging import get_logger
-from ...runtime.model import validate_saved_state
+from ...runtime.model import saved_state_json, validate_saved_state
 from ...runtime.session.definition import SessionDefinition
 from ...runtime.session.fork import ForkReceipt
 from ...runtime.task_ownership import wait_for_owned_task
+from .cold_history import ColdHistory, load_resident_snapshot
 from .models.base import SessionModel
 from .models.configuration import AgentConfig
 from .models.history import MessageHistoryEntry
 from .models.state import Session, SessionState
 from .procedures.session import MessageSendResponse, SessionStartParams
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 
 logger = get_logger(__name__)
 
@@ -198,9 +209,12 @@ _LOCK_ATTEMPTS = 100
 
 
 class FileSessionLock:
-    """The default lock: an exclusive ``flock`` on ``<journal stem>.lock`` beside the journal.
+    """The default lock: an exclusive lock on ``<journal stem>.lock`` beside the journal.
 
-    The operating system releases it when the process ends, also after ``kill -9``.
+    A ``flock`` on POSIX; on Windows, a lock on the file's first byte, as Windows locks byte
+    ranges. The operating system releases it when the process ends, also after ``kill -9``.
+    Windows cannot remove a file a process holds open, so there a removal of the Session's files
+    leaves the lock file; the next lock reuses it.
     """
 
     def __init__(self, journal_path: Path) -> None:
@@ -212,14 +226,6 @@ class FileSessionLock:
         return self._path
 
     def acquire(self) -> bool:
-        if sys.platform == "win32":
-            raise SessionControlPlaneError(
-                SESSION_LOCK_UNSUPPORTED,
-                "A file-backed local Session needs a POSIX file lock, which Windows does not have; "
-                "supply a lock that works there",
-            )
-        import fcntl  # noqa: PLC0415 - POSIX only, so imported where Windows never reaches
-
         for attempt in range(_LOCK_ATTEMPTS):
             self._path.parent.mkdir(parents=True, exist_ok=True)
             try:
@@ -231,27 +237,66 @@ class FileSessionLock:
                     raise
                 continue
             try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                locked = _locks_the_path(descriptor, self._path)
+                _lock_file(descriptor)
             except BlockingIOError:
                 os.close(descriptor)
                 return False
             except BaseException:
                 os.close(descriptor)
                 raise
+            try:
+                locked = _locks_the_path(descriptor, self._path)
+            except BaseException:
+                _unlock_and_close(descriptor)
+                raise
             if locked:
                 self._descriptor = descriptor
                 return True
             # The holder removed the lock file of a Session it never saved before letting go:
             # this lock is on a file no other opener finds. Lock the path again.
-            os.close(descriptor)
+            _unlock_and_close(descriptor)
         raise OSError(f"The lock file {self._path} was replaced on each of {_LOCK_ATTEMPTS} tries")
 
     def release(self) -> None:
         descriptor, self._descriptor = self._descriptor, None
         if descriptor is not None:
-            # Closing the descriptor releases its flock.
+            _unlock_and_close(descriptor)
+
+
+# The errors Windows gives a lock on a byte another handle locked.
+_WINDOWS_LOCK_CONTENTION = frozenset({errno.EACCES, errno.EAGAIN, errno.EDEADLK})
+
+
+def _lock_file(descriptor: int) -> None:
+    """Lock the file without waiting; raise ``BlockingIOError`` when another holder has it."""
+    if sys.platform == "win32":
+        # The first byte, past the end of the empty file, which Windows locks all the same. The
+        # lock starts at the descriptor's position.
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        try:
+            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+        except OSError as error:
+            if error.errno not in _WINDOWS_LOCK_CONTENTION:
+                raise
+            raise BlockingIOError(error.errno, str(error)) from error
+        return
+    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock_and_close(descriptor: int) -> None:
+    """Let go of the lock and close the descriptor.
+
+    Closing releases a ``flock``. Windows asks to unlock a byte range before closing, as it may
+    release a lock left on a closed handle only later; the close runs also when the unlock fails.
+    """
+    if sys.platform == "win32":
+        try:
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+        finally:
             os.close(descriptor)
+        return
+    os.close(descriptor)
 
 
 class LocalSessionFiles:
@@ -260,10 +305,6 @@ class LocalSessionFiles:
     The read model is ``<stem>.record.json`` beside the journal, accompanied by a derived
     ``<stem>.summary.json`` listing sidecar. The lock is a ``FileSessionLock`` unless the
     application supplies its own.
-
-    With ``tracks_crashes``, a ``<stem>.open`` marker exists while a process holds the lock, so
-    the next process to reopen the Session sees, in ``crash_pending``, that the last holder
-    stopped without letting go.
     """
 
     def __init__(
@@ -271,31 +312,33 @@ class LocalSessionFiles:
         journal_path: Path,
         *,
         session_lock: LocalSessionLock | None = None,
-        tracks_crashes: bool = False,
+        resident_history_bytes: int | None = None,
     ) -> None:
         self._session_lock = session_lock or FileSessionLock(journal_path)
+        self._resident_history_bytes = resident_history_bytes
+        # The history entries the lock's read left in the read model's file, until the record
+        # takes them (``take_cold``); see ``cold_history``.
+        self._cold: ColdHistory | None = None
         self._locked = False
-        # Held by ``hold``: the Session was never opened, so letting go leaves its files alone.
-        self._held_only = False
         self._journal_path = journal_path
         self._snapshot_path = _snapshot_path(journal_path)
         self._summary_path = _summary_path(journal_path)
-        self._open_marker_path = (
-            journal_path.with_name(f"{journal_path.stem}.open") if tracks_crashes else None
-        )
-        self._crash_pending = False
         self._has_children: bool | None = None
         self._last_summary_key: tuple[str, Session, bool | None] | None = None
+        self._old_crash_marker_removed = False
 
     def set_has_children(self, has_children: bool) -> None:
         self._has_children = has_children
 
-    @property
-    def crash_pending(self) -> bool:
-        """Whether the last holder crashed, and the Turn it cut off has not ended yet."""
-        return self._crash_pending
+    def take_cold(self) -> ColdHistory | None:
+        """The history entries ``lock`` left in the read model's file, for its record to keep."""
+        cold, self._cold = self._cold, None
+        return cold
 
-    async def save(self, snapshot: LocalSessionSnapshot) -> None:
+    async def save(
+        self, snapshot: LocalSessionSnapshot, *, cold: ColdHistory | None = None
+    ) -> None:
+        """Save ``snapshot``, whose history follows ``cold``'s entries when given."""
         summary_key = (
             snapshot.session_id,
             snapshot.state.session,
@@ -306,12 +349,13 @@ class LocalSessionFiles:
         write_summary = (
             summary_key != self._last_summary_key or snapshot.state.active_turn_id is None
         )
-        snapshot_json = snapshot.model_dump_json()
+        snapshot_json = saved_state_json(snapshot)
         write = asyncio.create_task(
             asyncio.to_thread(
                 self._save_sync,
                 snapshot_json,
                 summary_key if write_summary else None,
+                cold,
             )
         )
         summary_written, cancellation = await wait_for_owned_task(
@@ -324,10 +368,20 @@ class LocalSessionFiles:
 
     def _save_sync(
         self,
-        snapshot_json: str,
+        snapshot_json: bytes,
         summary_key: tuple[str, Session, bool | None] | None,
+        cold: ColdHistory | None = None,
     ) -> bool:
-        replace_file_atomically(self._snapshot_path, snapshot_json)
+        if not self._old_crash_marker_removed:
+            self._old_crash_marker_removed = True
+            # Before this build's state is saved: an earlier version that opens the folder later
+            # would read the marker as a crash and cancel a Turn this build left running. Not at
+            # the open, so an open refused before it saves keeps the folder as it was.
+            _remove_old_crash_marker(self._journal_path)
+        if cold is not None:
+            cold.save_with(self._snapshot_path, snapshot_json)
+        else:
+            replace_file_atomically(self._snapshot_path, snapshot_json)
         if summary_key is None:
             return False
         session_id, session, has_children = summary_key
@@ -358,12 +412,10 @@ class LocalSessionFiles:
     async def lock(self, session_id: str) -> LocalSessionSnapshot | None:
         """Take the writer lock, or refuse a Session another process holds.
 
-        Removes the temporary files of saves a killed holder left unfinished and a delete's plan
-        left beside no journal, and sets ``crash_pending`` when that holder stopped without
-        letting go of a saved Session. A marker beside no journal was left by a process killed
-        before it saved the Session, so no Turn was cut off. Returns the saved read model, or
-        ``None`` when none is saved. Raises the ``OSError`` of a plan that cannot be removed, once
-        the lock is let go, so no new Session starts beside it.
+        Removes the temporary files of saves a killed holder left unfinished, and a delete's plan
+        left beside no journal. Returns the saved read model, or ``None`` when none is saved.
+        Raises the ``OSError`` of a plan that cannot be removed, once the lock is let go, so no
+        new Session starts beside it.
         """
         # The application's lock may need this thread; the file work runs in a worker thread.
         if not self._session_lock.acquire():
@@ -382,19 +434,19 @@ class LocalSessionFiles:
             raise
 
     def _open_locked(self, session_id: str) -> LocalSessionSnapshot | None:
+        refuse_saved_by_newer_build(self._journal_path, session_id)
         self._last_summary_key = None
-        marker = self._open_marker_path
-        if marker is not None:
-            self._crash_pending = marker.exists() and self._journal_path.exists()
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.touch()
+        self._old_crash_marker_removed = False
         self._remove_unfinished_saves()
         if not self._journal_path.exists():
             # Left by a delete cut off after it removed the journal: it names the subagents of
             # a Session that is gone. Raised, not ignored: a Session opened beside it would
             # list them when it is deleted.
             _delete_plan_path(self._journal_path).unlink(missing_ok=True)
-        return _load_snapshot(self._snapshot_path, session_id)
+        snapshot, self._cold = _load_resident(
+            self._snapshot_path, session_id, self._resident_history_bytes
+        )
+        return snapshot
 
     def hold(self, session_id: str) -> None:
         """Take the writer lock without opening the Session: no file is read, written or removed.
@@ -407,11 +459,11 @@ class LocalSessionFiles:
                 SESSION_IN_USE, f"Local Session {session_id!r} is open in another process"
             )
         self._locked = True
-        self._held_only = True
 
     async def discard_unsaved_start(self) -> None:
         """Remove what an earlier start of this Session left when it saved no read model: the
-        journal, a delete's plan and the uploaded files. The lock and the open marker stay.
+        journal, a delete's plan, the uploaded files and an earlier version's crash marker. The
+        lock stays.
 
         Only for a start that knows the earlier one was its own, such as a fork whose key
         reserved its ID, or a child whose ID its parent's spawn derived. The caller holds the
@@ -420,19 +472,16 @@ class LocalSessionFiles:
         """
         removing = asyncio.ensure_future(asyncio.to_thread(self._discard_unsaved_start))
         try:
-            removed = await asyncio.shield(removing)
+            await asyncio.shield(removing)
         except BaseException:
             # A cancelled caller lets go only once the thread is done with the files, so it
             # never removes the next holder's journal.
             await asyncio.gather(removing, return_exceptions=True)
             raise
-        if removed:
-            # No saved Session, so no Turn was cut off.
-            self._crash_pending = False
 
-    def _discard_unsaved_start(self) -> bool:
+    def _discard_unsaved_start(self) -> None:
         if self._snapshot_path.exists():
-            return False
+            return
         uploads = self._journal_path.with_name(f"{self._journal_path.stem}.files")
         if uploads.is_symlink():
             uploads.unlink()
@@ -440,38 +489,19 @@ class LocalSessionFiles:
             shutil.rmtree(uploads)
         self._summary_path.unlink(missing_ok=True)
         _delete_plan_path(self._journal_path).unlink(missing_ok=True)
+        _remove_old_crash_marker(self._journal_path)
         self._journal_path.unlink(missing_ok=True)
-        return True
-
-    def crash_handled(self) -> None:
-        """Record that the Turn a crash cut off has ended, so letting go removes the marker."""
-        self._crash_pending = False
 
     def unlock(self) -> None:
         locked, self._locked = self._locked, False
-        held_only, self._held_only = self._held_only, False
         if not locked:
             return
-        # A holder that lets go before ending the Turn a crash cut off (a refused reopen)
-        # keeps the marker, so the next holder does not run that Turn's calls again. One that
-        # only held the lock never touched the marker.
-        if self._open_marker_path is not None and not self._crash_pending and not held_only:
-            try:
-                self._open_marker_path.unlink(missing_ok=True)
-            except OSError as error:
-                # A marker left behind only makes the next holder end the cut-off Turn as
-                # cancelled; it must not keep the lock held.
-                logger.warning(
-                    "local_session_open_marker_not_removed",
-                    path=str(self._open_marker_path),
-                    error=str(error),
-                )
         self._session_lock.release()
 
     def discard_unsaved(self, session_id: str) -> None:
         """Let go of a Session that was never saved, and remove what holding it left: the lock
-        file of the default lock, the open marker, any orphan summary sidecar, and the folder
-        once it is empty and named after ``session_id``.
+        file of the default lock, an earlier version's crash marker, any orphan summary
+        sidecar, and the folder once it is empty and named after ``session_id``.
 
         A Session whose journal or read model exists is only let go.
         """
@@ -480,18 +510,17 @@ class LocalSessionFiles:
             return
         # Removed while the lock is held, so no other process opens the Session in between; one
         # that waited on the removed lock file finds it gone and locks the path again.
-        left = [self._open_marker_path, self._summary_path]
+        _remove_old_crash_marker(self._journal_path)
+        left = [self._summary_path]
         if isinstance(self._session_lock, FileSessionLock):
             left.append(self._session_lock.path)
         try:
             for path in left:
-                if path is not None:
-                    path.unlink(missing_ok=True)
+                path.unlink(missing_ok=True)
         except OSError:
             # A file that cannot be removed holds no Session, as no journal is saved.
             pass
         self._locked = False
-        self._held_only = False
         self._session_lock.release()
         folder = self._journal_path.parent
         if folder.name != session_id:
@@ -567,12 +596,34 @@ def _delete_plan_path(journal_path: Path) -> Path:
     return journal_path.with_name(f"{journal_path.stem}.deleting.json")
 
 
+def _old_crash_marker_path(journal_path: Path) -> Path:
+    # Earlier versions kept ``<stem>.open`` while a process held the Session, to end the Turn a
+    # crash cut off. No longer read: the first save after an open, a delete or a discard
+    # removes it.
+    # TODO(old-crash-marker): remove this function and its calls in the release after Vibe's
+    # target runtime leaves experimental: by then only folders no build since this change
+    # saved to still hold one.
+    return journal_path.with_name(f"{journal_path.stem}.open")
+
+
+def _remove_old_crash_marker(journal_path: Path) -> None:
+    marker = _old_crash_marker_path(journal_path)
+    try:
+        marker.unlink(missing_ok=True)
+    except OSError as error:
+        # A marker left behind only makes an earlier version end a Turn as cancelled; it must
+        # not fail the save, discard or delete that removes it.
+        logger.warning(
+            "local_session_old_crash_marker_not_removed", path=str(marker), error=str(error)
+        )
+
+
 def remove_saved_files(journal_path: Path, session_id: str) -> None:
     """Remove every file saved for one Session beside ``journal_path``, then its own folder.
 
-    That is the listing summary sidecar, the read model, the crash marker, the uploaded files a
-    host keeps in ``<stem>.files``, the temporary files of unfinished saves, the journal, a
-    delete's plan and the lock file.
+    That is the listing summary sidecar, the read model, an earlier version's crash marker, the
+    uploaded files a host keeps in ``<stem>.files``, the temporary files of unfinished saves,
+    the journal, a delete's plan and the lock file.
     The journal goes last but for the lock file, so a removal cut off by an error before it
     leaves the Session saved, and another removal finishes it. Once the journal is gone, the
     Session is: a lock file or folder left behind is logged, not raised. The folder goes only
@@ -598,13 +649,10 @@ def remove_saved_files(journal_path: Path, session_id: str) -> None:
     for saved in (journal_path, snapshot_path, summary_path, _delete_plan_path(journal_path)):
         for unfinished in saved.parent.glob(f".{saved.name}.*"):
             unfinished.unlink(missing_ok=True)
-    for path in (
-        summary_path,
-        snapshot_path,
-        journal_path.with_name(f"{journal_path.stem}.open"),
-        journal_path,
-    ):
-        path.unlink(missing_ok=True)
+    summary_path.unlink(missing_ok=True)
+    snapshot_path.unlink(missing_ok=True)
+    _remove_old_crash_marker(journal_path)
+    journal_path.unlink(missing_ok=True)
     try:
         _delete_plan_path(journal_path).unlink(missing_ok=True)
         journal_path.with_name(f"{journal_path.stem}.lock").unlink(missing_ok=True)
@@ -653,9 +701,7 @@ def load_fresh_summary(
     """
     summary_path = _summary_path(journal_path)
     try:
-        summary = validate_saved_state(
-            LocalSessionSummary, summary_path.read_text(encoding="utf-8")
-        )
+        summary = validate_saved_state(LocalSessionSummary, summary_path.read_bytes())
     except (OSError, ValueError):
         return None
     if summary.session_id != session_id:
@@ -671,6 +717,35 @@ def load_fresh_summary(
     return summary
 
 
+def refuse_saved_by_newer_build(journal_path: Path, session_id: str) -> None:
+    """Refuse the Session whose journal at ``journal_path`` a newer build saved in a version this
+    build does not read, before any other saved field is read.
+
+    A journal that cannot be read is left to the full read, which refuses it as before.
+    Blocking: call it from a worker thread.
+    """
+    try:
+        saved = journal_path.read_bytes()
+    except OSError:
+        return
+    try:
+        check_saved_versions(saved)
+    except SavedByNewerBuildError as error:
+        raise saved_by_newer_build(session_id) from error
+
+
+def saved_by_newer_build(session_id: str) -> SessionControlPlaneError:
+    """The refusal of a saved Session that a newer build saved.
+
+    Raise it from the ``SavedByNewerBuildError`` that names the versions: the message only tells
+    the user what to do.
+    """
+    return SessionControlPlaneError(
+        STORE_REQUIRES_NEWER_READER,
+        f"The saved local Session {session_id!r} was saved by a newer version: update to open it",
+    )
+
+
 def load_snapshot(journal_path: Path, session_id: str) -> LocalSessionSnapshot | None:
     """Read the read model saved beside ``journal_path``, without taking its lock.
 
@@ -679,13 +754,41 @@ def load_snapshot(journal_path: Path, session_id: str) -> LocalSessionSnapshot |
     return _load_snapshot(_snapshot_path(journal_path), session_id)
 
 
+async def load_saved_resident_snapshot(
+    journal_path: Path, session_id: str, resident_history_bytes: int
+) -> tuple[LocalSessionSnapshot | None, ColdHistory | None]:
+    """``load_saved_snapshot`` with only the newest history entries within
+    ``resident_history_bytes``, and the entries it left in the file, if any."""
+    return await asyncio.to_thread(
+        _load_resident, _snapshot_path(journal_path), session_id, resident_history_bytes
+    )
+
+
+def _load_resident(
+    path: Path, session_id: str, resident_history_bytes: int | None
+) -> tuple[LocalSessionSnapshot | None, ColdHistory | None]:
+    if resident_history_bytes is None or not path.exists():
+        return _load_snapshot(path, session_id), None
+    try:
+        loaded = load_resident_snapshot(LocalSessionSnapshot, path, resident_history_bytes)
+    except (OSError, ValueError) as error:
+        raise SessionControlPlaneError(
+            SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
+        ) from error
+    if loaded is None:
+        return _load_snapshot(path, session_id), None
+    snapshot, cold = loaded
+    # A copied Session folder holds its source's read model, which is not this Session.
+    return (snapshot, cold) if snapshot.session_id == session_id else (None, None)
+
+
 def _load_snapshot(path: Path, session_id: str) -> LocalSessionSnapshot | None:
     """The read model of ``session_id``; ``None`` when none is saved, or it is another's."""
     if not path.exists():
         return None
     try:
-        # An older SDK may have saved it: ignore what this build no longer has (ADR 0050).
-        snapshot = validate_saved_state(LocalSessionSnapshot, path.read_text(encoding="utf-8"))
+        # Another build may have saved it: keep what this build does not know (ADR 0050).
+        snapshot = validate_saved_state(LocalSessionSnapshot, path.read_bytes())
     except ValueError as error:
         raise SessionControlPlaneError(
             SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
@@ -703,9 +806,12 @@ __all__ = [
     "LocalSessionSnapshot",
     "LocalSessionSummary",
     "load_fresh_summary",
+    "load_saved_resident_snapshot",
     "load_saved_snapshot",
     "load_snapshot",
+    "refuse_saved_by_newer_build",
     "remove_saved_files",
+    "saved_by_newer_build",
     "SnapshotVersion",
     "saved_snapshot_stat",
     "snapshot_version_from_stat",

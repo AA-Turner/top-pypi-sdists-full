@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: port-ocean
-Version: 0.66.2
+Version: 0.66.5
 Summary: Port Ocean is a Python framework for building integrations that ingest data into Port, the platform for building your AI software factory.
 License-File: LICENSE.md
 Keywords: ocean,port-ocean,port
@@ -26,7 +26,6 @@ Classifier: Topic :: Utilities
 Provides-Extra: aws-vault
 Provides-Extra: cli
 Requires-Dist: aiofiles (>=25.1.0,<26.0.0)
-Requires-Dist: aiostream (>=0.5.2,<0.7.0)
 Requires-Dist: boto3 (>=1.43.106,<2.0.0) ; extra == "aws-vault"
 Requires-Dist: certifi (>=2026.10.19)
 Requires-Dist: click (>=8.5.0,<9.0.0) ; extra == "cli"

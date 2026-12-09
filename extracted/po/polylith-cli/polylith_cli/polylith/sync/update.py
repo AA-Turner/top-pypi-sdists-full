@@ -2,10 +2,9 @@ import itertools
 import operator
 from functools import reduce
 from pathlib import Path
-from typing import List, Union
 import tomlkit
-from polylith_cli.polylith import configuration, project, repo
 from tomlkit.toml_document import TOMLDocument
+from polylith_cli.polylith import configuration, project, repo
 
 def to_package(namespace: str, brick: str, brick_path: str, theme: str) -> dict:
     folder = f'{brick_path}' if theme == 'loose' else f'{brick_path}/{brick}/src'
@@ -20,9 +19,9 @@ def to_key_value_include(acc: dict, package: dict) -> dict:
     brick = package['include']
     relative_path = package.get('from', '')
     include = Path(relative_path, brick).as_posix()
-    return {**acc, **{include: brick}}
+    return {**acc, include: brick}
 
-def sort_bricks(bricks: dict) -> List[tuple]:
+def sort_bricks(bricks: dict) -> list[tuple]:
     return sorted(bricks.items(), key=lambda i: i[0])
 
 def generate_updated_pep_621_project(data: TOMLDocument, bricks_to_add: dict) -> str:
@@ -53,13 +52,13 @@ def sort_fn_by_from(data: dict) -> str:
 def sort_fn_by_include(data: dict) -> str:
     return data['include']
 
-def to_sorted_packages(packages: List[dict]) -> List[dict]:
+def to_sorted_packages(packages: list[dict]) -> list[dict]:
     sorted_by_brick_type = sorted(packages, key=sort_fn_by_from)
     grouped = itertools.groupby(sorted_by_brick_type, key=sort_fn_by_from)
     groups = [sorted(g, key=sort_fn_by_include) for _k, g in grouped]
     return reduce(operator.iadd, groups, [])
 
-def generate_updated_poetry_project(data: TOMLDocument, packages: List[dict]) -> str:
+def generate_updated_poetry_project(data: TOMLDocument, packages: list[dict]) -> str:
     copy = copy_toml_data(data)
     if copy['tool']['poetry'].get('packages') is None:
         copy['tool']['poetry'].add('packages', [])
@@ -68,7 +67,7 @@ def generate_updated_poetry_project(data: TOMLDocument, packages: List[dict]) ->
     copy['tool']['poetry']['packages'].multiline(True)
     return tomlkit.dumps(copy)
 
-def generate_updated_project(data: TOMLDocument, packages: List[dict]) -> Union[str, None]:
+def generate_updated_project(data: TOMLDocument, packages: list[dict]) -> str | None:
     bricks_to_add: dict = reduce(to_key_value_include, packages, {})
     if repo.is_hatch(data):
         return generate_updated_hatch_project(data, bricks_to_add)
@@ -81,7 +80,7 @@ def generate_updated_project(data: TOMLDocument, packages: List[dict]) -> Union[
         return generate_updated_poetry_project(data, packages)
     return None
 
-def to_packages(root: Path, namespace: str, diff: dict) -> List[dict]:
+def to_packages(root: Path, namespace: str, diff: dict) -> list[dict]:
     theme = configuration.get_theme_from_config(root)
     is_project = diff['is_project']
     bases_path = '../../bases' if is_project else 'bases'
@@ -90,7 +89,7 @@ def to_packages(root: Path, namespace: str, diff: dict) -> List[dict]:
     b = [to_package(namespace, c, components_path, theme) for c in diff['components']]
     return a + b
 
-def rewrite_project_file(path: Path, packages: List[dict]):
+def rewrite_project_file(path: Path, packages: list[dict]):
     fullpath = path / repo.default_toml
     project_toml = project.get_toml(fullpath)
     generated = generate_updated_project(project_toml, packages)

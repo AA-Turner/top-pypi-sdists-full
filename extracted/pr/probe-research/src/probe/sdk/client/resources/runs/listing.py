@@ -365,16 +365,21 @@ class RunListingMixin:
             params,
         )
 
-    def move_artifact(self, artifact_id: str, *, level: str, target_id: str | None = None) -> dict:
+    def move_artifact(
+        self, artifact_id: str, *, level: str, target_id: str | None = None, can_queue: bool = False
+    ) -> dict | None:
         """Move an artifact vertically along its own run->experiment->project chain.
 
         Promote up (``level`` above the artifact's current anchor) derives the target
         from its chain; demote down needs a ``target_id`` that sits inside the current
         subtree. A file (workspace/shared) or a lateral target is a 422; an identical
-        artifact already at the destination is a 409. The artifact keeps its id."""
+        artifact already at the destination is a 409. The artifact keeps its id. ``can_queue``: a send
+        Probe did not answer is queued (`Client.write`) and None returned (outbox T9.13)."""
         body: dict = {"level": level}
         if target_id is not None:
             body["target_id"] = target_id
+        if can_queue:
+            return self.write("POST", f"/v1/artifacts/{artifact_id}/move", body)
         return self.transport.post(f"/v1/artifacts/{artifact_id}/move", body)
 
     def list_experiment_artifacts(

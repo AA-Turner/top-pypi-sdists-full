@@ -58,6 +58,11 @@ def runtime_tags(url: str | None = None, nonce: str | None = None) -> str:
     `as_raw_html(runtime="none")`, marked safe (with `|safe` in a template, as below, or Django's
     `mark_safe()`, or FastHTML's `NotStr()`).
 
+    The [*Using the Table in a Page an App
+    Makes*](../user-guide/gti-in-python-and-apps.qmd#using-the-table-in-a-page-an-app-makes) section
+    of the **User Guide** has a Flask app with two tables, and how Django and FastHTML take the
+    tables and the tags.
+
     Parameters
     ----------
     url
@@ -124,6 +129,11 @@ def write_runtime(directory: str | Path) -> list[Path]:
     version of Great Tables (as when the app starts, or is built), as a table needs the runtime of
     its own version.
 
+    The [*Using the Table in a Page an App
+    Makes*](../user-guide/gti-in-python-and-apps.qmd#using-the-table-in-a-page-an-app-makes) section
+    of the **User Guide** has a Flask app that writes the files to the folder it serves as
+    `/static/`.
+
     Parameters
     ----------
     directory
@@ -133,6 +143,33 @@ def write_runtime(directory: str | Path) -> list[Path]:
     -------
     list[Path]
         The files written.
+
+    Examples
+    --------
+    The files are written to the directory given (here, a temporary one), and their paths are
+    returned.
+
+    ```{python}
+    import tempfile
+    from great_tables.web import write_runtime
+
+    paths = write_runtime(tempfile.mkdtemp())
+
+    [path.name for path in paths]
+    ```
+
+    A Flask app can write them to its `static/gti` folder when it starts, so that the files are
+    always of the Great Tables version it runs with, and link to them with
+    `runtime_tags(url="/static/gti/")` (as the example of `runtime_tags()` does).
+
+    ```python
+    from pathlib import Path
+    from flask import Flask
+    from great_tables.web import write_runtime
+
+    app = Flask(__name__)
+    write_runtime(Path(app.static_folder) / "gti")
+    ```
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)

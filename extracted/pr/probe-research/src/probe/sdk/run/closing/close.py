@@ -13,6 +13,7 @@ from ...artifact.storage_handlers import multipart as _multipart
 from ...capture import outputs as _outputs
 from ..launch import preempt as _preempt
 from ..losses import LossKind, render_finish_lines, to_finish_lines
+from .pod_spill import SPILL_SECONDS, UNLISTED_DETAIL, send_run_spill
 from ...delivery.journal.flusher import flush_journal
 from ...delivery.outbox.waiter.outcome import SET_ASIDE_WHY
 
@@ -307,6 +308,13 @@ class CloseMixin:
         letters, writes refused for good (``set_aside``: nothing retries them), dropped writes, and
         the writes sent directly. All but the last are warned AFTER the close."""
         accounting: dict[str, Any] = {}
+        if "_token_wait" in self.__dict__:
+            from ...delivery.offline.worker_token import record_left_without_token
+
+            # A Ray worker whose writes did not all move to its run token (T9.9 E9): they stay here with no credential.
+            # Named on the run's loss report by its launcher and said once, truly; no "will deliver" line for them.
+            # Its last look waits on Ray's KV within this close's deadline only (#6859 R4-M1).
+            self._left_without_token = record_left_without_token(self, deadline)
         if dead:
             accounting["dead_lettered"] = len(dead)
         if set_aside:
@@ -374,6 +382,8 @@ class CloseMixin:
     def _warn_close_deferred(
         self, status: str, undelivered: int, auth_blocked: bool, timeout: float
     ) -> None:
+        if getattr(self, "_left_without_token", None):
+            return  # nothing here delivers them: `record_left_without_token` said so
         why = (
             "the server refused this machine's credential (401/403) -- "
             f"{SIGN_IN_HINT}; the queued writes deliver once it is fixed"
@@ -457,12 +467,15 @@ class CloseMixin:
         lost_with: str,
         *,
         warning: str | None = None,
+        spill_deadline: float | None = None,
     ) -> dict:
         """The close of a run whose outbox dies with the machine (a SIGTERM's, or any close
         whose wait ended with writes still queued on a throwaway disk, D28): sent NOW, marking
         what will never arrive, instead of queued behind it (`_queue_deferred_finish`) for a
         worker that dies with the container -- or behind a draining lease beat that would keep a
-        dead run live for an hour. What is still queued may yet go out before the machine does."""
+        dead run live for an hour. What is still queued may yet go out before the machine does.
+        Then, on a throwaway disk, the outbox is PUT to the run's spill URL (T9.24) until
+        ``spill_deadline`` (default: the SIGTERM's grace, else `SPILL_SECONDS`; 0 skips it)."""
         accounting = {**accounting, "undelivered": undelivered, "outbox": lost_with}
         close_summary = _with_finish_accounting(
             summary, {**accounting, "session_id": self.session_id}
@@ -480,6 +493,14 @@ class CloseMixin:
         result = self.set_status(
             status, ended_at=_now(), summary=close_summary, sync=True, strict=False
         )
+        spill = None
+        if lost_with != SERVICE_STOPS_WITH_JOB and undelivered:
+            if spill_deadline is None:
+                spill_deadline = preempted.deadline if preempted is not None else time.monotonic() + SPILL_SECONDS
+            spill = send_run_spill(self, spill_deadline)
+        if spill is not None and spill.is_sent:
+            return self._report_spilled(status, result, undelivered, delivered, accounting, lost_with, spill.left_out,
+                                        unlisted=spill.unlisted)
         if lost_with != SERVICE_STOPS_WITH_JOB:
             self.losses.add(LossKind.WRITES, undelivered, "lost with this machine: the outbox is on a throwaway disk")
             if not self._has_own_finish():  # counted after the close's report went: post the new total (PR19)
@@ -507,6 +528,38 @@ class CloseMixin:
             "remaining": undelivered,
             **accounting,
         }
+
+    def _report_spilled(
+        self, status: str, result: Any, undelivered: int, delivered: int, accounting: dict, lost_with: str,
+        left_out: tuple[str, ...], *, unlisted: int = 0,
+    ) -> dict:
+        """The direct close's ending once the outbox went to the run's spill (T9.24): nothing is counted lost but
+        the staged files past one spill's 5 GiB, each named on the run's loss report, and the ``unlisted`` queue
+        files at no path the spill packs, counted under one fixed reason (S3)."""
+        for name in left_out:
+            self.losses.add(LossKind.FILES, 1, f"left out of this machine's outbox spill (at most 5 GiB): {name}")
+        self.losses.add(LossKind.FILES, unlisted, UNLISTED_DETAIL)
+        if (left_out or unlisted) and not self._has_own_finish():
+            self._post_losses_onto_run(to_finish_lines(self.losses.get_losses()))
+        on_sigterm = " on SIGTERM" if _preempt.ending() is not None else ""
+        if result is None:
+            ended = f"could not be closed{on_sigterm} (its close is in the spill too)"
+        elif is_close_kept(result):
+            ended = f"sent its close ({status}){on_sigterm}; the server ends it once its data is stored,"
+        else:
+            ended = f"closed {status}{on_sigterm}"
+        files = f"; {len(left_out)} staged file(s) past its 5 GiB were left out ({', '.join(left_out)[:300]})" \
+            if left_out else ""
+        files += f"; {unlisted} queue file(s) at no path it packs stay on this machine" if unlisted else ""
+        _diagnostics.warn(
+            f"probe: run {self.id} {ended} with {undelivered} write(s) still queued: the outbox is on {lost_with}, "
+            f"so it was sent to Probe's storage and the server delivers them shortly{files}.",
+            stacklevel=5,
+        )
+        self._warn_unrecoverable(accounting, recorded=getattr(self, "_closed_status", None) is not None)
+        self._release_run_lock()
+        return {"finish_queued": result is None, "delivered": delivered, "remaining": undelivered,
+                "spilled": True, **accounting}
 
     def _warn_unrecoverable(
         self,
@@ -636,11 +689,12 @@ class CloseMixin:
                 else f"not delivered within {timeout:g}s; the background worker will deliver them"
             )
             state = f"closing {verdict} (queued)" if queued else f"already {verdict}"
-            _diagnostics.warn(
-                f"probe: run {self.id} is {state}; {undelivered} of its write(s) are "
-                f"still queued on disk: {why}. See `probe outbox status`.",
-                stacklevel=5,
-            )
+            if not getattr(self, "_left_without_token", None):  # else nothing here sends them, as it said
+                _diagnostics.warn(
+                    f"probe: run {self.id} is {state}; {undelivered} of its write(s) are "
+                    f"still queued on disk: {why}. See `probe outbox status`.",
+                    stacklevel=5,
+                )
             self._client.hand_off_delivery()
         self._warn_unrecoverable(
             accounting,

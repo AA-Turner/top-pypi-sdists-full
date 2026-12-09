@@ -2,24 +2,27 @@ from __future__ import annotations
 
 import os
 import platform as platform_module
+import shlex
 import textwrap
 import unittest.mock
 from pathlib import Path
 from typing import Literal
 
+import build.__main__ as build_main
 import pytest
 
 from cibuildwheel import errors
 from cibuildwheel.bashlex_eval import local_environment_executor
 from cibuildwheel.frontend import (
     BuildFrontendConfig,
-    _split_config_settings,
+    _get_config_settings_flags,
     get_build_frontend_extra_flags,
     parse_config_settings,
     prepare_config_settings,
 )
 from cibuildwheel.logger import Logger
 from cibuildwheel.options import (
+    CONFIG_FILE_NAMES,
     CommandLineArguments,
     Options,
     _get_pinned_container_images,
@@ -39,6 +42,7 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from cibuildwheel.frontend import ConfigSettings
     from cibuildwheel.typing import PlatformName
 
 PYPROJECT_1 = """
@@ -67,8 +71,9 @@ manylinux-x86_64-image = "manylinux_2_34"
 """
 
 
-def test_options_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    with tmp_path.joinpath("pyproject.toml").open("w") as f:
+@pytest.mark.parametrize("config_file_name", CONFIG_FILE_NAMES)
+def test_options_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config_file_name: str) -> None:
+    with tmp_path.joinpath(config_file_name).open("w") as f:
         f.write(PYPROJECT_1)
 
     args = CommandLineArguments.defaults()
@@ -200,8 +205,11 @@ audit-requires = ["abi3audit; python_version >= '3.9'"]
     assert build_options.audit_requires == ["abi3audit; python_version >= '3.9'"]
 
 
-def test_passthrough(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    with tmp_path.joinpath("pyproject.toml").open("w") as f:
+@pytest.mark.parametrize("config_file_name", CONFIG_FILE_NAMES)
+def test_passthrough(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config_file_name: str
+) -> None:
+    with tmp_path.joinpath(config_file_name).open("w") as f:
         f.write(PYPROJECT_1)
 
     args = CommandLineArguments.defaults()
@@ -247,27 +255,21 @@ def test_passthrough_evil(
     assert parsed_environment.as_dictionary(prev_environment={}) == {"ENV_VAR": env_var_value}
 
 
-xfail_env_parse = pytest.mark.xfail(
-    raises=errors.ConfigurationError,
-    reason="until we can figure out the right way to quote these values",
-)
-
-
 @pytest.mark.parametrize(
     "env_var_value",
     [
         "normal value",
-        pytest.param('"value wrapped in quotes"', marks=[xfail_env_parse]),
-        pytest.param('an unclosed double-quote: "', marks=[xfail_env_parse]),
         "string\nwith\ncarriage\nreturns\n",
-        pytest.param("a trailing backslash \\", marks=[xfail_env_parse]),
     ],
 )
-def test_toml_environment_evil(tmp_path: Path, env_var_value: str) -> None:
+@pytest.mark.parametrize("config_file_name", CONFIG_FILE_NAMES)
+def test_toml_environment_special_characters(
+    tmp_path: Path, env_var_value: str, config_file_name: str
+) -> None:
     args = CommandLineArguments.defaults()
     args.package_dir = tmp_path
 
-    tmp_path.joinpath("pyproject.toml").write_text(
+    tmp_path.joinpath(config_file_name).write_text(
         textwrap.dedent(
             f"""\
             [tool.cibuildwheel.environment]
@@ -279,6 +281,35 @@ def test_toml_environment_evil(tmp_path: Path, env_var_value: str) -> None:
     options = Options(platform="linux", command_line_arguments=args, env={})
     parsed_environment = options.build_options(identifier=None).environment
     assert parsed_environment.as_dictionary(prev_environment={}) == {"EXAMPLE": env_var_value}
+
+
+@pytest.mark.parametrize(
+    "env_var_value",
+    [
+        '"value wrapped in quotes"',
+        'an unclosed double-quote: "',
+        "a trailing backslash \\",
+    ],
+)
+@pytest.mark.parametrize("config_file_name", CONFIG_FILE_NAMES)
+def test_toml_environment_parse_error(
+    tmp_path: Path, env_var_value: str, config_file_name: str
+) -> None:
+    args = CommandLineArguments.defaults()
+    args.package_dir = tmp_path
+
+    tmp_path.joinpath(config_file_name).write_text(
+        textwrap.dedent(
+            f"""\
+            [tool.cibuildwheel.environment]
+            EXAMPLE='''{env_var_value}'''
+            """
+        )
+    )
+
+    options = Options(platform="linux", command_line_arguments=args, env={})
+    with pytest.raises(errors.ConfigurationError, match="Malformed environment option"):
+        options.build_options(identifier=None)
 
 
 @pytest.mark.parametrize(
@@ -294,16 +325,25 @@ def test_toml_environment_evil(tmp_path: Path, env_var_value: str) -> None:
         ('TEST_VAR="before:$PARAM:after"', "before:spam:after"),
         # env var extension with spaces
         ('TEST_VAR="before $PARAM after"', "before spam after"),
-        # literal $ - this test is just for reference, I'm not sure if this
-        # syntax will work if we change the TOML quoting behaviour
+        # literal $
         (r'TEST_VAR="before\\$after"', "before$after"),
+        (r'TEST_VAR="\\$PARAM"', "$PARAM"),
+        # literal quotes and backslashes need both TOML and Bash escaping
+        (r'TEST_VAR="\\\"value wrapped in quotes\\\""', '"value wrapped in quotes"'),
+        (r'TEST_VAR="an unclosed double-quote: \\\""', 'an unclosed double-quote: "'),
+        (r'TEST_VAR="a trailing backslash \\\\"', "a trailing backslash \\"),
+        # unescaped Bash quotes are interpreted, not preserved
+        ("TEST_VAR='a\"b\"c'", "abc"),
     ],
 )
-def test_toml_environment_quoting(tmp_path: Path, toml_assignment: str, result_value: str) -> None:
+@pytest.mark.parametrize("config_file_name", CONFIG_FILE_NAMES)
+def test_toml_environment_quoting(
+    tmp_path: Path, toml_assignment: str, result_value: str, config_file_name: str
+) -> None:
     args = CommandLineArguments.defaults()
     args.package_dir = tmp_path
 
-    tmp_path.joinpath("pyproject.toml").write_text(
+    tmp_path.joinpath(config_file_name).write_text(
         textwrap.dedent(
             f"""\
             [tool.cibuildwheel.environment]
@@ -482,6 +522,18 @@ def test_build_frontend_option(
         assert parsed_build_frontend.args == ()
 
 
+def test_build_frontend_whitespace_value_raises(tmp_path: Path) -> None:
+    # a whitespace-only build-frontend used to escape as a raw KeyError: 'name'
+    args = CommandLineArguments.defaults()
+    args.package_dir = tmp_path
+
+    options = Options(
+        platform="linux", command_line_arguments=args, env={"CIBW_BUILD_FRONTEND": " "}
+    )
+    with pytest.raises(errors.ConfigurationError, match="Missing build frontend name"):
+        options.build_options(identifier=None)
+
+
 def test_pyodide_build_frontend_default(tmp_path: Path) -> None:
     args = CommandLineArguments.defaults()
     args.package_dir = tmp_path
@@ -569,12 +621,36 @@ def test_build_frontend_platform_mismatch(
         options.build_options(identifier=None)
 
 
-def test_override_inherit_environment(tmp_path: Path) -> None:
+def test_override_unknown_option_raises(tmp_path: Path) -> None:
+    # an unknown option name inside an override used to be silently ignored by
+    # the cascade; it must error like an unknown top-level key does
     args = CommandLineArguments.defaults()
     args.package_dir = tmp_path
 
     pyproject_toml: Path = tmp_path / "pyproject.toml"
     pyproject_toml.write_text(
+        textwrap.dedent(
+            """
+            [[tool.cibuildwheel.overrides]]
+            select = "cp37*"
+            # "test-requirments" is a deliberate typo - an unknown option name
+            # that the validation must reject with a did-you-mean hint
+            test-requirments = "pytest"
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(errors.ConfigurationError, match="Perhaps you meant 'test-requires'"):
+        Options(platform="linux", command_line_arguments=args, env={})
+
+
+@pytest.mark.parametrize("config_file_name", CONFIG_FILE_NAMES)
+def test_override_inherit_environment(tmp_path: Path, config_file_name: str) -> None:
+    args = CommandLineArguments.defaults()
+    args.package_dir = tmp_path
+
+    tmp_path.joinpath(config_file_name).write_text(
         textwrap.dedent(
             """\
             [tool.cibuildwheel]
@@ -604,12 +680,14 @@ def test_override_inherit_environment(tmp_path: Path) -> None:
     }
 
 
-def test_override_inherit_environment_with_references(tmp_path: Path) -> None:
+@pytest.mark.parametrize("config_file_name", CONFIG_FILE_NAMES)
+def test_override_inherit_environment_with_references(
+    tmp_path: Path, config_file_name: str
+) -> None:
     args = CommandLineArguments.defaults()
     args.package_dir = tmp_path
 
-    pyproject_toml: Path = tmp_path / "pyproject.toml"
-    pyproject_toml.write_text(
+    tmp_path.joinpath(config_file_name).write_text(
         textwrap.dedent(
             """\
             [tool.cibuildwheel]
@@ -740,23 +818,23 @@ def test_deprecated_image(
 @pytest.mark.parametrize(
     ("frontend", "verbosity", "result"),
     [
-        ("pip", 3, ["-Ca", "-Cb", "-1", "-vvv"]),
-        ("pip", 2, ["-Ca", "-Cb", "-1", "-vv"]),
-        ("pip", -1, ["-Ca", "-Cb", "-1", "-q"]),
-        ("uv", -1, ["-Ca", "-Cb", "-1", "-q"]),
-        ("build", -1, ["-Ca", "-Cb", "-1", "-q"]),
-        ("build[uv]", -1, ["-Ca", "-Cb", "-1", "-q"]),
-        ("build", 0, ["-Ca", "-Cb", "-1"]),
-        ("build", 1, ["-Ca", "-Cb", "-1"]),
-        ("build", 2, ["-Ca", "-Cb", "-1", "-v"]),
-        ("build", 3, ["-Ca", "-Cb", "-1", "-vv"]),
-        ("build[uv]", 3, ["-Ca", "-Cb", "-1", "-vv"]),
-        ("uv", 3, ["-Ca", "-Cb", "-1", "-vv"]),
-        ("pyodide-build", -1, ["-Ca", "-Cb", "-1"]),
-        ("pyodide-build", 0, ["-Ca", "-Cb", "-1"]),
-        ("pyodide-build", 1, ["-Ca", "-Cb", "-1", "-v"]),
-        ("pyodide-build", 2, ["-Ca", "-Cb", "-1", "-vv"]),
-        ("pyodide-build", 3, ["-Ca", "-Cb", "-1", "-vv"]),
+        ("pip", 3, ["-Ca=", "-Cb=", "-1", "-vvv"]),
+        ("pip", 2, ["-Ca=", "-Cb=", "-1", "-vv"]),
+        ("pip", -1, ["-Ca=", "-Cb=", "-1", "-q"]),
+        ("uv", -1, ["-Ca=", "-Cb=", "-1", "-q"]),
+        ("build", -1, ["-Ca=", "-Cb=", "-1", "-q"]),
+        ("build[uv]", -1, ["-Ca=", "-Cb=", "-1", "-q"]),
+        ("build", 0, ["-Ca=", "-Cb=", "-1"]),
+        ("build", 1, ["-Ca=", "-Cb=", "-1"]),
+        ("build", 2, ["-Ca=", "-Cb=", "-1", "-v"]),
+        ("build", 3, ["-Ca=", "-Cb=", "-1", "-vv"]),
+        ("build[uv]", 3, ["-Ca=", "-Cb=", "-1", "-vv"]),
+        ("uv", 3, ["-Ca=", "-Cb=", "-1", "-vv"]),
+        ("pyodide-build", -1, ["-Ca=", "-Cb=", "-1"]),
+        ("pyodide-build", 0, ["-Ca=", "-Cb=", "-1"]),
+        ("pyodide-build", 1, ["-Ca=", "-Cb=", "-1", "-v"]),
+        ("pyodide-build", 2, ["-Ca=", "-Cb=", "-1", "-vv"]),
+        ("pyodide-build", 3, ["-Ca=", "-Cb=", "-1", "-vv"]),
     ],
 )
 def test_get_build_frontend_extra_flags(
@@ -769,7 +847,7 @@ def test_get_build_frontend_extra_flags(
     monkeypatch.setattr(Logger, "warning", mock_warning)
     build_frontend = BuildFrontendConfig(frontend, ["-1"])
     args = get_build_frontend_extra_flags(
-        build_frontend=build_frontend, verbosity_level=verbosity, config_settings="a b"
+        build_frontend=build_frontend, verbosity_level=verbosity, config_settings={"a": "", "b": ""}
     )
 
     assert args == result
@@ -780,16 +858,20 @@ def test_get_build_frontend_extra_flags(
     ("config_settings", "expected"),
     [
         (
-            "setup-args=--cross-file={project}/meson_cross_files/windows-386.ini",
-            "setup-args=--cross-file=C:/project/meson_cross_files/windows-386.ini",
+            {"setup-args": "--cross-file={project}/meson_cross_files/windows-386.ini"},
+            {"setup-args": "--cross-file=C:/project/meson_cross_files/windows-386.ini"},
         ),
         (
-            "setup-args=--cross-file={package}/meson_cross_files/windows-386.ini",
-            "setup-args=--cross-file=C:/project/pkg/meson_cross_files/windows-386.ini",
+            {"setup-args": "--cross-file={package}/meson_cross_files/windows-386.ini"},
+            {"setup-args": "--cross-file=C:/project/pkg/meson_cross_files/windows-386.ini"},
+        ),
+        (
+            {"setup-args": ["--cross-file={package}/a.ini", "--libdir={project}/lib"]},
+            {"setup-args": ["--cross-file=C:/project/pkg/a.ini", "--libdir=C:/project/lib"]},
         ),
     ],
 )
-def test_prepare_config_settings(config_settings: str, expected: str) -> None:
+def test_prepare_config_settings(config_settings: ConfigSettings, expected: ConfigSettings) -> None:
     assert (
         prepare_config_settings(config_settings, project="C:/project", package="C:/project/pkg")
         == expected
@@ -804,19 +886,219 @@ def test_prepare_config_settings(config_settings: str, expected: str) -> None:
     ],
 )
 def test_prepare_config_settings_special_chars(project: str, package: str) -> None:
-    # Paths with spaces or backslashes must survive the round-trip through the
-    # downstream shlex.split intact (regression test for the {package}/{project}
-    # substitution being mangled by re-parsing).
-    config_settings = "setup-args=--cross-file={package}/cross.ini other-setting={project}"
+    config_settings = parse_config_settings(
+        "setup-args=--cross-file={package}/cross.ini other-setting={project}"
+    )
     prepared = prepare_config_settings(config_settings, project=project, package=package)
-    assert _split_config_settings(prepared) == [
-        f"-Csetup-args=--cross-file={package}/cross.ini",
-        f"-Cother-setting={project}",
-    ]
-    assert parse_config_settings(prepared) == {
+    assert prepared == {
         "setup-args": f"--cross-file={package}/cross.ini",
         "other-setting": project,
     }
+    assert _get_config_settings_flags(prepared) == [
+        f"-Csetup-args=--cross-file={package}/cross.ini",
+        f"-Cother-setting={project}",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("config_settings_str", "expected_parsed", "expected_flags"),
+    [
+        ("", {}, []),
+        (
+            "--with-c-extensions",
+            {"--with-c-extensions": ""},
+            ["-C--with-c-extensions="],
+        ),
+        (
+            "--with-c-extensions --with-c-extensions",
+            {"--with-c-extensions": ["", ""]},
+            ["-C--with-c-extensions=", "-C--with-c-extensions="],
+        ),
+        (
+            "--with-c-extensions tag=one tag=two",
+            {"--with-c-extensions": "", "tag": ["one", "two"]},
+            ["-C--with-c-extensions=", "-Ctag=one", "-Ctag=two"],
+        ),
+        (
+            "flag= bare-key= another-flag",
+            {"flag": "", "bare-key": "", "another-flag": ""},
+            ["-Cflag=", "-Cbare-key=", "-Canother-flag="],
+        ),
+        (
+            'setup-args=-Dfoo=bar setup-args="--vsenv" --pure',
+            {"setup-args": ["-Dfoo=bar", "--vsenv"], "--pure": ""},
+            ["-Csetup-args=-Dfoo=bar", "-Csetup-args=--vsenv", "-C--pure="],
+        ),
+        (
+            'spaced="hello world" dquote=\'say "hi"\' squote="it\'s ok" eq=x=y=z key==val',
+            {
+                "spaced": "hello world",
+                "dquote": 'say "hi"',
+                "squote": "it's ok",
+                "eq": "x=y=z",
+                "key": "=val",
+            },
+            [
+                "-Cspaced=hello world",
+                '-Cdquote=say "hi"',
+                "-Csquote=it's ok",
+                "-Ceq=x=y=z",
+                "-Ckey==val",
+            ],
+        ),
+        (
+            '"my key"="my val" -=val --=val -a=1 --opt=-val',
+            {"my key": "my val", "-": "val", "--": "val", "-a": "1", "--opt": "-val"},
+            ["-Cmy key=my val", "-C-=val", "-C--=val", "-C-a=1", "-C--opt=-val"],
+        ),
+        (
+            r"""tag=one other=val tag=two winpath='C:\Users\John Doe\cross.ini' json='{"k": "a=b"}'""",
+            {
+                "tag": ["one", "two"],
+                "other": "val",
+                "winpath": R"C:\Users\John Doe\cross.ini",
+                "json": '{"k": "a=b"}',
+            },
+            [
+                "-Ctag=one",
+                "-Ctag=two",
+                "-Cother=val",
+                R"-Cwinpath=C:\Users\John Doe\cross.ini",
+                '-Cjson={"k": "a=b"}',
+            ],
+        ),
+        (
+            "=onlyval",
+            {"": "onlyval"},
+            ["-C", "=onlyval"],
+        ),
+        (
+            '""',
+            {"": ""},
+            ["-C", "="],
+        ),
+    ],
+)
+def test_parse_and_format_config_settings(
+    config_settings_str: str,
+    expected_parsed: ConfigSettings,
+    expected_flags: list[str],
+) -> None:
+    parsed = parse_config_settings(config_settings_str)
+    assert parsed == expected_parsed
+    assert _get_config_settings_flags(parsed) == expected_flags
+
+
+def _parse_via_build_cli(flags: list[str]) -> ConfigSettings:
+    parser = build_main.main_parser()
+    args = parser.parse_args(flags)
+    result: ConfigSettings = {}
+    for arg in args.config_settings or []:
+        setting, _, value = arg.partition("=")
+        existing = result.get(setting)
+        if existing is None:
+            result[setting] = value
+        elif isinstance(existing, str):
+            result[setting] = [existing, value]
+        else:
+            existing.append(value)
+    return result
+
+
+@pytest.mark.parametrize(
+    "config_settings_str",
+    [
+        "",
+        "--with-c-extensions",
+        "--with-c-extensions --with-c-extensions",
+        "--with-c-extensions tag=one tag=two empty= eq=a=b",
+        'a=1 tag=one tag=two spaced="hello world" dquote=\'say "hi"\' squote="it\'s ok" eq=x=y=z empty= leading=-dash --opt=-val',
+        '"my key"="my val" \'k "q"\'=\'v "q"\' "k\'s"="v\'s"',
+        r"""tag=one other=val tag=two winpath='C:\Users\John Doe\cross.ini' json='{"k": "a=b"}'""",
+        "key==val -=val --=val -a=1",
+    ],
+)
+def test_config_settings_build_cli_equivalence(config_settings_str: str) -> None:
+    legacy_flags = [f"-C{token}" for token in shlex.split(config_settings_str)]
+    parsed = parse_config_settings(config_settings_str)
+    new_flags = _get_config_settings_flags(parsed)
+    assert _parse_via_build_cli(new_flags) == _parse_via_build_cli(legacy_flags) == parsed
+
+
+@pytest.mark.parametrize("frontend", ["pip", "build", "build[uv]", "uv", "pyodide-build"])
+def test_config_settings_frontend_roundtrip(
+    frontend: Literal["pip", "build", "build[uv]", "uv", "pyodide-build"],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mock_warning = unittest.mock.MagicMock()
+    monkeypatch.setattr(Logger, "warning", mock_warning)
+    parsed = parse_config_settings(
+        '--with-c-extensions tag=one tag=two spaced="hello world" eq=a=b path={package}'
+    )
+    prepared = prepare_config_settings(parsed, project="/proj", package="/pkg")
+    flags = get_build_frontend_extra_flags(
+        build_frontend=BuildFrontendConfig(frontend),
+        verbosity_level=0,
+        config_settings=prepared,
+    )
+    assert flags == [
+        "-C--with-c-extensions=",
+        "-Ctag=one",
+        "-Ctag=two",
+        "-Cspaced=hello world",
+        "-Ceq=a=b",
+        "-Cpath=/pkg",
+    ]
+    assert _parse_via_build_cli(flags) == {
+        "--with-c-extensions": "",
+        "tag": ["one", "two"],
+        "spaced": "hello world",
+        "eq": "a=b",
+        "path": "/pkg",
+    }
+    mock_warning.assert_not_called()
+
+
+def test_config_settings_options_parsing_and_inherit(tmp_path: Path) -> None:
+    pyproject_toml = tmp_path / "pyproject.toml"
+    pyproject_toml.write_text(
+        textwrap.dedent("""\
+            [tool.cibuildwheel]
+            config-settings = '--with-c-extensions tag=one spaced="hello world"'
+
+            [[tool.cibuildwheel.overrides]]
+            select = "cp312-*"
+            inherit.config-settings = "append"
+            config-settings = { extra = ["a", "b"] }
+        """)
+    )
+    args = CommandLineArguments.defaults()
+    args.package_dir = tmp_path
+
+    options = Options(platform="linux", command_line_arguments=args, env={})
+    assert options.build_options("cp313-manylinux_x86_64").config_settings == {
+        "--with-c-extensions": "",
+        "tag": "one",
+        "spaced": "hello world",
+    }
+    assert options.build_options("cp312-manylinux_x86_64").config_settings == {
+        "--with-c-extensions": "",
+        "tag": "one",
+        "spaced": "hello world",
+        "extra": ["a", "b"],
+    }
+
+
+def test_config_settings_malformed_raises_configuration_error(tmp_path: Path) -> None:
+    args = CommandLineArguments.defaults()
+    args.package_dir = tmp_path
+    options = Options(
+        platform="linux",
+        command_line_arguments=args,
+        env={"CIBW_CONFIG_SETTINGS": 'key="unterminated'},
+    )
+    with pytest.raises(errors.ConfigurationError, match="Malformed config-settings option"):
+        options.build_options("cp312-manylinux_x86_64")
 
 
 @pytest.mark.parametrize(
@@ -956,3 +1238,122 @@ def test_xbuild_files(tmp_path: Path, definition: str, expected: dict[str, list[
 
     options = Options(platform="ios", command_line_arguments=args, env={})
     assert options.build_options(None).xbuild_files == expected
+
+
+@pytest.mark.parametrize(
+    ("present", "expected"),
+    [
+        (["cibuildwheel.toml", "pyproject.toml"], "cibuildwheel.toml"),
+        ([".cibuildwheel.toml", "pyproject.toml"], ".cibuildwheel.toml"),
+        (["cibuildwheel.toml", ".cibuildwheel.toml"], "cibuildwheel.toml"),
+        (["cibuildwheel.toml", ".cibuildwheel.toml", "pyproject.toml"], "cibuildwheel.toml"),
+    ],
+)
+def test_config_file_priority(tmp_path: Path, present: list[str], expected: str) -> None:
+    for name in present:
+        tmp_path.joinpath(name).write_text(f'[tool.cibuildwheel]\ntest-command = "{name}"\n')
+
+    args = CommandLineArguments.defaults()
+    args.package_dir = tmp_path
+
+    options = Options(platform="linux", command_line_arguments=args, env={})
+
+    assert options.config_file_path == tmp_path / expected
+    assert options.build_options(identifier=None).test_command == expected
+
+
+def test_config_file_option_overrides_discovery(tmp_path: Path) -> None:
+    tmp_path.joinpath("cibuildwheel.toml").write_text(
+        '[tool.cibuildwheel]\ntest-command = "discovered"\n'
+    )
+    tmp_path.joinpath("custom.toml").write_text('[tool.cibuildwheel]\ntest-command = "explicit"\n')
+
+    args = CommandLineArguments.defaults()
+    args.package_dir = tmp_path
+    args.config_file = "{package}/custom.toml"
+
+    options = Options(platform="linux", command_line_arguments=args, env={})
+
+    assert options.build_options(identifier=None).test_command == "explicit"
+
+
+@pytest.mark.parametrize("config_file_name", ["cibuildwheel.toml", ".cibuildwheel.toml"])
+def test_requires_python_with_dedicated_config_file(tmp_path: Path, config_file_name: str) -> None:
+    tmp_path.joinpath(config_file_name).write_text("[tool.cibuildwheel]\n")
+    tmp_path.joinpath("pyproject.toml").write_text('[project]\nrequires-python = ">=3.12"\n')
+
+    args = CommandLineArguments.defaults()
+    args.package_dir = tmp_path
+
+    options = Options(platform="linux", command_line_arguments=args, env={})
+
+    assert options.package_requires_python_str == ">=3.12"
+
+
+@pytest.mark.parametrize("config_file_name", ["cibuildwheel.toml", ".cibuildwheel.toml"])
+def test_dedicated_config_file_without_pyproject(tmp_path: Path, config_file_name: str) -> None:
+    tmp_path.joinpath(config_file_name).write_text(
+        '[tool.cibuildwheel]\ntest-command = "dedicated"\n'
+    )
+
+    args = CommandLineArguments.defaults()
+    args.package_dir = tmp_path
+
+    options = Options(platform="linux", command_line_arguments=args, env={})
+
+    assert options.build_options(identifier=None).test_command == "dedicated"
+    assert options.package_requires_python_str is None
+
+
+def test_override_platform_suffixed_key_raises(tmp_path: Path) -> None:
+    # the cascade reads override options by their base name only, so
+    # platform-suffixed keys can never take effect there; pin the rejection
+    args = CommandLineArguments.defaults()
+    args.package_dir = tmp_path
+
+    pyproject_toml: Path = tmp_path / "pyproject.toml"
+    pyproject_toml.write_text(
+        textwrap.dedent(
+            """\
+            [[tool.cibuildwheel.overrides]]
+            select = "cp37*"
+            test-command-linux = "echo hi"
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(errors.ConfigurationError, match="Perhaps you meant 'test-command'"):
+        Options(platform="linux", command_line_arguments=args, env={})
+
+
+@pytest.mark.parametrize(
+    "config_file_name", ["cibuildwheel.toml", ".cibuildwheel.toml", "custom.toml"]
+)
+@pytest.mark.parametrize(
+    "contents",
+    ['build = ["cp39-*"]\n', "", 'tool = "invalid"\n', '[tool]\ncibuildwheel = "invalid"\n'],
+)
+def test_dedicated_config_requires_table(
+    tmp_path: Path, config_file_name: str, contents: str
+) -> None:
+    args = CommandLineArguments.defaults()
+    args.package_dir = tmp_path
+    if config_file_name == "custom.toml":
+        args.config_file = "{package}/custom.toml"
+
+    tmp_path.joinpath(config_file_name).write_text(contents, encoding="utf-8")
+
+    with pytest.raises(errors.ConfigurationError, match=r"no \[tool\.cibuildwheel\] table"):
+        Options(platform="linux", command_line_arguments=args, env={})
+
+
+def test_pyproject_config_without_table(tmp_path: Path) -> None:
+    args = CommandLineArguments.defaults()
+    args.package_dir = tmp_path
+    args.config_file = "{package}/pyproject.toml"
+
+    tmp_path.joinpath("pyproject.toml").write_text('[project]\nrequires-python = ">=3.12"\n')
+
+    options = Options(platform="linux", command_line_arguments=args, env={})
+    assert options.package_requires_python_str == ">=3.12"

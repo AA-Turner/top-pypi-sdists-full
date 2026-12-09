@@ -13,6 +13,8 @@ from probe.foundation.durable.durable import SYNC_FULL, AppendLockBusy, file_loc
 #: grew by one per dropped write and the file is rewritten on every drop: 6,000 drops made a
 #: refused `log()` 16 ms -> 107 ms.
 _GAPS_KEPT = 32
+#: A ``producer_id`` filter meaning every producer's (a tokenless Ray worker's move names its own, E9).
+ANY_PRODUCER = object()
 
 
 class ProducersMixin:

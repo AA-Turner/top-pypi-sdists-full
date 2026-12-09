@@ -22,8 +22,8 @@ __all__ = ['PromRuleFileArgs', 'PromRuleFile']
 class PromRuleFileArgs:
     def __init__(__self__, *,
                  groups: pulumi.Input[Sequence[pulumi.Input['PromRuleFileGroupArgs']]],
-                 active: Optional[pulumi.Input[_builtins.bool]] = None,
-                 name: Optional[pulumi.Input[_builtins.str]] = None):
+                 active: pulumi.Input[Optional[_builtins.bool]] = None,
+                 name: pulumi.Input[Optional[_builtins.str]] = None):
         """
         The set of arguments for constructing a PromRuleFile resource.
 
@@ -51,35 +51,35 @@ class PromRuleFileArgs:
 
     @_builtins.property
     @pulumi.getter
-    def active(self) -> Optional[pulumi.Input[_builtins.bool]]:
+    def active(self) -> pulumi.Input[Optional[_builtins.bool]]:
         """
         Whether the rules file is active. Inactive rules are not evaluated. Defaults to `true`.
         """
         return pulumi.get(self, "active")
 
     @active.setter
-    def active(self, value: Optional[pulumi.Input[_builtins.bool]]):
+    def active(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "active", value)
 
     @_builtins.property
     @pulumi.getter
-    def name(self) -> Optional[pulumi.Input[_builtins.str]]:
+    def name(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         The name of the Prometheus rules file. This will be stored with a .custom extension. Must follow naming validation rules (alphanumeric, hyphens, underscores).
         """
         return pulumi.get(self, "name")
 
     @name.setter
-    def name(self, value: Optional[pulumi.Input[_builtins.str]]):
+    def name(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "name", value)
 
 
 @pulumi.input_type
 class _PromRuleFileState:
     def __init__(__self__, *,
-                 active: Optional[pulumi.Input[_builtins.bool]] = None,
-                 groups: Optional[pulumi.Input[Sequence[pulumi.Input['PromRuleFileGroupArgs']]]] = None,
-                 name: Optional[pulumi.Input[_builtins.str]] = None):
+                 active: pulumi.Input[Optional[_builtins.bool]] = None,
+                 groups: pulumi.Input[Optional[Sequence[pulumi.Input['PromRuleFileGroupArgs']]]] = None,
+                 name: pulumi.Input[Optional[_builtins.str]] = None):
         """
         Input properties used for looking up and filtering PromRuleFile resources.
 
@@ -96,38 +96,38 @@ class _PromRuleFileState:
 
     @_builtins.property
     @pulumi.getter
-    def active(self) -> Optional[pulumi.Input[_builtins.bool]]:
+    def active(self) -> pulumi.Input[Optional[_builtins.bool]]:
         """
         Whether the rules file is active. Inactive rules are not evaluated. Defaults to `true`.
         """
         return pulumi.get(self, "active")
 
     @active.setter
-    def active(self, value: Optional[pulumi.Input[_builtins.bool]]):
+    def active(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "active", value)
 
     @_builtins.property
     @pulumi.getter
-    def groups(self) -> Optional[pulumi.Input[Sequence[pulumi.Input['PromRuleFileGroupArgs']]]]:
+    def groups(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['PromRuleFileGroupArgs']]]]:
         """
         List of Prometheus rule groups. Each group contains one or more rules and can have its own evaluation interval.
         """
         return pulumi.get(self, "groups")
 
     @groups.setter
-    def groups(self, value: Optional[pulumi.Input[Sequence[pulumi.Input['PromRuleFileGroupArgs']]]]):
+    def groups(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['PromRuleFileGroupArgs']]]]):
         pulumi.set(self, "groups", value)
 
     @_builtins.property
     @pulumi.getter
-    def name(self) -> Optional[pulumi.Input[_builtins.str]]:
+    def name(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         The name of the Prometheus rules file. This will be stored with a .custom extension. Must follow naming validation rules (alphanumeric, hyphens, underscores).
         """
         return pulumi.get(self, "name")
 
     @name.setter
-    def name(self, value: Optional[pulumi.Input[_builtins.str]]):
+    def name(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "name", value)
 
 
@@ -137,9 +137,9 @@ class PromRuleFile(pulumi.CustomResource):
     def __init__(__self__,
                  resource_name: str,
                  opts: Optional[pulumi.ResourceOptions] = None,
-                 active: Optional[pulumi.Input[_builtins.bool]] = None,
-                 groups: Optional[pulumi.Input[Sequence[pulumi.Input[Union['PromRuleFileGroupArgs', 'PromRuleFileGroupArgsDict']]]]] = None,
-                 name: Optional[pulumi.Input[_builtins.str]] = None,
+                 active: pulumi.Input[Optional[_builtins.bool]] = None,
+                 groups: pulumi.Input[Optional[Sequence[pulumi.Input[Union['PromRuleFileGroupArgs', 'PromRuleFileGroupArgsDict', 'outputs.PromRuleFileGroup']]]]] = None,
+                 name: pulumi.Input[Optional[_builtins.str]] = None,
                  __props__=None):
         """
         Manages Prometheus Rules configurations through Grafana Asserts API. Allows creation and management of custom Prometheus recording and alerting rules.
@@ -152,11 +152,7 @@ class PromRuleFile(pulumi.CustomResource):
 
         # Basic recording rule for latency metrics
         latency_metrics = grafana.assert_.PromRuleFile("latency_metrics",
-            name="custom-latency-metrics",
-            active=True,
             groups=[{
-                "name": "latency_recording_rules",
-                "interval": "30s",
                 "rules": [
                     {
                         "record": "custom:latency:p95",
@@ -175,14 +171,14 @@ class PromRuleFile(pulumi.CustomResource):
                         },
                     },
                 ],
-            }])
+                "name": "latency_recording_rules",
+                "interval": "30s",
+            }],
+            name="custom-latency-metrics",
+            active=True)
         # Alert rules for high latency
         latency_alerts = grafana.assert_.PromRuleFile("latency_alerts",
-            name="custom-latency-alerts",
-            active=True,
             groups=[{
-                "name": "latency_alerting",
-                "interval": "30s",
                 "rules": [
                     {
                         "alert": "HighLatency",
@@ -211,15 +207,15 @@ class PromRuleFile(pulumi.CustomResource):
                         },
                     },
                 ],
-            }])
+                "name": "latency_alerting",
+                "interval": "30s",
+            }],
+            name="custom-latency-alerts",
+            active=True)
         # Comprehensive monitoring rules with multiple groups
         comprehensive_monitoring = grafana.assert_.PromRuleFile("comprehensive_monitoring",
-            name="custom-comprehensive-monitoring",
-            active=True,
             groups=[
                 {
-                    "name": "latency_monitoring",
-                    "interval": "30s",
                     "rules": [
                         {
                             "record": "custom:latency:p99",
@@ -240,10 +236,10 @@ class PromRuleFile(pulumi.CustomResource):
                             },
                         },
                     ],
+                    "name": "latency_monitoring",
+                    "interval": "30s",
                 },
                 {
-                    "name": "error_monitoring",
-                    "interval": "1m",
                     "rules": [
                         {
                             "record": "custom:error:rate",
@@ -266,10 +262,10 @@ class PromRuleFile(pulumi.CustomResource):
                             },
                         },
                     ],
+                    "name": "error_monitoring",
+                    "interval": "1m",
                 },
                 {
-                    "name": "throughput_monitoring",
-                    "interval": "1m",
                     "rules": [
                         {
                             "record": "custom:throughput:total",
@@ -292,15 +288,15 @@ class PromRuleFile(pulumi.CustomResource):
                             },
                         },
                     ],
+                    "name": "throughput_monitoring",
+                    "interval": "1m",
                 },
-            ])
+            ],
+            name="custom-comprehensive-monitoring",
+            active=True)
         # Rules with conditional enablement
         conditional_rules = grafana.assert_.PromRuleFile("conditional_rules",
-            name="custom-conditional-rules",
-            active=True,
             groups=[{
-                "name": "environment_specific_rules",
-                "interval": "30s",
                 "rules": [
                     {
                         "alert": "TestAlert",
@@ -326,14 +322,14 @@ class PromRuleFile(pulumi.CustomResource):
                         },
                     },
                 ],
-            }])
+                "name": "environment_specific_rules",
+                "interval": "30s",
+            }],
+            name="custom-conditional-rules",
+            active=True)
         # Inactive rules (for staging/testing)
         staging_rules = grafana.assert_.PromRuleFile("staging_rules",
-            name="custom-staging-rules",
-            active=False,
             groups=[{
-                "name": "staging_tests",
-                "interval": "1m",
                 "rules": [{
                     "record": "staging:test:metric",
                     "expr": "up",
@@ -341,14 +337,14 @@ class PromRuleFile(pulumi.CustomResource):
                         "environment": "staging",
                     },
                 }],
-            }])
+                "name": "staging_tests",
+                "interval": "1m",
+            }],
+            name="custom-staging-rules",
+            active=False)
         # SLO-based alerting
         slo_alerts = grafana.assert_.PromRuleFile("slo_alerts",
-            name="custom-slo-alerts",
-            active=True,
             groups=[{
-                "name": "slo_monitoring",
-                "interval": "1m",
                 "rules": [
                     {
                         "record": "custom:slo:availability",
@@ -372,7 +368,11 @@ class PromRuleFile(pulumi.CustomResource):
                         },
                     },
                 ],
-            }])
+                "name": "slo_monitoring",
+                "interval": "1m",
+            }],
+            name="custom-slo-alerts",
+            active=True)
         ```
 
         ## Import
@@ -385,7 +385,7 @@ class PromRuleFile(pulumi.CustomResource):
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
         :param pulumi.Input[_builtins.bool] active: Whether the rules file is active. Inactive rules are not evaluated. Defaults to `true`.
-        :param pulumi.Input[Sequence[pulumi.Input[Union['PromRuleFileGroupArgs', 'PromRuleFileGroupArgsDict']]]] groups: List of Prometheus rule groups. Each group contains one or more rules and can have its own evaluation interval.
+        :param pulumi.Input[Sequence[pulumi.Input[Union['PromRuleFileGroupArgs', 'PromRuleFileGroupArgsDict', 'outputs.PromRuleFileGroup']]]] groups: List of Prometheus rule groups. Each group contains one or more rules and can have its own evaluation interval.
         :param pulumi.Input[_builtins.str] name: The name of the Prometheus rules file. This will be stored with a .custom extension. Must follow naming validation rules (alphanumeric, hyphens, underscores).
         """
         ...
@@ -405,11 +405,7 @@ class PromRuleFile(pulumi.CustomResource):
 
         # Basic recording rule for latency metrics
         latency_metrics = grafana.assert_.PromRuleFile("latency_metrics",
-            name="custom-latency-metrics",
-            active=True,
             groups=[{
-                "name": "latency_recording_rules",
-                "interval": "30s",
                 "rules": [
                     {
                         "record": "custom:latency:p95",
@@ -428,14 +424,14 @@ class PromRuleFile(pulumi.CustomResource):
                         },
                     },
                 ],
-            }])
+                "name": "latency_recording_rules",
+                "interval": "30s",
+            }],
+            name="custom-latency-metrics",
+            active=True)
         # Alert rules for high latency
         latency_alerts = grafana.assert_.PromRuleFile("latency_alerts",
-            name="custom-latency-alerts",
-            active=True,
             groups=[{
-                "name": "latency_alerting",
-                "interval": "30s",
                 "rules": [
                     {
                         "alert": "HighLatency",
@@ -464,15 +460,15 @@ class PromRuleFile(pulumi.CustomResource):
                         },
                     },
                 ],
-            }])
+                "name": "latency_alerting",
+                "interval": "30s",
+            }],
+            name="custom-latency-alerts",
+            active=True)
         # Comprehensive monitoring rules with multiple groups
         comprehensive_monitoring = grafana.assert_.PromRuleFile("comprehensive_monitoring",
-            name="custom-comprehensive-monitoring",
-            active=True,
             groups=[
                 {
-                    "name": "latency_monitoring",
-                    "interval": "30s",
                     "rules": [
                         {
                             "record": "custom:latency:p99",
@@ -493,10 +489,10 @@ class PromRuleFile(pulumi.CustomResource):
                             },
                         },
                     ],
+                    "name": "latency_monitoring",
+                    "interval": "30s",
                 },
                 {
-                    "name": "error_monitoring",
-                    "interval": "1m",
                     "rules": [
                         {
                             "record": "custom:error:rate",
@@ -519,10 +515,10 @@ class PromRuleFile(pulumi.CustomResource):
                             },
                         },
                     ],
+                    "name": "error_monitoring",
+                    "interval": "1m",
                 },
                 {
-                    "name": "throughput_monitoring",
-                    "interval": "1m",
                     "rules": [
                         {
                             "record": "custom:throughput:total",
@@ -545,15 +541,15 @@ class PromRuleFile(pulumi.CustomResource):
                             },
                         },
                     ],
+                    "name": "throughput_monitoring",
+                    "interval": "1m",
                 },
-            ])
+            ],
+            name="custom-comprehensive-monitoring",
+            active=True)
         # Rules with conditional enablement
         conditional_rules = grafana.assert_.PromRuleFile("conditional_rules",
-            name="custom-conditional-rules",
-            active=True,
             groups=[{
-                "name": "environment_specific_rules",
-                "interval": "30s",
                 "rules": [
                     {
                         "alert": "TestAlert",
@@ -579,14 +575,14 @@ class PromRuleFile(pulumi.CustomResource):
                         },
                     },
                 ],
-            }])
+                "name": "environment_specific_rules",
+                "interval": "30s",
+            }],
+            name="custom-conditional-rules",
+            active=True)
         # Inactive rules (for staging/testing)
         staging_rules = grafana.assert_.PromRuleFile("staging_rules",
-            name="custom-staging-rules",
-            active=False,
             groups=[{
-                "name": "staging_tests",
-                "interval": "1m",
                 "rules": [{
                     "record": "staging:test:metric",
                     "expr": "up",
@@ -594,14 +590,14 @@ class PromRuleFile(pulumi.CustomResource):
                         "environment": "staging",
                     },
                 }],
-            }])
+                "name": "staging_tests",
+                "interval": "1m",
+            }],
+            name="custom-staging-rules",
+            active=False)
         # SLO-based alerting
         slo_alerts = grafana.assert_.PromRuleFile("slo_alerts",
-            name="custom-slo-alerts",
-            active=True,
             groups=[{
-                "name": "slo_monitoring",
-                "interval": "1m",
                 "rules": [
                     {
                         "record": "custom:slo:availability",
@@ -625,7 +621,11 @@ class PromRuleFile(pulumi.CustomResource):
                         },
                     },
                 ],
-            }])
+                "name": "slo_monitoring",
+                "interval": "1m",
+            }],
+            name="custom-slo-alerts",
+            active=True)
         ```
 
         ## Import
@@ -650,9 +650,9 @@ class PromRuleFile(pulumi.CustomResource):
     def _internal_init(__self__,
                  resource_name: str,
                  opts: Optional[pulumi.ResourceOptions] = None,
-                 active: Optional[pulumi.Input[_builtins.bool]] = None,
-                 groups: Optional[pulumi.Input[Sequence[pulumi.Input[Union['PromRuleFileGroupArgs', 'PromRuleFileGroupArgsDict']]]]] = None,
-                 name: Optional[pulumi.Input[_builtins.str]] = None,
+                 active: pulumi.Input[Optional[_builtins.bool]] = None,
+                 groups: pulumi.Input[Optional[Sequence[pulumi.Input[Union['PromRuleFileGroupArgs', 'PromRuleFileGroupArgsDict', 'outputs.PromRuleFileGroup']]]]] = None,
+                 name: pulumi.Input[Optional[_builtins.str]] = None,
                  __props__=None):
         opts = pulumi.ResourceOptions.merge(_utilities.get_resource_opts_defaults(), opts)
         if not isinstance(opts, pulumi.ResourceOptions):
@@ -677,9 +677,9 @@ class PromRuleFile(pulumi.CustomResource):
     def get(resource_name: str,
             id: pulumi.Input[str],
             opts: Optional[pulumi.ResourceOptions] = None,
-            active: Optional[pulumi.Input[_builtins.bool]] = None,
-            groups: Optional[pulumi.Input[Sequence[pulumi.Input[Union['PromRuleFileGroupArgs', 'PromRuleFileGroupArgsDict']]]]] = None,
-            name: Optional[pulumi.Input[_builtins.str]] = None) -> 'PromRuleFile':
+            active: pulumi.Input[Optional[_builtins.bool]] = None,
+            groups: pulumi.Input[Optional[Sequence[pulumi.Input[Union['PromRuleFileGroupArgs', 'PromRuleFileGroupArgsDict', 'outputs.PromRuleFileGroup']]]]] = None,
+            name: pulumi.Input[Optional[_builtins.str]] = None) -> 'PromRuleFile':
         """
         Get an existing PromRuleFile resource's state with the given name, id, and optional extra
         properties used to qualify the lookup.
@@ -688,7 +688,7 @@ class PromRuleFile(pulumi.CustomResource):
         :param pulumi.Input[str] id: The unique provider ID of the resource to lookup.
         :param pulumi.ResourceOptions opts: Options for the resource.
         :param pulumi.Input[_builtins.bool] active: Whether the rules file is active. Inactive rules are not evaluated. Defaults to `true`.
-        :param pulumi.Input[Sequence[pulumi.Input[Union['PromRuleFileGroupArgs', 'PromRuleFileGroupArgsDict']]]] groups: List of Prometheus rule groups. Each group contains one or more rules and can have its own evaluation interval.
+        :param pulumi.Input[Sequence[pulumi.Input[Union['PromRuleFileGroupArgs', 'PromRuleFileGroupArgsDict', 'outputs.PromRuleFileGroup']]]] groups: List of Prometheus rule groups. Each group contains one or more rules and can have its own evaluation interval.
         :param pulumi.Input[_builtins.str] name: The name of the Prometheus rules file. This will be stored with a .custom extension. Must follow naming validation rules (alphanumeric, hyphens, underscores).
         """
         opts = pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(id=id))
@@ -699,6 +699,18 @@ class PromRuleFile(pulumi.CustomResource):
         __props__.__dict__["groups"] = groups
         __props__.__dict__["name"] = name
         return PromRuleFile(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            active: pulumi.Input[Optional[_builtins.bool]] = None,
+            groups: pulumi.Input[Optional[Sequence[pulumi.Input[Union['PromRuleFileGroupArgs', 'PromRuleFileGroupArgsDict', 'outputs.PromRuleFileGroup']]]]] = None,
+            name: pulumi.Input[Optional[_builtins.str]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["active"] = active
+        __props__["groups"] = groups
+        __props__["name"] = name
+        return pulumi.runtime.exists_resource(None, 'grafana:assert/promRuleFile:PromRuleFile', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter

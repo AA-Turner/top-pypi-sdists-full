@@ -9,6 +9,7 @@ place (wall, couch, door), room, layout and restrictions."""
 import asyncio
 import datetime
 import functools
+import gzip
 import hashlib
 import hmac
 import html
@@ -292,6 +293,57 @@ def read_static(path):
 
 
 BUILD_MARK = b"__DASHBOARD_BUILD__"
+# images are compressed already
+UNCOMPRESSED_TYPES = ("image/png",)
+
+
+def static_entry(body, content_type):
+    """(body, gzipped body or None, etag) of a static file. The files only
+    change with an fhempy update, they are compressed once and a tablet
+    which has the file already gets 304 instead of the whole app again."""
+    etag = hashlib.sha256(body).hexdigest()[:20]
+    packed = None
+    if content_type not in UNCOMPRESSED_TYPES and len(body) > 512:
+        packed = gzip.compress(body, compresslevel=6, mtime=0)
+        if len(packed) >= len(body):
+            packed = None
+    return body, packed, etag
+
+
+def read_static_entry(read, content_type):
+    body = read()
+    if isinstance(body, str):
+        body = body.encode()
+    return static_entry(body, content_type)
+
+
+def etag_matches(header, etag):
+    """If-None-Match contains the etag of the file (also weak, also of the
+    other encoding)"""
+    for part in str(header or "").split(","):
+        tag = part.strip()
+        if tag.startswith("W/"):
+            tag = tag[2:]
+        tag = tag.strip('"')
+        if tag == "*" or tag in (etag, etag + "-gz"):
+            return True
+    return False
+
+
+def accepts_gzip(header):
+    """Accept-Encoding allows gzip (q=0 forbids it)"""
+    for part in str(header or "").lower().split(","):
+        name, *params = [p.strip() for p in part.split(";")]
+        if name not in ("gzip", "*"):
+            continue
+        for param in params:
+            if param.startswith("q="):
+                try:
+                    return float(param[2:]) > 0
+                except ValueError:
+                    return False
+        return True
+    return False
 
 
 def www_build():
@@ -375,6 +427,8 @@ class dashboard(generic.FhemModule):
         self.undo = {}
         self.codes = {}
         self.build = www_build()
+        # (file, language) -> static_entry, see static_response
+        self._static = {}
 
         # tablet id -> end of the time the settings are open after the PIN
         self.unlocked = {}
@@ -384,6 +438,8 @@ class dashboard(generic.FhemModule):
         self.clients = {}
         self._listening = []
         self._reload_task = None
+        self._reload_all = False
+        self._reload_names = set()
         self._unique_id = None
         self.cameras = go2rtc.Go2rtc(logger)
         self.streams = []
@@ -592,12 +648,14 @@ class dashboard(generic.FhemModule):
         await self.start_server()
         self.ready = True
         self.create_async_task(self.start_cameras())
-        self.create_async_task(self.calendar_loop())
+        self.create_async_task(self.calendar_loop, restart=True)
         self.arm_done_expiry()
 
     # FHEM FUNCTION
     async def Undefine(self, hash):
-        await self.stop_server()
+        self.undefined = True
+        async with self._server_lock:
+            await self.stop_server()
         await self.cameras.stop()
         for name in self._listening:
             fhem.unregister_event_listener(name, self.handle_event)
@@ -1071,13 +1129,23 @@ class dashboard(generic.FhemModule):
             "bells": [{"id": b["id"], "name": b["name"]} for b in self.doorbells],
         }
 
-    def schedule_reload(self):
+    def schedule_reload(self, names=None):
+        """names: only these shown devices changed, their infos are read
+        again instead of all devices (FHEM waits ~0.5s for all devices on
+        a Raspberry Pi 2); None: everything"""
+        if names is None:
+            self._reload_all = True
+        else:
+            self._reload_names.update(names)
         if self._reload_task is not None and not self._reload_task.done():
             return
 
         async def reload_later():
             await asyncio.sleep(RELOAD_DELAY)
-            await self.reload()
+            names = None if self._reload_all else set(self._reload_names)
+            self._reload_all = False
+            self._reload_names = set()
+            await self.reload(names)
 
         self._reload_task = self.create_async_task(reload_later())
 
@@ -1099,15 +1167,26 @@ class dashboard(generic.FhemModule):
             return []
         return [r for r in result.split(",") if r]
 
-    async def reload(self):
-        model.set_technical_rooms(await self.fetch_technical_rooms())
-        names = await self.resolve_devices()
-        # devices of notices may have no room
-        names += [n["device"] for n in self.notices() if n["device"] not in names]
+    async def reload(self, changed=None):
+        """changed: names of shown devices whose infos changed, None: all"""
         alarm = self.alarm_system_name()
-        if alarm and alarm not in names:
-            names.append(alarm)
-        self.infos = await self.fetch_infos(names)
+        if changed and self.infos and all(n in self.infos for n in changed):
+            fresh = await self.fetch_infos(sorted(changed))
+            infos = dict(self.infos)
+            for name in changed:
+                if name in fresh:
+                    infos[name] = fresh[name]
+                else:
+                    infos.pop(name, None)
+            self.infos = infos
+        else:
+            model.set_technical_rooms(await self.fetch_technical_rooms())
+            names = await self.resolve_devices()
+            # devices of notices may have no room
+            names += [n["device"] for n in self.notices() if n["device"] not in names]
+            if alarm and alarm not in names:
+                names.append(alarm)
+            self.infos = await self.fetch_infos(names)
         for name, info in self.infos.items():
             if media.is_media(info):
                 info["preset_art"] = self.preset_art.setdefault(name, {})
@@ -1621,13 +1700,18 @@ class dashboard(generic.FhemModule):
             return
         name = words[1]
         if words[0] in ("ATTR", "DELETEATTR") and len(words) > 2:
-            if words[2] in RELOAD_ATTRS:
+            if words[2] == "room" or (
+                words[2] in RELOAD_ATTRS and name not in self.infos
+            ):
+                # the devices of the rooms might be others now
                 self.schedule_reload()
+            elif words[2] in RELOAD_ATTRS:
+                self.schedule_reload([name])
         elif words[0] in ("DELETED", "MODIFIED"):
             # FHEM defines, modifies and deletes helper devices (at, DOIF
             # timers) all the time, reading all devices again is expensive
             if name in self.infos:
-                self.schedule_reload()
+                self.schedule_reload([name])
         elif words[0] in ("RENAMED", "DEFINED"):
             if words[0] == "RENAMED" and name in self.infos:
                 self.schedule_reload()
@@ -1969,7 +2053,7 @@ class dashboard(generic.FhemModule):
             command = f"CommandAttr(undef, {fhem.perlString(f'{name} room {value}')})"
         else:
             command = f"CommandDeleteAttr(undef, {fhem.perlString(f'{name} room')})"
-        result = await fhem.sendCommandHash(self.hash, command)
+        result = await fhem.run_command(self.hash, command)
         if result:
             self.logger.error(f"attr {name} room failed: {result}")
             return
@@ -1982,7 +2066,7 @@ class dashboard(generic.FhemModule):
         if name not in self._arrange_infos or name == self.hash["NAME"]:
             return
         self.logger.info(f"{tablet['name']}: delete {name}")
-        result = await fhem.sendCommandHash(
+        result = await fhem.run_command(
             self.hash, f"CommandDelete(undef, {fhem.perlString(name)})"
         )
         if result:
@@ -2360,7 +2444,7 @@ class dashboard(generic.FhemModule):
         """empty when set worked, otherwise the answer of FHEM"""
         definition = f"{device} {arg}"
         self.logger.info(f"{tablet['name']}: set {definition}")
-        result = await fhem.sendCommandHash(
+        result = await fhem.run_command(
             self.hash, f"CommandSet(undef, {fhem.perlString(definition)})"
         )
         if result:
@@ -2532,6 +2616,11 @@ class dashboard(generic.FhemModule):
     async def start_server(self):
         async with self._server_lock:
             await self.stop_server()
+            if self.undefined:
+                # Undefine ran while Define was still starting (e.g. the
+                # dashboard moved to a worker): the port belongs to the new
+                # instance now, a server here would keep it forever
+                return
             await self._start_server()
 
     def make_app(self):
@@ -2692,28 +2781,52 @@ class dashboard(generic.FhemModule):
                 request.cookies.get("dashLang", ""),
                 request.headers.get("Accept-Language", ""),
             )
-            body = await utils.run_blocking(functools.partial(lang_script, code))
-            return web.Response(
-                body=body,
-                headers={
-                    "Content-Type": STATIC_FILES[name],
-                    "Cache-Control": "no-cache",
-                    "Vary": "Cookie, Accept-Language",
-                },
+            return await self.static_response(
+                request,
+                (name, code),
+                functools.partial(lang_script, code),
+                {"Vary": "Cookie, Accept-Language, Accept-Encoding"},
             )
-        body = await utils.run_blocking(
-            functools.partial(read_static, os.path.join(WWW_DIR, name))
-        )
-        if name == "app.js":
-            body = body.replace(BUILD_MARK, self.build.encode())
-        return web.Response(
-            body=body,
-            headers={
-                "Content-Type": STATIC_FILES[name],
-                "Cache-Control": "no-cache",
+        return await self.static_response(
+            request,
+            (name, ""),
+            functools.partial(self.static_body, name),
+            {
+                "Vary": "Accept-Encoding",
                 "Permissions-Policy": "microphone=(self), camera=()",
             },
         )
+
+    def static_body(self, name):
+        body = read_static(os.path.join(WWW_DIR, name))
+        if name == "app.js":
+            body = body.replace(BUILD_MARK, self.build.encode())
+        return body
+
+    async def static_response(self, request, key, read, headers):
+        """static file gzipped (app.js 368 -> 100 KB) and with an ETag: the
+        browser asks again each time (no-cache), unchanged files are 304"""
+        from aiohttp import web
+
+        content_type = STATIC_FILES[key[0]]
+        entry = self._static.get(key)
+        if entry is None:
+            entry = await utils.run_blocking(
+                functools.partial(read_static_entry, read, content_type)
+            )
+            self._static[key] = entry
+        body, packed, etag = entry
+        headers = {"Content-Type": content_type, "Cache-Control": "no-cache", **headers}
+        if packed is not None and accepts_gzip(request.headers.get("Accept-Encoding")):
+            body = packed
+            etag = etag + "-gz"
+            headers["Content-Encoding"] = "gzip"
+        headers["ETag"] = f'"{etag}"'
+        if etag_matches(request.headers.get("If-None-Match"), entry[2]):
+            headers.pop("Content-Type")
+            headers.pop("Content-Encoding", None)
+            return web.Response(status=304, headers=headers)
+        return web.Response(body=body, headers=headers)
 
     async def handle_ca(self, request):
         from aiohttp import web
@@ -2981,6 +3094,14 @@ class dashboard(generic.FhemModule):
         elif kind == "may_open" and not tablet.get("readonly"):
             await self.set_may_open(tablet, message)
 
+        elif kind in ("assistant", "assistant_audio", "assistant_status"):
+            if ws is not None and not tablet.get("readonly"):
+                # parts of a recording in order, before the question
+                if kind == "assistant_audio":
+                    await self.assistant(tablet, message, ws)
+                else:
+                    self.create_async_task(self.assistant(tablet, message, ws))
+
         elif kind == "energy_price" and not tablet.get("readonly"):
             await self.set_energy_price(tablet, message)
         elif kind == "appliance" and not tablet.get("readonly"):
@@ -3003,6 +3124,47 @@ class dashboard(generic.FhemModule):
             tablet["layout"] = clean_layout(message.get("layout"))
             await self.save_tablets()
             await self.send_tablet(tablet)
+
+    # --- voice assistant ---
+
+    async def assistant(self, tablet, message, ws):
+        """microphone button of the tablet: the voice_assistant module
+        answers, the dashboard only passes the messages on (it may run in
+        another fhempy process, so through FHEM)"""
+        from ..voice_assistant import relay
+
+        device = await relay.find(self.hash)
+        kind = message.get("type")
+        if kind == "assistant_status":
+            info = await relay.status(self.hash, device) if device else None
+            await self.send(
+                ws,
+                {
+                    "type": "assistant_status",
+                    "available": bool(info and info.get("configured")),
+                    "speech": (info or {}).get("speech", ""),
+                },
+            )
+            return
+        if not device:
+            return
+        if kind == "assistant_audio":
+            await relay.audio_part(
+                self.hash,
+                device,
+                message.get("upload", ""),
+                message.get("part", 0),
+                message.get("data", ""),
+            )
+            return
+        request = {
+            k: message[k]
+            for k in ("id", "text", "audio", "confirm", "activate")
+            if k in message
+        }
+        request["client"] = "tablet-" + str(tablet["id"])
+        reply = await relay.ask(self.hash, device, request)
+        await self.send(ws, dict(reply, type="assistant_reply", id=message.get("id")))
 
     # --- PIN for the settings ---
 

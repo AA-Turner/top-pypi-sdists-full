@@ -2574,6 +2574,390 @@ class APIClient(ClientBase):
     def _suppressed_address_url(self, suppression_type, email):
         return f"{self._suppression_url(suppression_type)}/{_path_segment('email', email)}"
 
+    def batch_update_attributes(self, attributes):
+        """Add attributes to the data index, or update the ones it has, up to 100 at a time.
+
+        ``attributes`` is a non-empty list of dicts, sent as given as
+        ``{"attributes": [...]}``:
+
+        * ``name``: the attribute's name; required.
+        * ``description``: what the attribute means, up to 255 characters; optional.
+          It helps Customer.io's AI tools understand your data.
+        * ``privacy_level``: ``0`` (not sensitive) or ``1`` (sensitive); optional. Only
+          accounts with sensitive attributes, a Premium plan feature, can set it; for
+          other accounts the API refuses it.
+
+        A call adds the names the data index doesn't have yet and updates the ones it
+        has. A new attribute shows in the Data Index once a person has it. This
+        describes attributes; to set them on people, use the Track or Pipelines API.
+
+        The API answers 422, raised as :class:`CustomerIOException` with that
+        ``status_code``, for more than 100 items, an item without a ``name``, a
+        ``description`` over 255 characters or a refused ``privacy_level``. An
+        ``attributes`` that isn't a non-empty list of dicts raises
+        :class:`CustomerIOException` before anything is sent. Returns ``None``: the API
+        answers 204 No Content.
+        """
+        self._batch_update_data_index("attributes", attributes)
+
+    def batch_update_events(self, events):
+        """Add events to the data index, or update the ones it has, up to 100 at a time.
+
+        ``events`` is a non-empty list of dicts, sent as given as ``{"events": [...]}``:
+
+        * ``name``: the event's name; required.
+        * ``description``: what the event means, up to 255 characters; optional. It
+          helps Customer.io's AI tools understand your data.
+
+        A call adds the names the data index doesn't have yet and updates the ones it
+        has. A new event shows in the Data Index once a person has performed it. This
+        describes events; to send them, use the Track or Pipelines API.
+
+        The API answers 422, raised as :class:`CustomerIOException` with that
+        ``status_code``, for more than 100 items, an item without a ``name`` or a
+        ``description`` over 255 characters. An ``events`` that isn't a non-empty list
+        of dicts raises :class:`CustomerIOException` before anything is sent. Returns
+        ``None``: the API answers 204 No Content.
+        """
+        self._batch_update_data_index("events", events)
+
+    def _batch_update_data_index(self, kind, items):
+        if (
+            not isinstance(items, list)
+            or not items
+            or not all(isinstance(item, dict) for item in items)
+        ):
+            raise CustomerIOException(f"{kind} must be a non-empty list of dicts")
+        self.send_request("POST", f"{self.url}/v1/data_index/{kind}", {kind: items})
+
+    def list_workspaces(self):
+        """Return the workspaces in your account (``{"workspaces": [...]}``).
+
+        The list holds every workspace in the account, not only the one the API key
+        belongs to. Each workspace has its ``id`` and ``name``, and its counts:
+
+        * ``messages_sent``: messages sent via any channel in the current billing
+          period.
+        * ``billable_messages_sent``: emails sent that count toward billing in the
+          current billing period.
+        * ``people``: the current count of people profiles in the workspace.
+        * ``object_types``: the current count of object types in the workspace.
+        * ``objects``: the current count of object profiles in the workspace.
+
+        Customer.io caches these counts, so they can be up to two hours old. The
+        call takes no parameters.
+        """
+        resp = self.send_request("GET", f"{self.url}/v1/workspaces")
+        return resp.json()
+
+    def list_audit_logs(
+        self,
+        *,
+        limit=None,
+        sort_order=None,
+        cursor=None,
+        user_id=None,
+        service_account_id=None,
+        ip_addr=None,
+        start_time=None,
+        end_time=None,
+        object_type=None,
+        object_id=None,
+        action=None,
+        attribute_name=None,
+        campaign_id=None,
+        campaign_type=None,
+    ):
+        """Return a page of the audit log of the workspace your key belongs to, newest first.
+
+        The audit log holds the activity in the workspace, like changes to automations,
+        segments and imports. To collect logs from several workspaces, use a key from
+        each one. The response is ``{"data": [...], "users": [...],
+        "pagination": {...}}``, with ``service_accounts`` too when a service account
+        is named:
+
+        * ``data``: the entries. Each has its ``id``, a ``timestamp`` (unix seconds),
+          the ``user_id`` of the team member who made the change (``0`` when no
+          signed-in team member made it), its ``ip_addr``, the
+          ``object_type``, ``object_id`` and ``version`` of the object that changed,
+          the ``action`` (like ``"Created"``, ``"Updated"`` or ``"Deleted"``), and the
+          object as saved after the change in ``data``.
+        * ``users`` and ``service_accounts``: the team members (with their email
+          addresses) and service accounts named in ``data``.
+        * ``pagination``: ``limit``, ``sort_order`` and ``next_cursor``. Pass
+          ``next_cursor`` as ``cursor`` to get the next page; it is ``0`` on the last
+          page, which can still hold entries.
+
+        Results cover the audit log history your plan includes. On large workspaces,
+        filter by ``object_type`` and page with ``cursor`` rather than raising
+        ``limit``. The options are keyword-only, left out of the request when ``None``:
+
+        * ``limit``: entries per page, up to 100; the default is 20.
+        * ``sort_order``: ``"desc"`` (the default) returns the newest entries first.
+          Use ``"asc"`` to poll for new entries: pass the ``id`` of the last entry you
+          received as ``cursor`` to get only the entries after it.
+        * ``cursor``: an entry ``id``; returns the entries after it with
+          ``sort_order="asc"``, or before it with ``"desc"``.
+        * ``user_id``, ``service_account_id``: only the actions taken by this team
+          member or service account.
+        * ``ip_addr``: only entries from IP addresses that start with this value.
+        * ``start_time``, ``end_time``: only entries at or after, or at or before, this
+          time, in RFC 3339 format, like ``"2026-11-01T00:00:00Z"``.
+        * ``object_type``: only one kind of object, as named in each entry's
+          ``object_type``, like ``"Segment"``.
+        * ``object_id``: only one object. Requires ``object_type``.
+        * ``action``: ``"created"``, ``"updated"`` or ``"deleted"``; only one kind of
+          change. Requires ``object_type`` or ``object_id``.
+        * ``attribute_name``: only entries where this field changed. Requires
+          ``object_type`` or ``object_id``.
+        * ``campaign_id``: only the actions in one automation. Requires
+          ``object_type="CampaignAction"``.
+        * ``campaign_type``: ``"triggered_broadcast"`` returns only API-triggered
+          broadcasts, ``"exclude_triggered_broadcast"`` leaves them out. Requires
+          ``object_type="Campaign"``.
+
+        The API answers 400 for an invalid option, like a ``start_time`` that isn't in
+        RFC 3339 format, raised as :class:`CustomerIOException` with that
+        ``status_code``.
+        """
+        params = {
+            "limit": limit,
+            "sort_order": sort_order,
+            "cursor": cursor,
+            "user_id": user_id,
+            "service_account_id": service_account_id,
+            "ip_addr": ip_addr,
+            "start_time": start_time,
+            "end_time": end_time,
+            "object_type": object_type,
+            "object_id": object_id,
+            "action": action,
+            "attribute_name": attribute_name,
+        }
+        params.update(campaign_id=campaign_id, campaign_type=campaign_type)
+        resp = self.send_request("GET", f"{self.url}/v1/audit_logs" + _query_string(params))
+        return resp.json()
+
+    def get_audit_log(self, audit_log_id):
+        """Return one audit log entry from the workspace your key belongs to.
+
+        The response is ``{"data": {...}}``: the entry, with the fields
+        :meth:`list_audit_logs` describes. When a team member or a service account made
+        the change, ``user`` (with the team member's email address) or
+        ``service_account`` names them. For an update, ``changed_from`` and
+        ``changed_to`` hold the values of the fields that changed, before and after.
+        ``audit_log_id`` is an entry's ``id``. The API answers 404 when the workspace
+        has no entry with this id, raised as :class:`CustomerIOException` with that
+        ``status_code``.
+        """
+        resp = self.send_request("GET", self._audit_log_url("audit_logs", audit_log_id))
+        return resp.json()
+
+    def list_account_audit_logs(
+        self,
+        *,
+        limit=None,
+        sort_order=None,
+        cursor=None,
+        user_id=None,
+        service_account_id=None,
+        ip_addr=None,
+        start_time=None,
+        end_time=None,
+        object_type=None,
+        object_id=None,
+        action=None,
+        attribute_name=None,
+    ):
+        """Return a page of the account-wide audit log, newest first.
+
+        The account audit log holds sign-ins and failed sign-ins, team members, roles,
+        API keys, and single sign-on (SSO) settings. It needs an audit log key, which
+        an account admin creates in the UI, and works only while the team member who
+        created the key is an account admin. Other App API keys get a 403, raised as
+        :class:`CustomerIOException` with that ``status_code``.
+
+        The response and the keyword-only options are those of
+        :meth:`list_audit_logs`, without ``campaign_id`` and ``campaign_type``.
+        Results cover the audit log history your plan includes.
+        """
+        params = {
+            "limit": limit,
+            "sort_order": sort_order,
+            "cursor": cursor,
+            "user_id": user_id,
+            "service_account_id": service_account_id,
+            "ip_addr": ip_addr,
+            "start_time": start_time,
+            "end_time": end_time,
+            "object_type": object_type,
+            "object_id": object_id,
+            "action": action,
+            "attribute_name": attribute_name,
+        }
+        resp = self.send_request("GET", f"{self.url}/v1/account/audit_logs" + _query_string(params))
+        return resp.json()
+
+    def get_account_audit_log(self, audit_log_id):
+        """Return one account audit log entry.
+
+        The response is shaped like :meth:`get_audit_log`'s; for an update, the entry
+        includes the fields that changed. ``audit_log_id`` is an entry's ``id``. Like
+        :meth:`list_account_audit_logs`, it needs an audit log key: other App API keys
+        get a 403, raised as :class:`CustomerIOException` with that ``status_code``.
+        """
+        resp = self.send_request("GET", self._audit_log_url("account/audit_logs", audit_log_id))
+        return resp.json()
+
+    def _audit_log_url(self, path, audit_log_id):
+        return f"{self.url}/v1/{path}/{_path_segment('audit_log_id', audit_log_id)}"
+
+    def start_live_notification(self, request):
+        """Start a live notification for a person and return ``{"instance_id": ...}``.
+
+        A live notification is an iOS Live Activity or an Android live notification.
+        Customer.io mints an ``instance_id`` (a ULID) for the new activity: pass it to
+        :meth:`update_live_notification`, :meth:`end_live_notification` and
+        :meth:`get_live_notification`. On iOS this delivers a push-to-start event through
+        APNs, which requires iOS 17.2 or later, so the person's device needs a
+        push-to-start token for the ``notification_type`` (the iOS SDK registers one);
+        iOS starts also need a ``push_payload.alert`` with a title and body. On Android
+        it delivers an FCM data message, which the SDK renders without your app being
+        open.
+
+        ``request`` is a dict sent as given, like ``{"identifiers": {"id": "user_123"},
+        "notification_type": "io.customer.livenotifications.segments", "attributes":
+        {...}, "content_state": {...}}``:
+
+        * ``identifiers``: the person, required: a dict with exactly one of ``id``,
+          ``email``, ``phone`` or ``internal`` (the person's ``cio_id`` without the
+          ``cio_`` prefix; the API answers 400 for a prefixed value). The person must
+          already exist; anonymous profiles can't be targeted.
+        * ``notification_type``: the reverse-DNS identifier of the activity type, like
+          ``"io.customer.livenotifications.segments"``, required. It must match a type
+          your app registered with the SDK.
+        * ``attributes``: static fields used to create the activity, like an order
+          number; required, at least one. On iOS they can't change after start. The
+          shape depends on the ``notification_type``.
+        * ``content_state``: the initial dynamic content the device renders; required,
+          at least one field. Send the complete state on every call: partial updates
+          aren't supported. Date fields are epoch seconds.
+        * ``device_id``: the device token of the device to start the activity on.
+        * ``platform``: ``"ios"`` or ``"android"``.
+        * ``app_identifier``: the app to start the activity on, a bundle ID on iOS or a
+          package name on Android. It only matters when your workspace has multiple
+          apps; leave it out to target the default app.
+        * ``push_payload``: ``{"alert": {"title": ..., "body": ..., "sound": ...}}``,
+          the alert shown when the activity starts; required for iOS.
+        * ``deep_link``: a link to open when the person taps the activity.
+        * ``expiration``: when the activity expires, a unix timestamp in seconds no
+          more than 6 hours in the future. Leave it out (or send ``0``) to expire the
+          activity 6 hours after it starts.
+
+        The activity is queued, so :meth:`get_live_notification` can answer 404 for a
+        moment after this returns. The API answers 400 for a malformed request, like a
+        missing required field or more or fewer than one identifier, and 404 for a
+        person who doesn't exist, raised as :class:`CustomerIOException` with that
+        ``status_code``. A ``request`` that isn't a dict, ``identifiers`` that aren't a
+        dict, or a missing ``notification_type`` raises :class:`CustomerIOException`
+        before anything is sent.
+        """
+        if not isinstance(request, dict):
+            raise CustomerIOException("request is required")
+        if not isinstance(request.get("identifiers"), dict):
+            raise CustomerIOException("identifiers is required")
+        notification_type = request.get("notification_type")
+        if not isinstance(notification_type, str) or notification_type == "":
+            raise CustomerIOException("notification_type is required")
+        resp = self.send_request("POST", f"{self.url}/v1/live_notifications/start", request)
+        return resp.json()
+
+    def update_live_notification(self, request):
+        """Push a new content state to a running live notification.
+
+        The device re-renders the activity from the state you send. Returns
+        ``{"instance_id": ...}``. ``request`` is a dict sent as given, like
+        ``{"instance_id": ..., "content_state": {...}}``:
+
+        * ``instance_id``: the activity's instance ID, returned by
+          :meth:`start_live_notification`; required.
+        * ``content_state``: the complete new content state; required. Send every
+          field, not just the ones that changed: the platforms don't support partial
+          updates. Date fields are epoch seconds.
+        * ``attributes``: static activity fields, for renderers that need them
+          alongside the content state. On iOS, attributes can't change after start.
+        * ``push_payload``: ``{"alert": {"title": ..., "body": ..., "sound": ...}}``,
+          the alert to accompany the update. It is optional; an alert needs both its
+          ``title`` and ``body``.
+        * ``deep_link``: a link to open when the person taps the activity.
+
+        The API answers 400 when ``instance_id`` isn't a valid ULID or an alert is
+        missing its ``title`` or ``body``, raised as :class:`CustomerIOException` with
+        that ``status_code``. A ``request`` that isn't a dict, or a missing
+        ``instance_id``, raises :class:`CustomerIOException` before anything is sent.
+        """
+        self._check_live_notification_instance(request)
+        resp = self.send_request("POST", f"{self.url}/v1/live_notifications/update", request)
+        return resp.json()
+
+    def end_live_notification(self, request):
+        """End a running live notification, optionally with a final content state.
+
+        On iOS, the system dismisses the activity from the Lock Screen. On Android, the
+        SDK normally renders the final content as a non-ongoing notification; it
+        cancels the notification only when there's no final notification to render.
+        Returns ``{"instance_id": ...}``. ``request`` is a dict sent as given, like
+        ``{"instance_id": ...}``:
+
+        * ``instance_id``: the activity's instance ID, returned by
+          :meth:`start_live_notification`; required.
+        * ``content_state``: the final content state to show before the activity ends.
+          Defaults to the last state you sent.
+        * ``attributes``, ``push_payload`` and ``deep_link``: as for
+          :meth:`update_live_notification`.
+
+        The API answers 400 as for :meth:`update_live_notification`. A ``request``
+        that isn't a dict, or a missing ``instance_id``, raises
+        :class:`CustomerIOException` before anything is sent.
+        """
+        self._check_live_notification_instance(request)
+        resp = self.send_request("POST", f"{self.url}/v1/live_notifications/end", request)
+        return resp.json()
+
+    def get_live_notification(self, instance_id):
+        """Return a live notification's current state and the status of its last delivery.
+
+        ``instance_id`` is the activity's instance ID, returned by
+        :meth:`start_live_notification`. The response has:
+
+        * ``instance_id``, ``notification_type`` and ``platform`` (``"ios"`` or
+          ``"android"``).
+        * ``state``: ``"active"``, ``"ended"``, ``"expired"`` or ``"failed"``, with
+          ``failure_reason`` saying why when it is ``"failed"``.
+        * ``started_at``, ``ended_at`` and ``expires_at``: unix timestamps; the last two
+          can be ``None``.
+        * ``last_delivery``: the most recent delivery, ``{"id": ..., "operation": ...,
+          "status": ..., "source": ..., "created_at": ...}``, or ``None``.
+          ``operation`` is ``"start"``, ``"update"`` or ``"end"``, and ``status`` is
+          ``"queued"``, ``"sent"``, ``"failed"`` or ``"undeliverable"``.
+
+        The API answers 404 when the activity isn't found (a recently started one may
+        not be processed yet) and 400 when ``instance_id`` isn't a valid ULID, raised as
+        :class:`CustomerIOException` with that ``status_code``.
+        """
+        resp = self.send_request(
+            "GET",
+            f"{self.url}/v1/live_notifications/{_path_segment('instance_id', instance_id)}",
+        )
+        return resp.json()
+
+    def _check_live_notification_instance(self, request):
+        if not isinstance(request, dict):
+            raise CustomerIOException("request is required")
+        instance_id = request.get("instance_id")
+        if not isinstance(instance_id, str) or instance_id == "":
+            raise CustomerIOException("instance_id is required")
+
     def _build_session(self):
         session = super()._build_session()
         session.headers["Authorization"] = f"Bearer {self.key}"

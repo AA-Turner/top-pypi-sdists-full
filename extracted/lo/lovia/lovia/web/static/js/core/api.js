@@ -180,10 +180,10 @@ export const api = {
       body: JSON.stringify(body),
     }),
   // Rejects when the stop didn't land; a run that already ended (404
-  // run_not_found) has nothing left to stop, so it resolves.
+  // run_not_found) has nothing left to stop, so it resolves, with `ended`.
   cancel: (sessionId) =>
     request(`/api/chat/cancel${qs({ session_id: sessionId })}`, { method: 'POST' }).then(
-      (res) => (res.status === 404 ? { ok: true } : _json(res)),
+      (res) => (res.status === 404 ? { ok: true, ended: true } : _json(res)),
     ),
   // Queue a message into the active run. `body`: { session_id, message }.
   inject: (body) =>
@@ -195,6 +195,15 @@ export const api = {
   // Withdraw a still-queued message. `body`: { session_id, id }.
   uninject: (body) =>
     request('/api/chat/uninject', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    }).then(_json),
+  // Have the run read its waiting messages now, cutting its current tool
+  // calls. `body`: { session_id, run_id, id } → { accepted }. A failure
+  // throws, as for inject: the click may not have reached the run.
+  sendNow: (body) =>
+    request('/api/chat/send_now', {
       method: 'POST',
       headers: JSON_HEADERS,
       body: JSON.stringify(body),
@@ -570,7 +579,8 @@ export const api = {
       method: 'POST',
     }).then(_json),
   // Role assignment; sending { chat } switches the served model live.
-  /** @param {{ chat?: string, vision?: string | null, aux?: string | null }} body */
+  // aux false: no titles.
+  /** @param {{ chat?: string, vision?: string | null, aux?: string | false | null }} body */
   setRoles: (body) =>
     request('/api/config/roles', {
       method: 'PUT',

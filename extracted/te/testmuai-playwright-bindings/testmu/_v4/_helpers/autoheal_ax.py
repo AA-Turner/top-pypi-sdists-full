@@ -32,6 +32,7 @@ from testmu._v4._helpers.ax_tree import (
     resolve_session_for_frame,
     serialize_ax_tree,
 )
+from testmu._v4._helpers.ax_tree._serializer import AX_DOC_MAX_CHARS
 
 _log = logging.getLogger("testmu")
 
@@ -216,7 +217,10 @@ async def run_locator_heal(
         forest = await capture_frame_forest(page)
         if forest is None or forest.main_tree is None:
             return None
-        doc, ref_table = serialize_ax_tree(forest.main_tree, forest.frame_captures)
+        # The heal prompt inlines the whole doc: keep it capped.
+        doc, ref_table = serialize_ax_tree(
+            forest.main_tree, forest.frame_captures, max_chars=AX_DOC_MAX_CHARS
+        )
         body = {
             "action_instruction": action_instruction,
             "action_type": action_type,

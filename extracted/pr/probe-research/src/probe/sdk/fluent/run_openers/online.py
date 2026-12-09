@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from ... import errors
 from ...client.client import Client
+from ...client import open_past_held_home
 from ...settings.settings import init_timeout_seconds
 from ...delivery.transport.deadlines import patience
 
@@ -44,7 +45,23 @@ def _open_and_bind(
             run = _attach_from_env(client, kw)
             attached = run is not None
             if not attached:
-                run = client.run(outputs=outputs, capture_outputs=capture_outputs, ignore=ignore, **kw)
+                run = open_past_held_home(
+                    client,
+                    lambda: client.run(outputs=outputs, capture_outputs=capture_outputs, ignore=ignore, **kw),
+                    lambda waits_for: _init_offline(
+                        kw, sent=None, reinit_mode=reinit_mode, deferred_client=client, waits_for=waits_for,
+                        capture={"capture_reads": capture_reads, "capture_outputs": capture_outputs,
+                                 "ignore": ignore}),
+                )
+        if getattr(run, "is_deferred", False):
+            # Deferred behind its home's create held in this outbox (`runs.settle_held_home`); `_init_offline` bound it.
+            if owned is not None:
+                owned.close()
+            if caller_in_flight is not None:
+                from ...diagnostics import mark_run_opened_during
+
+                mark_run_opened_during(run, in_flight=caller_in_flight)
+            return run
         if attached:
             # Joining a run a launcher opened. On this host the launcher
             # captures (unless we write elsewhere); on another machine -- a
@@ -158,13 +175,17 @@ def _falls_back_offline(exc: BaseException) -> bool:
 
     if not fallback_enabled() or env_run_id():
         return False
+    if isinstance(exc, errors.WaitsInOutbox):
+        return False  # its home's create is pending here: an offline run would make that slug a second time (R5-6)
     return isinstance(exc, (errors.TransportError, errors.ServerError))
 
 
 def _should_defer_create(exc: BaseException, client: Any) -> bool:
     """Whether init opens the run DEFERRED (outbox T9.8): Probe did not answer the create within init's budget,
     by D1's rule (unreachable, a 5xx, 408 or 429; a create is replay-safe by its 0268 key). Never a refusal, never
-    a join (PROBE_RUN_ID names a run only the server has), never under `PROBE_INIT_FALLBACK=offline`."""
+    a join (PROBE_RUN_ID names a run only the server has), never here under `PROBE_INIT_FALLBACK=offline`: a run
+    whose home's create is pending here defers there too, behind that create (`open_past_held_home`), so an offline
+    sync never makes the slug a second time."""
     from ...settings.settings import env_run_id
     from ...delivery.offline.offline import fallback_enabled
     from ...delivery.offline.deferred import is_deferrable

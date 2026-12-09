@@ -17,8 +17,8 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
-from typing import Any, ClassVar, Dict, List
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
+from typing import Any, ClassVar, Dict, List, Optional
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -30,7 +30,8 @@ class CustomerKeyWrap(BaseModel):
     id: StrictStr = Field(description="kw_...")
     key_id: StrictStr = Field(alias="keyId")
     wrapped: StrictStr = Field(description="base64 age file; its content is the 32-byte data key")
-    __properties: ClassVar[List[str]] = ["id", "keyId", "wrapped"]
+    local_only: Optional[StrictBool] = Field(default=None, description="true: a sandbox your key owns made this data key. Open its values on your side. boat refuses it in a key grant, and leaves its values sealed with `Boat-Private-Key`.", alias="localOnly")
+    __properties: ClassVar[List[str]] = ["id", "keyId", "wrapped", "localOnly"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -85,7 +86,8 @@ class CustomerKeyWrap(BaseModel):
         _obj = cls.model_validate({
             "id": obj.get("id"),
             "keyId": obj.get("keyId"),
-            "wrapped": obj.get("wrapped")
+            "wrapped": obj.get("wrapped"),
+            "localOnly": obj.get("localOnly")
         })
         return _obj
 

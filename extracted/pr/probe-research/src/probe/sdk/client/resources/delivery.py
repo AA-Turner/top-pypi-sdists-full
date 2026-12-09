@@ -8,7 +8,7 @@ from ...delivery.journal.journal import Journal
 
 #: What an artifact hangs off (`anchors.py`, where the lower layers can import
 #: it without this module). Re-exported: `client.Anchor` is the one class.
-from ...artifact.anchors import Anchor  # noqa: E402
+from ...artifact.anchors import Anchor, refuse_team_file_write  # noqa: E402
 
 
 class DeliveryMixin:
@@ -79,11 +79,8 @@ class DeliveryMixin:
         )
 
     def _delivery_journal(self) -> Journal:
-        return Journal.for_receipts(
-            self.journal.dir,
-            context=self.journal.context,
-            attribution=self.journal.attribution,
-        )
+        # Keeps a credential queue's key while its receipt writes wait, as every other write does (D6.2).
+        return self.journal.get_receipt_queue()
 
     def enqueue_artifact_upload(
         self,
@@ -109,6 +106,7 @@ class DeliveryMixin:
         # scanning disabled: from .redaction import default_scrub
 
         warn_notes_ignored(notes, FILE_NOTES_REMOVED)
+        refuse_team_file_write(anchor)  # the files freeze: never queued to dead-letter
         result = self._delivery_journal().append_upload(
             correlation=correlation,
             anchor=Anchor(anchor).value,
@@ -146,6 +144,7 @@ class DeliveryMixin:
 
         warn_notes_ignored(notes, FILE_NOTES_REMOVED)
         anchor = Anchor(anchor)
+        refuse_team_file_write(anchor)  # the files freeze: never queued to dead-letter
         # Literal paths, one per anchor, for the reason `_presign_anchored` gives:
         # a segment table here once mapped EXPERIMENT to `experiments`, which the
         # parity guard could not see, so after the 5b cut an experiment-anchored

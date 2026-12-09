@@ -58,9 +58,13 @@ def convert_params_dict_to_user_args(
     input_model: Type[BaseModel],
 ) -> tuple[Any, ...]:
     """Convert Temporal's parameter dict to user function arguments."""
-    params_dict = _normalize_params(params_dict, tuple(user_params_dict), input_model)
-    validated_params = input_model.model_validate(params_dict)
+    return user_args_from_model(
+        resolve_params_with_defaults(params_dict, tuple(user_params_dict), input_model), user_params_dict
+    )
 
+
+def user_args_from_model(validated_params: BaseModel, user_params_dict: dict[str, Type]) -> tuple[Any, ...]:
+    """User function arguments from input already validated by `resolve_params_with_defaults`."""
     if not user_params_dict:
         return ()
 

@@ -14,7 +14,7 @@
 
 // Moves whenever a field or a role below changes meaning; the adapter refuses
 // a module that carries another.
-#define TKV_AUX_META_ABI 2
+#define TKV_AUX_META_ABI 3
 #define TKV_AUX_META_END 0x4a5d
 
 // page-metadata: no variant axes, so only the ABI.
@@ -59,6 +59,8 @@ enum TkvTopkRole : int {
     kTopkSelect = 0,   // tq_sparse_topk_kernel
     kTopkIndexPlan,    // tq_sparse_index_plan_kernel
     kTopkIndexScore,   // tq_sparse_index_score_kernel
+    kTopkIndexScoreRing,  // tq_sparse_index_score_ring_kernel
+    kTopkIndexKeyStore,   // tq_sparse_index_key_store_kernel
     kTopkRoleCount
 };
 

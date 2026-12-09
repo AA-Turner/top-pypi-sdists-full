@@ -87,10 +87,30 @@ def _floats_close(a: float, b: float) -> bool:
     return math.isclose(a, b, rel_tol=_FLOAT_REL_TOL, abs_tol=_FLOAT_ABS_TOL)
 
 
+# Integer literals (ASCII digits, optional sign, surrounding whitespace) compare
+# exactly: the float tolerance above is for fractional values only.
+_INT_LITERAL = _re_mod.compile(r"\s*[+-]?[0-9]+\s*")
+
+
+def _int_pair(a, b):
+    """``(int(a), int(b))`` when both operands are integer literals, else None."""
+    if (isinstance(a, str) and isinstance(b, str)
+            and _INT_LITERAL.fullmatch(a) and _INT_LITERAL.fullmatch(b)):
+        return int(a), int(b)
+    return None
+
+
 def _values_equal(a: str, b: str) -> bool:
     """Smart equality: numeric, then JSON structural, then string."""
     if a == b:
         return True
+    # A sandbox returns str(bool) ("True"/"False"); authoring records "true"/"false" (TE-37026).
+    la, lb = str(a).strip().lower(), str(b).strip().lower()
+    if la in ("true", "false") and la == lb:
+        return True
+    ints = _int_pair(a, b)
+    if ints is not None:
+        return ints[0] == ints[1]
     try:
         if _floats_close(float(a), float(b)):
             return True
@@ -179,24 +199,36 @@ def _compare(actual: str, expected: str, operator: str) -> bool:
     elif operator == "not_equals":
         return not _values_equal(actual, expected)
     elif operator == "gt":
+        ints = _int_pair(actual, expected)
+        if ints is not None:
+            return ints[0] > ints[1]
         try:
             fa, fb = float(actual), float(expected)
             return fa > fb and not _floats_close(fa, fb)
         except (ValueError, TypeError):
             return False
     elif operator == "gte":
+        ints = _int_pair(actual, expected)
+        if ints is not None:
+            return ints[0] >= ints[1]
         try:
             fa, fb = float(actual), float(expected)
             return fa >= fb or _floats_close(fa, fb)
         except (ValueError, TypeError):
             return False
     elif operator == "lt":
+        ints = _int_pair(actual, expected)
+        if ints is not None:
+            return ints[0] < ints[1]
         try:
             fa, fb = float(actual), float(expected)
             return fa < fb and not _floats_close(fa, fb)
         except (ValueError, TypeError):
             return False
     elif operator == "lte":
+        ints = _int_pair(actual, expected)
+        if ints is not None:
+            return ints[0] <= ints[1]
         try:
             fa, fb = float(actual), float(expected)
             return fa <= fb or _floats_close(fa, fb)

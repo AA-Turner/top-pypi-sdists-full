@@ -968,6 +968,29 @@ def test_methods_tsbf(X, y, params):
     assert isinstance(clf.score(X, y), (float, np.floating))
 
 
+@pytest.mark.parametrize('scale, offset', [(1e-9, 0.0), (1e-14, 0.0), (1e-3, 1e6)])
+def test_invariant_to_scale_and_offset(scale, offset):
+    """The forest does not depend on the scale and offset of the series."""
+    rng = np.random.RandomState(0)
+    X = rng.randn(40, 30)
+    y = np.repeat([0, 1], 20)
+    X[y == 1, 10:20] += 1.0
+    X_test = rng.randn(20, 30)
+    X_test[10:, 10:20] += 1.0
+    params = {'n_estimators': 50, 'random_state': 0}
+    clf = TSBF(**params).fit(X, y)
+    clf_scaled = TSBF(**params).fit(scale * X + offset, y)
+    X_test_scaled = scale * X_test + offset
+    np.testing.assert_array_equal(
+        clf_scaled.predict(X_test_scaled), clf.predict(X_test)
+    )
+    np.testing.assert_allclose(
+        clf_scaled.predict_proba(X_test_scaled), clf.predict_proba(X_test)
+    )
+    np.testing.assert_array_equal(clf_scaled.apply(X_test_scaled), clf.apply(X_test))
+    assert clf.score(X_test, np.repeat([0, 1], 10)) > 0.8
+
+
 @pytest.mark.parametrize(
     'bins',
     [
@@ -986,3 +1009,16 @@ def test_integer_bin_edges(bins):
         clf.predict_proba(X_arange), reference.predict_proba(X_arange)
     )
     np.testing.assert_array_equal(clf.predict(X_arange), reference.predict(X_arange))
+
+
+def test_transform_series_of_another_length():
+    """Series of another length than in ``fit`` raise a clear error."""
+    rng = np.random.RandomState(0)
+    X_fit = rng.randn(10, 20)
+    msg_error = (
+        "The number of timestamps in X must be the same as the number of "
+        "timestamps when `fit` was called (20 != 15)."
+    )
+    extractor = IntervalFeatureExtractor(random_state=0).fit(X_fit)
+    with pytest.raises(ValueError, match=re.escape(msg_error)):
+        extractor.transform(rng.randn(3, 15))

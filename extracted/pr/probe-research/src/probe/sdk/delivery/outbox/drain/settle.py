@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 from probe.foundation.durable.durable import fsync_directory, now_iso, write_text_atomic
 from probe.sdk import errors
-from probe.sdk.delivery.ops.ops import DIAGNOSTIC_BUNDLE
+from probe.sdk.delivery.ops.ops import CATALOG_HOST, DIAGNOSTIC_BUNDLE, NOTE_CHANGE, TAG_CHANGE
 from probe.sdk.secret_gate import CredentialBlocked
 
 
@@ -28,7 +28,7 @@ _RUN_BUSY_RECHECK_SECONDS = 5.0
 LOCAL_RUN_RECHECK_SECONDS = 30.0
 #: Kinds whose op holds staged bytes in `blobs/`: once one settles, a pass ends with `gc_blobs`. A tuple: an
 #: op's kind may be anything on disk (a list), and a tuple compares it, never hashes it.
-BLOB_KINDS = ("upload", DIAGNOSTIC_BUNDLE)
+BLOB_KINDS = ("upload", DIAGNOSTIC_BUNDLE, CATALOG_HOST)
 #: A lane's note while the server holds its run's close for queued data (I15d).
 SERVER_STORING_NOTE = "the server is storing this run's queued data; the close is sent again shortly"
 #: Called with the run ref of each write set aside because a newer attempt owns its run (B-2): the run layer counts
@@ -105,6 +105,53 @@ def _stamp_trash_refusal(op: dict, exc: Exception) -> None:
     }
 
 
+#: Op kinds whose request is built at send time from what Probe holds then, never the stored body: a tag change
+#: re-reads the entity's tags (a 422 at the 32-tag cap passes once a tag is freed), a note change re-reads the note.
+#: D8's premise, a body resent unchanged and refused the same way, does not hold for them (`_is_shape_refused_for_good`).
+_BUILT_AT_SEND_KINDS = frozenset({TAG_CHANGE, NOTE_CHANGE})
+#: FastAPI's error for a field this server does not know (`extra="forbid"`): the CLI shipped ahead of the server,
+#: and a newer server takes the same body. A 422 naming only these keeps its backoff; T21's 7-day cap bounds it.
+_FIELD_UNKNOWN_HERE = "extra_forbidden"
+
+
+def _is_shape_refused_for_good(op: dict, exc: Exception) -> bool:
+    """Whether the server refused ``op`` for its shape in a way no later send can change (D8): FastAPI's 422 list
+    (`errors.names_invalid_request`), on a body resent as stored (`_BUILT_AT_SEND_KINDS`), not only for fields
+    this server does not know yet (`_FIELD_UNKNOWN_HERE`), and not while a ref lookup may still find its row
+    (`awaits_ref`, set by the op handler)."""
+    return (errors.names_invalid_request(exc)
+            and not getattr(exc, "awaits_ref", False)
+            and op.get("kind") not in _BUILT_AT_SEND_KINDS
+            and not all(item.get("type") == _FIELD_UNKNOWN_HERE for item in exc.detail))
+
+
+def _stamp_shape_refusal(op: dict, exc: Exception) -> None:
+    """Mark a write the server refused for its shape (`SHAPE_REFUSAL_KEY`, D8): resent unchanged, it is refused the
+    same way, so it waits for a person. Only one refused for good (`_is_shape_refused_for_good`); any other failure
+    clears it."""
+    if not _is_shape_refused_for_good(op, exc):
+        op.pop(SHAPE_REFUSAL_KEY, None)
+        return
+    fields = list(dict.fromkeys(_get_field_name(item["loc"]) for item in exc.detail))
+    # One item per bad element (a batch names thousands), and a `loc` can carry a caller's dict key: the first few,
+    # redacted as `last_error` is, then how many more.
+    named = ", ".join(fields[:_SHAPE_FIELDS_SHOWN]) + (
+        f" and {len(fields) - _SHAPE_FIELDS_SHOWN} more" if len(fields) > _SHAPE_FIELDS_SHOWN else "")
+    op[SHAPE_REFUSAL_KEY] = _redact(named) or "request"
+
+
+#: The refused fields a `SHAPE_REFUSAL_KEY` stamp names, at most.
+_SHAPE_FIELDS_SHOWN = 5
+
+
+def _get_field_name(loc: object) -> str:
+    """A 422 item's `loc` as a field name, a list index as `*` (`body.spans.*.id`): the same field refused in
+    another element, or in another letter, reads the same, so `probe outbox status` names it once."""
+    if not isinstance(loc, (list, tuple)):
+        return str(loc)
+    return ".".join("*" if isinstance(part, int) and not isinstance(part, bool) else str(part) for part in loc)
+
+
 def _stamp_waits_for_run(op: dict, exc: Exception) -> None:
     """Mark a write set aside because the deferred run it needs was refused with that run (`WAITS_FOR_RUN_KEY`), so
     the run's landing requeues it (`create_run.deliver_create`); any other failure clears it."""
@@ -113,6 +160,25 @@ def _stamp_waits_for_run(op: dict, exc: Exception) -> None:
         op[WAITS_FOR_RUN_KEY] = waits
     else:
         op.pop(WAITS_FOR_RUN_KEY, None)
+    if getattr(exc, "is_create_discarded", False):
+        op[CREATE_DISCARDED_KEY] = True  # what it waits for was discarded: set aside for good (L-f)
+    else:
+        op.pop(CREATE_DISCARDED_KEY, None)
+
+
+def _stamp_refused_status(op: dict, exc: Exception) -> None:
+    """On an op others may wait for (a queued create, a manifest, a dataset's registration): the 4xx Probe refused it
+    with (`REFUSED_STATUS_KEY`), else cleared. A transient failure, a key not kept or a create it waits for is not
+    Probe refusing it, so what waits for it keeps waiting (review of #6849 B2; #6884 R23-4)."""
+    is_registration = op.get("method") == "POST" and op.get("path") == REGISTRATIONS_PATH
+    if not op.get(CREATES_KEY) and op.get("kind") not in ORDER_ONLY_KINDS and not is_registration:
+        return
+    # A `RunNeverCreated` names what it waits for (`waits_for_run`): set aside with that, not refused itself.
+    if (_is_refused_for_good(exc) and not isinstance(exc, errors.KeyExpired)
+            and not getattr(exc, "waits_for_run", None)):
+        op[REFUSED_STATUS_KEY] = getattr(exc, "status", None) or 422
+    else:
+        op.pop(REFUSED_STATUS_KEY, None)
 
 
 class DrainSettleMixin:
@@ -329,7 +395,11 @@ class DrainSettleMixin:
             _send_superseded(op)
             return self._set_aside(path, op, exc, lane, _telemetry.DiscardReason.SUPERSEDED)
         _stamp_trash_refusal(op, exc)
+        _stamp_shape_refusal(op, exc)
         _stamp_waits_for_run(op, exc)
+        _stamp_refused_status(op, exc)
+        if op.get(CREATE_DISCARDED_KEY):
+            self._set_aside_own_waiters(op)
         verdict = classify(exc)
         if _edge_already_there(op, exc) or (
             verdict == "idempotent"
@@ -354,6 +424,17 @@ class DrainSettleMixin:
         if verdict in ("permanent", "idempotent"):
             return self._move_to_failed(path, op, exc, lane, verdict)
         return self._hold_transient(path, op, exc, lane)
+
+    def _set_aside_own_waiters(self, op: dict) -> None:
+        """An op set aside for good because what it waits for was discarded makes nothing either: when others wait
+        for it (a queued create, a manifest, a deferred run's create), it is recorded discarded and the letters
+        waiting for it are set aside for good too, as a person's discard does (review of #6849 C). Under the append
+        lock, which a person's retry and discard take to move letters."""
+        from probe.foundation.durable.durable import file_lock
+        from probe.sdk.delivery.ops.awaited import set_aside_waiters
+
+        with file_lock(self.journal.append_lock):
+            set_aside_waiters(self.journal, [op])
 
     def _settle_deadline(self, path: Path, op: dict, exc: Exception) -> str:
         """The CALLER's clock ran out (finish()'s close budget), not the op: nothing was
@@ -403,6 +484,11 @@ class DrainSettleMixin:
         if extra and _edge_already_there(op, exc):
             log.info("outbox: edge op %s already existed; its %s was not applied",
                      op.get("op_id"), ", ".join(extra))
+        if op.get(CREATES_KEY) and getattr(exc, "existing_id", None):
+            # An unkept key's create read as its own earlier delivery: what waits for it binds to that row (T9.13).
+            from probe.sdk.delivery.ops.awaited import record_landing
+
+            record_landing(self.journal, None, op, {"id": str(exc.existing_id)})
         path.unlink(missing_ok=True)
         fsync_directory(self.journal.ops_dir)
         self.count_delivered(op)
@@ -496,8 +582,14 @@ class DrainSettleMixin:
         a multipart upload drops its staged bytes) and the queue flows on."""
         report = self.report
         retried = is_auto_retry(op)  # a dead letter sent again by itself, refused again
+        # A big file set aside with its deferred run's refused create keeps its bytes (until 7 days after staging)
+        # and records no pointer: the run's landing requeues it (#6897 R2; `multipart.list_letters_waiting_for_run`).
+        # A discarded run's never lands, so its bytes go now (F1).
+        is_waiting_upload = (_is_multipart(op) and bool(getattr(exc, "waits_for_run", None))
+                             and not getattr(exc, "is_create_discarded", False))
         if (
             verdict == "permanent"
+            and not is_waiting_upload
             and op.get("kind") in ("upload", "multipart_upload")
             and not op.get("correlation")
             # Recorded when it first failed: once per letter, not once per retry.
@@ -507,7 +599,7 @@ class DrainSettleMixin:
             and not isinstance(exc, (CredentialBlocked, AdoptedRouteRefused))
         ):
             self._record_fallback_row(op)
-        if _is_multipart(op) and _is_refused_for_good(exc):
+        if _is_multipart(op) and _is_refused_for_good(exc) and not is_waiting_upload:
             # Plan (g): a multipart upload the server refused (a 4xx) keeps no bytes. One that ran out of
             # transient patience keeps them for `probe outbox retry` (B-5), as does one refused on the adopted
             # route, for a retry with its own credential (never aborted with the adopting login: a DELETE).
@@ -719,4 +811,5 @@ from probe.sdk.delivery.journal.failures.dead_letters import (  # noqa: E402 -- 
 )
 from probe.sdk.delivery.journal.failures.auto_retries import RETRIED_KEY, is_auto_retry, stamp_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import FIRST_SENT_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import WAITS_FOR_RUN_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import ORDER_ONLY_KINDS, REFUSED_STATUS_KEY, REGISTRATIONS_PATH  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, CREATES_KEY, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first

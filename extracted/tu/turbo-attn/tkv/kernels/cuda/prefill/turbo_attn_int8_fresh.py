@@ -244,5 +244,7 @@ def turbo_attn_int8_fresh_varlen(
         *_prologue_args(qk_norm, rope, q.device),
         0,
         0,
+        None,
+        0,
     )  # fmt: skip
     return out

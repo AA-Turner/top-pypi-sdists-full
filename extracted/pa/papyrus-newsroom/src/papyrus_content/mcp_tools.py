@@ -76,7 +76,7 @@ def _shown(value: Any) -> str:
 #: What a Reference card carries so an agent can call the write tools: ``id`` is the expectedCurrentVersionId, ``updatedAt`` (also ``revision``) is the
 #: expectedRevision, and the Cyclotron's prediction says how likely the newsroom is to accept it (PPY-f02343).
 REFERENCE_FIELDS = ("id lineageId tenantId versionNumber versionState title sourceUri curationStatus starRating updatedAt "
-                    "predictedAcceptProbability predictionDecidedAt")
+                    "predictedAcceptProbability predictionDecidedAt curationSectionId captureState")
 
 
 def _reference_card(row: dict) -> dict:
@@ -133,7 +133,8 @@ def list_tools(principal: Principal, *, staff: Any = None, reader: Callable[[dic
         return _unified_definitions(staff)
     if reader is None:
         return []
-    return [{"name": name, "description": command.description, "inputSchema": command.input_schema} for name, command in READER_TOOLS.items()]
+    return [{"name": name, "description": command.description + " " + SESSION_HELP,
+             "inputSchema": {**command.input_schema, "properties": {**command.input_schema["properties"], "provenance": UNIFIED_SCHEMA["properties"]["provenance"]}}} for name, command in READER_TOOLS.items()]
 
 
 def _identity(principal: Principal) -> None:
@@ -187,6 +188,14 @@ def call_tool(principal: Principal, name: str, arguments: dict, *, staff: Any = 
     command = READER_TOOLS.get(name)
     if command is None:
         raise ToolForbidden("Tool is unavailable to this identity.")
+    if not isinstance(arguments, dict):
+        raise InvalidArgument("Call this tool with named arguments.")
+    from .story_provenance import declaration
+    try:
+        declaration(arguments.get("provenance"), agent_only=principal.is_agent)
+    except ValueError as error:
+        raise InvalidArgument(str(error), field="provenance") from error
+    arguments = {key: value for key, value in arguments.items() if key != "provenance"}
     _validate(command.schema_for(principal.is_operator), arguments)
     if reader is None:
         raise RuntimeError("Reader Steering is unavailable.")
@@ -218,7 +227,7 @@ def _dispatch(principal: Principal, command: Any, arguments: dict, *, staff: Any
 from .story_reporting import working_rows
 from .mcp_story_writes import StaffStoryWrites
 from .navigation_commands import StaffNavigation   # CLI front end (PPY-6326a5 slice): sites list and today
-from .mcp_reference_curation import StaffReferenceCuration   # references and knowledge (PPY-617c64, PPY-08bb30)
+from .mcp_reference_curation import StaffReferenceCuration, reference_progress   # references and knowledge (PPY-617c64, PPY-08bb30)
 from .mcp_knowledge import StaffKnowledge
 from .mcp_discovery import StaffDiscovery   # PPY-388a28: stories list/search, references list/search
 from .mcp_automation_commands import StaffAutomationCommands   # PPY-50ce3b: procedures, monitors, announcements, assignments create
@@ -228,6 +237,28 @@ from .mcp_story_commands import StaffStoryCommands   # stories group (PPY-617c64
 from .staff_visuals import StaffFigureCommands, StaffImageCommands   # PPY-9ee137: images and figures
 from .staff_guidelines import StaffGuidelineCommands   # PPY-9ee137: guidelines
 from .staff_system import StaffSystemReads   # PPY-7f1d9e: system
+
+
+DIRECT_REVIEW_REFERENCE_MUTATION = """mutation ReviewReference($referenceId: ID!, $action: String!, $note: String, $reasonCode: String, $agentLabel: String) {
+  reviewReferenceCuration(referenceId: $referenceId, action: $action, note: $note, reasonCode: $reasonCode, agentLabel: $agentLabel) {
+    ok action referenceId status reasonCode
+  }
+}"""
+DIRECT_REFERENCE_STARS_MUTATION = """mutation SetReferenceStars($referenceId: ID!, $stars: Int, $agentLabel: String) {
+  setReferenceStars(referenceId: $referenceId, stars: $stars, agentLabel: $agentLabel) {
+    ok referenceId stars status
+  }
+}"""
+
+
+def signed_in_agent_label(principal: Principal) -> str | None:
+    """The agent product named in the declared provenance, for the via note ("Ryan via cli (Claude)"); None when a person runs the CLI."""
+    if not principal.is_agent:
+        return None
+    from .story_provenance import current_provenance
+
+    product = (current_provenance() or {}).get("agentProduct")
+    return product.strip() if isinstance(product, str) and product.strip() else "an agent"
 
 
 class StaffReads(
@@ -251,8 +282,14 @@ class StaffReads(
     # Whether the verified identity is in the site's admin group (the hosted handler sets it from the ID token; the CLI from the signed-in token). The system reads need it.
     site_admin = False
 
-    def __init__(self, client: Any, *, single_publication: bool = False):
+    #: True only for the CLI's signed-in lane: the session is a person's own (an editor or admin), so Reference decisions and ratings go through the
+    #: person's direct routes (``reviewReferenceCuration``, ``setReferenceStars``), recorded as that person with a via note, even when the CLI is run by an
+    #: agent. The agent routes belong to the hosted MCP's own agent client and refuse a CLI session by design (category-action ``requireAgentReferenceDecisions``).
+    decides_as_signed_in_person = False
+
+    def __init__(self, client: Any, *, single_publication: bool = False, decides_as_signed_in_person: bool = False):
         self.client = client
+        self.decides_as_signed_in_person = decides_as_signed_in_person
         # The backend's own declaration that it serves one publication (PAPYRUS_SINGLE_PUBLICATION_BACKEND=true, docs/multi-tenancy.md).
         self.single_publication = single_publication
 
@@ -261,6 +298,10 @@ class StaffReads(
         # serves one publication; a shared backend never does.
         if getattr(self.client, "tenant_id", None) and not self.single_publication:
             raise ToolForbidden("References are unavailable without a tenant ownership key.")
+
+    def _rows_lack_owner(self) -> bool:
+        """Whether this backend cannot show that a row with no tenant key is its own: it carries a tenant and has not declared that it serves one publication."""
+        return bool(getattr(self.client, "tenant_id", None)) and not self.single_publication
 
     def _reference_belongs(self, row: dict) -> None:
         """A row stamped for another tenant is never this backend's, whatever the declaration says."""
@@ -285,9 +326,21 @@ class StaffReads(
         if len(rows) != 1 or not rows[0].get("updatedAt"):
             raise NotFound(f"Reference {_shown(lineageId)} was not found, or has no single current version.")
         self._reference_belongs(rows[0])
-        return {"reference": _reference_card(rows[0])}
+        card = _reference_card(rows[0])
+        card["section"] = self._section_of(card.get("curationSectionId"))
+        card["intake"] = reference_progress(card)
+        return {"reference": card}
 
-    def reference_decide(self, principal: Principal, *, lineageId: str, expectedCurrentVersionId: str,
+    def _section_of(self, section_id: str | None) -> dict | None:
+        """The Reference's section as ``{id, title}`` (the title is read from the site's sections, two index reads, only when it has one)."""
+        if not section_id:
+            return None
+        from .reference_section import sections_of
+
+        found = next((row for row in sections_of(self.client) if str(row.get("id")) == section_id), None)
+        return {"id": section_id, "title": (found or {}).get("title") or (found or {}).get("shortTitle")}
+
+    def _decide_reference(self, principal: Principal, *, lineageId: str, expectedCurrentVersionId: str,
                          expectedRevision: str, decision: str, note: str | None = None, reasonCode: str | None = None) -> dict:
         self._reference_scope()
         if decision == "reject" and not (note or "").strip():
@@ -297,6 +350,13 @@ class StaffReads(
         current = self.reference_get(principal, lineageId=lineageId)["reference"]
         if current["id"] != expectedCurrentVersionId or current["updatedAt"] != expectedRevision:
             raise StaleRevision("The Reference changed. Refresh the card and try again.")
+        if self.decides_as_signed_in_person:
+            direct = self.client.graphql(DIRECT_REVIEW_REFERENCE_MUTATION, {"referenceId": expectedCurrentVersionId, "action": decision, "note": note,
+                                                                           "reasonCode": reasonCode, "agentLabel": signed_in_agent_label(principal)})
+            answer = direct.get("reviewReferenceCuration")
+            if not isinstance(answer, dict) or not answer.get("ok"):
+                raise RuntimeError("The site did not confirm the Reference decision.")
+            return {"decision": answer, **self.reference_get(principal, lineageId=lineageId)}
         mutation = """mutation AgentReviewReference($referenceId: ID!, $lineageId: ID!, $expectedRevision: String!, $action: String!, $note: String, $reasonCode: String) {
           agentReviewReferenceCuration(referenceId: $referenceId, lineageId: $lineageId, expectedRevision: $expectedRevision, action: $action, note: $note, reasonCode: $reasonCode) {
             ok action referenceId status reasonCode
@@ -309,12 +369,20 @@ class StaffReads(
             raise RuntimeError("The site did not confirm the Reference decision.")
         return {"decision": answer, **self.reference_get(principal, lineageId=lineageId)}
 
-    def reference_star(self, principal: Principal, *, lineageId: str, expectedCurrentVersionId: str,
+    def reference_approve(self, principal: Principal, **arguments: Any) -> dict:
+        return self._decide_reference(principal, **arguments)
+
+    def reference_reject(self, principal: Principal, **arguments: Any) -> dict:
+        return self._decide_reference(principal, **arguments)
+
+    def reference_set_rating(self, principal: Principal, *, lineageId: str, expectedCurrentVersionId: str,
                        expectedRevision: str, stars: int) -> dict:
         self._reference_scope()
         current = self.reference_get(principal, lineageId=lineageId)["reference"]
         if current["id"] != expectedCurrentVersionId or current["updatedAt"] != expectedRevision:
             raise StaleRevision("The Reference changed. Refresh the card and try again.")
+        if self.decides_as_signed_in_person:
+            return self._direct_stars(principal, lineageId, expectedCurrentVersionId, stars)
         mutation = """mutation AgentReferenceStars($referenceId: ID!, $lineageId: ID!, $stars: Int!, $expectedRevision: String!) {
           agentSetReferenceStars(referenceId: $referenceId, lineageId: $lineageId, stars: $stars, expectedRevision: $expectedRevision) {
             ok referenceId stars status
@@ -325,6 +393,13 @@ class StaffReads(
         if not (result.get("agentSetReferenceStars") or {}).get("ok"):
             raise RuntimeError("The site did not confirm the Reference rating.")
         return {"rating": result["agentSetReferenceStars"], **self.reference_get(principal, lineageId=lineageId)}
+
+    def _direct_stars(self, principal: Principal, lineage_id: str, reference_id: str, stars: int | None) -> dict:
+        """Rate (1 to 5) or clear (``None``) as the signed-in person, through the editors' own ``setReferenceStars``."""
+        result = self.client.graphql(DIRECT_REFERENCE_STARS_MUTATION, {"referenceId": reference_id, "stars": stars, "agentLabel": signed_in_agent_label(principal)})
+        if not (result.get("setReferenceStars") or {}).get("ok"):
+            raise RuntimeError("The site did not confirm the Reference rating.")
+        return {"rating": result["setReferenceStars"], **self.reference_get(principal, lineageId=lineage_id)}
 
     def _story_versions(self, lineage_id: str) -> list[dict]:
         from .editorial_context import _check_tenant
@@ -446,46 +521,53 @@ class StaffReads(
             raise StaleRevision("The Story changed. Read it again and retry with the new revision.")
         return current, revision
 
-    def story_star(self, principal: Principal, *, lineageId: str, stars: int, expectedCurrentVersionId: str | None = None,
+    def story_set_rating(self, principal: Principal, *, lineageId: str, stars: int, expectedCurrentVersionId: str | None = None,
                    expectedRevision: str | None = None, dryRun: bool = False, agentLabel: str | None = None) -> dict:
         current, revision = self._checked_story(principal, lineageId, expectedCurrentVersionId, expectedRevision)
         result = {"lineageId": lineageId, "previous": current.get("starRating") or 0, "stars": stars, "applied": False}
         if dryRun:
             return result
-        query = """mutation AgentStoryStars($itemId: ID!, $lineageId: ID!, $stars: Int!, $expectedUpdatedAt: String!, $expectedStarRevision: String, $agentLabel: String) {
-          agentSetItemStars(itemId: $itemId, lineageId: $lineageId, stars: $stars, expectedUpdatedAt: $expectedUpdatedAt, expectedStarRevision: $expectedStarRevision, agentLabel: $agentLabel) {
+        from .story_provenance import current_provenance
+        from uuid import uuid4
+
+        query = """mutation AgentStoryStars($itemId: ID!, $lineageId: ID!, $stars: Int!, $expectedUpdatedAt: String!, $expectedStarRevision: String, $agentLabel: String, $provenance: StoryActorProvenanceInput!, $operationId: String!) {
+          agentSetItemStars(itemId: $itemId, lineageId: $lineageId, stars: $stars, expectedUpdatedAt: $expectedUpdatedAt, expectedStarRevision: $expectedStarRevision, agentLabel: $agentLabel, provenance: $provenance, operationId: $operationId) {
             ok itemId lineageId stars
           }
         }"""
         answer = self.client.graphql(query, {"itemId": expectedCurrentVersionId, "lineageId": lineageId, "stars": stars, "expectedUpdatedAt": revision[0],
-                                             "expectedStarRevision": revision[1], "agentLabel": agentLabel})
+                                             "expectedStarRevision": revision[1], "agentLabel": agentLabel, "provenance": current_provenance(), "operationId": str(uuid4())})
         if not (answer.get("agentSetItemStars") or {}).get("ok"):
             raise RuntimeError("The site did not confirm the Story rating.")
         return {**self._story_current(principal, lineageId=lineageId), **result, "applied": True}
 
     def story_clear_rating(self, principal: Principal, *, lineageId: str, expectedCurrentVersionId: str, expectedRevision: str) -> dict:
-        """Remove the Story's rating through the same atomic conditional write as ``story_star``."""
+        """Remove the Story's rating through the same atomic conditional write as ``story_set_rating``."""
         current, revision = self._checked_story(principal, lineageId, expectedCurrentVersionId, expectedRevision)
-        query = """mutation AgentStoryClearStars($itemId: ID!, $lineageId: ID!, $expectedUpdatedAt: String!, $expectedStarRevision: String) {
-          agentSetItemStars(itemId: $itemId, lineageId: $lineageId, stars: 0, clear: true, expectedUpdatedAt: $expectedUpdatedAt, expectedStarRevision: $expectedStarRevision) {
+        from .story_provenance import current_provenance
+        from uuid import uuid4
+
+        query = """mutation AgentStoryClearStars($itemId: ID!, $lineageId: ID!, $expectedUpdatedAt: String!, $expectedStarRevision: String, $provenance: StoryActorProvenanceInput!, $operationId: String!) {
+          agentSetItemStars(itemId: $itemId, lineageId: $lineageId, stars: 0, clear: true, expectedUpdatedAt: $expectedUpdatedAt, expectedStarRevision: $expectedStarRevision, provenance: $provenance, operationId: $operationId) {
             ok itemId lineageId stars
           }
         }"""
-        answer = self.client.graphql(query, {"itemId": expectedCurrentVersionId, "lineageId": lineageId, "expectedUpdatedAt": revision[0], "expectedStarRevision": revision[1]})
+        answer = self.client.graphql(query, {"itemId": expectedCurrentVersionId, "lineageId": lineageId, "expectedUpdatedAt": revision[0], "expectedStarRevision": revision[1],
+                                             "provenance": current_provenance(), "operationId": str(uuid4())})
         if not (answer.get("agentSetItemStars") or {}).get("ok"):
             raise RuntimeError("The site did not confirm clearing the Story rating.")
         return {**self._story_current(principal, lineageId=lineageId), "lineageId": lineageId, "previous": current.get("starRating") or 0, "stars": 0, "applied": True}
 
-    def story_versions(self, principal: Principal, *, lineageId: str) -> dict:
+    def story_list_versions(self, principal: Principal, *, lineageId: str) -> dict:
         rows = self._story_versions(lineageId)
         if not rows:
             raise NotFound(f"Story {_shown(lineageId)} was not found.")
         return {"versions": [_version_fields(row) for row in sorted(rows, key=lambda r: int(r.get("versionNumber") or 0), reverse=True)],
                 "note": "Metadata only. Read one version's text with stories show and its version number."}
 
-    def story_evidence(self, principal: Principal, *, lineageId: str, limit: int = 20, nextToken: str | None = None) -> dict:
+    def story_list_evidence(self, principal: Principal, *, lineageId: str, limit: int = 20, nextToken: str | None = None) -> dict:
         self._story_current(principal, lineageId=lineageId)
-        if getattr(self.client, "tenant_id", None):
+        if self._rows_lack_owner():
             raise ToolForbidden("Reference evidence has no tenant ownership key.")
         operation = """query StoryEvidence($subjectStateKey: String!, $limit: Int!, $nextToken: String) {
           listSemanticRelationsBySubjectState(subjectStateKey: $subjectStateKey, limit: $limit, nextToken: $nextToken) {
@@ -510,7 +592,7 @@ class StaffReads(
     #: include it. Any other step is done by a person or on the Papyrus command line.
     _STEP_COMMANDS = {"draft": "stories save-revision", "rated": "stories set-rating", "publish": "stories request-publish"}
 
-    def story_next(self, principal: Principal, *, lineageId: str, verbose: bool = False) -> dict:
+    def story_next_steps(self, principal: Principal, *, lineageId: str, verbose: bool = False) -> dict:
         from .item_stars import item_stars
         from .newsroom_process import _metadata_of, assess
         versions = self._story_versions(lineageId)
@@ -576,7 +658,7 @@ class StaffReads(
             from .assignments_commands import operator_assignment_show
 
             return operator_assignment_show(self.client, id)
-        if getattr(self.client, "tenant_id", None):
+        if self._rows_lack_owner():
             raise ToolForbidden("Assignments lack a tenant ownership key.")
         row = self.client.get_record("Assignment", id)
         if row is None or not row.get("itemLineageId"):
@@ -596,7 +678,7 @@ class StaffReads(
         if storyLineageId is None:
             raise InvalidArgument("Missing required argument: storyLineageId.", field="storyLineageId")
         self._story_current(principal, lineageId=storyLineageId)
-        if getattr(self.client, "tenant_id", None):
+        if self._rows_lack_owner():
             raise ToolForbidden("Assignment indexes lack a tenant ownership key.")
         operation = """query StoryAssignments($itemLineageId: ID!, $limit: Int!, $nextToken: String) {
           listAssignmentsByItemLineageAndCreatedAt(itemLineageId: $itemLineageId, limit: $limit, nextToken: $nextToken) {
@@ -613,7 +695,7 @@ class StaffReads(
                 and (queue is None or row.get("queueKey") == queue) and (section is None or assignment_section_key(row) == section)]
         return {"assignments": [self._assignment(row) for row in rows], "nextToken": page.get("nextToken")}
 
-    def concept_get(self, principal: Principal, *, id: str) -> dict:
+    def knowledge_concept_show(self, principal: Principal, *, id: str) -> dict:
         self._reference_scope()  # SemanticNode, like Reference, has no tenant key.
         page = self._concept_page({"and": [{"lineageId": {"eq": id}}, {"versionState": {"eq": "current"}}]}, 100, None)
         if page.get("nextToken") or len(page.get("items", [])) != 1:
@@ -629,7 +711,7 @@ class StaffReads(
         }"""
         return self.client.graphql(operation, {"limit": limit, "nextToken": token, "filter": filter_}).get("listSemanticNodes") or {}
 
-    def concept_search(self, principal: Principal, *, query: str | None = None, limit: int | None = None, nextToken: str | None = None, list: bool = False) -> dict:
+    def knowledge_concept_search(self, principal: Principal, *, query: str | None = None, limit: int | None = None, nextToken: str | None = None, list: bool = False) -> dict:
         """Accepted Concepts by name, and by meaning where the site has an embedding index; with ``list`` every accepted Concept, alphabetically."""
         from .concept_search import default_provider, search_concepts
 
@@ -650,7 +732,7 @@ class StaffReads(
         subject = review.get("subject") or {}
         if not isinstance(subject, dict):
             raise ValueError("Review subject is invalid.")
-        if getattr(self.client, "tenant_id", None):
+        if self._rows_lack_owner():
             if subject.get("type") != "story" or not subject.get("id"):
                 raise ToolForbidden("Review has no scoped Story.")
             self._story_current(principal, lineageId=subject["id"])
@@ -661,7 +743,7 @@ class StaffReads(
             from .review_requests import get_review
 
             return {"review": get_review(self.client, id)}
-        if getattr(self.client, "tenant_id", None):
+        if self._rows_lack_owner():
             raise ToolForbidden("Reviews lack a tenant ownership key.")
         row = self.client.get_record("ReviewRequest", id)
         if not row:
@@ -676,7 +758,7 @@ class StaffReads(
             return operator_review_answer(self.client, id, decision=decision, feedback=feedback, steer=steer, by=principal.subject if principal.subject not in ("operator", "cli") else None)
         if expectedRevision is None:
             raise InvalidArgument("Missing required argument: expectedRevision.", field="expectedRevision")
-        if getattr(self.client, "tenant_id", None):
+        if self._rows_lack_owner():
             raise ToolForbidden("Reviews lack a tenant ownership key.")
         from .review_requests import answer_review
         from .operator_errors import GraphQLRequestError
@@ -686,7 +768,7 @@ class StaffReads(
             def get_record(self, model: str, record_id: str):
                 return client.get_record(model, record_id)
 
-            def update_record(self, model: str, payload: dict):
+            def update_record_if(self, model: str, payload: dict, condition: dict):
                 if model != "ReviewRequest" or payload.get("id") != id:
                     raise ValueError("Unexpected review update.")
                 operation = """mutation ConditionalReview($input: UpdateReviewRequestInput!, $condition: ModelReviewRequestConditionInput) {
@@ -694,13 +776,14 @@ class StaffReads(
                 }"""
                 try:
                     result = client.graphql(operation, {"input": payload, "condition": {
-                        "state": {"eq": "open"}, "updatedAt": {"eq": expectedRevision}}})
+                        **condition, "updatedAt": {"eq": expectedRevision}}})
                 except GraphQLRequestError as error:
                     if "ConditionalCheckFailed" in str(error):
                         raise StaleRevision("The review changed. Read it again and retry.") from error
                     raise
                 if not result.get("updateReviewRequest"):
                     raise StaleRevision("The review changed. Read it again and retry.")
+                return True
 
         row = client.get_record("ReviewRequest", id)
         if not row or row.get("state") != "open" or row.get("updatedAt") != expectedRevision:
@@ -735,7 +818,7 @@ class StaffReads(
                     raise InvalidArgument(f"Missing required argument: {name}.", field=name)
         if raisedBy is not None:
             raise InvalidArgument("Invalid argument: raisedBy. It is only available on the command line.", field="raisedBy")
-        if getattr(self.client, "tenant_id", None):
+        if self._rows_lack_owner():
             raise ToolForbidden("Reviews lack a tenant ownership key.")
         from .review_requests import STATES, read_review, rows_in_state
         if state is not None and state not in STATES:
@@ -800,23 +883,35 @@ class ReaderSteeringInvoke:
 # --- The papyrus and papyrus_write tools (PPY-b46a52) ------------------------------------------------------------------------------------------------
 
 UNIFIED_TOOLS = ("papyrus", "papyrus_write")
+SESSION_HELP = ("Supply provenance on reads and writes, or configure the X-Papyrus-Provenance HTTP header for this connection. "
+                "For setup examples call papyrus guide provenance.")
 
 UNIFIED_SCHEMA = {"type": "object",
                   "properties": {"command": {"type": "string", "maxLength": 4000}, "argv": {"type": "array", "items": {"type": "string"}, "maxItems": 64},
-                                 "body": {"type": "string"}, "site": {"type": "string", "minLength": 1}},
+                                 "body": {"type": "string"}, "site": {"type": "string", "minLength": 1},
+                                 "provenance": {"type": "object", "description": "Declare the actor for this call when the connection has no X-Papyrus-Provenance header.",
+                                                "properties": {"actorKind": {"enum": ["agent", "person"]},
+                                                               "executionMode": {"enum": ["interactive", "autonomous"]},
+                                                               "agentVendor": {"type": "string"}, "agentProduct": {"type": "string"},
+                                                               "modelName": {"type": "string"}, "modelVersion": {"type": "string"},
+                                                               "modelVersionStatus": {"enum": ["reported", "unavailable"]}},
+                                                "required": ["actorKind"], "additionalProperties": False}},
                   "additionalProperties": False}
 
 PAPYRUS_DESCRIPTION = (
-    "Papyrus newsroom, read side. Runs one Papyrus command per call, in the papyrus CLI grammar: `<group> [<sub-noun>] <verb> [<id>] [--flag value]`. "
-    "Pass `command` as one line (quoted like a shell line, never run by one) or `argv` as a list of words. Long Markdown goes in `body`. "
-    "This tool runs [read] commands; [write] commands use the same words on papyrus_write. Groups: {groups}. "
+    "Read the newsroom with one CLI command per call: `<group> [<sub-noun>] <verb> [<id>] [--flag value]`. "
+    "Pass shell-quoted `command` or an `argv` array. Put long Markdown in `body`. "
+    "Use papyrus_write for [write] commands. Groups: {groups}. "
     "Start with `help`, then `<group> --help`, then `<group> <verb> --help` for flags and examples; `guide --list` lists workflow recipes. "
-    "Writes quote the `--version-id` and `--revision` that `show` returns, so read before writing. This server serves one site; `--site` is optional. "
+    "For writes, quote the `--version-id` and `--revision` returned by `show`. This server serves one site; `--site` is optional. "
     "Errors return `{{ok:false, error:{{code, message, usage}}}}`; `usage` is the exact line to fix the call.")
 
 PAPYRUS_WRITE_DESCRIPTION = (
     "Papyrus newsroom, write side: the papyrus grammar for [write] commands only (approve, reject, set-rating, save-revision, request-publish, answer). "
     "Read first with papyrus: `show` returns the `--version-id` and `--revision` every write must quote, and a stale one is refused with `stale_revision`. "
+    "Configure X-Papyrus-Provenance on your connection or provide provenance for each command, including reads. AI must declare actorKind agent, executionMode interactive or autonomous, agentVendor, agentProduct, "
+    "modelName and modelVersionStatus. Send modelVersion for a reported version. Use unavailable if the provider withholds it. "
+    "An AI acting for a person still declares itself an agent. "
     "Pass `command` or `argv`; put Story Markdown in `body`, never in the command line. Run `<group> <verb> --help` on papyrus for flags. "
     "Errors return `{{ok:false, error:{{code, message, usage}}}}`.")
 
@@ -839,7 +934,7 @@ def _listed(verb: Verb, staff: Any) -> bool:
 def _unified_definitions(staff: Any) -> list[dict]:
     runnable = [verb for verb in GRAMMAR if _listed(verb, staff)]
     groups = ", ".join(f"{group.name} ({group.summary.rstrip('.')})" for group in GROUPS if any(verb.noun == group.name for verb in runnable))
-    tools = [{"name": "papyrus", "title": "Papyrus (read)", "description": PAPYRUS_DESCRIPTION.format(groups=groups or "none"), "inputSchema": UNIFIED_SCHEMA,
+    tools = [{"name": "papyrus", "title": "Papyrus (read)", "description": PAPYRUS_DESCRIPTION.format(groups=groups or "none") + " " + SESSION_HELP, "inputSchema": UNIFIED_SCHEMA,
               "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}}]
     if any(verb.access == "write" for verb in runnable):
         tools.append({"name": "papyrus_write", "title": "Papyrus (write)", "description": PAPYRUS_WRITE_DESCRIPTION.format(), "inputSchema": UNIFIED_SCHEMA,
@@ -853,7 +948,7 @@ def _unified_input(arguments: Any) -> tuple[str | None, list[str] | None, str | 
         raise CommandLineError("invalid_request", "Expected an object with command or argv.", usage)
     unknown = sorted(set(arguments) - set(UNIFIED_SCHEMA["properties"]))
     if unknown:
-        raise CommandLineError("invalid_request", f"Unknown input {_shown(unknown[0])}. This tool accepts command, argv, body and site.", usage)
+        raise CommandLineError("invalid_request", f"Unknown input {_shown(unknown[0])}. This tool accepts command, argv, body, site and provenance.", usage)
     command, argv, body, site = (arguments.get(key) for key in ("command", "argv", "body", "site"))
     if ((command is not None and not isinstance(command, str)) or (body is not None and not isinstance(body, str))
             or (site is not None and (not isinstance(site, str) or not site.strip()))
@@ -886,26 +981,34 @@ def call_unified_tool(principal: Principal, name: str, arguments: dict, *, staff
     try:
         command, argv, body, site = _unified_input(arguments)
         tokens = argv if argv is not None else tokenize(command or "")
-        parsed = parse_command(tokens, body=body, site=site, runnable=lambda verb: _runnable(verb, staff))
+        parsed = parse_command(tokens, body=body, site=site, runnable=lambda verb: _runnable(verb, staff), tool=name)
         if parsed.site is not None and _normal_site(parsed.site) not in staff.site_names:
             names = sorted(staff.site_names)
             raise CommandLineError("unknown_site", f"This server serves {names[0]} only; omit --site." if names else "This server serves one site; omit --site.", "papyrus help")
         if isinstance(parsed, Help):
             return {"ok": True, "result": {"text": render_help(parsed.path, lambda verb: _listed(verb, staff))}}
         if isinstance(parsed, Guide):
-            return {"ok": True, "result": {"topics": guide_topics()} if parsed.topic is None else guide_topic(parsed.topic)}
+            listed = lambda verb: _listed(verb, staff)
+            return {"ok": True, "result": {"topics": guide_topics(listed)} if parsed.topic is None else guide_topic(parsed.topic, listed)}
         verb = parsed.verb
         if verb.lane == OPERATOR_WRITE:
             raise CommandLineError("forbidden", "CLI-only command.", usage_line(verb))
         if verb.lane == SYSTEM_READ and not getattr(staff, "site_admin", False):
             raise CommandLineError("forbidden", f"papyrus {verb.words} is for the site's admin group (admin). Ask an admin, or run it on the command line with operator credentials.", usage_line(verb))
-        if (name == "papyrus") != (verb.access == "read"):
-            other = "papyrus_write" if verb.access == "write" else "papyrus"
-            raise CommandLineError("wrong_tool", f"papyrus {verb.words} {'writes' if verb.access == 'write' else 'reads'}. Run it with {other}.", usage_line(verb))
     except CommandLineError as error:
         return error.envelope()
     try:
-        result = run_command(principal, verb, parsed.arguments, staff=staff)
+        from .story_provenance import declaration, editing_as
+        try:
+            actor = declaration(arguments.get("provenance"), agent_only=principal.is_agent)
+        except ValueError as error:
+            return CommandLineError("invalid_provenance", str(error), usage_line(verb)).envelope()
+        if actor["actorKind"] == "agent" and not principal.is_agent:
+            from dataclasses import replace
+
+            principal = replace(principal, is_agent=True)
+        with editing_as(actor):
+            result = run_command(principal, verb, parsed.arguments, staff=staff)
     except Exception as error:
         try:
             error.papyrus_usage = usage_line(verb)

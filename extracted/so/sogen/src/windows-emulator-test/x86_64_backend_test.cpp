@@ -29,6 +29,12 @@ namespace sogen::test
         constexpr size_t test_range_size = 0x70000;
 #endif
 
+#if defined(__x86_64__) || defined(_M_X64)
+        constexpr bool host_is_x86_64 = true;
+#else
+        constexpr bool host_is_x86_64 = false;
+#endif
+
         // Backends that place guest memory at its host address only accept some ranges, so the memory manager picks
         // one large enough for every test and gives it back for the tests to allocate inside.
         uint64_t find_test_range(memory_manager& memory)
@@ -306,6 +312,119 @@ namespace sogen::test
         EXPECT_EQ(machine->read_memory<uint64_t>(data_address + 8), 0x22u);
     }
 
+    TEST_F(X8664BackendTest, CpuidReportsBasicLeavesAndSse2)
+    {
+        if (!host_is_x86_64 && get_x86_64_emulator_backend_from_environment() == backend_type::icicle)
+        {
+            GTEST_SKIP() << "The " << machine->get_name() << " backend only describes the host processor on x86-64 hosts";
+        }
+
+        constexpr uint32_t sse2 = 1u << 26;
+        // xor ecx, ecx; xor eax, eax; cpuid; mov r8d, eax; mov eax, 1; xor ecx, ecx; cpuid; mov r9d, edx; syscall
+        load_code(std::array<uint8_t, 24>{0x31, 0xC9, 0x31, 0xC0, 0x0F, 0xA2, 0x41, 0x89, 0xC0, 0xB8, 0x01, 0x00,
+                                          0x00, 0x00, 0x31, 0xC9, 0x0F, 0xA2, 0x41, 0x89, 0xD1, 0x0F, 0x05, 0x90});
+        stop_on_syscall();
+
+        machine->start();
+        EXPECT_GE(machine->reg<uint32_t>(x86_register::r8d), 1u);
+        EXPECT_EQ(machine->reg<uint32_t>(x86_register::r9d) & sse2, sse2);
+    }
+
+    TEST_F(X8664BackendTest, AdvertisedExtensionsRun)
+    {
+        struct extension
+        {
+            const char* name;
+            bool leaf_7;
+            uint32_t bit;
+            std::vector<uint8_t> code;
+        };
+
+        const std::vector<extension> extensions{
+            {"SSE3", false, 0, {0xF2, 0x0F, 0xF0, 0x07}},                  // lddqu xmm0, [rdi]
+            {"PCLMULQDQ", false, 1, {0x66, 0x0F, 0x3A, 0x44, 0xC1, 0x00}}, // pclmulqdq xmm0, xmm1, 0
+            {"SSSE3", false, 9, {0x66, 0x0F, 0x38, 0x00, 0xC1}},           // pshufb xmm0, xmm1
+            {"SSE4.1", false, 19, {0x66, 0x0F, 0x38, 0x30, 0xC1}},         // pmovzxbw xmm0, xmm1
+            {"SSE4.2", false, 20, {0xF2, 0x0F, 0x38, 0xF1, 0xC1}},         // crc32 eax, ecx
+            {"MOVBE", false, 22, {0x0F, 0x38, 0xF0, 0x07}},                // movbe eax, [rdi]
+            {"POPCNT", false, 23, {0xF3, 0x0F, 0xB8, 0xC1}},               // popcnt eax, ecx
+            {"AES", false, 25, {0x66, 0x0F, 0x38, 0xDC, 0xC1}},            // aesenc xmm0, xmm1
+            {"RDRAND", false, 30, {0x0F, 0xC7, 0xF0}},                     // rdrand eax
+            {"BMI1", true, 3, {0xC4, 0xE2, 0x70, 0xF2, 0xC2}},             // andn eax, ecx, edx
+            {"BMI2", true, 8, {0xC4, 0xE2, 0x71, 0xF7, 0xC2}},             // shlx eax, edx, ecx
+            {"RDSEED", true, 18, {0x0F, 0xC7, 0xF8}},                      // rdseed eax
+            {"ADX", true, 19, {0x66, 0x0F, 0x38, 0xF6, 0xC1}},             // adcx eax, ecx
+            {"SHA", true, 29, {0x0F, 0x38, 0xC9, 0xC1}},                   // sha1msg1 xmm0, xmm1
+        };
+
+        constexpr uint64_t routines = 0x100;
+        constexpr uint64_t routine_size = 0x20;
+        for (size_t i = 0; i < extensions.size(); ++i)
+        {
+            auto code = extensions[i].code;
+            code.insert(code.end(), {0x0F, 0x05}); // syscall
+            machine->write_memory(code_address + routines + routine_size * i, code.data(), code.size());
+        }
+
+        // xor ecx, ecx; xor eax, eax; cpuid; mov r10d, eax; mov eax, 1; xor ecx, ecx; cpuid; mov r8d, ecx;
+        // mov eax, 7; xor ecx, ecx; cpuid; mov r9d, ebx; syscall
+        load_code(std::array<uint8_t, 35>{0x31, 0xC9, 0x31, 0xC0, 0x0F, 0xA2, 0x41, 0x89, 0xC2, 0xB8, 0x01, 0x00,
+                                          0x00, 0x00, 0x31, 0xC9, 0x0F, 0xA2, 0x41, 0x89, 0xC8, 0xB8, 0x07, 0x00,
+                                          0x00, 0x00, 0x31, 0xC9, 0x0F, 0xA2, 0x41, 0x89, 0xD9, 0x0F, 0x05});
+        stop_on_syscall();
+
+        machine->start();
+        const auto leaf_1_ecx = machine->reg<uint32_t>(x86_register::r8d);
+        const auto leaf_7_ebx = machine->reg<uint32_t>(x86_register::r10d) >= 7 ? machine->reg<uint32_t>(x86_register::r9d) : 0;
+
+        for (size_t i = 0; i < extensions.size(); ++i)
+        {
+            const auto& extension = extensions[i];
+            if (((extension.leaf_7 ? leaf_7_ebx : leaf_1_ecx) & (1u << extension.bit)) == 0)
+            {
+                continue;
+            }
+
+            machine->reg(x86_register::rip, code_address + routines + routine_size * i);
+            machine->reg(x86_register::rdi, data_address);
+            this->syscall_reached = false;
+            EXPECT_NO_THROW(machine->start()) << extension.name;
+            EXPECT_TRUE(this->syscall_reached) << extension.name;
+        }
+    }
+
+    TEST_F(X8664BackendTest, TimestampCounterHooksSupplyTheCounter)
+    {
+        // rdtsc; mov r8d, eax; mov r9d, edx; rdtscp; mov r10d, ecx; syscall
+        load_code(std::array<uint8_t, 19>{0x0F, 0x31, 0x41, 0x89, 0xC0, 0x41, 0x89, 0xD1, 0x0F, 0x01, 0xF9, 0x41, 0x89, 0xCA, 0x0F, 0x05,
+                                          0x90, 0x90, 0x90});
+        const auto* rdtsc = machine->hook_instruction(x86_hookable_instructions::rdtsc, [](cpu_interface& raw, uint64_t) {
+            auto& cpu = dynamic_cast<x86_64_cpu&>(raw);
+            cpu.reg(x86_register::rax, 0x11111111u);
+            cpu.reg(x86_register::rdx, 0x22222222u);
+            return instruction_hook_continuation::skip_instruction;
+        });
+        const auto* rdtscp = machine->hook_instruction(x86_hookable_instructions::rdtscp, [](cpu_interface& raw, uint64_t) {
+            auto& cpu = dynamic_cast<x86_64_cpu&>(raw);
+            cpu.reg(x86_register::rax, 0x33333333u);
+            cpu.reg(x86_register::rdx, 0x44444444u);
+            cpu.reg(x86_register::rcx, 5u);
+            return instruction_hook_continuation::skip_instruction;
+        });
+        if (!rdtsc || !rdtscp)
+        {
+            GTEST_SKIP() << "The " << machine->get_name() << " backend cannot hook the timestamp counter";
+        }
+        stop_on_syscall();
+
+        machine->start();
+        EXPECT_EQ(machine->reg<uint32_t>(x86_register::r8d), 0x11111111u);
+        EXPECT_EQ(machine->reg<uint32_t>(x86_register::r9d), 0x22222222u);
+        EXPECT_EQ(machine->reg<uint32_t>(x86_register::eax), 0x33333333u);
+        EXPECT_EQ(machine->reg<uint32_t>(x86_register::edx), 0x44444444u);
+        EXPECT_EQ(machine->reg<uint32_t>(x86_register::r10d), 5u);
+    }
+
     TEST_F(X8664BackendTest, BreakpointsAndSoftwareInterruptsReachTheInterruptHook)
     {
         // int3; int 0x29; mov eax, 1; syscall
@@ -344,6 +463,52 @@ namespace sogen::test
         machine->start();
         EXPECT_EQ(invalid, 1);
         EXPECT_EQ(machine->reg<uint32_t>(x86_register::eax), 5u);
+    }
+
+    TEST_F(X8664BackendTest, ClzeroRaisesInvalidOpcodeWhenCpuidHidesIt)
+    {
+        constexpr uint32_t clzero_leaf = 0x80000008;
+        constexpr uint32_t clzero = 1u << 0;
+        const auto clzero_leaf_address = code_address + 0x10;
+        const auto clzero_address = code_address + 0x20;
+        // mov eax, 0x80000000; cpuid; syscall
+        // mov eax, 0x80000008; xor ecx, ecx; cpuid; syscall
+        // clzero; mov eax, 9; syscall
+        load_code(std::array<uint8_t, 42>{0xB8, 0x00, 0x00, 0x00, 0x80, 0x0F, 0xA2, 0x0F, 0x05, 0x90, 0x90, 0x90, 0x90, 0x90,
+                                          0x90, 0x90, 0xB8, 0x08, 0x00, 0x00, 0x80, 0x31, 0xC9, 0x0F, 0xA2, 0x0F, 0x05, 0x90,
+                                          0x90, 0x90, 0x90, 0x90, 0x0F, 0x01, 0xFC, 0xB8, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05});
+        stop_on_syscall();
+        ASSERT_TRUE(run_to_syscall());
+        if (machine->reg<uint32_t>(x86_register::eax) >= clzero_leaf)
+        {
+            machine->reg(x86_register::rip, clzero_leaf_address);
+            ASSERT_TRUE(run_to_syscall());
+            if (machine->reg<uint32_t>(x86_register::ebx) & clzero)
+            {
+                GTEST_SKIP() << "The " << machine->get_name() << " backend advertises CLZERO";
+            }
+        }
+
+        int invalid_opcodes{};
+        const auto skip_clzero = [&](x86_64_cpu& cpu) {
+            ++invalid_opcodes;
+            EXPECT_EQ(cpu.read_instruction_pointer(), clzero_address);
+            cpu.reg(x86_register::rip, clzero_address + 3);
+        };
+        machine->hook_interrupt([&](cpu_interface& raw, const int interrupt) {
+            EXPECT_EQ(interrupt, 6);
+            skip_clzero(dynamic_cast<x86_64_cpu&>(raw));
+        });
+        machine->hook_instruction(x86_hookable_instructions::invalid, [&](cpu_interface& raw, uint64_t) {
+            skip_clzero(dynamic_cast<x86_64_cpu&>(raw));
+            return instruction_hook_continuation::skip_instruction;
+        });
+        machine->reg(x86_register::rax, data_address);
+        machine->reg(x86_register::rip, clzero_address);
+
+        ASSERT_TRUE(run_to_syscall());
+        EXPECT_EQ(invalid_opcodes, 1);
+        EXPECT_EQ(machine->reg<uint32_t>(x86_register::eax), 9u);
     }
 
     TEST_F(X8664BackendTest, MemoryFaultsReachTheViolationHookAtTheFaultingInstruction)
@@ -560,6 +725,25 @@ namespace sogen::test
         machine->start();
         EXPECT_TRUE(executed.empty());
         EXPECT_EQ(machine->reg<uint32_t>(x86_register::eax), 3u);
+    }
+
+    TEST_F(X8664BackendTest, HooksInstalledFromAnExecutionHookTakeEffect)
+    {
+        // nop; jmp next; next: mov rax, [rdi]; syscall
+        load_code(std::array<uint8_t, 8>{0x90, 0xEB, 0x00, 0x48, 0x8B, 0x07, 0x0F, 0x05});
+        machine->reg(x86_register::rdi, data_address);
+        std::vector<uint64_t> executed{};
+        std::vector<uint64_t> reads{};
+        machine->hook_memory_execution(code_address, [&](cpu_interface&, uint64_t) {
+            machine->hook_memory_execution(code_address + 3, [&](cpu_interface&, const uint64_t address) { executed.push_back(address); });
+            machine->hook_memory_read(data_address, 8,
+                                      [&](cpu_interface&, const uint64_t address, const void*, size_t) { reads.push_back(address); });
+        });
+        stop_on_syscall();
+
+        machine->start();
+        EXPECT_EQ(executed, std::vector<uint64_t>{code_address + 3});
+        EXPECT_EQ(reads, std::vector<uint64_t>{data_address});
     }
 
     TEST_F(X8664BackendTest, BasicBlockHooksReportEachBlockBeforeItRuns)
@@ -881,6 +1065,91 @@ namespace sogen::test
         EXPECT_EQ(machine->reg(x86_register::rax) & interrupt_enable, interrupt_enable);
     }
 
+    TEST_F(X8664BackendTest, PopToAStackRelativeDestinationUsesTheIncrementedStackPointer)
+    {
+        // push 0x11; push 0x22; push 0x33; pop qword ptr [rsp+8]; syscall
+        load_code(std::array<uint8_t, 13>{0x6A, 0x11, 0x6A, 0x22, 0x6A, 0x33, 0x8F, 0x44, 0x24, 0x08, 0x0F, 0x05, 0x90});
+        stop_on_syscall();
+        const auto initial_rsp = machine->reg(x86_register::rsp);
+
+        machine->start();
+        EXPECT_EQ(machine->reg(x86_register::rsp), initial_rsp - 16);
+        EXPECT_EQ(machine->read_memory<uint64_t>(initial_rsp - 8), 0x33u);
+        EXPECT_EQ(machine->read_memory<uint64_t>(initial_rsp - 16), 0x22u);
+    }
+
+    TEST_F(X8664BackendTest, PopToAFaultingDestinationLeavesTheStackPointerUnchanged)
+    {
+        ASSERT_TRUE(memory.allocate_memory(read_only_address, 0x1000, memory_permission::read));
+        // push 0x11; pop qword ptr [rdx]; syscall
+        load_code(std::array<uint8_t, 6>{0x6A, 0x11, 0x8F, 0x02, 0x0F, 0x05});
+        machine->reg(x86_register::rdx, read_only_address);
+        const auto pushed_rsp = machine->reg(x86_register::rsp) - 8;
+
+        std::vector<uint64_t> fault_rsps{};
+        machine->hook_memory_violation([&](cpu_interface& raw, uint64_t, size_t, const memory_operation operation, memory_violation_type) {
+            auto& cpu = dynamic_cast<x86_64_cpu&>(raw);
+            EXPECT_EQ(operation, memory_operation::write);
+            fault_rsps.push_back(cpu.reg(x86_register::rsp));
+            cpu.reg(x86_register::rip, cpu.read_instruction_pointer() + 2);
+            return memory_violation_continuation::resume;
+        });
+        stop_on_syscall();
+
+        ASSERT_TRUE(run_to_syscall());
+        EXPECT_EQ(fault_rsps, std::vector<uint64_t>{pushed_rsp});
+        EXPECT_EQ(machine->reg(x86_register::rsp), pushed_rsp);
+    }
+
+    TEST_F(X8664BackendTest, PopIntoTheStackPointerTakesThePoppedValue)
+    {
+        // push rcx; pop rsp (8F /0 with a register operand); syscall
+        load_code(std::array<uint8_t, 5>{0x51, 0x8F, 0xC4, 0x0F, 0x05});
+        const auto popped = stack_address + 0x100;
+        machine->reg(x86_register::rcx, popped);
+        stop_on_syscall();
+
+        machine->start();
+        EXPECT_EQ(machine->reg(x86_register::rsp), popped);
+    }
+
+    TEST_F(X8664BackendTest, ArithmeticSetsTheAuxiliaryCarryFlag)
+    {
+        constexpr uint64_t auxiliary_carry = 0x10;
+        const std::vector<std::pair<std::vector<uint8_t>, bool>> cases{
+            {{0xB0, 0x0F, 0x04, 0x01}, true},                         // mov al, 0x0F; add al, 1
+            {{0xB0, 0x01, 0x04, 0x01}, false},                        // mov al, 1; add al, 1
+            {{0xB0, 0x10, 0x2C, 0x01}, true},                         // mov al, 0x10; sub al, 1
+            {{0xB8, 0x0F, 0x00, 0x00, 0x00, 0xFF, 0xC0}, true},       // mov eax, 0x0F; inc eax
+            {{0xB8, 0x10, 0x00, 0x00, 0x00, 0xFF, 0xC8}, true},       // mov eax, 0x10; dec eax
+            {{0xB0, 0x01, 0xF6, 0xD8}, true},                         // mov al, 1; neg al
+            {{0xF9, 0xB0, 0x0E, 0x14, 0x01}, true},                   // stc; mov al, 0x0E; adc al, 1
+            {{0xF8, 0xB0, 0x08, 0x10, 0xC0}, true},                   // clc; mov al, 8; adc al, al
+            {{0xF9, 0xB0, 0x00, 0x18, 0xC0}, true},                   // stc; mov al, 0; sbb al, al
+            {{0xB0, 0x0F, 0x04, 0x01, 0x20, 0xC0}, false},            // mov al, 0x0F; add al, 1; and al, al
+            {{0xF0, 0x48, 0xFF, 0x87, 0x00, 0x01, 0x00, 0x00}, true}, // lock inc qword ptr [rdi+0x100]
+        };
+
+        std::vector<uint8_t> code{};
+        for (size_t i = 0; i < cases.size(); ++i)
+        {
+            code.insert(code.end(), cases[i].first.begin(), cases[i].first.end());
+            // pushfq; pop rax; mov [rdi + 8 * i], rax
+            code.insert(code.end(), {0x9C, 0x58, 0x48, 0x89, 0x47, static_cast<uint8_t>(8 * i)});
+        }
+        code.insert(code.end(), {0x0F, 0x05});
+        machine->write_memory(code_address, code.data(), code.size());
+        machine->write_memory<uint64_t>(data_address + 0x100, 0x0F);
+        machine->reg(x86_register::rdi, data_address);
+        stop_on_syscall();
+
+        machine->start();
+        for (size_t i = 0; i < cases.size(); ++i)
+        {
+            EXPECT_EQ((machine->read_memory<uint64_t>(data_address + 8 * i) & auxiliary_carry) != 0, cases[i].second) << "case " << i;
+        }
+    }
+
     TEST_F(X8664BackendTest, SingleStepExecutesOneInstruction)
     {
         // mov eax, 1; add eax, 1; syscall
@@ -1145,6 +1414,31 @@ namespace sogen::test
         EXPECT_EQ(gdt_base(), data_address);
         machine->load_gdt(data_address, gdt_limit);
         EXPECT_EQ(gdt_base(), data_address);
+    }
+
+    TEST_F(X8664BackendTest, UserCodeReloadsTheUserStackSegment)
+    {
+        constexpr uint16_t user_data_selector = 0x2B;
+        constexpr uint16_t user_code_selector = 0x33;
+        machine->write_memory<uint64_t>(data_address + (user_data_selector & ~7), 0x00CFF3000000FFFF);
+        machine->write_memory<uint64_t>(data_address + (user_code_selector & ~7), 0x00AFFB000000FFFF);
+        machine->load_gdt(data_address, 0x7F);
+        machine->reg<uint16_t>(x86_register::cs, user_code_selector);
+        machine->reg<uint16_t>(x86_register::ss, user_data_selector);
+
+        // mov ax, ss; mov ss, ax; mov eax, 9; syscall
+        load_code(std::array<uint8_t, 12>{0x66, 0x8C, 0xD0, 0x8E, 0xD0, 0xB8, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05});
+        std::vector<int> interrupts{};
+        machine->hook_interrupt([&](cpu_interface& raw, const int interrupt) {
+            interrupts.push_back(interrupt);
+            dynamic_cast<x86_64_cpu&>(raw).reg(x86_register::rip, code_address + 5);
+        });
+        stop_on_syscall();
+
+        ASSERT_TRUE(run_to_syscall());
+        EXPECT_EQ(interrupts, std::vector<int>{});
+        EXPECT_EQ(machine->reg<uint16_t>(x86_register::ss), user_data_selector);
+        EXPECT_EQ(machine->reg<uint32_t>(x86_register::eax), 9u);
     }
 
     TEST_F(X8664BackendTest, GuestAccessesMemoryThroughItsTranslationsAcrossRuns)

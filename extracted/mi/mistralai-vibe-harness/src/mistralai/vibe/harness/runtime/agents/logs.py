@@ -6,7 +6,8 @@ them, so a subagent that never answered, or answered its parent with an error, l
 operator could search. Each line names agents, Sessions, Turns and codes, never a message, a tool
 argument, an output or an error's text, which can echo what the model wrote. Agent paths are
 logged as the Session recorded them: they hold the names the model gave its children, which have no
-length limit, so a logged path keeps its first 256 characters and the count of the rest. The Harness
+length limit, so a logged path keeps its first 256 characters and the count of the rest. An
+encrypted Session logs no agent path at all: the name can hold the user's text. The Harness
 logger drops the lines while a Workflow replays, and binds the Session, Turn and Action ids in
 scope. A line that cannot be built is dropped: a diagnostic never changes the Session.
 
@@ -125,6 +126,7 @@ def log_child_operation(
     before: RuntimeSessionState,
     after: RuntimeSessionState,
     own_path: str,
+    agent_paths_logged: bool,
 ) -> None:
     """Log one `agents.*` call this Session made, once its result is committed.
 
@@ -155,7 +157,7 @@ def log_child_operation(
         fields: dict[str, object] = {
             "tool": tool,
             "outcome": outcome,
-            "agent_path": _logged_path(agent_path),
+            **_path_field("agent_path", agent_path, logged=agent_paths_logged),
             # A start the Host refused leaves the reserved id naming no Session.
             "child_session_id": None
             if child_session_id is None or result.child_start_refused
@@ -270,6 +272,7 @@ def log_child_operation_abandoned(
     pending: PendingAction,
     phase: AgentMutationPhase,
     before: RuntimeSessionState,
+    agent_paths_logged: bool,
 ) -> None:
     """Log an abandoned `agents.*` call whose cleanup is committed.
 
@@ -298,7 +301,7 @@ def log_child_operation_abandoned(
             "tool": action.call.name,
             "phase": phase,
             "outcome": outcome,
-            "agent_path": _logged_path(agent_path),
+            **_path_field("agent_path", agent_path, logged=agent_paths_logged),
             "child_session_id": None if child_session_id is None else str(child_session_id),
         }
         with bound_log_ids(turn_id=action.turn_id, action_id=action.action_id):
@@ -306,6 +309,12 @@ def log_child_operation_abandoned(
                 logger.warning(CHILD_OPERATION_ABANDONED_EVENT, **fields)
             else:
                 logger.info(CHILD_OPERATION_ABANDONED_EVENT, **fields)
+
+
+def _path_field(key: str, path: str | None, *, logged: bool) -> dict[str, str | None]:
+    """The log field of an agent path, or none for an encrypted Session."""
+
+    return {key: _logged_path(path)} if logged else {}
 
 
 def _logged_path(path: str | None) -> str | None:
@@ -322,6 +331,7 @@ def log_agent_input_admitted(
     *,
     failed_child_turn_id: str | None,
     child_hold: bool,
+    agent_paths_logged: bool,
 ) -> None:
     """Log an input another agent sent this Session, once this Session took it.
 
@@ -347,8 +357,10 @@ def log_agent_input_admitted(
             fields.update(
                 kind=message.kind,
                 source_session_id=str(message.source.session_id),
-                source_agent_path=_logged_path(message.source.agent_path),
                 caused_by_own_stop=command.parent_interruption_id is not None,
+                **_path_field(
+                    "source_agent_path", message.source.agent_path, logged=agent_paths_logged
+                ),
             )
             if isinstance(message, AgentResultInput):
                 termination = message.termination

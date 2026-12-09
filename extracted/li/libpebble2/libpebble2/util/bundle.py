@@ -177,10 +177,11 @@ class PebbleBundle(object):
             return True
         if platform not in self.PLATFORM_PATHS:
             # A platform that only the watch has described: its own binary, one for its very display, or
-            # a flexible one of its colour depth.
+            # a flexible one of its colour depth or of both.
             built_for = self.get_platforms()[prefix]
             return (built_for.name == platform or built_for.same_display(self.platform)
-                    or (built_for.flexible and built_for.color == self.platform.color))
+                    or (built_for.flexible
+                        and built_for.color in (self.platform.color, Platform.ANY)))
         if platform in self.MAX_COMPATIBILITY_VERSIONS:
             max_version = self.MAX_COMPATIBILITY_VERSIONS[platform].get(prefix, None)
             if max_version is None:
@@ -268,8 +269,9 @@ class PebbleBundle(object):
     def get_resources_info(self):
         """
         The resource pack to send with the binary. A binary may come with several, each for displays of a
-        size or larger: the watch gets the one for the largest display that is no larger than its own, and
-        the default one if there is none.
+        size or larger, and some for round or for colour displays only. Of those for its kind of display the
+        watch gets one for its shape before one for every shape, then one for colour displays, then the one
+        for the largest display that is no larger than its own; the default one if there is none.
         """
         if not self.has_resources:
             return None
@@ -285,11 +287,16 @@ class PebbleBundle(object):
             try:
                 size = (int(pack['minWidth']), int(pack['minHeight']))
                 name = prefix + pack['name']
-            except (KeyError, TypeError, ValueError):
+                shape = pack.get('shape')
+                color = pack.get('color', False)
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+            # A pack for a kind of display this does not know is not for this one.
+            if shape not in (None, self.platform.shape) or color not in (False, self.platform.color):
                 continue
             if (name in self._zip_contents and size[0] <= self.platform.width
                     and size[1] <= self.platform.height):
-                fitting.append((size, pack))
+                fitting.append(((shape is not None, color is True, size), pack))
         return max(fitting, key=lambda item: item[0])[1] if fitting else None
 
     def get_worker_info(self):

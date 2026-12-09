@@ -3486,7 +3486,16 @@ class AsyncTrainer:
                             for group_id, row in readmit:
                                 self._admit(row, group_id)
                             if checkpoint_recovery:
-                                await self._save_weights()
+                                # The resumed weights replace the abandoned
+                                # base, and the state that names them is
+                                # committed before any update (the contract
+                                # of _resume_full_weight): _save_weights()
+                                # would write it in the background.
+                                self._adopt_base(
+                                    await self._save_weights_call(durable=False),
+                                    False,
+                                )
+                                await self._save_state()
                             else:
                                 await self._save_state()
                     else:

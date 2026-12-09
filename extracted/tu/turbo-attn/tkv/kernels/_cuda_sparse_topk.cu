@@ -44,6 +44,8 @@
 #include "_tkv_aux_meta.h"
 #include "_tkv_radix_select.cuh"
 #include "_tkv_sparse_index_args.h"
+#include "_turbo_attn_mma_core.cuh"
+#include "cuda/include/tkv/tq_had_warp.cuh"
 
 // The fused score-select's tile: key columns per CTA, the widest index head,
 // and the most (token, head) rows one CTA stages.
@@ -450,6 +452,28 @@ __device__ __forceinline__ int table_col(const TqIndexScoreArgs& a, int col)
     return col < a.width ? col : a.width - 1;
 }
 
+// The block-table column token t's column w names: itself, or through the
+// token's column map.
+__device__ __forceinline__ int map_col(const TqIndexScoreArgs& a, int t, int w)
+{
+    if (a.col_map == nullptr) {
+        return w;
+    }
+    const int b = w / a.map_block;
+    return __ldg(a.col_map + (size_t)t * (size_t)a.cm_s0 + b) * a.map_block + (w - b * a.map_block);
+}
+
+// Units over `lv` live columns: what a token selects among.
+__device__ __forceinline__ int units_of(const TqIndexScoreArgs& a, int lv)
+{
+    return a.unit == 1 ? lv : (lv + a.unit - 1) / a.unit;
+}
+
+__device__ __forceinline__ int sel_live(const TqIndexScoreArgs& a, int t)
+{
+    return units_of(a, table_live(a, t));
+}
+
 struct PageEmitter {
     const TqIndexScoreArgs* a;
     int t;
@@ -457,6 +481,7 @@ struct PageEmitter {
 
     __device__ __forceinline__ void operator()(int rank, int col, unsigned int = 0u) const
     {
+        col = map_col(*a, t, col);
         if (a->ids_out != nullptr) {
             a->ids_out[(size_t)t * (size_t)a->ids_out_s0 + rank] = col;
         }
@@ -529,7 +554,7 @@ __device__ void emit_held(const TqIndexScoreArgs& a, int t, int row, tq_select::
 // Every live column, as many as the plan reserved: min(live, k).
 __device__ void emit_all_live(const TqIndexScoreArgs& a, int t, int row)
 {
-    const int live = a.live[t];
+    const int live = units_of(a, a.live[t]);
     const int kept = live < a.k ? live : a.k;
     const PageEmitter emit{&a, t, row};
     for (int j = threadIdx.x; j < kept; j += TQ_TOPK_THREADS) {
@@ -783,19 +808,78 @@ __device__ __forceinline__ float2 rope_pair(const void* p, int is_bf16, size_t i
     return __ldg((const float2*)((const float*)p + idx) + i);
 }
 
+// The key RoPE computed instead of read (TqIndexScoreArgs::key_freq): the
+// angle is the fp32 product position * inv_freq, rounded once as a table built
+// by torch.outer(t, inv_freq) rounds it, and its cosine and sine are rounded
+// to the table's dtype. The reduction to [-pi/4, pi/4] subtracts k * pi/2 in
+// three fp32 parts, the first as an exact product (x - h is exact by Sterbenz,
+// the fma recovers k * p1 - h), so it stays within ~3e-9 rad up to angles of
+// 2^21 with no fp64; the polynomials are the single-precision minimax pair. The
+// build's --use_fast_math does not reach them: no libm call is made.
+__device__ __forceinline__ void key_sincos(float x, float& c, float& s)
+{
+    const float k = rintf(x * 0.636619772367581343f);
+    // Explicitly rounded: contracting x - k * p1 into one fma would count
+    // the product's rounding error twice.
+    const float h = __fmul_rn(k, 1.5707963705062866f);
+    float r = __fsub_rn(__fsub_rn(x, h), fmaf(k, 1.5707963705062866f, -h));
+    r = fmaf(k, 4.371138828673793e-08f, r);
+    r = fmaf(k, 1.7151245100058819e-15f, r);
+    const float r2 = r * r;
+    const float sp = fmaf(fmaf(fmaf(-1.9515295891e-4f, r2, 8.3321608736e-3f), r2, -1.6666654611e-1f),
+                          r2 * r, r);
+    const float cp = fmaf(fmaf(fmaf(fmaf(2.443315711809948e-5f, r2, -1.388731625493765e-3f), r2,
+                                     4.166664568298827e-2f),
+                                r2, -0.5f),
+                           r2, 1.f);
+    const int q = ((int)k) & 3;
+    const float s0 = (q & 1) ? cp : sp;
+    const float c0 = (q & 1) ? sp : cp;
+    s = (q & 2) ? -s0 : s0;
+    c = ((q + 1) & 2) ? -c0 : c0;
+}
+
+// cos / sin of key column `w` at rotary channel `d`, as the table would hold them.
+__device__ __forceinline__ void key_rope_at(const TqIndexScoreArgs& a, int w, int d, float& c,
+                                            float& s)
+{
+    const int half = a.rot >> 1;
+    const float f = __ldg(a.key_freq + (d < half ? d : d - half));
+    key_sincos(__fmul_rn((float)(w * a.key_pos_stride), f), c, s);
+    if (a.rope_is_bf16) {
+        c = __bfloat162float(__float2bfloat16(c));
+        s = __bfloat162float(__float2bfloat16(s));
+    }
+}
+
 // Key elements [d0, d0 + 8) of the page at `kb`, rotated as rotate() does,
 // with 16-byte loads; the host vouches for the alignment (TqIndexScoreArgs::vec8).
 // The runs stay packed and are widened a pair at a time, which keeps the
 // staging inside the kernel's register budget.
 __device__ __forceinline__ uint4 rotated_key8(const TqIndexScoreArgs& a, const __nv_bfloat16* keys,
-                                              size_t kb, int d0, size_t rope_base)
+                                              size_t kb, int d0, size_t rope_base, int w)
 {
     uint4 xu = __ldg((const uint4*)(keys + kb + d0));
-    if (a.key_cos == nullptr || d0 >= a.rot) {
+    if ((a.key_cos == nullptr && a.key_freq == nullptr) || d0 >= a.rot) {
         return xu;
     }
     const int half = a.rot >> 1;
     const uint4 ou = __ldg((const uint4*)(keys + kb + (d0 < half ? d0 + half : d0 - half)));
+    if (a.key_freq != nullptr) {
+        const float sign = d0 < half ? -1.f : 1.f;
+        __nv_bfloat162* xh = (__nv_bfloat162*)&xu;
+        const __nv_bfloat162* oh = (const __nv_bfloat162*)&ou;
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const float2 x = __bfloat1622float2(xh[i]);
+            const float2 o = __bfloat1622float2(oh[i]);
+            float c0, s0, c1, s1;
+            key_rope_at(a, w, d0 + 2 * i, c0, s0);
+            key_rope_at(a, w, d0 + 2 * i + 1, c1, s1);
+            xh[i] = __floats2bfloat162_rn(x.x * c0 + sign * o.x * s0, x.y * c1 + sign * o.y * s1);
+        }
+        return xu;
+    }
     const size_t idx = rope_base + d0;
     uint4 cu = make_uint4(0u, 0u, 0u, 0u);
     uint4 su = make_uint4(0u, 0u, 0u, 0u);
@@ -818,9 +902,14 @@ __device__ __forceinline__ uint4 rotated_key8(const TqIndexScoreArgs& a, const _
 }
 
 
-// The group's queries, rotated, as bf16 rows (token, head).
+// The group's queries, rotated, as bf16 rows (token, head); against int8 keys
+// (key_fmt 2) through the Hadamard too, and with `q8` also as int8 codes
+// (hadamard_queries).
+__device__ __forceinline__ void hadamard_queries(__nv_bfloat16* qs, int rows_pad, int ld,
+                                                 unsigned char* q8);
 __device__ __forceinline__ void stage_queries(const TqIndexScoreArgs& a, __nv_bfloat16* qs,
-                                              int start, int rows, int rows_pad, int ld)
+                                              int start, int rows, int rows_pad, int ld,
+                                              unsigned char* q8 = nullptr)
 {
     const int H = a.heads;
     const int D = a.dim;
@@ -842,6 +931,76 @@ __device__ __forceinline__ void stage_queries(const TqIndexScoreArgs& a, __nv_bf
         }
         qs[(size_t)r * ld + d] = __float2bfloat16(x);
     }
+    if (a.key_fmt == 2) {
+        hadamard_queries(qs, rows_pad, ld, q8);
+    }
+}
+
+// ── int8 keys (key_fmt 2) ──
+//
+// A page's key is stored once, when it is written: rotated at its position,
+// through the normalised 128-point Hadamard (tq_had_warp.cuh), then rounded
+// to int8 in groups of TQ_INDEX_S8_GROUP channels on a symmetric absmax
+// scale. The Hadamard spreads a channel's outlier over the whole head before
+// the rounding, and q.k is unchanged by it when the query takes it too, so
+// the score kernel applies it to the rotated queries and never rotates a key.
+// A slot is the D codes, then D / TQ_INDEX_S8_GROUP fp32 scales.
+#define TQ_INDEX_S8_GROUP 32
+#define TQ_INDEX_S8_SLOT (TQ_INDEX_MAX_DIM + 4 * (TQ_INDEX_MAX_DIM / TQ_INDEX_S8_GROUP))
+static_assert(TQ_INDEX_MAX_DIM == tkv::kTqHad128Width, "the int8 keys take the 128-point Hadamard");
+static_assert(TQ_INDEX_S8_SLOT % 16 == 0, "an int8 slot stages in 16-byte runs");
+static_assert(TQ_INDEX_S8_SLOT == kIndexS8Slot, "the host sizes int8 slots as kIndexS8Slot");
+
+// The 4 values a lane holds of a 128-vector (elements 4 * lane + j) as int8
+// codes of their group, and the group's scale, which the group's first lane
+// returns (the others return 0). Rounds to nearest; a zero group codes zeros.
+__device__ __forceinline__ uint32_t s8_group_codes(const float (&x)[4], float& scale)
+{
+    float amax = fmaxf(fmaxf(fabsf(x[0]), fabsf(x[1])), fmaxf(fabsf(x[2]), fabsf(x[3])));
+#pragma unroll
+    for (int o = 1; o < TQ_INDEX_S8_GROUP / 4; o <<= 1) {
+        amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFFu, amax, o));
+    }
+    const float inv = amax > 0.f ? __fdiv_rn(127.f, amax) : 0.f;
+    scale = __fdiv_rn(amax, 127.f);
+    uint32_t packed = 0u;
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        int c = __float2int_rn(__fmul_rn(x[j], inv));
+        c = c > 127 ? 127 : (c < -127 ? -127 : c);
+        packed |= ((uint32_t)(c & 0xFF)) << (8 * j);
+    }
+    return packed;
+}
+
+// The staged query rows (stage_queries) through the normalised Hadamard, one
+// warp per row, written back as bf16; with `q8`, also as int8 codes
+// (rows_pad x TQ_INDEX_S8_SLOT bytes, the slot layout of a key) for the
+// int8 scoring.
+__device__ __forceinline__ void hadamard_queries(__nv_bfloat16* qs, int rows_pad, int ld,
+                                                 unsigned char* q8)
+{
+    __syncthreads();
+    const int lane = threadIdx.x & 31;
+    for (int r = threadIdx.x >> 5; r < rows_pad; r += TQ_TOPK_WARPS) {
+        __nv_bfloat16* p = qs + (size_t)r * ld + 4 * lane;
+        const float2 lo = __bfloat1622float2(*(const __nv_bfloat162*)p);
+        const float2 hi = __bfloat1622float2(*(const __nv_bfloat162*)(p + 2));
+        float x[4] = {lo.x, lo.y, hi.x, hi.y};
+        tkv::tq_had128_warp(x, lane);
+        tkv::tq_had128_warp_normalize(x);
+        *(__nv_bfloat162*)p = __floats2bfloat162_rn(x[0], x[1]);
+        *(__nv_bfloat162*)(p + 2) = __floats2bfloat162_rn(x[2], x[3]);
+        if (q8 != nullptr) {
+            float scale;
+            unsigned char* slot = q8 + (size_t)r * TQ_INDEX_S8_SLOT;
+            *(uint32_t*)(slot + 4 * lane) = s8_group_codes(x, scale);
+            if ((lane & (TQ_INDEX_S8_GROUP / 4 - 1)) == 0) {
+                ((float*)(slot + TQ_INDEX_MAX_DIM))[lane / (TQ_INDEX_S8_GROUP / 4)] = scale;
+            }
+        }
+    }
+    __syncthreads();
 }
 
 // Threads per key column when keys stage in 16-byte runs: a thread stages
@@ -853,22 +1012,104 @@ static_assert(TQ_TOPK_THREADS % TQ_INDEX_COLS == 0 && TQ_TOPK_THREADS >= TQ_INDE
 // The page of the column this thread stages in tile `tile` (0 past the row):
 // read a tile ahead by the streamed path, so the block-table read is off the
 // key load's critical path.
-__device__ __forceinline__ int tile_page(const TqIndexScoreArgs& a, int row, int tile, int max_live)
+// The block-table entry of this thread's column in tile `tile`, unclamped
+// (0 past the row): issued ahead of its use, its latency hides behind the
+// work between, and clamp_page() makes it a page.
+__device__ __forceinline__ int tile_page_raw(const TqIndexScoreArgs& a, int row, int t, int tile,
+                                             int max_live)
 {
     const int w = tile * TQ_INDEX_COLS + (int)threadIdx.x / TQ_INDEX_THREADS_PER_COL;
     if (w >= max_live) {
         return 0;
     }
-    const int page = __ldg(a.block_table + (size_t)row * (size_t)a.bt_s0 + w);
+    return __ldg(a.block_table + (size_t)row * (size_t)a.bt_s0 + map_col(a, t, w));
+}
+
+__device__ __forceinline__ int clamp_page(const TqIndexScoreArgs& a, int page)
+{
     return page < 0 ? 0 : (page >= a.num_pages ? a.num_pages - 1 : page);
+}
+
+__device__ __forceinline__ int tile_page(const TqIndexScoreArgs& a, int row, int t, int tile,
+                                         int max_live)
+{
+    return clamp_page(a, tile_page_raw(a, row, t, tile, max_live));
 }
 
 // Key tile `tile` (TQ_INDEX_COLS columns of the row), each key rotated at its
 // column's position. `page` is tile_page() of this thread's column.
 __device__ __forceinline__ void stage_keys(const TqIndexScoreArgs& a, __nv_bfloat16* ks, int row,
-                                           int tile, int max_live, int ld, int page)
+                                           int t, int tile, int max_live, int ld, int page)
 {
     const int D = a.dim;
+    if (a.key_fmt == 2) {
+        // int8 codes widened on their group's scale. Kept rolled: the
+        // synchronous score kernel sits at its 128-register cap on sm_89
+        // (two CTAs per SM), and unrolling this widening spills there
+        // (test_ptxas_gate).
+        const unsigned char* slots = (const unsigned char*)a.keys;
+        const int n = (int)threadIdx.x / TQ_INDEX_THREADS_PER_COL;
+        const int w = tile * TQ_INDEX_COLS + n;
+        const size_t kb = (size_t)page * (size_t)a.key_s0;
+#pragma unroll 1
+        for (int d0 = ((int)threadIdx.x % TQ_INDEX_THREADS_PER_COL) << 3; d0 < D;
+             d0 += TQ_INDEX_THREADS_PER_COL << 3) {
+            uint4 u = make_uint4(0u, 0u, 0u, 0u);
+            if (w < max_live) {
+                const uint2 codes = __ldg((const uint2*)(slots + kb + d0));
+                const float scale =
+                    __ldg((const float*)(slots + kb + D) + d0 / TQ_INDEX_S8_GROUP);
+                __nv_bfloat162* out = (__nv_bfloat162*)&u;
+#pragma unroll
+                for (int i = 0; i < 4; ++i) {
+                    const uint32_t word = i < 2 ? codes.x : codes.y;
+                    const int sh = 16 * (i & 1);
+                    const float x0 = (float)(int8_t)((word >> sh) & 0xFF) * scale;
+                    const float x1 = (float)(int8_t)((word >> (sh + 8)) & 0xFF) * scale;
+                    out[i] = __floats2bfloat162_rn(x0, x1);
+                }
+            }
+            *(uint4*)(ks + (size_t)n * ld + d0) = u;
+        }
+        return;
+    }
+    if (a.key_fmt == 1) {
+        // Packed FP4: a thread widens 8 channels from one 4-byte code word and
+        // their group's scale byte. E2M1 times a power of two is exact in bf16.
+        const unsigned char* slots = (const unsigned char*)a.keys;
+        const int n = (int)threadIdx.x / TQ_INDEX_THREADS_PER_COL;
+        const int w = tile * TQ_INDEX_COLS + n;
+        const size_t kb = (size_t)page * (size_t)a.key_s0;
+        for (int d0 = ((int)threadIdx.x % TQ_INDEX_THREADS_PER_COL) << 3; d0 < D;
+             d0 += TQ_INDEX_THREADS_PER_COL << 3) {
+            uint4 u = make_uint4(0u, 0u, 0u, 0u);
+            if (w < max_live) {
+                const unsigned int codes = __ldg((const unsigned int*)(slots + kb + (d0 >> 1)));
+                const unsigned int e = __ldg(slots + kb + (D >> 1) + d0 / a.key_group);
+                const float scale = __uint_as_float(e << 23);
+                __nv_bfloat162* out = (__nv_bfloat162*)&u;
+                for (int i = 0; i < 4; ++i) {
+                    float2 pair;
+                    for (int h = 0; h < 2; ++h) {
+                        const unsigned int code = (codes >> (8 * i + 4 * h)) & 15u;
+                        const unsigned int mag = code & 7u;
+                        unsigned int bits = mag >= 2u ? ((((mag >> 1) + 126u) << 7) | ((mag & 1u) << 6))
+                                                      : mag * 0x3F00u;
+                        bits |= (code & 8u) << 12;
+                        const float x = __uint_as_float(bits << 16) * scale;
+                        if (h == 0) {
+                            pair.x = x;
+                        } else {
+                            pair.y = x;
+                        }
+                    }
+                    out[i] = __float22bfloat162_rn(pair);
+                }
+            }
+            *(uint4*)(ks + (size_t)n * ld + d0) = u;
+        }
+        return;
+    }
     const __nv_bfloat16* keys = (const __nv_bfloat16*)a.keys;
     if (a.vec8) {
         const int n = (int)threadIdx.x / TQ_INDEX_THREADS_PER_COL;
@@ -879,7 +1120,7 @@ __device__ __forceinline__ void stage_keys(const TqIndexScoreArgs& a, __nv_bfloa
              d0 += TQ_INDEX_THREADS_PER_COL << 3) {
             uint4 u = make_uint4(0u, 0u, 0u, 0u);
             if (w < max_live) {
-                u = rotated_key8(a, keys, kb, d0, rb);
+                u = rotated_key8(a, keys, kb, d0, rb, w);
             }
             *(uint4*)(ks + (size_t)n * ld + d0) = u;
         }
@@ -892,14 +1133,169 @@ __device__ __forceinline__ void stage_keys(const TqIndexScoreArgs& a, __nv_bfloa
         const int w = tile * TQ_INDEX_COLS + n;
         float x = 0.f;
         if (w < max_live) {
-            int pg = brow[w];
+            int pg = brow[map_col(a, t, w)];
             pg = pg < 0 ? 0 : (pg >= a.num_pages ? a.num_pages - 1 : pg);
             const size_t kb = (size_t)pg * (size_t)a.key_s0;
-            x = rotate([&](int e) { return __bfloat162float(keys[kb + e]); }, d, a.rot, a.key_cos,
-                       a.key_sin, a.rope_is_bf16,
-                       (size_t)row * (size_t)a.kr_s0 + (size_t)w * (size_t)a.kr_s1);
+            if (a.key_freq != nullptr && d < a.rot) {
+                const int half = a.rot >> 1;
+                float c, sn;
+                key_rope_at(a, w, d, c, sn);
+                const float other = d < half ? -__bfloat162float(keys[kb + d + half])
+                                             : __bfloat162float(keys[kb + d - half]);
+                x = __bfloat162float(keys[kb + d]) * c + other * sn;
+            } else {
+                x = rotate([&](int e) { return __bfloat162float(keys[kb + e]); }, d, a.rot,
+                           a.key_cos, a.key_sin, a.rope_is_bf16,
+                           (size_t)row * (size_t)a.kr_s0 + (size_t)w * (size_t)a.kr_s1);
+            }
         }
         ks[(size_t)n * ld + d] = __float2bfloat16(x);
+    }
+}
+
+// Key tile `tile`'s raw bf16 runs into `ks` with cp.async (one commit group
+// per call, which the caller commits): a column past the row lands as zeros,
+// as stage_keys() writes it. `page` is tile_page() of this thread's column.
+__device__ __forceinline__ void fetch_keys(const TqIndexScoreArgs& a, __nv_bfloat16* ks, int tile,
+                                           int max_live, int ld, int page)
+{
+    const __nv_bfloat16* keys = (const __nv_bfloat16*)a.keys;
+    const int n = (int)threadIdx.x / TQ_INDEX_THREADS_PER_COL;
+    const int w = tile * TQ_INDEX_COLS + n;
+    const int bytes = w < max_live ? 16 : 0;
+    const size_t kb = (size_t)page * (size_t)a.key_s0;
+    for (int d0 = ((int)threadIdx.x % TQ_INDEX_THREADS_PER_COL) << 3; d0 < a.dim;
+         d0 += TQ_INDEX_THREADS_PER_COL << 3) {
+        tq_mma::cp_async16_zfill(ks + (size_t)n * ld + d0, keys + kb + d0, bytes);
+    }
+}
+
+// Key tile `tile`'s int8 slots into `ks` with cp.async, one slot of
+// TQ_INDEX_S8_SLOT bytes per column (a column past the row lands as zeros).
+__device__ __forceinline__ void fetch_keys_s8(const TqIndexScoreArgs& a, unsigned char* ks,
+                                              int tile, int max_live, int page)
+{
+    const unsigned char* slots = (const unsigned char*)a.keys;
+    const int n = (int)threadIdx.x / TQ_INDEX_THREADS_PER_COL;
+    const int w = tile * TQ_INDEX_COLS + n;
+    const int bytes = w < max_live ? 16 : 0;
+    const size_t kb = (size_t)page * (size_t)a.key_s0;
+    for (int c = (int)threadIdx.x % TQ_INDEX_THREADS_PER_COL; c < TQ_INDEX_S8_SLOT / 16;
+         c += TQ_INDEX_THREADS_PER_COL) {
+        tq_mma::cp_async16_zfill(ks + (size_t)n * TQ_INDEX_S8_SLOT + 16 * c, slots + kb + 16 * c,
+                                 bytes);
+    }
+}
+
+// (rows_pad x D) . (D x TQ_INDEX_COLS) on the s8 tensor cores: each group of
+// TQ_INDEX_S8_GROUP channels is one m16n8k32 step summed exactly in int32,
+// then scaled by its query and key scales and added in fp32 in group order.
+// Stored to `acc_s`, which nothing being scored overlaps, so no barrier
+// separates the products from the stores.
+__device__ __forceinline__ void score_tile_s8(const unsigned char* q8, const unsigned char* ks,
+                                              float* acc_s, int rows_pad)
+{
+    constexpr int kNTiles = TQ_INDEX_COLS / 8;
+    constexpr int kGroups = TQ_INDEX_MAX_DIM / TQ_INDEX_S8_GROUP;
+    const int lane = threadIdx.x & 31;
+    const int gid = lane >> 2;
+    const int t4 = lane & 3;
+    const int items = (rows_pad / 16) * kNTiles;
+    for (int f = threadIdx.x >> 5; f < items; f += TQ_TOPK_WARPS) {
+        const int m = f / kNTiles;
+        const int nt = f - m * kNTiles;
+        const unsigned char* qa = q8 + (size_t)(m * 16 + gid) * TQ_INDEX_S8_SLOT;
+        const unsigned char* qb = qa + 8 * TQ_INDEX_S8_SLOT;
+        const unsigned char* kc = ks + (size_t)(nt * 8 + gid) * TQ_INDEX_S8_SLOT;
+        const unsigned char* k0 = ks + (size_t)(nt * 8 + 2 * t4) * TQ_INDEX_S8_SLOT;
+        const unsigned char* k1 = k0 + TQ_INDEX_S8_SLOT;
+        float out[4] = {0.f, 0.f, 0.f, 0.f};
+#pragma unroll
+        for (int g = 0; g < kGroups; ++g) {
+            const int o = g * TQ_INDEX_S8_GROUP + 4 * t4;
+            int32_t c[4] = {0, 0, 0, 0};
+            tq_mma::mma_16832_s8(c, *(const uint32_t*)(qa + o), *(const uint32_t*)(qb + o),
+                                 *(const uint32_t*)(qa + o + 16), *(const uint32_t*)(qb + o + 16),
+                                 *(const uint32_t*)(kc + o), *(const uint32_t*)(kc + o + 16));
+            const float sa = ((const float*)(qa + TQ_INDEX_MAX_DIM))[g];
+            const float sb = ((const float*)(qb + TQ_INDEX_MAX_DIM))[g];
+            const float s0 = ((const float*)(k0 + TQ_INDEX_MAX_DIM))[g];
+            const float s1 = ((const float*)(k1 + TQ_INDEX_MAX_DIM))[g];
+            out[0] = fmaf(sa * s0, (float)c[0], out[0]);
+            out[1] = fmaf(sa * s1, (float)c[1], out[1]);
+            out[2] = fmaf(sb * s0, (float)c[2], out[2]);
+            out[3] = fmaf(sb * s1, (float)c[3], out[3]);
+        }
+        float* r0 = acc_s + (size_t)(m * 16 + gid) * TQ_INDEX_ACC_LD + nt * 8 + 2 * t4;
+        *(float2*)r0 = make_float2(out[0], out[1]);
+        *(float2*)(r0 + 8 * TQ_INDEX_ACC_LD) = make_float2(out[2], out[3]);
+    }
+}
+
+// The fetched tile rotated in place, as rotated_key8() rotates a run: a work
+// item is one column's runs at [d0, d0 + 8) and [d0 + half, d0 + half + 8),
+// the two halves each rotation pairs, so no item reads what another writes.
+// A computed key RoPE shares one sine and cosine between the two.
+__device__ __forceinline__ void rotate_keys(const TqIndexScoreArgs& a, __nv_bfloat16* ks, int row,
+                                            int tile, int max_live, int ld)
+{
+    if (a.key_cos == nullptr && a.key_freq == nullptr) {
+        return;
+    }
+    const int half = a.rot >> 1;
+    const int runs = half >> 3;
+    for (int idx = threadIdx.x; idx < TQ_INDEX_COLS * runs; idx += TQ_TOPK_THREADS) {
+        const int n = idx / runs;
+        const int d0 = (idx - n * runs) << 3;
+        const int w = tile * TQ_INDEX_COLS + n;
+        if (w >= max_live) {
+            continue;
+        }
+        uint4* lo_p = (uint4*)(ks + (size_t)n * ld + d0);
+        uint4* hi_p = (uint4*)(ks + (size_t)n * ld + d0 + half);
+        uint4 lo = *lo_p;
+        uint4 hi = *hi_p;
+        const uint4 lo_in = lo;
+        __nv_bfloat162* lh = (__nv_bfloat162*)&lo;
+        __nv_bfloat162* hh = (__nv_bfloat162*)&hi;
+        const __nv_bfloat162* li = (const __nv_bfloat162*)&lo_in;
+        if (a.key_freq != nullptr) {
+#pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const float2 x = __bfloat1622float2(li[i]);
+                const float2 o = __bfloat1622float2(hh[i]);
+                float c0, s0, c1, s1;
+                key_rope_at(a, w, d0 + 2 * i, c0, s0);
+                key_rope_at(a, w, d0 + 2 * i + 1, c1, s1);
+                lh[i] = __floats2bfloat162_rn(x.x * c0 + -1.f * o.x * s0, x.y * c1 + -1.f * o.y * s1);
+                hh[i] = __floats2bfloat162_rn(o.x * c0 + 1.f * x.x * s0, o.y * c1 + 1.f * x.y * s1);
+            }
+        } else {
+            const size_t base = (size_t)row * (size_t)a.kr_s0 + (size_t)w * (size_t)a.kr_s1;
+            uint4 cl = make_uint4(0u, 0u, 0u, 0u);
+            uint4 sl = cl;
+            uint4 ch = cl;
+            uint4 sh_ = cl;
+            if (a.rope_is_bf16) {
+                cl = __ldg((const uint4*)((const __nv_bfloat16*)a.key_cos + base + d0));
+                sl = __ldg((const uint4*)((const __nv_bfloat16*)a.key_sin + base + d0));
+                ch = __ldg((const uint4*)((const __nv_bfloat16*)a.key_cos + base + d0 + half));
+                sh_ = __ldg((const uint4*)((const __nv_bfloat16*)a.key_sin + base + d0 + half));
+            }
+#pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const float2 x = __bfloat1622float2(li[i]);
+                const float2 o = __bfloat1622float2(hh[i]);
+                const float2 c = rope_pair(a.key_cos, a.rope_is_bf16, base + d0, cl, i);
+                const float2 sn = rope_pair(a.key_sin, a.rope_is_bf16, base + d0, sl, i);
+                const float2 c2 = rope_pair(a.key_cos, a.rope_is_bf16, base + d0 + half, ch, i);
+                const float2 s2 = rope_pair(a.key_sin, a.rope_is_bf16, base + d0 + half, sh_, i);
+                lh[i] = __floats2bfloat162_rn(x.x * c.x + -1.f * o.x * sn.x, x.y * c.y + -1.f * o.y * sn.y);
+                hh[i] = __floats2bfloat162_rn(o.x * c2.x + 1.f * x.x * s2.x, o.y * c2.y + 1.f * x.y * s2.y);
+            }
+        }
+        *lo_p = lo;
+        *hi_p = hi;
     }
 }
 
@@ -956,16 +1352,507 @@ __device__ __forceinline__ float tile_score(const TqIndexScoreArgs& a, const flo
     float sum = 0.f;
     for (int h = 0; h < a.heads; ++h) {
         float v = acc_s[(size_t)(j * a.heads + h) * TQ_INDEX_ACC_LD + n];
+        if (a.round_bf16) {
+            v = __bfloat162float(__float2bfloat16(v));
+        }
         v = v > 0.f ? v : 0.f;
         if (a.head_weights != nullptr) {
             v *= a.head_weights[(size_t)t * (size_t)a.hw_s0 + h];
         }
+        if (a.round_bf16) {
+            v = __bfloat162float(__float2bfloat16(v));
+        }
         sum += v;
     }
-    return sum * a.scale;
+    sum *= a.scale;
+    return a.round_bf16 ? __bfloat162float(__float2bfloat16(sum)) : sum;
 }
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+// ── persistent decode select (a.persist > 0) ──
+//
+// A step of few groups whose rows are long: the launch is cooperative, every
+// CTA of a group is resident, and CTA p of the group's P owns one contiguous
+// run of its tiles. It scores them, and every radix level of the selection is
+// then one histogram pass of each CTA over its own columns, summed in global
+// memory across the group and read back by every CTA after a group barrier.
+// Every CTA derives the same threshold from the same sums; the index-order
+// emission takes each CTA's count of the columns before its own. No CTA ever
+// walks the whole row, so the selection costs a few barriers rather than
+// passes of one CTA over every column.
+
+// Words of the workspace one token's persistent selection takes past the
+// scores: the three levels' histograms, then two counts per CTA.
+#define TQ_PERSIST_HIST_WORDS ((1 << TQ_TOPK_L0_BITS) + (1 << TQ_TOPK_L1_BITS) + (1 << TQ_TOPK_L2_BITS))
+static_assert(TQ_PERSIST_HIST_WORDS == kIndexPersistHistWords, "the host sizes the same words");
+static_assert((1 << TQ_TOPK_L0_BITS) == kIndexL0Bins, "the host sizes the same level-0 bins");
+
+__device__ __forceinline__ unsigned int* persist_token_words(const TqIndexScoreArgs& a, int t)
+{
+    unsigned int* base = (unsigned int*)(a.scores + (size_t)a.num_tokens * (size_t)a.sc_s0);
+    return base + (size_t)t * (size_t)(TQ_PERSIST_HIST_WORDS + 2 * a.persist + 1);
+}
+
+// The barrier of the CTAs selecting token t, its last word.
+__device__ __forceinline__ int* persist_token_bar(const TqIndexScoreArgs& a, int t)
+{
+    return (int*)(persist_token_words(a, t) + TQ_PERSIST_HIST_WORDS + 2 * a.persist);
+}
+
+__device__ __forceinline__ int load_acquire(const int* p)
+{
+    int v;
+    asm volatile("ld.acquire.gpu.global.s32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
+    return v;
+}
+
+// A barrier of n_ctas CTAs in two halves: persist_arrive() publishes this
+// CTA's writes, persist_wait() returns once every CTA has arrived as often.
+// The waiters poll with plain acquire loads, which never queue at the
+// counter's atomic unit ahead of an arrival.
+__device__ __forceinline__ void persist_arrive(int* bar, int& phase)
+{
+    __syncthreads();
+    ++phase;
+    if (threadIdx.x == 0) {
+        __threadfence();
+        atomicAdd(bar, 1);
+    }
+}
+
+__device__ __forceinline__ void persist_wait(const int* bar, int n_ctas, int phase)
+{
+    if (threadIdx.x == 0) {
+        const int target = phase * n_ctas;
+        while (load_acquire(bar) < target) {
+            __nanosleep(32);
+        }
+    }
+    __syncthreads();
+}
+
+__device__ __forceinline__ void persist_barrier(int* bar, int n_ctas, int& phase)
+{
+    persist_arrive(bar, phase);
+    persist_wait(bar, n_ctas, phase);
+}
+
+struct PersistState {
+    unsigned int prefix;
+    int above_shift;
+    int need;
+    int cnt_gt;
+    int n_sel;
+    int shift;
+    int open;   // still descending
+};
+
+// Token t's selection by `m` CTAs, this one of rank `r`: each takes an equal
+// run of the token's tiles. Every CTA of the m reads the same sums and so
+// derives the same digits and walks the same levels; one CTA alone needs no
+// global histogram, no counts and no barrier.
+// l0_summed: the level-0 histogram was summed while scoring, and the group's
+// barrier after the scores ordered it (persist_group).
+__device__ void persist_select(const TqIndexScoreArgs& a, int t, int row, int r, int m,
+                               unsigned int* hist, tq_select::Shared& sh, PersistState& s,
+                               bool l0_summed)
+{
+    const int lv = table_live(a, t);
+    if (lv <= a.k) {
+        return;
+    }
+    const int P = a.persist;
+    const int tiles = (lv + TQ_INDEX_COLS - 1) / TQ_INDEX_COLS;
+    const int c0 = (int)(((long long)tiles * r) / m) * TQ_INDEX_COLS;
+    const int c1e = (int)(((long long)tiles * (r + 1)) / m) * TQ_INDEX_COLS;
+    const int hi = c1e < lv ? c1e : lv;
+    unsigned int* words = persist_token_words(a, t);
+    int* bar = persist_token_bar(a, t);
+    int phase = 0;
+    const float* srow = a.scores + (size_t)t * (size_t)a.sc_s0;
+    if (threadIdx.x == 0) {
+        s.prefix = 0u;
+        s.above_shift = 32;
+        s.need = a.k;
+        s.cnt_gt = 0;
+        s.n_sel = 0;
+        s.shift = 0;
+        s.open = 1;
+    }
+    __syncthreads();
+
+    const int level_bits[3] = {TQ_TOPK_L0_BITS, TQ_TOPK_L1_BITS, TQ_TOPK_L2_BITS};
+    const int level_base[3] = {0, 1 << TQ_TOPK_L0_BITS,
+                               (1 << TQ_TOPK_L0_BITS) + (1 << TQ_TOPK_L1_BITS)};
+    for (int level = 0; level < 3; ++level) {
+        if (!s.open) {
+            break;
+        }
+        const int bits = level_bits[level];
+        const int n_bins = 1 << bits;
+        const unsigned int prefix = s.prefix;
+        const int above_shift = s.above_shift;
+        const int shift = above_shift - bits;
+        if (level == 0 && l0_summed) {
+            const unsigned int* gh = words;
+            for (int b = threadIdx.x; b < n_bins; b += TQ_TOPK_THREADS) {
+                hist[b] = __ldcg(gh + b);
+            }
+            __syncthreads();
+        } else {
+        for (int b = threadIdx.x; b < n_bins; b += TQ_TOPK_THREADS) {
+            hist[b] = 0u;
+        }
+        __syncthreads();
+        for (int i0 = c0; i0 < hi; i0 += TQ_TOPK_THREADS) {
+            const int i = i0 + (int)threadIdx.x;
+            unsigned int bin = TQ_TOPK_NO_BIN;
+            if (i < hi) {
+                const unsigned int key = tq_select::key_of(__ldcg(srow + i));
+                const bool in =
+                    above_shift >= 32 || (key >> above_shift) == (prefix >> above_shift);
+                if (in) {
+                    bin = (key >> shift) & (unsigned int)(n_bins - 1);
+                }
+            }
+            const unsigned int peers = __match_any_sync(0xFFFFFFFFu, bin);
+            if (bin != TQ_TOPK_NO_BIN && (threadIdx.x & 31) == (__ffs((int)peers) - 1)) {
+                atomicAdd(&hist[bin], (unsigned int)__popc(peers));
+            }
+        }
+        __syncthreads();
+        if (m > 1) {
+            // This CTA's histogram added to the token's; every CTA reads the sums.
+            unsigned int* gh = words + level_base[level];
+            for (int b = threadIdx.x; b < n_bins; b += TQ_TOPK_THREADS) {
+                const unsigned int v = hist[b];
+                if (v != 0u) {
+                    atomicAdd(gh + b, v);
+                }
+            }
+            __threadfence();
+            persist_barrier(bar, m, phase);
+            for (int b = threadIdx.x; b < n_bins; b += TQ_TOPK_THREADS) {
+                hist[b] = __ldcg(gh + b);
+            }
+            __syncthreads();
+        }
+        }
+        tq_select::find_digit(hist, n_bins, s.need, level == 0, sh);
+        if (threadIdx.x == 0) {
+            const int need = sh.need;
+            if (level == 0) {
+                s.n_sel = need;
+            }
+            if (need == 0) {
+                s.need = 0;
+                s.open = 0;
+            } else {
+                s.cnt_gt += sh.above;
+                s.need = need - sh.above;
+                s.prefix |= ((unsigned int)sh.digit) << shift;
+                s.above_shift = shift;
+                s.shift = shift;
+                if (s.need == sh.at || level == 2) {
+                    s.open = 0;
+                }
+            }
+        }
+        __syncthreads();
+    }
+
+    // Each CTA's count of its selected columns, then the index-order write.
+    const PersistState st = s;
+    int bg = 0;
+    int be = 0;
+    if (m > 1) {
+        const unsigned int ph = st.prefix >> st.shift;
+        int gt = 0;
+        int eq = 0;
+        if (st.n_sel > 0) {
+            for (int i = c0 + (int)threadIdx.x; i < hi; i += TQ_TOPK_THREADS) {
+                const unsigned int h = tq_select::key_of(__ldcg(srow + i)) >> st.shift;
+                gt += h > ph ? 1 : 0;
+                eq += h == ph ? 1 : 0;
+            }
+        }
+        const tq_select::Scan sg = tq_select::scan_sum(gt, sh.warp_sums);
+        const tq_select::Scan se = tq_select::scan_sum(eq, sh.warp_sums);
+        unsigned int* cw = words + TQ_PERSIST_HIST_WORDS;
+        if (threadIdx.x == 0) {
+            cw[r] = (unsigned int)sg.total;
+            cw[P + r] = (unsigned int)se.total;
+        }
+        __threadfence();
+        persist_barrier(bar, m, phase);
+        for (int q = threadIdx.x; q < r; q += TQ_TOPK_THREADS) {
+            bg += (int)__ldcg(cw + q);
+            be += (int)__ldcg(cw + P + q);
+        }
+        bg = tq_select::scan_sum(bg, sh.warp_sums).total;
+        be = tq_select::scan_sum(be, sh.warp_sums).total;
+    }
+    if (st.n_sel > 0 && c0 < hi) {
+        tq_select::Threshold th;
+        th.prefix = st.prefix;
+        th.shift = st.shift;
+        th.need = st.need;
+        th.cnt_gt = st.cnt_gt;
+        th.n_sel = st.n_sel;
+        const ScratchEntries entries{a.scores + (size_t)t * (size_t)a.sc_s0 + c0};
+        const PageEmitter emit{&a, t, row};
+        tq_select::emit_index_order(
+            entries, hi - c0, th, sh, [&](int rank, int i, unsigned int) { emit(rank, c0 + i); },
+            bg, be);
+    }
+    __syncthreads();
+    if (r == 0) {
+        finish_token(a, t, row, st.n_sel);
+    }
+    __syncthreads();
+}
+
+// RING: the key tiles double-buffer through cp.async (TqIndexScoreArgs::ring),
+// in an instantiation of its own so the synchronous walk compiles without it.
+template <bool RING>
+__device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int row, int n_tok,
+                              int max_live, __nv_bfloat16* qs, unsigned char* tile_smem,
+                              tq_select::Shared& sh, PersistState* st)
+{
+    const int P = a.persist;
+    const int p = blockIdx.y;
+    const int tiles = (max_live + TQ_INDEX_COLS - 1) / TQ_INDEX_COLS;
+    const int t0 = (int)(((long long)tiles * p) / P);
+    const int t1 = (int)(((long long)tiles * (p + 1)) / P);
+    const int D = a.dim;
+    const int ld = D + TQ_INDEX_PAD;
+    const int rows = n_tok * a.heads;
+    const int rows_pad = (rows + 15) & ~15;
+    __nv_bfloat16* ks = (__nv_bfloat16*)tile_smem;
+    float* acc_s = (float*)tile_smem;
+    unsigned int* hist = (unsigned int*)tile_smem;
+    int* bar = a.counters + g;
+    int* gone = a.counters + gridDim.x + (size_t)g * (size_t)a.max_chunks;
+    int phase = 0;
+
+    // Zero this CTA's share of the group's histograms; the first barrier
+    // orders it before any CTA adds to them.
+    for (int j = 0; j < n_tok; ++j) {
+        unsigned int* w = persist_token_words(a, start + j);
+        const int lo = (int)(((long long)TQ_PERSIST_HIST_WORDS * p) / P);
+        const int hi = (int)(((long long)TQ_PERSIST_HIST_WORDS * (p + 1)) / P);
+        for (int i = lo + (int)threadIdx.x; i < hi; i += TQ_TOPK_THREADS) {
+            w[i] = 0u;
+        }
+        if (p == 0 && threadIdx.x == 0) {
+            *persist_token_bar(a, start + j) = 0;
+        }
+    }
+
+    // The zeroing's half of a barrier: waited on only once the scores are
+    // in, where the level-0 histogram summed while scoring is added.
+    persist_arrive(bar, phase);
+    // One token's level-0 histogram summed as its scores are written: its
+    // selection's CTAs and column runs are the scoring's (persist_select).
+    unsigned int* l0 = a.l0_off > 0 && n_tok == 1 ? (unsigned int*)(tile_smem + a.l0_off) : nullptr;
+    if (l0 != nullptr) {
+        for (int b = threadIdx.x; b < (1 << TQ_TOPK_L0_BITS); b += TQ_TOPK_THREADS) {
+            l0[b] = 0u;
+        }
+    }
+    // int8 keys score on the s8 tensor cores from the queries' int8 codes,
+    // which follow the bf16 rows.
+    unsigned char* q8 = RING && a.key_fmt == 2 ? (unsigned char*)qs + (size_t)rows_pad * ld * 2
+                                               : nullptr;
+    // With a ring, tile c + 1's raw keys are in flight while tile c is
+    // rotated and scored; its page index is read a tile further ahead still.
+    // int8 keys ring through a.ring_n slots, a.ring_n - 1 tiles in flight,
+    // and score into an accumulator area of their own past the slots.
+    int page = 0;
+    const int S = a.ring_n;
+    if (q8 != nullptr) {
+        for (int i = 0; i < S - 1; ++i) {
+            if (t0 + i < t1) {
+                fetch_keys_s8(a, tile_smem + (size_t)i * (size_t)a.ring, t0 + i, max_live,
+                              tile_page(a, row, start, t0 + i, max_live));
+            }
+            tq_mma::cp_async_commit();
+        }
+        page = t0 + S - 1 < t1 ? tile_page_raw(a, row, start, t0 + S - 1, max_live) : 0;
+        acc_s = (float*)(tile_smem + (size_t)S * (size_t)a.ring);
+    } else if constexpr (RING) {
+        if (t0 < t1) {
+            fetch_keys(a, ks, t0, max_live, ld, tile_page(a, row, start, t0, max_live));
+            tq_mma::cp_async_commit();
+            page = tile_page_raw(a, row, start, t0 + 1, max_live);
+        }
+    }
+    // The first tiles' keys are in flight while the queries are staged.
+    if (t0 < t1) {
+        stage_queries(a, qs, start, rows, rows_pad, ld, q8);
+    }
+    for (int c = t0; c < t1; ++c) {
+        __syncthreads();
+        if (q8 != nullptr) {
+            const int nx = c + S - 1;
+            if (nx < t1) {
+                fetch_keys_s8(a, tile_smem + (size_t)((nx - t0) % S) * (size_t)a.ring, nx,
+                              max_live, clamp_page(a, page));
+            }
+            tq_mma::cp_async_commit();
+            page = nx + 1 < t1 ? tile_page_raw(a, row, start, nx + 1, max_live) : 0;
+            if (S == 2) {
+                tq_mma::cp_async_wait<1>();
+            } else if (S == 3) {
+                tq_mma::cp_async_wait<2>();
+            } else {
+                tq_mma::cp_async_wait<3>();
+            }
+            __syncthreads();
+            score_tile_s8(q8, tile_smem + (size_t)((c - t0) % S) * (size_t)a.ring, acc_s,
+                          rows_pad);
+            __syncthreads();
+        } else if constexpr (RING) {
+            __nv_bfloat16* cur = (__nv_bfloat16*)(tile_smem + (size_t)((c - t0) & 1) * (size_t)a.ring);
+            __nv_bfloat16* nxt = (__nv_bfloat16*)(tile_smem + (size_t)((c - t0 + 1) & 1) * (size_t)a.ring);
+            if (c + 1 < t1) {
+                fetch_keys(a, nxt, c + 1, max_live, ld, clamp_page(a, page));
+            }
+            tq_mma::cp_async_commit();
+            page = c + 2 < t1 ? tile_page_raw(a, row, start, c + 2, max_live) : 0;
+            tq_mma::cp_async_wait<1>();
+            __syncthreads();
+            rotate_keys(a, cur, row, c, max_live, ld);
+            __syncthreads();
+            acc_s = (float*)cur;
+            score_tile(qs, cur, acc_s, rows_pad, D, ld);
+        } else {
+            (void)page;
+            stage_keys(a, ks, row, start, c, max_live, ld, tile_page(a, row, start, c, max_live));
+            __syncthreads();
+            score_tile(qs, ks, acc_s, rows_pad, D, ld);
+        }
+        for (int idx = threadIdx.x; idx < n_tok * TQ_INDEX_COLS; idx += TQ_TOPK_THREADS) {
+            const int j = idx / TQ_INDEX_COLS;
+            const int n = idx - j * TQ_INDEX_COLS;
+            const int t = start + j;
+            const int w = c * TQ_INDEX_COLS + n;
+            const int lv = table_live(a, t);
+            const bool on = lv > a.k && w < lv;
+            float v = 0.f;
+            if (on) {
+                v = tile_score(a, acc_s, j, t, n);
+                a.scores[(size_t)t * (size_t)a.sc_s0 + w] = v;
+            }
+            if (l0 != nullptr) {
+                // n_tok == 1: threads [0, TQ_INDEX_COLS) take this, whole warps.
+                const unsigned int bin = on ? tq_select::key_of(v) >> (32 - TQ_TOPK_L0_BITS)
+                                            : TQ_TOPK_NO_BIN;
+                const unsigned int peers = __match_any_sync(0xFFFFFFFFu, bin);
+                if (bin != TQ_TOPK_NO_BIN && (threadIdx.x & 31) == (__ffs((int)peers) - 1)) {
+                    atomicAdd(&l0[bin], (unsigned int)__popc(peers));
+                }
+            }
+        }
+    }
+    persist_wait(bar, P, phase);  // histograms and token barriers zeroed
+    if (l0 != nullptr) {
+        unsigned int* gh = persist_token_words(a, start);
+        for (int b = threadIdx.x; b < (1 << TQ_TOPK_L0_BITS); b += TQ_TOPK_THREADS) {
+            const unsigned int v = l0[b];
+            if (v != 0u) {
+                atomicAdd(gh + b, v);
+            }
+        }
+    }
+    __threadfence();
+    persist_barrier(bar, P, phase);  // scores written, level-0 histogram summed
+
+    // Each token selects on a share of the group's CTAs of its own (all of
+    // them for one token, one CTA for several tokens when there are fewer
+    // CTAs than tokens), over the scores every CTA wrote: the scoring shares
+    // the key tiles, the selection never walks a group's tokens serially.
+    for (int j = 0; j < n_tok; ++j) {
+        const int lo = (int)(((long long)P * j) / n_tok);
+        int hi = (int)(((long long)P * (j + 1)) / n_tok);
+        hi = hi > lo ? hi : lo + 1;
+        if (p >= lo && p < hi) {
+            persist_select(a, start + j, row, p - lo, hi - lo, hist, sh, *st, l0 != nullptr);
+        }
+    }
+    // The last CTA out rewinds the group's barrier for the next launch.
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        __threadfence();
+        if (atomicAdd(gone, 1) == P - 1) {
+            *bar = 0;
+            *gone = 0;
+            __threadfence();
+        }
+    }
+}
+#endif
+
 }  // namespace
+
+// One warp per pooled key (TqIndexKeyStoreArgs), four channels per lane, the
+// layout the Hadamard takes: the key is rotated as the score kernel rotates a
+// key (rotated_key8: fp32 products, rounded to bf16), then stored as int8.
+__device__ __forceinline__ void index_key_store(const TqIndexKeyStoreArgs& a)
+{
+    const int lane = threadIdx.x & 31;
+    const int r = (int)blockIdx.x * TQ_TOPK_WARPS + ((int)threadIdx.x >> 5);
+    if (r >= a.n) {
+        return;
+    }
+    const int page = a.pages[r];
+    if (page < 0 || page >= a.num_pages) {
+        return;
+    }
+    const __nv_bfloat16* src = (const __nv_bfloat16*)a.rows + (size_t)r * (size_t)a.rows_s0;
+    const float2 lo = __bfloat1622float2(*(const __nv_bfloat162*)(src + 4 * lane));
+    const float2 hi = __bfloat1622float2(*(const __nv_bfloat162*)(src + 4 * lane + 2));
+    float x[4] = {lo.x, lo.y, hi.x, hi.y};
+    const bool rope = a.rot > 0 && (a.inv_freq != nullptr || a.cos != nullptr);
+    const int half = a.rot >> 1;
+    const int hl = half >> 2;
+    const int partner = lane < hl ? lane + hl : (lane < 2 * hl ? lane - hl : lane);
+    float o[4];
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        o[j] = __shfl_sync(0xFFFFFFFFu, x[j], partner);
+    }
+    if (rope && 4 * lane < a.rot) {
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const int d = 4 * lane + j;
+            float c, sn;
+            if (a.inv_freq != nullptr) {
+                const float f = __ldg(a.inv_freq + (d < half ? d : d - half));
+                key_sincos(__fmul_rn((float)a.positions[r], f), c, sn);
+                if (a.rope_is_bf16) {
+                    c = __bfloat162float(__float2bfloat16(c));
+                    sn = __bfloat162float(__float2bfloat16(sn));
+                }
+            } else {
+                const size_t idx = (size_t)r * (size_t)a.rope_s0 + d;
+                c = load_rope(a.cos, a.rope_is_bf16, idx);
+                sn = load_rope(a.sin, a.rope_is_bf16, idx);
+            }
+            const float sign = d < half ? -1.f : 1.f;
+            x[j] = __bfloat162float(__float2bfloat16(x[j] * c + sign * o[j] * sn));
+        }
+    }
+    tkv::tq_had128_warp(x, lane);
+    tkv::tq_had128_warp_normalize(x);
+    float scale;
+    const uint32_t codes = s8_group_codes(x, scale);
+    unsigned char* slot = a.out + (size_t)page * (size_t)a.out_s0;
+    *(uint32_t*)(slot + 4 * lane) = codes;
+    if ((lane & (TQ_INDEX_S8_GROUP / 4 - 1)) == 0) {
+        ((float*)(slot + TQ_INDEX_MAX_DIM))[lane / (TQ_INDEX_S8_GROUP / 4)] = scale;
+    }
+}
 
 // Two resident CTAs: the staged queries plus the key tile hold about a third
 // of an SM's shared memory, so shared memory, not registers, bounds the
@@ -981,7 +1868,10 @@ __device__ __forceinline__ float tile_score(const TqIndexScoreArgs& a, const flo
 //   chunk of a group's columns, stages the group's queries once and walks the
 //   chunk's tiles through the tokens' candidate slots ("streaming selection");
 //   the groups of a wide step fill the device on their own.
-__global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_index_score_kernel(TqIndexScoreArgs a)
+// RING: the persistent path's ring instantiation (persist_group), launched
+// only for it; the other paths compile into the plain kernel alone.
+template <bool RING>
+__device__ __forceinline__ void index_score(const TqIndexScoreArgs& a)
 {
     extern __shared__ __align__(128) unsigned char tq_index_smem[];
     __shared__ tq_select::Shared sh;
@@ -1003,7 +1893,7 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
     for (int t = start; t < a.num_tokens && t < start + a.group && a.row_of[t] == row; ++t) {
         ++n_tok;
         const int lv = table_live(a, t);
-        if (lv > a.k && lv > max_live) {
+        if (units_of(a, lv) > a.k && lv > max_live) {
             max_live = lv;
         }
     }
@@ -1018,7 +1908,7 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
     }
     if (c == 0) {
         for (int j = 0; j < n_tok; ++j) {
-            if (table_live(a, start + j) <= a.k) {
+            if (sel_live(a, start + j) <= a.k) {
                 emit_all_live(a, start + j, row);
             }
         }
@@ -1030,38 +1920,66 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
     const int ld = D + TQ_INDEX_PAD;
     const int rows = n_tok * a.heads;
     const int rows_pad = (rows + 15) & ~15;
-    // The queries come first; the key tile, its accumulators and the
-    // selection's histogram take turns after them.
+    // The queries come first (ringing int8 keys, their int8 codes after
+    // them); the key tile, its accumulators and the selection's histogram take
+    // turns after them.
     __nv_bfloat16* qs = (__nv_bfloat16*)tq_index_smem;
-    unsigned char* tile_smem = tq_index_smem + (size_t)rows_pad * ld * 2;
+    unsigned char* tile_smem =
+        tq_index_smem + (size_t)rows_pad * ld * 2
+        + (RING && a.key_fmt == 2 ? (size_t)rows_pad * TQ_INDEX_S8_SLOT : 0);
     __nv_bfloat16* ks = (__nv_bfloat16*)tile_smem;
     float* acc_s = (float*)tile_smem;
     unsigned int* hist = (unsigned int*)tile_smem;
 
+    if (a.persist > 0) {
+        if (max_live == 0) {
+            return;  // every token of the group was emitted whole, on every CTA alike
+        }
+        __shared__ PersistState s_st;
+        persist_group<RING>(a, g, start, row, n_tok, max_live, qs, tile_smem, sh, &s_st);
+        return;
+    }
+    if constexpr (RING) {
+        return;
+    }
     if (a.n_chunks == 0) {
         // ── scores materialised ──
         if (c >= tiles) {
             return;
         }
         stage_queries(a, qs, start, rows, rows_pad, ld);
-        stage_keys(a, ks, row, c, max_live, ld, tile_page(a, row, c, max_live));
+        stage_keys(a, ks, row, start, c, max_live, ld, tile_page(a, row, start, c, max_live));
         __syncthreads();
         score_tile(qs, ks, acc_s, rows_pad, D, ld);
-        for (int idx = threadIdx.x; idx < n_tok * TQ_INDEX_COLS; idx += TQ_TOPK_THREADS) {
-            const int j = idx / TQ_INDEX_COLS;
-            const int n = idx - j * TQ_INDEX_COLS;
+        const int ucols = TQ_INDEX_COLS / a.unit;
+        for (int idx = threadIdx.x; idx < n_tok * ucols; idx += TQ_TOPK_THREADS) {
+            const int j = idx / ucols;
+            const int nu = idx - j * ucols;
             const int t = start + j;
-            const int w = c * TQ_INDEX_COLS + n;
+            const int u = c * ucols + nu;
             const int lv = table_live(a, t);
-            if (lv <= a.k || w >= lv) {
+            const int lvu = units_of(a, lv);
+            if (lvu <= a.k || u >= lvu) {
                 continue;
             }
-            a.scores[(size_t)t * (size_t)a.sc_s0 + w] = tile_score(a, acc_s, j, t, n);
+            float best = -INFINITY;
+            for (int e = 0; e < a.unit; ++e) {
+                const int n = nu * a.unit + e;
+                if (c * TQ_INDEX_COLS + n < lv) {
+                    best = fmaxf(best, tile_score(a, acc_s, j, t, n));
+                }
+            }
+            if (a.unit > 1 && u == lvu - 1) {
+                best = INFINITY;
+            }
+            a.scores[(size_t)t * (size_t)a.sc_s0 + u] = best;
         }
 
         // The last tile of a chunk to finish selects for it; unsplit, the
         // chunk is the group's whole width and its selection is final.
-        const int ctiles = chunk_tiles(max_live, a.k, a.max_chunks, tiles, a.resident);
+        // A unit selection is never split: its chunks would span whole units.
+        const int ctiles =
+            chunk_tiles(max_live, a.k, a.unit > 1 ? 1 : a.max_chunks, tiles, a.resident);
         const int n_chunks = (tiles + ctiles - 1) / ctiles;
         const int chunk = c / ctiles;
         __threadfence();
@@ -1088,7 +2006,7 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
         if (n_chunks == 1) {
             for (int j = 0; j < n_tok; ++j) {
                 const int t = start + j;
-                const int lv = table_live(a, t);
+                const int lv = sel_live(a, t);
                 if (lv <= a.k) {
                     continue;
                 }
@@ -1168,7 +2086,7 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
     if (tiles == 0) {
         return;
     }
-    const int ctiles = stream_chunk_tiles(tiles, a.k, a.n_chunks);
+    const int ctiles = stream_chunk_tiles(tiles, a.k * a.unit, a.n_chunks);
     const int n_used = (tiles + ctiles - 1) / ctiles;
     if (c >= n_used) {
         return;
@@ -1184,7 +2102,7 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
         s_tau[j] = 0u;
         s_on[j] = 0;
     }
-    int page = tile_page(a, row, tile_lo, max_live);
+    int page = tile_page(a, row, start, tile_lo, max_live);
     for (int tile = tile_lo; tile < tile_hi; ++tile) {
         __syncthreads();
         // Make room: a slot one more tile could overflow keeps its top k, and
@@ -1202,9 +2120,9 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
                 __syncthreads();
             }
         }
-        stage_keys(a, ks, row, tile, max_live, ld, page);
+        stage_keys(a, ks, row, start, tile, max_live, ld, page);
         __syncthreads();
-        page = tile_page(a, row, tile + 1, max_live);
+        page = tile_page(a, row, start, tile + 1, max_live);
         score_tile(qs, ks, acc_s, rows_pad, D, ld);
         // Append what can still reach the token's top k, in column order:
         // one warp per token, a ballot per 32 columns.
@@ -1212,7 +2130,8 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
         for (int j = warp; j < n_tok; j += TQ_TOPK_WARPS) {
             const int t = start + j;
             const int lv = table_live(a, t);
-            if (lv <= a.k) {
+            const int lvu = units_of(a, lv);
+            if (lvu <= a.k) {
                 continue;
             }
             unsigned int* slot = slot_of(a, t, c);
@@ -1224,15 +2143,28 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
                 const int w = tile * TQ_INDEX_COLS + n;
                 bool take = false;
                 unsigned int key = 0u;
-                if (w < lv) {
-                    key = tq_select::key_of(tile_score(a, acc_s, j, t, n));
-                    take = !on || key > tau;
+                if (a.unit == 1) {
+                    if (w < lv) {
+                        key = tq_select::key_of(tile_score(a, acc_s, j, t, n));
+                        take = !on || key > tau;
+                    }
+                } else {
+                    // A unit's lanes reduce to its best live column; its first lane appends.
+                    float v = w < lv ? tile_score(a, acc_s, j, t, n) : -INFINITY;
+                    for (int off = 1; off < a.unit; off <<= 1) {
+                        v = fmaxf(v, __shfl_xor_sync(0xFFFFFFFFu, v, off));
+                    }
+                    const int u = w / a.unit;
+                    if ((lane & (a.unit - 1)) == 0 && u < lvu) {
+                        key = tq_select::key_of(u == lvu - 1 ? INFINITY : v);
+                        take = !on || key > tau;
+                    }
                 }
                 const unsigned int mask = __ballot_sync(0xFFFFFFFFu, take);
                 if (take) {
                     const int pos = cnt + __popc(mask & below);
                     slot[pos] = key;
-                    slot[cap + pos] = (unsigned int)w;
+                    slot[cap + pos] = (unsigned int)(a.unit == 1 ? w : w / a.unit);
                 }
                 cnt += __popc(mask);
             }
@@ -1247,7 +2179,7 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
         // The chunk is the row: its selection is the token's.
         for (int j = 0; j < n_tok; ++j) {
             const int t = start + j;
-            if (table_live(a, t) <= a.k) {
+            if (sel_live(a, t) <= a.k) {
                 continue;
             }
             const unsigned int* slot = slot_of(a, t, c);
@@ -1268,7 +2200,7 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
     // Split: every chunk hands over at most k survivors and its count.
     for (int j = 0; j < n_tok; ++j) {
         const int t = start + j;
-        if (table_live(a, t) <= a.k) {
+        if (sel_live(a, t) <= a.k) {
             continue;
         }
         unsigned int* slot = slot_of(a, t, c);
@@ -1300,7 +2232,7 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
     __threadfence();
     for (int j = 0; j < n_tok; ++j) {
         const int t = start + j;
-        if (table_live(a, t) <= a.k) {
+        if (sel_live(a, t) <= a.k) {
             continue;
         }
         const StreamMergeEntries entries{&a, t, a.k};
@@ -1319,6 +2251,21 @@ __global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_
 #endif
 }
 
+__global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_index_score_kernel(const __grid_constant__ TqIndexScoreArgs a)
+{
+    index_score<false>(a);
+}
+
+__global__ __launch_bounds__(TQ_TOPK_THREADS, TQ_INDEX_MIN_CTAS) void tq_sparse_index_score_ring_kernel(const __grid_constant__ TqIndexScoreArgs a)
+{
+    index_score<true>(a);
+}
+
+__global__ __launch_bounds__(TQ_TOPK_THREADS) void tq_sparse_index_key_store_kernel(const __grid_constant__ TqIndexKeyStoreArgs a)
+{
+    index_key_store(a);
+}
+
 #ifdef TQ_DEVICE_ONLY
 // The constants ride in the fatbin as the template arguments of this empty,
 // never-launched kernel; the host reads them off its name.
@@ -1333,7 +2280,8 @@ template __global__ void tkv_sparse_topk_meta_kernel<TKV_TOPK_META_FIELDS(TKV_AU
 // Taking the kernels' addresses instantiates them, as the in-process launch does.
 [[maybe_unused]] static const void* const tkv_sparse_topk_kernel_table[] = {
     (const void*)tq_sparse_topk_kernel, (const void*)tq_sparse_index_plan_kernel,
-    (const void*)tq_sparse_index_score_kernel};
+    (const void*)tq_sparse_index_score_kernel, (const void*)tq_sparse_index_score_ring_kernel,
+    (const void*)tq_sparse_index_key_store_kernel};
 #else
 #include "_tkv_aux_host.h"
 
@@ -1345,6 +2293,8 @@ const tkv_aux::TopkVariant& in_process_topk()
         t->k[kTopkSelect] = (const void*)tq_sparse_topk_kernel;
         t->k[kTopkIndexPlan] = (const void*)tq_sparse_index_plan_kernel;
         t->k[kTopkIndexScore] = (const void*)tq_sparse_index_score_kernel;
+        t->k[kTopkIndexScoreRing] = (const void*)tq_sparse_index_score_ring_kernel;
+        t->k[kTopkIndexKeyStore] = (const void*)tq_sparse_index_key_store_kernel;
         t->stubs = true;
         t->m = TkvTopkMeta{TKV_AUX_META_ABI, TQ_TOPK_THREADS,  TQ_TOPK_MAX_BINS,
                            TQ_INDEX_COLS,    TQ_INDEX_MAX_DIM, TQ_INDEX_MAX_ROWS};
@@ -1375,5 +2325,11 @@ void tq_sparse_index_score(std::vector<c10::optional<torch::Tensor>> tensors,
                            std::vector<double> floats, std::vector<int64_t> ints)
 {
     tkv_aux::sparse_index_score(in_process_topk(), tensors, floats, ints);
+}
+
+void tq_sparse_index_key_store(std::vector<c10::optional<torch::Tensor>> tensors,
+                               std::vector<int64_t> ints)
+{
+    tkv_aux::sparse_index_key_store(in_process_topk(), tensors, ints);
 }
 #endif

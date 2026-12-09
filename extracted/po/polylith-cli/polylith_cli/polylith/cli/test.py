@@ -1,8 +1,8 @@
 from pathlib import Path
+from typing import Annotated
+from typer import Option, Typer
 from polylith_cli.polylith import commands, configuration, diff, repo
 from polylith_cli.polylith.cli import options
-from typer import Option, Typer
-from typing_extensions import Annotated
 app = Typer()
 
 @app.command('diff')

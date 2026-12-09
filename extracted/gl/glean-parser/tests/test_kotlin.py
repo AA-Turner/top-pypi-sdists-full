@@ -84,7 +84,7 @@ def test_parser(tmp_path):
 
     with (tmp_path / "GleanInternalMetrics.kt").open("r", encoding="utf-8") as fd:
         content = fd.read()
-        assert 'category = ""' in content
+        assert 'identifier = "internal"' in content
 
     with (tmp_path / "GleanBuildInfo.kt").open("r", encoding="utf-8") as fd:
         content = fd.read()
@@ -108,6 +108,8 @@ def test_parser_all_metrics(tmp_path):
     with (tmp_path / "AllMetrics.kt").open("r", encoding="utf-8") as fd:
         content = fd.read()
         assert "inSession = true" in content
+        assert "category = " not in content
+        assert "name = " not in content
 
     run_linters(tmp_path.glob("*.kt"))
 
@@ -306,7 +308,7 @@ def test_arguments_are_generated_in_deterministic_order(tmp_path):
     with (tmp_path / "Event.kt").open("r", encoding="utf-8") as fd:
         content = fd.read()
         content = " ".join(content.split())
-        expected = 'EventMetricType<ExampleExtra> by lazy { // generated from event.example EventMetricType<ExampleExtra>( CommonMetricData( category = "event", name = "example", sendInPings = listOf("events"), lifetime = Lifetime.PING, disabled = false, inSession = true ), allowedExtraKeys = listOf("And1WithExtraCasing", "alice", "bob", "charlie")) } }'  # noqa
+        expected = 'EventMetricType<ExampleExtra> by lazy { // generated from event.example EventMetricType<ExampleExtra>( CommonMetricData( identifier = "event.example", sendInPings = listOf("events"), lifetime = Lifetime.PING, disabled = false, inSession = true ), allowedExtraKeys = listOf("And1WithExtraCasing", "alice", "bob", "charlie")) } }'  # noqa
         assert expected in content
 
 

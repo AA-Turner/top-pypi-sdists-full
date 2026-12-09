@@ -446,7 +446,6 @@ class TrlTracker:
         _finish_trained_runs()
         run, owns = _rl_owner.open_run(
             guard=self.guard,
-            can_wait_for_probe=True,  # its rollout process joins a `local:` run through the hand-off (A17)
             name=name,
             external_id=key.external_id,
             rewind_step=start if key.is_continued else None,

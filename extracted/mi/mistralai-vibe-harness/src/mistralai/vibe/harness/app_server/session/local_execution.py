@@ -16,6 +16,7 @@ from ...core._native import ContextDoesNotFitError
 from ...runtime.agents.commands import SESSION_FAILED_ERROR_CODE
 from ...runtime.agents.control_plane import SessionControlPlaneError, SessionLoss
 from ...runtime.agents.execution import AgentRuntimeBinding
+from ...runtime.agents.policy import SubagentPolicy
 from ...runtime.capabilities import (
     DEFAULT_CALLBACK_TIMEOUT,
     CapabilityRegistrationRegistry,
@@ -38,9 +39,10 @@ from ...runtime.genai import GenAIRootTraceParent
 from ...runtime.hosts.local.callbacks import InMemoryCapabilityCallbackPort
 from ...runtime.hosts.local.determinism import LocalDeterminismSource
 from ...runtime.hosts.local.journal import InMemorySessionJournal
-from ...runtime.hosts.local.session import LocalSessionHost
+from ...runtime.hosts.local.session import LocalSessionHost, MovedTools
 from ...runtime.http_pool import HttpTransportPool
 from ...runtime.logging import get_logger, session_log_ids
+from ...runtime.model import keep_unknown_fields
 from ...runtime.observability import ObservabilitySink, ObservationContext
 from ...runtime.sandbox import SandboxResource
 from ...runtime.session.background_processes import (
@@ -104,7 +106,7 @@ from ...runtime.session.processes import (
 )
 from ...runtime.session.programs import DEFAULT_PROGRAM_EXECUTION_POLICY, ProgramExecutionPolicy
 from ...runtime.session.rewind import RewindRefusedError, plan_rewind
-from ...runtime.session.runtime import SessionRuntime
+from ...runtime.session.runtime import RefreshTurnActiveError, SessionRuntime
 from ...runtime.session.state import RuntimeSessionState
 from ...runtime.session.turn_policy import DEFAULT_TURN_EXECUTION_POLICY, TurnExecutionPolicy
 from ...runtime.tools.handler import BuiltinToolHandler, FilesystemHandler
@@ -185,6 +187,8 @@ from .procedures.session import (
     ServerInfo,
     SessionCompactParams,
     SessionCompactResponse,
+    SessionReadParams,
+    SessionReadResponse,
     SessionStartParams,
     SessionStartResponse,
     ToolCallParams,
@@ -235,8 +239,6 @@ LOCAL_BRANCHING_PROCEDURES: tuple[Procedure, ...] = ("app_server/branching/rewin
 # `pre_agent_turn` Hook, and retries commit nothing.
 _SEND_MESSAGE_BUSY_BUDGET_SECONDS = 30.0
 _SEND_MESSAGE_BUSY_RETRY_SECONDS = 0.5
-# The interrupt reason of a Turn whose process stopped while it ran.
-_STOPPED_BY_CRASH = "The process running this Turn stopped"
 _UNSUPPORTED_LOCAL_PROCEDURE_REASONS = {
     # A fork is a new root Session, which only a Session manager can create.
     "app_server/session/fork": "a single-Session transport cannot create the fork's Session",
@@ -314,6 +316,11 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         record: LocalSessionRecord | None = None,
         journal: SessionJournal | None = None,
         agents: AgentRuntimeBinding | None = None,
+        resolve_agents: Callable[
+            [AgentConfig, SessionDefinition | None],
+            tuple[SubagentPolicy | None, AgentRuntimeBinding | None, SessionDefinition | None],
+        ]
+        | None = None,
         intake_limits: SessionIntakeLimits = DEFAULT_SESSION_INTAKE_LIMITS,
         program_policy: ProgramExecutionPolicy = DEFAULT_PROGRAM_EXECUTION_POLICY,
         wait_policy: ModelWaitPolicy = DEFAULT_MODEL_WAIT_POLICY,
@@ -352,6 +359,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         self._lifecycle_lock = asyncio.Lock()
         self._runtime: SessionRuntime | None = None
         self._agent_definition = agents.definition if agents is not None else None
+        self._resolve_agents = resolve_agents
         self._turn_drivers: set[asyncio.Task[None]] = set()
         # Stops a plugin's idle stdio servers. Cancelled at close: it waits on the Runtime, whose
         # close may fail before the Runtime stops it.
@@ -363,6 +371,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         self._session_id_factory = session_id_factory or _build_session_id
         self._resources = tuple(resources)
         self._session_resources = tuple(session_resources)
+        self._holds_own_resources = bool(self._resources) or sandbox is not None
         self._disposing = False
         self._closing = False
         self._closed = False
@@ -408,6 +417,11 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
     @property
     def closed(self) -> bool:
         return self._closed
+
+    @property
+    def holds_own_resources(self) -> bool:
+        """Whether this execution owns resources of its binding, or its sandbox."""
+        return self._holds_own_resources
 
     @property
     def owes_turn_results(self) -> bool:
@@ -500,8 +514,12 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
     async def restore(self, *, start_actions: bool = True) -> None:
         """Rebind the saved Runtime without replacing the retained public Session.
 
-        With ``start_actions=False``, the saved tool and model calls do not start until the
-        Runtime runs, or ``end_turn_cut_off_by_crash`` drops them.
+        A Turn that was running goes on. A tool call with side effects that an earlier process
+        may have started does not run again: the model reads that it may or may not have taken
+        effect. A client tool, answered through a callback, is asked again. With
+        ``start_actions=False``, as for a Session reopened only to be disposed, or whose left
+        Turns ``following`` interrupts, the saved tool and model calls do not start until the
+        Runtime runs.
         """
         config = self.record.agent_config
         if config is None:
@@ -514,10 +532,11 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         )
         self._start_driver(self._runtime)
 
-    async def end_turn_cut_off_by_crash(self) -> None:
-        """End as cancelled, by interrupting it, the Turn a crashed process was running.
+    async def end_left_turn(self, reason: str) -> None:
+        """End as cancelled, by interrupting it with ``reason``, the Turn an earlier process left
+        running, before any of its saved model or tool calls starts.
 
-        Its unfinished tool calls do not run again: they may have had effects before the crash.
+        Its unfinished tool calls do not run again: they may have had effects before.
         """
         runtime = self._require_runtime(self.record.session_id)
         turn_id = runtime.inspection.active_turn_id
@@ -530,7 +549,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                 TurnInterruptParams(
                     session_id=self.record.session_id,
                     expected_turn_id=turn_id,
-                    reason=_STOPPED_BY_CRASH,
+                    reason=reason,
                 ),
             )
 
@@ -748,6 +767,11 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         if close_error is not None:
             raise close_error
 
+    async def _whole_read(self) -> SessionReadResponse:
+        """The Session's state and cursor as a read returns them, with the whole history: a state
+        answer holds the entries a reopen left on disk too."""
+        return await self.record.read_session(SessionReadParams(session_id=self.record.session_id))
+
     async def _start_session(self, params: SessionStartParams) -> SessionStartResponse:
         if self._runtime is not None:
             accepted_params = self.record.start_params
@@ -756,9 +780,10 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                 and accepted_params is not None
                 and params.idempotency_key == accepted_params.idempotency_key
             ):
+                read = await self._whole_read()
                 return SessionStartResponse(
-                    state=self.record._require_state().model_copy(deep=True),
-                    last_event_id=self.record._last_event_id,
+                    state=read.state,
+                    last_event_id=read.last_event_id,
                     initial_turn=self._initial_turn_state(),
                 )
             raise LocalSessionProcedureError("This local transport already owns a Session")
@@ -1207,10 +1232,9 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                     details=result.error.details,
                 )
             )
+        read = await self._whole_read()
         return SessionCompactResponse(
-            state=self.record._require_state().model_copy(deep=True),
-            last_event_id=self.record._last_event_id,
-            summary=result.summary,
+            state=read.state, last_event_id=read.last_event_id, summary=result.summary
         )
 
     async def _rewind(self, params: BranchingRewindParams) -> BranchingRewindResponse:
@@ -1258,6 +1282,8 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         if (kept := await self._kept_rewind(runtime, params, busy)) is not None:
             return kept
         self._raise_if_rewinding(busy)
+        # The plan reads the whole history, also what a reopen left in the saved read model.
+        await self.record.materialize_history()
         state = self.record._require_state()
         try:
             config = self.record.agent_config
@@ -1419,6 +1445,9 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         """Whether the history still shows the message a rewind removes: an entry with its ID
         at its index. A later message the client sent under the same ID has another index."""
         history = self.record._require_state().history
+        cold = self.record.cold
+        if cold is not None and cold.holds(removed.id, removed.index):
+            return True
         return history is not None and any(
             entry.id == removed.id and entry.index == removed.index for entry in history.items
         )
@@ -1432,7 +1461,8 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         caller of the first attempt was cancelled in between, or the record's save failed and
         the Runtime kept the batch. Publish the retained events first. While they cannot be
         published, the rewind is saved but unanswerable: `SessionBusyError` would say it did
-        not happen, so raise `SessionRewindPendingError`.
+        not happen, so raise `SessionRewindPendingError`. When the saved history cannot be read,
+        the answer is refused as unreadable, though the rewind is committed.
         """
         if self._shows_entry(rewound):
             await runtime.retry_publications()
@@ -1446,12 +1476,16 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                     "The local Session saved the rewind but has not published it yet: retry "
                     "the rewind, with the same idempotency key for its answer"
                 )
-        # A retry, here or for a repeat of the key, may have published the rewind after its
-        # commit: its events must not stay in the saved outbox.
+        # Before the read below, which can refuse: a refused repeat must not leave the events a
+        # retry published in the saved outbox. A retry, here or for a repeat of the key, may
+        # have published the rewind after its commit.
         await runtime.save_published_outbox()
+        # The read serves the whole history, as the first answer did, without reading it back
+        # into the Session: a repeat of a rewind keeps a reopened Session small.
+        read = await self._whole_read()
         return BranchingRewindResponse(
-            state=self.record._require_state().model_copy(deep=True),
-            last_event_id=self.record._last_event_id,
+            state=read.state,
+            last_event_id=read.last_event_id,
             rewound_message_entry=rewound.model_copy(deep=True),
         )
 
@@ -1467,6 +1501,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         # the public record the cut reads knows every Turn the export holds.
         await runtime.retry_publications()
         conversation, instruction_keys = await runtime.export_for_fork()
+        await self.record.materialize_history()
         state = self.record._require_state()
         history = list(state.history.items) if state.history is not None else []
         turns = list(state.turns.items) if state.turns is not None else []
@@ -1529,22 +1564,37 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         bound: AgentConfig,
         *,
         before_save: Callable[[], Awaitable[None]],
+        note: str | None = None,
+        moved_tools: MovedTools | None = None,
     ) -> None:
         """Run this Session from `config.workdir`, and record the move in history.
 
-        The caller checked that the Session is idle, that its folder changes and that
-        `check_relocation` accepts `config`, and bound it in the new folder: `bound` is
-        `config` as that binding built it. `bound` and one `relocation` checkpoint commit
-        together in the Runtime journal, or nothing does; a reopen takes the folder from
-        there. `before_save` runs once they committed, before this Session's read model
+        The caller checked that nothing but the Session's own Turn runs, that its folder
+        changes and that `check_relocation` accepts `config`, and bound it in the new folder:
+        `bound` is `config` as that binding built it. `bound` and one `relocation` checkpoint
+        commit together in the Runtime journal, or nothing does; a reopen takes the folder
+        from there. `before_save` runs once they committed, before this Session's read model
         names the new folder. The tools still run in the old folder until the caller runs the
-        Session on the new binding.
+        Session on the new binding. During a Turn, `moved_tools`, the new folder's built-in
+        tools and file system, take over at the Session's next model call, staged with the
+        commit, and `note`, which tells the model it moved, too, so that call reads it.
         """
         runtime = self._require_runtime(self.record.session_id)
         relocation = self.check_relocation(config)
         # History names the folder the Session runs in, as its binding wrote it.
         relocation = dataclasses.replace(relocation, workdir=bound.workdir or relocation.workdir)
-        await self._apply_config(runtime, bound, relocation=relocation, before_save=before_save)
+        await self._apply_config(
+            runtime,
+            bound,
+            relocation=relocation,
+            before_save=before_save,
+            moved_tools=moved_tools,
+            context_messages=(
+                ()
+                if note is None
+                else [ContextMessage(content=[core_protocol.TextContentBlock(text=note)])]
+            ),
+        )
 
     async def _apply_config(
         self,
@@ -1553,16 +1603,30 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         *,
         relocation: SessionRelocation | None = None,
         before_save: Callable[[], Awaitable[None]] | None = None,
+        moved_tools: MovedTools | None = None,
+        context_messages: Sequence[ContextMessage] = (),
     ) -> AgentConfig:
         """Refresh the Session to `config` and save it; return the configuration it now has.
 
         `before_save` runs after the refresh committed, before the read model is saved.
         """
+        # A client cannot send a newer build's fields it does not know: keep them (ADR 0050), on
+        # a copy, as an in-process caller may reuse its configuration for another Session.
+        config = keep_unknown_fields(
+            config.model_copy(deep=True), self.record.agent_config, nested=True
+        )
+        # A provider move refreshes through the Host this Session was bound with, so a bound
+        # `provider_credentials` stays the old provider's: a host that binds one switches it to
+        # the new provider's itself, as the Vibe app server does. A move does not bind again.
         # The Runtime commits the definition with the refresh and its history, so a reopen reads
         # the written configuration from the journal even when the read model save below fails.
         definition = self._agent_definition or self.record.definition
         if definition is not None:
             definition = definition.with_agent_config(config)
+        next_policy = self.record.subagent_policy
+        next_agents: AgentRuntimeBinding | None = None
+        if next_policy is None and self._resolve_agents is not None:
+            next_policy, next_agents, definition = self._resolve_agents(config, definition)
         revision = runtime.state.active_capability_revision
         try:
             await self._host.refresh(
@@ -1571,10 +1635,21 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                 registrations=self._registrations,
                 agent_definition=definition,
                 relocation=relocation,
+                moved_tools=moved_tools,
+                context_messages=context_messages,
+                agents=next_agents,
             )
+        except RefreshTurnActiveError as error:
+            # A provider move, refused before it installed anything.
+            raise LocalSessionBusyError(
+                "The local Session cannot change its model provider while a Turn runs",
+                active_turn_id=error.turn_id,
+            ) from error
         except ContextDoesNotFitError as error:
             if runtime.state.active_capability_revision != revision:
-                await self._record_applied_config(definition, config, error, before_save)
+                await self._record_applied_config(
+                    definition, config, next_policy, error, before_save
+                )
                 raise
             # The Session's context cannot continue under the new agent or compaction model.
             # The refresh restores Core before it commits anything, so nothing applied.
@@ -1583,9 +1658,12 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             ) from error
         except BaseException as error:
             if runtime.state.active_capability_revision != revision:
-                await self._record_applied_config(definition, config, error, before_save)
+                await self._record_applied_config(
+                    definition, config, next_policy, error, before_save
+                )
             raise
         self._agent_definition = definition
+        self.record.subagent_policy = next_policy
         applied = self.record.agent_config = config.model_copy(deep=True)
         if before_save is not None:
             await before_save()
@@ -1597,6 +1675,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         self,
         definition: SessionDefinition | None,
         config: AgentConfig,
+        subagent_policy: SubagentPolicy | None,
         error: BaseException,
         before_save: Callable[[], Awaitable[None]] | None,
     ) -> None:
@@ -1607,6 +1686,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         as after a refresh that succeeds.
         """
         self._agent_definition = definition
+        self.record.subagent_policy = subagent_policy
         self.record.agent_config = config.model_copy(deep=True)
         try:
             if before_save is not None:

@@ -19,6 +19,8 @@ class WriteOp(StrEnum):
     SAMPLES = "samples"  # POST /v1/runs/{run}/samples/batch: RL samples, seals, plans; many ops go as one
     SAMPLE_POINTS = "sample_points"  # POST /v1/runs/{run}/samples/points: per-sample metrics; never merged with SAMPLES
     RUN_PATCH = "run_patch"  # PATCH /v1/runs/{run}: the run's row; a terminal status closes it
+    #: POST /v1/runs/{run}/execution-record: the run's execution record, which also sets its env_ref (T9.11)
+    EXECUTION_RECORD = "execution_record"
     WRITER_RELEASE = "writer_release"  # POST /v1/runs/{run}/writers/{session}/release: closes a `leases` run
     CHART_TITLE = "chart_title"
     KEY_METRICS = "key_metrics"  # PUT /v1/runs/{run}/key-metrics: the script's pinned metrics for its run type
@@ -29,7 +31,7 @@ class WriteOp(StrEnum):
 
 #: The run writes a writer may build with `path_for`: their path is the run id and nothing else.
 BUILDABLE = frozenset({WriteOp.METRICS, WriteOp.STEPS, WriteOp.SPANS, WriteOp.SAMPLES, WriteOp.SAMPLE_POINTS,
-                       WriteOp.RUN_PATCH, WriteOp.KEY_METRICS, WriteOp.CHART_TITLE})
+                       WriteOp.RUN_PATCH, WriteOp.KEY_METRICS, WriteOp.CHART_TITLE, WriteOp.EXECUTION_RECORD})
 _SUFFIX = {
     WriteOp.METRICS: "/metrics",
     WriteOp.STEPS: "/steps",
@@ -39,6 +41,7 @@ _SUFFIX = {
     WriteOp.RUN_PATCH: "",
     WriteOp.KEY_METRICS: "/key-metrics",
     WriteOp.CHART_TITLE: "/chart-title",
+    WriteOp.EXECUTION_RECORD: "/execution-record",
 }
 _RUN_POSTS = {"metrics": WriteOp.METRICS, "steps": WriteOp.STEPS, "spans": WriteOp.SPANS}
 
@@ -77,6 +80,8 @@ def classify(method: str, path: str | None) -> Route:
             op = WriteOp.SAMPLE_POINTS
         elif verb == "PUT" and tail == ["chart-title"]:
             op = WriteOp.CHART_TITLE
+        elif verb == "POST" and tail == ["execution-record"]:
+            op = WriteOp.EXECUTION_RECORD
         elif verb == "PUT" and tail == ["key-metrics"]:
             op = WriteOp.KEY_METRICS
         elif verb == "POST" and len(tail) == 3 and tail[0] == "writers" and tail[1] and tail[2] == "release":
@@ -166,7 +171,7 @@ ROUTE_WORDS = frozenset("""
     writers release heartbeat beat log-chunks traces delivery-stalled writer-gone interruptions hardware
     files file content groups grouped notes sub-notes team-note sessions workspaces workspace
     workspace-files workspace-digest manifests versions edges lineage catalog datasets
-    environments evals panes visuals overview summary execution-records events messages transcript
+    environments evals panes visuals overview summary execution-record execution-records events messages transcript
     trajectory status title data series inputs outputs references citations citation-graph
     papers paper-edges paragraph checkpoints commits branches branch code code-sources sources
     compute clusters machines nodes integrations wandb wandb-sources google-docs github accounts
@@ -180,7 +185,7 @@ ROUTE_WORDS = frozenset("""
     search sql browse gallery filing tree subtree upstream provenance usage uses views web wide
     work templates bundle by-hash coordinates contributors chart-opening base-state
     sandbox-state backfills best brief candidates commands compare connections edits example
-    failures gc inherited keep media mirror name pulls readme releases
+    failures fields gc inherited keep media mirror name pulls readme releases
     ack activity agent-settings answer applied availability bundles capture capture-repair chat
     check client client-version command-check companion completions curve device-state
     diagnostics directives documents enroll episode-rewards episode-task-coverage episode-task-history episode-tasks episodes evidence failure feedback find
@@ -252,3 +257,15 @@ def unplaced_experiment(path: str | None) -> tuple[str, str] | None:
     """(experiment, rest of the path) of a queued unplaced experiment child write, else None."""
     match = _UNPLACED_EXPERIMENT_PATH.fullmatch(path or "")
     return (match.group(1), match.group(2)) if match else None
+
+
+# -- pins ---------------------------------------------------------------------------------------
+#: A pin queued before its scope is known (outbox T9.14): `/v1/projects/~/pins?scope={id}`. The drain asks what the
+#: scope is and posts to its project; an older drainer gets a 422 for `~` and dead-letters it.
+_UNPLACED_PINS_PATH = re.compile(rf"/v1/projects/~/pins\?scope=({_UUID})")
+
+
+def get_unplaced_pin_scope(path: str | None) -> str | None:
+    """The scope id of a queued unplaced pin, else None."""
+    match = _UNPLACED_PINS_PATH.fullmatch(path or "")
+    return match.group(1) if match else None

@@ -10,7 +10,7 @@ import logging
 import os
 import re
 from enum import StrEnum
-from typing import Any, TypedDict
+from typing import Any, NamedTuple, TypedDict
 from urllib.parse import quote, quote_plus
 
 import httpx
@@ -77,6 +77,8 @@ def _get_log_level_value(level: LogLevel) -> int:
 
 
 def _try_get_workflow_info() -> temporalio.workflow.Info | None:
+    if not temporalio.workflow.in_workflow():
+        return None
     try:
         return temporalio.workflow.info()
     except Exception:
@@ -84,6 +86,8 @@ def _try_get_workflow_info() -> temporalio.workflow.Info | None:
 
 
 def _try_get_activity_info() -> temporalio.activity.Info | None:
+    if not temporalio.activity.in_activity():
+        return None
     try:
         return temporalio.activity.info()
     except Exception:
@@ -160,63 +164,120 @@ _LOG_POLICY = RegexRedactionPolicy(patterns=_LOG_PATTERNS)
 # multi-megabyte value logged from a workflow would trip Temporal's 2 s deadlock detector.
 # Known credential values are still removed from strings of any size.
 _PATTERN_SCAN_MAX_CHARS = 64 * 1024
+# These SDK/CI switches control credential handling, but contain no credentials.
+_NON_CREDENTIAL_ENV_NAMES = frozenset(
+    {
+        "TOKENIZERS_PARALLELISM",
+        "HF_HUB_DISABLE_IMPLICIT_TOKEN",
+        "BUILDKITE_USE_GITHUB_APP_GIT_CREDENTIALS",
+        "BUILDKITE_USE_REPOSITORY_PROVIDER_GIT_CREDENTIALS",
+    }
+)
+# Field names, event names and other repeated short strings skip the scans once seen unchanged.
+_CLEAN_STRING_CACHE_MAX_CHARS = 256
+_CLEAN_STRING_CACHE_MAX_ENTRIES = 8192
+
+
+class _CredentialNeedles(NamedTuple):
+    environ: dict[Any, Any]
+    ordered: tuple[str, ...]
+    # Per needle in ``ordered``: a word-bounded pattern for short needles, None for plain replacement.
+    bounded: tuple[re.Pattern[str] | None, ...]
+    any_needle: re.Pattern[str] | None
+    clean_strings: set[str]
+
+
+_credential_needles_cache: _CredentialNeedles | None = None
+
+
+def _environ_snapshot_source() -> Any:
+    # os.environ mirrors every change into _data; comparing it with a copy is a C-level dict
+    # comparison (~2 µs for 300 variables) instead of decoding every variable.
+    return getattr(os.environ, "_data", None) or dict(os.environ)
+
+
+def _build_credential_needles(environ: dict[Any, Any]) -> _CredentialNeedles:
+    secrets = [
+        value
+        for name, value in os.environ.items()
+        if value
+        and name not in _NON_CREDENTIAL_ENV_NAMES
+        and name.lower() not in _USAGE_KEYS
+        and _CREDENTIAL_KEY.search(name)
+    ]
+    for name in ("MISTRAL_API_HEADERS", "OTEL_EXPORTER_OTLP_HEADERS"):
+        raw = os.environ.get(name, "")
+        if not raw:
+            continue
+        try:
+            headers = json.loads(raw)
+        except json.JSONDecodeError:
+            headers = dict(pair.split("=", 1) for pair in raw.split(",") if "=" in pair)
+        if isinstance(headers, dict):
+            secrets.extend(str(value) for key, value in headers.items() if _CREDENTIAL_KEY.search(key))
+    needles: set[str] = set()
+    for secret in secrets:
+        needles.update(
+            (
+                secret,
+                quote(secret, safe=""),
+                quote(secret),
+                quote_plus(secret),
+                json.dumps(secret)[1:-1],
+                base64.b64encode(secret.encode()).decode(),
+                base64.urlsafe_b64encode(secret.encode()).decode(),
+            )
+        )
+    ordered = tuple(sorted(needles, key=len, reverse=True))
+    return _CredentialNeedles(
+        environ=environ,
+        ordered=ordered,
+        # Short credentials remain masked without erasing substrings in ordinary words.
+        bounded=tuple(
+            re.compile(rf"(?<!\w){re.escape(needle)}(?!\w)") if len(needle) < 8 else None for needle in ordered
+        ),
+        any_needle=re.compile("|".join(re.escape(needle) for needle in ordered)) if ordered else None,
+        clean_strings=set(),
+    )
+
+
+def _credential_needles() -> _CredentialNeedles:
+    global _credential_needles_cache
+    cached = _credential_needles_cache
+    environ = _environ_snapshot_source()
+    if cached is not None and cached.environ == environ:
+        return cached
+    needles = _build_credential_needles(dict(environ))
+    _credential_needles_cache = needles
+    return needles
+
+
+def _redact_text(text: str, needles: _CredentialNeedles) -> str:
+    if text in needles.clean_strings:
+        return text
+    value = text
+    # Every replacement below needs a needle in the text, so a text without one skips them. The
+    # alternation tries each needle at each position, slower than the replace loop on large texts.
+    if needles.any_needle is not None and (len(value) > _PATTERN_SCAN_MAX_CHARS or needles.any_needle.search(value)):
+        for needle, bounded in zip(needles.ordered, needles.bounded, strict=True):
+            value = bounded.sub(_REDACTED, value) if bounded is not None else value.replace(needle, _REDACTED)
+    if len(value) <= _PATTERN_SCAN_MAX_CHARS:
+        value = _LOG_POLICY.redact_span_name(value)
+    if value == text and len(text) <= _CLEAN_STRING_CACHE_MAX_CHARS:
+        if len(needles.clean_strings) >= _CLEAN_STRING_CACHE_MAX_ENTRIES:
+            needles.clean_strings.clear()
+        needles.clean_strings.add(text)
+    return value
 
 
 def _redact_log_event(_logger: Any, _method_name: str, event_dict: EventDict) -> EventDict:
     # Run after exception formatting and before both console and OTLP rendering.
     try:
-        # These SDK/CI switches control credential handling, but contain no credentials.
-        non_credentials = {
-            "TOKENIZERS_PARALLELISM",
-            "HF_HUB_DISABLE_IMPLICIT_TOKEN",
-            "BUILDKITE_USE_GITHUB_APP_GIT_CREDENTIALS",
-            "BUILDKITE_USE_REPOSITORY_PROVIDER_GIT_CREDENTIALS",
-        }
-        secrets = [
-            value
-            for name, value in os.environ.items()
-            if value
-            and name not in non_credentials
-            and name.lower() not in _USAGE_KEYS
-            and _CREDENTIAL_KEY.search(name)
-        ]
-        for name in ("MISTRAL_API_HEADERS", "OTEL_EXPORTER_OTLP_HEADERS"):
-            raw = os.environ.get(name, "")
-            if not raw:
-                continue
-            try:
-                headers = json.loads(raw)
-            except json.JSONDecodeError:
-                headers = dict(pair.split("=", 1) for pair in raw.split(",") if "=" in pair)
-            if isinstance(headers, dict):
-                secrets.extend(str(value) for key, value in headers.items() if _CREDENTIAL_KEY.search(key))
-        needles: set[str] = set()
-        for secret in secrets:
-            needles.update(
-                (
-                    secret,
-                    quote(secret, safe=""),
-                    quote(secret),
-                    quote_plus(secret),
-                    json.dumps(secret)[1:-1],
-                    base64.b64encode(secret.encode()).decode(),
-                    base64.urlsafe_b64encode(secret.encode()).decode(),
-                )
-            )
-        ordered = sorted(needles, key=len, reverse=True)
+        needles = _credential_needles()
 
         def redact(value: Any) -> Any:
             if isinstance(value, str):
-                for needle in ordered:
-                    # Short credentials remain masked without erasing substrings in ordinary words.
-                    value = (
-                        re.sub(rf"(?<!\w){re.escape(needle)}(?!\w)", _REDACTED, value)
-                        if len(needle) < 8
-                        else value.replace(needle, _REDACTED)
-                    )
-                if len(value) > _PATTERN_SCAN_MAX_CHARS:
-                    return value
-                return _LOG_POLICY.redact_span_name(value)
+                return _redact_text(value, needles)
             if isinstance(value, dict):
                 return {
                     redact(str(key)): _REDACTED

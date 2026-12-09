@@ -153,6 +153,72 @@ def admits_strings(
     return True
 
 
+def admits_composites(
+    schema: Any,
+    validator_class: type[Validator],
+    resolver: Resolver[Any],
+    references: frozenset[int] = frozenset(),
+) -> bool:
+    """Whether some JSON object or array may satisfy ``schema``; False only if none can."""
+    if isinstance(schema, bool):
+        return schema
+    if validator_for(schema, default=validator_class) is not validator_class:
+        return True
+    keywords = {k: v for k, v in schema.items() if k in validator_class.VALIDATORS}
+    dialect = specification(validator_class)
+
+    def admits(subschema: Any) -> bool:
+        if isinstance(subschema, bool):
+            return subschema
+        resource = dialect.create_resource(subschema)
+        return admits_composites(
+            subschema,
+            validator_class,
+            resolver.in_subresource(resource),
+            references,
+        )
+
+    if "$ref" in keywords:
+        try:
+            resolved = resolver.lookup(keywords["$ref"])
+        except Unresolvable:
+            target = True
+        else:
+            seen = id(resolved.contents)
+            target = seen in references or admits_composites(
+                resolved.contents,
+                validator_class,
+                resolved.resolver,
+                references | {seen},
+            )
+        if issubclass(validator_class, _REF_REPLACES_SIBLINGS) or not target:
+            return target
+    if "type" in keywords:
+        types = keywords["type"]
+        if not any(
+            admits(name)
+            if isinstance(name, dict)
+            else (
+                validator_class.TYPE_CHECKER.is_type({}, name)
+                or validator_class.TYPE_CHECKER.is_type([], name)
+            )
+            for name in (types if isinstance(types, list) else [types])
+        ):
+            return False
+    if "enum" in keywords and not any(
+        isinstance(v, (dict, list)) for v in keywords["enum"]
+    ):
+        return False
+    if "const" in keywords and not isinstance(keywords["const"], (dict, list)):
+        return False
+    if "allOf" in keywords and not all(map(admits, keywords["allOf"])):
+        return False
+    for keyword in ("anyOf", "oneOf"):
+        if keyword in keywords and not any(map(admits, keywords[keyword])):
+            return False
+    return True
+
+
 def decode_value(raw: str, validator: Validator, resolver: Resolver[Any]) -> Any:
     """Choose the string or JSON reading of an untyped GLM argument value.
 
@@ -489,6 +555,18 @@ class ToolArguments:
         return decode_value(
             raw, self._validator.evolve(schema=self._key_schema(key)), self._resolver
         )
+
+    def key_admits_composite(self, key: str) -> bool:
+        """Whether ``key``'s schema can accept a JSON object or array."""
+        if self._root is None:
+            return True
+        return admits_composites(self._key_schema(key), self._class, self._resolver)
+
+    def key_admits_strings(self, key: str) -> bool:
+        """Whether ``key``'s schema can accept a JSON string."""
+        if self._root is None:
+            return True
+        return admits_strings(self._key_schema(key), self._class, self._resolver)
 
     @property
     def determined(self) -> bool:

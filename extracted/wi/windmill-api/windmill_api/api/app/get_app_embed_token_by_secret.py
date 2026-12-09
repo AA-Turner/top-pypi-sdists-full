@@ -14,11 +14,14 @@ def _get_kwargs(
     secret: str,
     *,
     sdk_consent: Union[Unset, None, bool] = UNSET,
+    isolate: Union[Unset, None, bool] = UNSET,
 ) -> Dict[str, Any]:
     pass
 
     params: Dict[str, Any] = {}
     params["sdk_consent"] = sdk_consent
+
+    params["isolate"] = isolate
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -62,6 +65,7 @@ def sync_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     sdk_consent: Union[Unset, None, bool] = UNSET,
+    isolate: Union[Unset, None, bool] = UNSET,
 ) -> Response[GetAppEmbedTokenBySecretResponse200]:
     """get app embed token by secret
 
@@ -69,6 +73,7 @@ def sync_detailed(
         workspace (str):
         secret (str):
         sdk_consent (Union[Unset, None, bool]):
+        isolate (Union[Unset, None, bool]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -82,6 +87,7 @@ def sync_detailed(
         workspace=workspace,
         secret=secret,
         sdk_consent=sdk_consent,
+        isolate=isolate,
     )
 
     response = client.get_httpx_client().request(
@@ -97,6 +103,7 @@ def sync(
     *,
     client: Union[AuthenticatedClient, Client],
     sdk_consent: Union[Unset, None, bool] = UNSET,
+    isolate: Union[Unset, None, bool] = UNSET,
 ) -> Optional[GetAppEmbedTokenBySecretResponse200]:
     """get app embed token by secret
 
@@ -104,6 +111,7 @@ def sync(
         workspace (str):
         secret (str):
         sdk_consent (Union[Unset, None, bool]):
+        isolate (Union[Unset, None, bool]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -118,6 +126,7 @@ def sync(
         secret=secret,
         client=client,
         sdk_consent=sdk_consent,
+        isolate=isolate,
     ).parsed
 
 
@@ -127,6 +136,7 @@ async def asyncio_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     sdk_consent: Union[Unset, None, bool] = UNSET,
+    isolate: Union[Unset, None, bool] = UNSET,
 ) -> Response[GetAppEmbedTokenBySecretResponse200]:
     """get app embed token by secret
 
@@ -134,6 +144,7 @@ async def asyncio_detailed(
         workspace (str):
         secret (str):
         sdk_consent (Union[Unset, None, bool]):
+        isolate (Union[Unset, None, bool]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -147,6 +158,7 @@ async def asyncio_detailed(
         workspace=workspace,
         secret=secret,
         sdk_consent=sdk_consent,
+        isolate=isolate,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -160,6 +172,7 @@ async def asyncio(
     *,
     client: Union[AuthenticatedClient, Client],
     sdk_consent: Union[Unset, None, bool] = UNSET,
+    isolate: Union[Unset, None, bool] = UNSET,
 ) -> Optional[GetAppEmbedTokenBySecretResponse200]:
     """get app embed token by secret
 
@@ -167,6 +180,7 @@ async def asyncio(
         workspace (str):
         secret (str):
         sdk_consent (Union[Unset, None, bool]):
+        isolate (Union[Unset, None, bool]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -182,5 +196,6 @@ async def asyncio(
             secret=secret,
             client=client,
             sdk_consent=sdk_consent,
+            isolate=isolate,
         )
     ).parsed

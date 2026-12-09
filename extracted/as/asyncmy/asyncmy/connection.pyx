@@ -13,7 +13,9 @@ cimport cython
 import errno
 import inspect
 import os
+import re
 import socket
+import stat
 import sys
 import warnings
 from typing import Optional, Type
@@ -21,7 +23,7 @@ from typing import Optional, Type
 from cpython.bytearray cimport PyByteArray_AS_STRING
 from cpython.bytes cimport PyBytes_FromStringAndSize, PyBytes_AS_STRING
 from cpython.object cimport PyObject_GenericGetDict
-from libc.string cimport memcpy
+from libc.string cimport memcpy, memmove
 
 from asyncmy import auth, converters, errors
 from asyncmy._compat cimport _class_method_is
@@ -33,7 +35,16 @@ from asyncmy.protocol import (EOFPacketWrapper, FieldDescriptorPacket,
                               OKPacketWrapper,
                               pack_bulk_rows, parse_binary_rows_from_buffer,
                               parse_rows_from_buffer, skip_packets_from_buffer)
-from asyncmy.protocol cimport _send_scalar_execute, _parse_cached_binary_response, pack_binary_params, _pack_execute_packet
+from asyncmy.protocol cimport (
+    _pack_execute_packet,
+    _parse_cached_binary_response,
+    _parse_row_as_dict,
+    _parse_rows_from_buffer_as_dicts,
+    _parse_text_response_from_buffer,
+    _send_query_packet,
+    _send_scalar_execute,
+    pack_binary_params,
+)
 
 from .constants.CLIENT import (CAPABILITIES, CONNECT_ATTRS, CONNECT_WITH_DB,
                                DEPRECATE_EOF, LOCAL_FILES, MULTI_RESULTS,
@@ -92,8 +103,74 @@ cdef str DEFAULT_CHARSET = "utf8mb4"
 
 cdef int MAX_PACKET_LEN = 2 ** 24 - 1
 
+# MySQL protocol hard ceiling for max_allowed_packet (1 GiB).
+cdef Py_ssize_t MAX_RECV_PACKET_LEN = 1024 * 1024 * 1024
+cdef Py_ssize_t MAX_RECV_BUFFER_LEN = MAX_RECV_PACKET_LEN + 65536
+cdef int MAX_DIALOG_ROUNDTRIPS = 16
+
 # Initial size of the protocol receive buffer.
 cdef int READ_CHUNK_SIZE = 2 ** 18
+
+_DEFAULT_ENCODERS = {
+    k: v for (k, v) in converters.conversions.items() if type(k) is not int
+}
+_DEFAULT_ENCODERS_NO_BACKSLASH = dict(_DEFAULT_ENCODERS)
+_DEFAULT_ENCODERS_NO_BACKSLASH[str] = converters._escape_str_no_backslash
+_DEFAULT_ENCODERS_JIS = dict(_DEFAULT_ENCODERS)
+_DEFAULT_ENCODERS_JIS[str] = converters._escape_str_jis
+
+_RE_SQL_MODE_IDENT = re.compile(r"\A[A-Za-z0-9_,\s]*\Z")
+_RE_LOAD_LOCAL_INFILE = re.compile(
+    r"\bLOAD\s+(?:DATA|XML)\s+(?:(?:LOW_PRIORITY|CONCURRENT)\s+)?LOCAL\s+INFILE\s+"
+    r"(?:'((?:\\.|''|[^'\\])*)'|\"((?:\\.|\"\"|[^\"\\])*)\")",
+    re.IGNORECASE,
+)
+
+
+def _format_sql_mode(sql_mode, escape_fn):
+    if not isinstance(sql_mode, str):
+        raise ValueError("sql_mode must be a str, got %r" % (type(sql_mode).__name__,))
+    stripped = sql_mode.strip()
+    if stripped.upper() == "DEFAULT":
+        return "DEFAULT"
+    if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in ("'", '"'):
+        inner = stripped[1:-1]
+    else:
+        inner = sql_mode
+    if not _RE_SQL_MODE_IDENT.match(inner):
+        raise ValueError("Invalid sql_mode: %r" % (sql_mode,))
+    return escape_fn(inner)
+
+
+def _unescape_sql_literal(str raw, str quote, bint no_backslash):
+    if no_backslash:
+        return raw.replace(quote + quote, quote)
+    pattern = r"\\(.)|" + re.escape(quote + quote)
+    return re.sub(pattern, lambda m: m.group(1) if m.group(1) is not None else quote, raw)
+
+
+def _extract_local_infile_paths(sql, str encoding, bint no_backslash):
+    cdef str text
+    if isinstance(sql, bytes):
+        if b"local" not in sql.lower() or b"infile" not in sql.lower():
+            return None
+        text = sql.decode(encoding, "replace")
+    elif isinstance(sql, str):
+        lower = sql.lower()
+        if "local" not in lower or "infile" not in lower:
+            return None
+        text = sql
+    else:
+        return None
+    paths = set()
+    for match in _RE_LOAD_LOCAL_INFILE.finditer(text):
+        if match.group(1) is not None:
+            path = _unescape_sql_literal(match.group(1), "'", no_backslash)
+        else:
+            path = _unescape_sql_literal(match.group(2), '"', no_backslash)
+        if "\x00" not in path:
+            paths.add(os.path.realpath(path))
+    return frozenset(paths) if paths else None
 
 # MariaDB-specific protocol extensions
 cdef int COM_STMT_BULK_EXECUTE = 0xFA
@@ -213,9 +290,13 @@ class _MySQLProtocol(_ProtocolState, asyncio.BufferedProtocol):
         cdef bytearray buffer = state.buffer, grown
         cdef Py_ssize_t length = state.length, pos = state.pos, grow
         if pos:
-            # compact the consumed prefix
+            # compact the consumed prefix in-place without a temporary slice copy
             if length > pos:
-                buffer[0: length - pos] = buffer[pos:length]
+                memmove(
+                    PyByteArray_AS_STRING(buffer),
+                    PyByteArray_AS_STRING(buffer) + pos,
+                    length - pos,
+                )
             length -= pos
             state.length = length
             state.pos = 0
@@ -229,9 +310,15 @@ class _MySQLProtocol(_ProtocolState, asyncio.BufferedProtocol):
             # the previous get_buffer() while asking for the next one, and
             # resizing an exported bytearray raises BufferError. Allocate a
             # replacement and copy the unconsumed bytes into it instead.
+            if len(buffer) >= MAX_RECV_BUFFER_LEN:
+                if length >= MAX_RECV_BUFFER_LEN:
+                    raise BufferError("Receive buffer exceeded maximum allowed size")
+                return memoryview(buffer)[length:]
             grow = len(buffer)
             if sizehint > 0 and sizehint > grow:
                 grow = sizehint
+            if grow > MAX_RECV_BUFFER_LEN - len(buffer):
+                grow = MAX_RECV_BUFFER_LEN - len(buffer)
             grown = bytearray(len(buffer) + grow)
             if length:
                 grown[:length] = memoryview(buffer)[:length]
@@ -437,6 +524,8 @@ class Connection(_ConnectionState):
             query_callback=None,
             ssl=None,
             stmt_cache_size=0,
+            enable_cleartext_plugin=False,
+            allow_public_key_retrieval=False,
             db=None,  # deprecated
     ):
         self._loop = asyncio.get_event_loop()
@@ -456,6 +545,7 @@ class Connection(_ConnectionState):
             else:
                 read_default_file = "/etc/my.cnf"
 
+        ssl_explicit = ssl is not None and ssl is not False
         if read_default_file:
             if not read_default_group:
                 read_default_group = "client"
@@ -478,15 +568,21 @@ class Connection(_ConnectionState):
             unix_socket = _config("socket", unix_socket)
             port = int(_config("port", port))
             charset = _config("default-character-set", charset)
-            if not ssl:
-                ssl = {}
-            if isinstance(ssl, dict):
+            cfg_ssl = ssl
+            if not ssl_explicit:
+                cfg_ssl = {}
+            elif isinstance(ssl, dict):
+                cfg_ssl = dict(ssl)
+            if isinstance(cfg_ssl, dict):
                 for key in ["ca", "capath", "cert", "key", "cipher"]:
-                    value = _config("ssl-" + key, ssl.get(key))
+                    value = _config("ssl-" + key, cfg_ssl.get(key))
                     if value:
-                        ssl[key] = value
+                        cfg_ssl[key] = value
+                if ssl_explicit or cfg_ssl:
+                    ssl = cfg_ssl
+                    ssl_explicit = True
         self._ssl_context = None
-        if ssl:
+        if ssl_explicit:
             if not SSL_ENABLED:
                 raise NotImplementedError("SSL module not found")
             if sock is None:
@@ -543,6 +639,7 @@ class Connection(_ConnectionState):
         # specified autocommit mode. None means use server default.
         self.autocommit_mode = autocommit
 
+        self._default_encoders = conv is None
         if conv is None:
             conv = converters.conversions
 
@@ -551,10 +648,15 @@ class Connection(_ConnectionState):
         self._decoders = {k: v for (k, v) in conv.items() if type(k) is int}
         self._sql_mode = sql_mode
         self._init_command = init_command
+        if max_allowed_packet <= 0:
+            raise ValueError("max_allowed_packet should be > 0")
         self._max_allowed_packet = max_allowed_packet
         self._auth_plugin_map = auth_plugin_map or {}
         self._binary_prefix = binary_prefix
         self._server_public_key = server_public_key
+        self._enable_cleartext_plugin = bool(enable_cleartext_plugin)
+        self._allow_public_key_retrieval = bool(allow_public_key_retrieval)
+        self._expected_local_infile = None
 
         self._connect_attrs = {
             "_client_name": "asyncmy",
@@ -568,6 +670,8 @@ class Connection(_ConnectionState):
         self._connected = False
         self._proto: Optional[_MySQLProtocol] = None
         self._transport = None
+        self._write_transport = None
+        self._write_fd = -1
         self._close_reason = None
         self._deprecate_eof = False  # negotiated during the handshake
         self._mariadb_ext_caps = 0  # MariaDB extended capabilities
@@ -578,6 +682,8 @@ class Connection(_ConnectionState):
         self._stmt_cache_size = int(stmt_cache_size)
         self._stmt_cache = {}  # insertion-ordered; LRU via re-insertion
         self._unpreparable = set()
+        self._text_meta_cache = {}  # raw column-def wire bytes -> (wire, desc, convs)
+        self._last_text_meta = None
 
         self._auth_plugin_name = ""
 
@@ -598,25 +704,38 @@ class Connection(_ConnectionState):
             )
         ca = sslp.get("ca")
         capath = sslp.get("capath")
-        hasnoca = ca is None and capath is None
         ctx = ssl.create_default_context(cafile=ca, capath=capath)
-        ctx.check_hostname = not hasnoca and sslp.get("check_hostname", True)
         verify_mode_value = sslp.get("verify_mode")
         if verify_mode_value is None:
-            ctx.verify_mode = ssl.CERT_NONE if hasnoca else ssl.CERT_REQUIRED
+            verify_mode = ssl.CERT_REQUIRED
         elif isinstance(verify_mode_value, bool):
-            ctx.verify_mode = ssl.CERT_REQUIRED if verify_mode_value else ssl.CERT_NONE
-        else:
-            if isinstance(verify_mode_value, str):
-                verify_mode_value = verify_mode_value.lower()
-            if verify_mode_value in ("none", "0", "false", "no"):
-                ctx.verify_mode = ssl.CERT_NONE
-            elif verify_mode_value == "optional":
-                ctx.verify_mode = ssl.CERT_OPTIONAL
-            elif verify_mode_value in ("required", "1", "true", "yes"):
-                ctx.verify_mode = ssl.CERT_REQUIRED
+            verify_mode = ssl.CERT_REQUIRED if verify_mode_value else ssl.CERT_NONE
+        elif isinstance(verify_mode_value, ssl.VerifyMode):
+            verify_mode = verify_mode_value
+        elif isinstance(verify_mode_value, int):
+            verify_mode = ssl.VerifyMode(verify_mode_value)
+        elif isinstance(verify_mode_value, str):
+            norm = verify_mode_value.lower()
+            if norm in ("none", "0", "false", "no"):
+                verify_mode = ssl.CERT_NONE
+            elif norm == "optional":
+                verify_mode = ssl.CERT_OPTIONAL
+            elif norm in ("required", "1", "true", "yes"):
+                verify_mode = ssl.CERT_REQUIRED
             else:
-                ctx.verify_mode = ssl.CERT_NONE if hasnoca else ssl.CERT_REQUIRED
+                raise ValueError("Invalid ssl verify_mode: %r" % (verify_mode_value,))
+        else:
+            raise ValueError("Invalid ssl verify_mode: %r" % (verify_mode_value,))
+
+        check_hostname = sslp.get("check_hostname")
+        if verify_mode == ssl.CERT_NONE:
+            if check_hostname:
+                raise ValueError("Cannot enable check_hostname when verify_mode is CERT_NONE")
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        else:
+            ctx.verify_mode = verify_mode
+            ctx.check_hostname = True if check_hostname is None else bool(check_hostname)
         if "cert" in sslp:
             ctx.load_cert_chain(sslp["cert"], keyfile=sslp.get("key"))
         if "cipher" in sslp:
@@ -632,6 +751,8 @@ class Connection(_ConnectionState):
         if self._transport is not None:
             self._transport.close()
         self._transport = None
+        self._write_transport = None
+        self._write_fd = -1
         self._connected = False
 
     @property
@@ -785,10 +906,26 @@ class Connection(_ConnectionState):
 
         Non-standard, for internal use; do not use this in your applications.
         """
+        cdef bint no_backslash = bool(self.server_status & SERVER_STATUS_NO_BACKSLASH_ESCAPES)
+        cdef bint jis_encoding = self._encoding == "sjis" or self._encoding == "ujis"
         if isinstance(obj, str):
-            return "'" + self.escape_string(obj) + "'"
-        if isinstance(obj, (bytes, bytearray)):
-            return converters.escape_bytes_prefixed(obj)
+            if mapping is None or mapping.get(type(obj), mapping.get(str)) is converters.escape_str:
+                return "'" + self.escape_string(obj) + "'"
+        elif isinstance(obj, (bytes, bytearray)):
+            if mapping is None or mapping.get(type(obj)) is converters.escape_bytes:
+                return converters.escape_bytes_prefixed(bytes(obj))
+        if no_backslash:
+            if mapping is None:
+                mapping = _DEFAULT_ENCODERS_NO_BACKSLASH
+            elif mapping.get(str) is converters.escape_str:
+                mapping = dict(mapping)
+                mapping[str] = converters._escape_str_no_backslash
+        elif jis_encoding:
+            if mapping is None:
+                mapping = _DEFAULT_ENCODERS_JIS
+            elif mapping.get(str) is converters.escape_str:
+                mapping = dict(mapping)
+                mapping[str] = converters._escape_str_jis
         return converters.escape_item(obj, self._charset, mapping=mapping)
 
     @cython.locals(self=_ConnectionState)
@@ -802,13 +939,16 @@ class Connection(_ConnectionState):
     @cython.locals(self=_ConnectionState)
     def escape_string(self, s):
         if self.server_status & SERVER_STATUS_NO_BACKSLASH_ESCAPES:
+            if isinstance(s, str):
+                return str.replace(s, "'", "''")
             return s.replace("'", "''")
-        return converters.escape_string(s)
+        res = converters.escape_string(s)
+        if self._encoding == "sjis" or self._encoding == "ujis":
+            return str.replace(res, "\u00a5", "\\\\")
+        return res
 
     @cython.locals(self=_ConnectionState)
     def _quote_bytes(self, bytes s):
-        if self.server_status & SERVER_STATUS_NO_BACKSLASH_ESCAPES:
-            return "'%s'" % (s.replace(b"'", b"''").decode("ascii", "surrogateescape"),)
         return converters.escape_bytes(s)
 
     @cython.locals(self=_ConnectionState)
@@ -830,10 +970,123 @@ class Connection(_ConnectionState):
     @cython.locals(self=_ConnectionState)
     async def query(self, sql, unbuffered=False):
         if isinstance(sql, str):
-            sql = sql.encode(self._encoding, "surrogateescape")
+            sql = sql.encode(self._encoding)
         await self._execute_command(COM_QUERY, sql)
         await self._read_query_result(unbuffered=unbuffered)
         return self._affected_rows
+
+    @cython.locals(self=_ConnectionState)
+    async def _execute_text_cursor(self, sql, cursor, bint as_dicts=False):
+        """Fast path for ordinary buffered Cursor / DictCursor text queries.
+
+        Sends small COM_QUERY packets from a stack buffer and parses complete
+        cached-metadata SELECT responses straight out of the receive buffer,
+        skipping intermediate MySQLResult / Packet allocations.
+        Returns True when ``cursor`` is already populated, False otherwise.
+        """
+        cdef _ProtocolState proto
+        cdef MySQLResult prev = self._result
+        cdef tuple complete
+        cdef bint sent = False
+        cdef bytes encoded_sql
+        cdef Py_ssize_t plen
+
+        if (
+            type(self) is not Connection
+            or (prev is not None and (prev.unbuffered_active or prev.has_next))
+            or not _class_method_is(self, "query", _original_connection_query)
+            or not _class_method_is(self, "_execute_command", _original_execute_command)
+            or not _class_method_is(self, "_write_bytes", _original_write_bytes)
+            or "query" in <dict> PyObject_GenericGetDict(self, NULL)
+            or "_execute_command" in <dict> PyObject_GenericGetDict(self, NULL)
+            or "_write_bytes" in <dict> PyObject_GenericGetDict(self, NULL)
+        ):
+            await self.query(sql)
+            return False
+
+        if not self._connected:
+            raise errors.InterfaceError(0, self._close_reason or "Not connected")
+        self._result = None
+        if self._local_infile:
+            self._expected_local_infile = _extract_local_infile_paths(
+                sql,
+                self._encoding,
+                bool(self.server_status & SERVER_STATUS_NO_BACKSLASH_ESCAPES),
+            )
+        else:
+            self._expected_local_infile = None
+
+        transport = self._transport
+        if (
+            self._write_fd >= 0
+            and transport is self._write_transport
+            and not transport.is_closing()
+            and transport.get_write_buffer_size() == 0
+        ):
+            remaining = _send_query_packet(sql, self._encoding, self._write_fd)
+            if remaining is not False:
+                if remaining is not None:
+                    self._write_bytes(remaining)
+                sent = True
+                self._next_seq_id = 1
+
+        if not sent:
+            if isinstance(sql, str):
+                encoded_sql = sql.encode(self._encoding)
+            else:
+                encoded_sql = sql
+            plen = len(encoded_sql) + 1
+            if plen < 8192:
+                self._write_bytes(iB.pack(plen, COM_QUERY) + encoded_sql)
+                self._next_seq_id = 1
+            else:
+                await self._execute_command(COM_QUERY, encoded_sql)
+
+        if self._last_text_meta is not None or self._text_meta_cache:
+            proto = _get_protocol_state(self)
+            if proto.length - proto.pos < 4:
+                if self._read_timeout:
+                    await self._fill_buffer(4)
+                else:
+                    try:
+                        while proto.length - proto.pos < 4:
+                            if proto.eof or proto.exc is not None:
+                                await self._fill_buffer(4)
+                            waiter = self._loop.create_future()
+                            proto._read_waiter = waiter
+                            try:
+                                await waiter
+                            finally:
+                                if proto._read_waiter is waiter:
+                                    proto._read_waiter = None
+                    except asyncio.CancelledError:
+                        self._close_on_cancel()
+                        raise
+            complete = _parse_text_response_from_buffer(
+                proto.buffer,
+                proto.pos,
+                proto.length,
+                self._next_seq_id,
+                self._deprecate_eof,
+                self._last_text_meta,
+                self._text_meta_cache,
+                as_dicts,
+            )
+            if complete is not None and not complete[4] and not complete[5]:
+                proto.pos = complete[0]
+                self._next_seq_id = complete[1]
+                self._last_text_meta = complete[7]
+                if as_dicts:
+                    cursor._set_cached_dict_rows(complete[2], complete[6], complete[7][3])
+                else:
+                    cursor._set_cached_rows(complete[2], complete[6])
+                self._result = None
+                self._affected_rows = len(complete[2])
+                self.server_status = complete[3]
+                return True
+
+        await self._read_query_result(unbuffered=False, as_dicts=as_dicts)
+        return False
 
     @cython.locals(self=_ConnectionState)
     async def next_result(self, unbuffered=False):
@@ -955,12 +1208,17 @@ class Connection(_ConnectionState):
     @cython.locals(self=_ConnectionState)
     async def set_charset(self, charset):
         # Make sure charset is supported.
-        encoding = charset_by_name(charset)._encoding
+        cs = charset_by_name(charset)
+        if cs is None:
+            raise ValueError("Unknown charset %r" % (charset,))
+        encoding = cs.encoding
 
         await self._execute_command(COM_QUERY, "SET NAMES %s" % self.escape(charset))
         await self.read_packet()
         self._charset = charset
         self._encoding = encoding
+        self._text_meta_cache.clear()
+        self._last_text_meta = None
 
     @cython.locals(self=_ConnectionState)
     async def _refresh_password(self):
@@ -989,6 +1247,10 @@ class Connection(_ConnectionState):
             self._close_reason = None
             # statement ids do not survive reconnects
             self._stmt_cache.clear()
+            self._text_meta_cache.clear()
+            self._last_text_meta = None
+            self._write_fd = -1
+            self._write_transport = None
             self._deprecate_eof = False
             self._mariadb_ext_caps = 0
             self._bulk_supported = False
@@ -1059,9 +1321,24 @@ class Connection(_ConnectionState):
             await self._request_authentication()
 
             self._connected = True
+            self._write_fd = -1
+            self._write_transport = self._transport
+            if (
+                sys.platform != "win32"
+                and type(self) is Connection
+                and self._write_transport is not None
+                and not self._ssl_context
+                and not self._tls_established
+                and self._write_transport.get_extra_info("ssl_object") is None
+            ):
+                raw_sock = self._write_transport.get_extra_info("socket")
+                if raw_sock is not None:
+                    self._write_fd = raw_sock.fileno()
 
             if self._sql_mode is not None:
-                await self.query("SET sql_mode=%s" % (self._sql_mode,))
+                await self.query(
+                    "SET sql_mode=%s" % (_format_sql_mode(self._sql_mode, self.escape),)
+                )
 
             if self._init_command is not None:
                 await self.query(self._init_command)
@@ -1088,17 +1365,35 @@ class Connection(_ConnectionState):
         """
         # Internal note: when you build packet manually and calls _write_bytes()
         # directly, you should set self._next_seq_id properly.
-        cdef Py_ssize_t length = len(payload)
-        header = bytes(
-            (length & 0xFF, (length >> 8) & 0xFF, (length >> 16) & 0xFF, self._next_seq_id)
-        )
-        if length < 8192:
-            self._write_bytes(header + payload)
-        else:
-            # avoid copying large payloads just to prepend 4 header bytes
-            self._write_bytes(header)
-            self._write_bytes(payload)
-        self._next_seq_id = (self._next_seq_id + 1) & 0xFF
+        cdef Py_ssize_t length = len(payload), offset = 0, chunk_len
+        cdef bytes chunk, header
+        while True:
+            chunk_len = length - offset
+            if chunk_len > MAX_PACKET_LEN:
+                chunk_len = MAX_PACKET_LEN
+            header = bytes(
+                (
+                    chunk_len & 0xFF,
+                    (chunk_len >> 8) & 0xFF,
+                    (chunk_len >> 16) & 0xFF,
+                    self._next_seq_id,
+                )
+            )
+            chunk = (
+                payload
+                if offset == 0 and chunk_len == length
+                else payload[offset : offset + chunk_len]
+            )
+            if chunk_len < 8192:
+                self._write_bytes(header + chunk)
+            else:
+                # avoid copying large payloads just to prepend 4 header bytes
+                self._write_bytes(header)
+                self._write_bytes(chunk)
+            self._next_seq_id = (self._next_seq_id + 1) & 0xFF
+            offset += chunk_len
+            if chunk_len < MAX_PACKET_LEN:
+                break
 
     @cython.locals(self=_ConnectionState)
     async def _fill_buffer(self, need):
@@ -1120,7 +1415,7 @@ class Connection(_ConnectionState):
                     try:
                         await asyncio.wait_for(proto.wait_for_data(need), read_timeout)
                     except asyncio.TimeoutError:
-                        await self.ensure_closed()
+                        self.close()
                         raise errors.OperationalError(
                             CR_SERVER_LOST,
                             "Lost connection to MySQL server during query (read timeout)",
@@ -1149,8 +1444,11 @@ class Connection(_ConnectionState):
         """
         cdef _ProtocolState proto = _get_protocol_state(self)
         cdef bytearray buffer
-        cdef Py_ssize_t pos, bytes_to_read
+        cdef Py_ssize_t pos, bytes_to_read, total_len = 0
+        cdef Py_ssize_t max_recv = MAX_RECV_PACKET_LEN
         cdef unsigned int packet_number
+        if self._max_allowed_packet > max_recv:
+            max_recv = self._max_allowed_packet
         buff = None
         while True:
             if proto.length - proto.pos < 4:
@@ -1187,13 +1485,20 @@ class Connection(_ConnectionState):
             # https://dev.mysql.com/doc/internals/en/sending-more-than-16mbyte.html
             if buff is None:
                 buff = []
+            if bytes_to_read > max_recv - total_len:
+                self.close()
+                raise errors.OperationalError(
+                    CR_SERVER_LOST,
+                    "Packet length exceeded maximum allowed size",
+                )
+            total_len += bytes_to_read
             buff.append(recv_data)
             if bytes_to_read < MAX_PACKET_LEN:
                 recv_data = b"".join(buff)
                 break
         packet = packet_type(recv_data, encoding=self._encoding)
         if packet.is_error_packet():
-            if self._result is not None and self._result.unbuffered_active is True:
+            if self._result is not None and self._result.unbuffered_active:
                 self._result.unbuffered_active = False
             packet.raise_for_error()
         return packet
@@ -1204,6 +1509,8 @@ class Connection(_ConnectionState):
         # protocol's receive buffer (see _fill_buffer/read_packet).
         cdef _ProtocolState proto = _get_protocol_state(self)
         cdef Py_ssize_t pos
+        if num_bytes < 0:
+            raise ValueError("num_bytes must be non-negative")
         if proto.length - proto.pos < num_bytes:
             await self._fill_buffer(num_bytes)
         pos = proto.pos
@@ -1232,8 +1539,9 @@ class Connection(_ConnectionState):
             ) from exc
 
     @cython.locals(self=_ConnectionState)
-    async def _read_query_result(self, unbuffered=False):
+    async def _read_query_result(self, unbuffered=False, bint as_dicts=False):
         self._result = None
+        cdef MySQLResult result
         if unbuffered:
             try:
                 result = MySQLResult(self)
@@ -1244,10 +1552,11 @@ class Connection(_ConnectionState):
                 raise
         else:
             result = MySQLResult(self)
+            result._as_dicts = as_dicts
             await result.read()
         self._result = result
         self._affected_rows = result.affected_rows
-        if result.server_status != 0:
+        if result._has_server_status:
             self.server_status = result.server_status
 
     @cython.locals(self=_ConnectionState)
@@ -1287,6 +1596,15 @@ class Connection(_ConnectionState):
                 await self.next_result()
             self._result = None
 
+        if self._local_infile and command == COM_QUERY:
+            self._expected_local_infile = _extract_local_infile_paths(
+                sql,
+                self._encoding,
+                bool(self.server_status & SERVER_STATUS_NO_BACKSLASH_ESCAPES),
+            )
+        else:
+            self._expected_local_infile = None
+
         if isinstance(sql, str):
             sql = sql.encode(self._encoding)
 
@@ -1318,7 +1636,11 @@ class Connection(_ConnectionState):
     @cython.locals(self=_ConnectionState)
     async def _request_authentication(self):
         # https://dev.mysql.com/doc/internals/en/connection-phase-packets.html#packet-Protocol::HandshakeResponse
-        if int(self.server_version.split(".", 1)[0]) >= 5:
+        try:
+            major_version = int(self.server_version.split(".", 1)[0])
+        except ValueError:
+            major_version = 0
+        if major_version >= 5:
             self._client_flag |= MULTI_RESULTS
 
         if self.server_capabilities & DEPRECATE_EOF:
@@ -1355,10 +1677,19 @@ class Connection(_ConnectionState):
             # create_connection will cause it to negotiate TLS on an existing
             # connection not initiate a new one.
             proto = _MySQLProtocol(self._loop)
-            self._transport, _ = await self._loop.create_connection(
-                lambda: proto, sock=raw_sock, ssl=self._ssl_context,
-                server_hostname=self._host,
-            )
+            try:
+                self._transport, _ = await asyncio.wait_for(
+                    self._loop.create_connection(
+                        lambda: proto,
+                        sock=raw_sock,
+                        ssl=self._ssl_context,
+                        server_hostname=self._host,
+                    ),
+                    timeout=self._connect_timeout,
+                )
+            except BaseException:
+                raw_sock.close()
+                raise
             self._proto = proto
             # The channel is encrypted from here on. caching_sha2_password
             # full auth sends the password in the clear over a secure channel;
@@ -1399,10 +1730,22 @@ class Connection(_ConnectionState):
                 authresp = auth.scramble_caching_sha2(self._password, self.salt)
         elif self._auth_plugin_name == "sha256_password":
             plugin_name = b"sha256_password"
-            if self._ssl_context and self.server_capabilities & SSL:
+            if self._secure:
                 authresp = self._password + b"\0"
             elif self._password:
-                authresp = b"\1"  # request public key
+                if self._server_public_key:
+                    authresp = auth.sha2_rsa_encrypt(
+                        self._password, self.salt, self._server_public_key
+                    )
+                elif self._allow_public_key_retrieval:
+                    authresp = b"\1"  # request public key
+                else:
+                    raise errors.OperationalError(
+                        2061,
+                        "Public key retrieval is not allowed over an insecure connection; "
+                        "enable TLS (ssl=True), pin server_public_key, or set "
+                        "allow_public_key_retrieval=True",
+                    )
             else:
                 authresp = b"\0"  # empty password
 
@@ -1442,10 +1785,9 @@ class Connection(_ConnectionState):
             if self.server_capabilities & PLUGIN_AUTH and plugin_name is not None:
                 auth_packet = await self._process_auth(plugin_name, auth_packet)
             else:
-                # send legacy handshake
-                data = auth.scramble_old_password(self._password, self.salt) + b"\0"
-                self.write_packet(data)
-                auth_packet = await self.read_packet()
+                raise errors.OperationalError(
+                    2059, "Authentication plugin 'mysql_old_password' is not supported"
+                )
         elif auth_packet.is_extra_auth_data():
             # https://dev.mysql.com/doc/internals/en/successful-authentication.html
             if self._auth_plugin_name == "caching_sha2_password":
@@ -1481,19 +1823,49 @@ class Connection(_ConnectionState):
         elif plugin_name == b"client_ed25519":
             data = auth.ed25519_password(self._password, auth_packet.read_all())
         elif plugin_name == b"mysql_old_password":
-            data = auth.scramble_old_password(self._password, auth_packet.read_all()) + b"\0"
+            raise errors.OperationalError(
+                2059, "Authentication plugin 'mysql_old_password' is not supported"
+            )
         elif plugin_name == b"mysql_clear_password":
             # https://dev.mysql.com/doc/internals/en/clear-text-authentication.html
+            if not self._secure:
+                raise errors.OperationalError(
+                    2059,
+                    "Refusing to send cleartext password over an insecure connection",
+                )
+            if not self._unix_socket and not self._enable_cleartext_plugin:
+                raise errors.OperationalError(
+                    2059,
+                    "Authentication plugin 'mysql_clear_password' requires "
+                    "enable_cleartext_plugin=True",
+                )
             data = self._password + b"\0"
         elif plugin_name == b"dialog":
             pkt = auth_packet
+            rounds = 0
             while True:
+                rounds += 1
+                if rounds > MAX_DIALOG_ROUNDTRIPS:
+                    raise errors.OperationalError(
+                        2059, "Too many authentication dialog round-trips"
+                    )
                 flag = pkt.read_uint8()
                 echo = (flag & 0x06) == 0x02
                 last = (flag & 0x01) == 0x01
                 prompt = pkt.read_all()
 
                 if prompt == b"Password: ":
+                    if not self._secure:
+                        raise errors.OperationalError(
+                            2059,
+                            "Refusing to send cleartext password over an insecure connection",
+                        )
+                    if not self._unix_socket and not self._enable_cleartext_plugin:
+                        raise errors.OperationalError(
+                            2059,
+                            "Cleartext password prompt in 'dialog' authentication requires "
+                            "enable_cleartext_plugin=True",
+                        )
                     self.write_packet(self._password + b"\0")
                 elif handler:
                     resp = "no response - TypeError within plugin.prompt method"
@@ -1537,7 +1909,10 @@ class Connection(_ConnectionState):
     def _get_auth_plugin_handler(self, plugin_name):
         plugin_class = self._auth_plugin_map.get(plugin_name)
         if not plugin_class and isinstance(plugin_name, bytes):
-            plugin_class = self._auth_plugin_map.get(plugin_name.decode("ascii"))
+            try:
+                plugin_class = self._auth_plugin_map.get(plugin_name.decode("ascii"))
+            except UnicodeDecodeError:
+                plugin_class = None
         if plugin_class:
             try:
                 handler = plugin_class(self)
@@ -1578,14 +1953,20 @@ class Connection(_ConnectionState):
         i = 0
         packet = await self.read_packet()
         data = packet.get_all_data()
+        if len(data) < 2:
+            raise errors.InternalError("Truncated server handshake packet")
 
         self.protocol_version = data[i]
         i += 1
 
         server_end = data.find(b"\0", i)
+        if server_end < 0:
+            raise errors.InternalError("Malformed server handshake packet: missing version NUL")
         self.server_version = data[i:server_end].decode("latin1")
         i = server_end + 1
 
+        if len(data) < i + 15:
+            raise errors.InternalError("Truncated server handshake packet")
         self.server_thread_id = I.unpack(data[i: i + 4])
         i += 4
 
@@ -1595,6 +1976,7 @@ class Connection(_ConnectionState):
         self.server_capabilities = H.unpack(data[i: i + 2])[0]
         i += 2
 
+        salt_len = 0
         if len(data) >= i + 6:
             lang, stat, cap_h, salt_len = BHHB.unpack(data[i: i + 6])
             i += 6
@@ -1617,7 +1999,7 @@ class Connection(_ConnectionState):
             self._mariadb_ext_caps = I.unpack(data[i + 6: i + 10])[0]
         i += 10
 
-        if len(data) >= i + salt_len:
+        if salt_len and len(data) >= i + salt_len:
             # salt_len includes auth_plugin_data_part_1 and filler
             self.salt += data[i: i + salt_len]
             i += salt_len
@@ -1655,6 +2037,8 @@ class Connection(_ConnectionState):
 
 cdef object _original_write_bytes = Connection._write_bytes
 cdef object _original_execute_command = Connection._execute_command
+cdef object _original_connection_query = Connection.query
+cdef object _original_fill_buffer = Connection._fill_buffer
 
 
 cdef class _PreparedState:
@@ -1820,8 +2204,7 @@ class PreparedStatement(_PreparedState):
                     cursor._set_cached_rows(complete[2], meta[5])
                     conn._result = None
                     conn._affected_rows = len(complete[2])
-                    if complete[3]:
-                        conn.server_status = complete[3]
+                    conn.server_status = complete[3]
                     return True
                 result = MySQLResult(conn)
                 result.field_count = meta[0]
@@ -1833,6 +2216,7 @@ class PreparedStatement(_PreparedState):
                 result.rows = complete[2]
                 result.affected_rows = len(result.rows)
                 result.server_status = complete[3]
+                result._has_server_status = True
                 result.warning_count = complete[4]
                 result.has_next = complete[5]
                 result.connection = None
@@ -1845,16 +2229,18 @@ class PreparedStatement(_PreparedState):
 
     @cython.locals(self=_PreparedState)
     async def _complete_result(self, conn, MySQLResult result):
+        cdef MySQLResult last_result = result
         has_next = result.has_next
         while has_next:  # drain extra result sets (e.g. from stored procedures)
             extra = MySQLResult(conn)
             await extra.read_binary()
+            last_result = extra
             has_next = extra.has_next
         result.has_next = False
         conn._result = result
         conn._affected_rows = result.affected_rows
-        if result.server_status != 0:
-            conn.server_status = result.server_status
+        if last_result._has_server_status:
+            conn.server_status = last_result.server_status
 
     @cython.locals(self=_PreparedState)
     async def execute_bulk(self, rows):
@@ -1882,7 +2268,7 @@ class PreparedStatement(_PreparedState):
         await result.read()  # single OK (or error) packet
         conn._result = result
         conn._affected_rows = result.affected_rows
-        if result.server_status != 0:
+        if result._has_server_status:
             conn.server_status = result.server_status
         return result
 
@@ -1920,13 +2306,17 @@ cdef class MySQLResult:
         self.affected_rows = 0
         self.insert_id = 0
         self.server_status = 0
+        self._has_server_status = False
         self.warning_count = 0
         self.message = None
         self.field_count = 0
         self.description = None
         self.rows = None
+        self._dict_rows = None
+        self._dict_fields = None
         self.has_next = False
         self.unbuffered_active = False
+        self._as_dicts = False
 
     def __del__(self):
         if self.unbuffered_active and self.connection is not None:
@@ -1943,7 +2333,7 @@ cdef class MySQLResult:
             elif first_packet.is_load_local_packet():
                 await self._read_load_local_packet(first_packet)
             else:
-                await self._read_result_packet(first_packet)
+                await self._read_result_packet(first_packet, self._as_dicts)
         finally:
             self.connection = None
 
@@ -2023,8 +2413,16 @@ cdef class MySQLResult:
     async def _read_binary_rowdata_packet(self):
         cdef list rows = []
         cdef tuple specs = self._binary_colspecs
+        cdef Py_ssize_t avail, payload_len, need
+        cdef const unsigned char *base
         conn = self.connection
         cdef _ProtocolState proto = _get_protocol_state(conn)
+        cdef bint fast_wait = (
+            not conn._read_timeout
+            and type(conn) is Connection
+            and _class_method_is(conn, "_fill_buffer", _original_fill_buffer)
+            and "_fill_buffer" not in <dict> PyObject_GenericGetDict(conn, NULL)
+        )
         while True:
             new_pos, new_seq = parse_binary_rows_from_buffer(
                 proto.buffer, proto.pos, proto.length, specs, conn._next_seq_id, rows,
@@ -2032,6 +2430,38 @@ cdef class MySQLResult:
             )
             proto.pos = new_pos
             conn._next_seq_id = new_seq
+            avail = proto.length - proto.pos
+            need = 0
+            if avail < 4:
+                need = 4
+            else:
+                base = <const unsigned char *> PyByteArray_AS_STRING(proto.buffer) + proto.pos
+                payload_len = base[0] | (base[1] << 8) | (base[2] << 16)
+                if (
+                    base[3] == conn._next_seq_id
+                    and 0 < payload_len < MAX_PACKET_LEN
+                    and avail - 4 < payload_len
+                ):
+                    need = 4 + payload_len
+            if need:
+                if fast_wait:
+                    try:
+                        while proto.length - proto.pos < need:
+                            if proto.eof or proto.exc is not None:
+                                await conn._fill_buffer(need)
+                            waiter = conn._loop.create_future()
+                            proto._read_waiter = waiter
+                            try:
+                                await waiter
+                            finally:
+                                if proto._read_waiter is waiter:
+                                    proto._read_waiter = None
+                    except asyncio.CancelledError:
+                        conn._close_on_cancel()
+                        raise
+                else:
+                    await conn._fill_buffer(need)
+                continue
             packet = await conn.read_packet()
             if self._check_packet_is_eof(packet):
                 self.connection = None
@@ -2059,7 +2489,7 @@ cdef class MySQLResult:
             self.connection = None
         else:
             self.field_count = first_packet.read_length_encoded_integer()
-            await self._get_descriptions()
+            await self._get_descriptions(False)
 
             # Apparently, MySQLdb picks this number because it's the maximum
             # value of a 64bit unsigned integer. Since we're emulating MySQLdb,
@@ -2071,17 +2501,31 @@ cdef class MySQLResult:
         self.affected_rows = ok_packet.affected_rows
         self.insert_id = ok_packet.insert_id
         self.server_status = ok_packet.server_status
+        self._has_server_status = True
         self.warning_count = ok_packet.warning_count
         self.message = ok_packet.message
         self.has_next = ok_packet.has_next
 
     async def _read_load_local_packet(self, first_packet):
         if not self.connection._local_infile:
+            self.connection.close()
             raise RuntimeError(
                 "**WARN**: Received LOAD_LOCAL packet but local_infile option is false."
             )
         load_packet = LoadLocalPacketWrapper(first_packet)
-        sender = LoadLocalFile(load_packet.filename, self.connection)
+        raw_filename = load_packet.filename
+        if b"\x00" in raw_filename:
+            self.connection.close()
+            raise errors.OperationalError(FILE_NOT_FOUND, "Invalid LOAD DATA LOCAL INFILE filename")
+        requested_path = os.fsdecode(raw_filename)
+        allowed = self.connection._expected_local_infile
+        if not allowed or os.path.realpath(requested_path) not in allowed:
+            self.connection.close()
+            raise errors.OperationalError(
+                FILE_NOT_FOUND,
+                f"Unexpected LOAD DATA LOCAL INFILE request for '{requested_path}'",
+            )
+        sender = LoadLocalFile(requested_path, self.connection)
         try:
             await sender.send_data()
         except Exception:
@@ -2094,12 +2538,15 @@ cdef class MySQLResult:
         self._read_ok_packet(ok_packet)
 
     def _check_packet_is_eof(self, packet):
+        cdef bytes data
         if self._deprecate_eof:
             # Result sets end with an OK packet carrying a 0xFE header.
-            # A row packet can never start with 0xFE at payload < 16MB (that
-            # first byte would be an 8-byte length-encoded integer marker,
-            # implying a >=16MB packet).
-            if not packet.is_auth_switch_request():  # first byte != 0xFE
+            # A row packet starting with 0xFE encodes an 8-byte length
+            # (>= 16 MiB), so its payload is >= MAX_PACKET_LEN, whereas a
+            # terminating OK packet is always shorter than MAX_PACKET_LEN
+            # (and at least 7 bytes under CLIENT_PROTOCOL_41).
+            data = packet.get_all_data()
+            if not (7 <= len(data) < MAX_PACKET_LEN and data[0] == 0xFE):
                 return False
             packet.advance(1)
             packet.read_length_encoded_integer()  # affected rows
@@ -2107,19 +2554,22 @@ cdef class MySQLResult:
             server_status = packet.read_uint16()
             self.warning_count = packet.read_uint16()
             self.server_status = server_status
+            self._has_server_status = True
             self.has_next = server_status & SERVER_MORE_RESULTS_EXISTS
             return True
         if not packet.is_eof_packet():
             return False
         wp = EOFPacketWrapper(packet)
         self.warning_count = wp.warning_count
+        self.server_status = wp.server_status
+        self._has_server_status = True
         self.has_next = wp.has_next
         return True
 
-    async def _read_result_packet(self, first_packet):
+    async def _read_result_packet(self, first_packet, bint as_dicts=False):
         self.field_count = first_packet.read_length_encoded_integer()
-        await self._get_descriptions()
-        await self._read_rowdata_packet()
+        await self._get_descriptions(False)
+        await self._read_rowdata_packet(as_dicts)
 
     async def _read_rowdata_packet_unbuffered(self):
         # Check if in an active query
@@ -2198,47 +2648,135 @@ cdef class MySQLResult:
                 self.unbuffered_active = False
                 self.connection = None  # release reference to kill cyclic reference.
 
-    async def _read_rowdata_packet(self):
+    async def _read_rowdata_packet(self, bint as_dicts=False):
         """Read a rowdata packet for each data row in the result set."""
         cdef list rows = []
         cdef tuple convs = self._row_converters
+        cdef list dict_fields = self._dict_fields if as_dicts else None
+        cdef Py_ssize_t avail, payload_len, need
+        cdef const unsigned char *base
+        cdef bytes raw_row
         conn = self.connection
         cdef _ProtocolState proto = _get_protocol_state(conn)
+        cdef bint fast_wait = (
+            not conn._read_timeout
+            and type(conn) is Connection
+            and _class_method_is(conn, "_fill_buffer", _original_fill_buffer)
+            and "_fill_buffer" not in <dict> PyObject_GenericGetDict(conn, NULL)
+        )
         while True:
             # Bulk-parse every complete row packet already sitting in the
             # receive buffer without touching the event loop.
-            new_pos, new_seq = parse_rows_from_buffer(
-                proto.buffer, proto.pos, proto.length, convs, conn._next_seq_id, rows,
-                self._deprecate_eof,
-            )
+            if dict_fields is not None:
+                new_pos, new_seq = _parse_rows_from_buffer_as_dicts(
+                    proto.buffer, proto.pos, proto.length, convs, dict_fields,
+                    conn._next_seq_id, rows, self._deprecate_eof,
+                )
+            else:
+                new_pos, new_seq = parse_rows_from_buffer(
+                    proto.buffer, proto.pos, proto.length, convs, conn._next_seq_id, rows,
+                    self._deprecate_eof,
+                )
             proto.pos = new_pos
             conn._next_seq_id = new_seq
-            # Whatever stopped the bulk parser (incomplete data, EOF, error,
-            # jumbo packet) goes through the generic packet reader.
+            # Pull more bytes directly when stopped by an incomplete normal
+            # packet, avoiding a MysqlPacket allocation on every read boundary.
+            avail = proto.length - proto.pos
+            need = 0
+            if avail < 4:
+                need = 4
+            else:
+                base = <const unsigned char *> PyByteArray_AS_STRING(proto.buffer) + proto.pos
+                payload_len = base[0] | (base[1] << 8) | (base[2] << 16)
+                if (
+                    base[3] == conn._next_seq_id
+                    and 0 < payload_len < MAX_PACKET_LEN
+                    and avail - 4 < payload_len
+                ):
+                    need = 4 + payload_len
+            if need:
+                if fast_wait:
+                    try:
+                        while proto.length - proto.pos < need:
+                            if proto.eof or proto.exc is not None:
+                                await conn._fill_buffer(need)
+                            waiter = conn._loop.create_future()
+                            proto._read_waiter = waiter
+                            try:
+                                await waiter
+                            finally:
+                                if proto._read_waiter is waiter:
+                                    proto._read_waiter = None
+                    except asyncio.CancelledError:
+                        conn._close_on_cancel()
+                        raise
+                else:
+                    await conn._fill_buffer(need)
+                continue
+            # Whatever stopped the bulk parser (EOF, error, sequence mismatch,
+            # empty or jumbo packet) goes through the generic packet reader.
             packet = await conn.read_packet()
             if self._check_packet_is_eof(packet):
                 self.connection = None  # release reference to kill cyclic reference.
                 break
-            rows.append(packet.read_row(convs))
+            if dict_fields is not None:
+                raw_row = packet.get_all_data()
+                rows.append(
+                    _parse_row_as_dict(
+                        <const unsigned char *> PyBytes_AS_STRING(raw_row),
+                        len(raw_row),
+                        convs,
+                        dict_fields,
+                    )
+                )
+            else:
+                rows.append(packet.read_row(convs))
 
         self.affected_rows = len(rows)
-        self.rows = tuple(rows)
+        if dict_fields is not None:
+            self._dict_rows = rows
+            self.rows = ()
+        else:
+            self.rows = tuple(rows)
 
     cdef _read_row_from_packet(self, packet: MysqlPacket):
         return packet.read_row(self._row_converters)
 
-    async def _get_descriptions(self):
+    async def _get_descriptions(self, bint build_binary_specs=True):
         """Read a column descriptor packet for each column in the result."""
         self.fields = []
         self.converters = []
-        cdef list binary_specs = []
-        use_unicode = self.connection._use_unicode
-        conn_encoding = self.connection._encoding
+        cdef list binary_specs = [] if build_binary_specs else None
+        cdef _ConnectionState conn = self.connection
+        cdef bint can_cache_meta = (
+            not build_binary_specs
+            and conn._next_seq_id == 2
+            and 1 <= self.field_count < 251
+            and len(conn._text_meta_cache) < 64
+        )
+        cdef bytearray meta_buf = bytearray() if can_cache_meta else None
+        cdef bytes raw_field, meta_wire
+        cdef Py_ssize_t raw_len
+        cdef unsigned int seq = 2
+        use_unicode = conn._use_unicode
+        conn_encoding = conn._encoding
         description = []
 
         for i in range(self.field_count):
-            field = await self.connection.read_packet(FieldDescriptorPacket)
+            field = await conn.read_packet(FieldDescriptorPacket)
             self.fields.append(field)
+            if can_cache_meta:
+                raw_field = field.get_all_data()
+                raw_len = len(raw_field)
+                if raw_len < MAX_PACKET_LEN:
+                    meta_buf.append(raw_len & 0xFF)
+                    meta_buf.append((raw_len >> 8) & 0xFF)
+                    meta_buf.append((raw_len >> 16) & 0xFF)
+                    meta_buf.append(seq & 0xFF)
+                    meta_buf += raw_field
+                    seq = (seq + 1) & 0xFF
+                else:
+                    can_cache_meta = False
             description.append(field.description())
             field_type = field.type_code
             if use_unicode:
@@ -2260,7 +2798,7 @@ cdef class MySQLResult:
                     encoding = "ascii"
             else:
                 encoding = None
-            converter = self.connection._decoders.get(field_type)
+            converter = conn._decoders.get(field_type)
             if converter is converters.through:
                 converter = None
             if encoding == "ascii" and converter in _BYTES_SAFE_DECODERS:
@@ -2276,16 +2814,32 @@ cdef class MySQLResult:
             else:
                 code = 3
             self.converters.append((code, encoding, converter))
-            binary_specs.append(
-                (field_type, bool(field.flags & 32), code, encoding, converter)  # 32: UNSIGNED
-            )
+            if build_binary_specs:
+                binary_specs.append(
+                    (field_type, bool(field.flags & 32), code, encoding, converter)  # 32: UNSIGNED
+                )
 
         self._row_converters = tuple(self.converters)
-        self._binary_colspecs = tuple(binary_specs)
+        if build_binary_specs:
+            self._binary_colspecs = tuple(binary_specs)
         if not self._deprecate_eof:
-            eof_packet = await self.connection.read_packet()
-            assert eof_packet.is_eof_packet(), "Protocol error, expecting EOF"
+            eof_packet = await conn.read_packet()
+            if not eof_packet.is_eof_packet():
+                raise errors.InternalError("Protocol error, expecting EOF")
         self.description = tuple(description)
+        cdef list dict_fields = []
+        if self.fields:
+            for f in self.fields:
+                name = f.name
+                if name in dict_fields:
+                    name = f.table_name + "." + name
+                dict_fields.append(name)
+        self._dict_fields = dict_fields
+        if can_cache_meta:
+            meta_wire = bytes(meta_buf)
+            entry = (meta_wire, self.description, self._row_converters, dict_fields)
+            conn._text_meta_cache[meta_wire] = entry
+            conn._last_text_meta = entry
 
 
 class LoadLocalFile:
@@ -2303,10 +2857,19 @@ class LoadLocalFile:
         conn = self.connection
 
         try:
-            with open(self.filename, "rb") as open_file:
+            open_flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+            fd = os.open(self.filename, open_flags)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise OSError(errno.EINVAL, "Not a regular file", self.filename)
+                open_file = os.fdopen(fd, "rb")
+            except BaseException:
+                os.close(fd)
+                raise
+            with open_file:
                 packet_size = min(conn._max_allowed_packet, 16 * 1024)  # 16KB is efficient enough
                 while True:
-                    chunk = open_file.read(packet_size)
+                    chunk = await self._loop.run_in_executor(None, open_file.read, packet_size)
                     if not chunk:
                         break
                     conn.write_packet(chunk)
@@ -2349,6 +2912,8 @@ def connect(user=None,
             server_public_key=None,
             ssl=None,
             stmt_cache_size=0,
+            enable_cleartext_plugin=False,
+            allow_public_key_retrieval=False,
             db=None,  # deprecated
             ):
     coro = _connect(
@@ -2382,6 +2947,8 @@ def connect(user=None,
         query_callback=query_callback,
         ssl=ssl,
         stmt_cache_size=stmt_cache_size,
+        enable_cleartext_plugin=enable_cleartext_plugin,
+        allow_public_key_retrieval=allow_public_key_retrieval,
         db=db,  # deprecated
     )
     return _ConnectionContextManager(coro)

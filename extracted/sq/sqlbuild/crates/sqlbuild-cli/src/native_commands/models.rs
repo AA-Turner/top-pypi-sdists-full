@@ -360,8 +360,8 @@ pub(crate) struct LocationLoad {
 pub(crate) struct LocationPlanRequest {
     pub(crate) request: serde_json::Value,
     pub(crate) reply: tokio::sync::oneshot::Sender<Result<serde_json::Value, String>>,
-    /// Where each `plan_progress` line the runtime writes before its reply goes, for a group plan.
-    pub(crate) progress: Option<tokio::sync::mpsc::UnboundedSender<serde_json::Value>>,
+    /// Where each `plan_progress` line the runtime writes before its reply goes: a step, or a group plan's member.
+    pub(crate) progress: tokio::sync::mpsc::UnboundedSender<serde_json::Value>,
 }
 
 /// Work for the task that owns the warm runtime interpreter.
@@ -378,6 +378,8 @@ pub(crate) struct LocationCompiler {
     pub(crate) stdin: tokio::process::ChildStdin,
     pub(crate) stdout: tokio::io::BufReader<tokio::process::ChildStdout>,
     pub(crate) python_sources: Vec<PathStamp>,
+    /// The environment the interpreter started with, the env file marker aside, sorted.
+    pub(crate) environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     /// What this interpreter's sinks had delivered at its last check.
     pub(crate) sinks: SinkTally,
 }
@@ -439,6 +441,8 @@ pub(crate) struct LocationMetadataSync {
     pub(crate) scan_token: Option<String>,
     /// Whether any page of the current scan delivered records.
     pub(crate) scan_delivered: bool,
+    /// Catalog relations the current scan listed but couldn't read; the server keeps their mirrored rows.
+    pub(crate) scan_skipped: Vec<String>,
     /// The server already mirrors rows of the current scan's table, per its watermark.
     pub(crate) mirror_holds_rows: bool,
     /// One warm runtime interpreter and warehouse session serve every page of a synchronization.
@@ -487,7 +491,8 @@ impl SyncProgress {
 /// The metadata reader's answer to one read.
 #[derive(Debug)]
 pub(crate) enum MetadataReply {
-    Page(WarehouseHistoryPage),
+    /// A page and the size of the reply that carried it, in bytes.
+    Page(WarehouseHistoryPage, u64),
     /// Another process holds the warehouse file; nothing was read.
     Busy,
     /// The read failed and delivered nothing; never an empty table.
@@ -627,6 +632,7 @@ impl LocationMetadataSync {
             self.limit = MAX_HISTORY_PAGE_RECORDS;
             self.scan_token = None;
             self.scan_delivered = false;
+            self.scan_skipped.clear();
         } else {
             self.applied = false;
         }
@@ -651,6 +657,13 @@ impl LocationMetadataSync {
         !unreached && !self.shrinks(page_size) && self.failed_reads + 1 >= METADATA_FAILURE_LIMIT
     }
 
+    /// Whether a failed read only slows the sync: a smaller page may succeed, and fewer than the failure limit have failed in a row.
+    pub(crate) fn slows(&self, (page_size, unreached): (bool, bool)) -> bool {
+        !unreached
+            && self.shrinks(page_size)
+            && self.streak.smaller_pages + 1 < METADATA_FAILURE_LIMIT
+    }
+
     /// Start the failing streak at server time `now`, unless one is already running.
     pub(crate) fn note_failure(&mut self, now: DateTime<Utc>) {
         self.streak
@@ -668,6 +681,7 @@ impl LocationMetadataSync {
             *pages += 1;
         }
         self.streak.unreached_reads = 0;
+        self.streak.smaller_pages = 0;
     }
 
     /// Once a sync completes after a failing streak, the line saying how long it failed and what it caught up.
@@ -706,6 +720,7 @@ impl LocationMetadataSync {
             self.retry_seconds << (self.streak.unreached_reads - 1).min(1)
         } else if shrinks {
             *limit /= 2;
+            self.streak.smaller_pages += 1;
             self.retry_seconds
         } else {
             self.failed_reads += 1;
@@ -970,6 +985,8 @@ pub(crate) struct ApiStandby {
 pub(crate) struct SyncStreak {
     /// Reads in a row that never reached the warehouse; they back off but never stop the sync.
     pub(crate) unreached_reads: u32,
+    /// Reads in a row retried on a smaller page; the sync is slow, not failing, until they reach the failure limit.
+    pub(crate) smaller_pages: u32,
     /// The first failure of the streak, by server time; `None` while the sync works.
     pub(crate) failing_since: Option<DateTime<Utc>>,
     /// After a streak: when it began and the pages delivered since it ended, for the recovery line.

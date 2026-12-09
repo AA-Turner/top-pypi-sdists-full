@@ -652,6 +652,7 @@ RULE_WORDS = (("types", "storyTypes"), ("sections", "sections"), ("min-stars", "
 SETTINGS = record({
     "mode": choice("off", "dry_run", "on"), "rules": many(RULE, "The announcement rules, in order. A Story is announced when any rule matches; each rule has its own bar for the Story types it names."),
     "requireReviewedSource": flag("On: an Announcement is made only for a Story a person has reviewed on its current version. One setting for the whole site, not a rule."),
+    "articleThreads": flag("On: an Article is announced on X as an illustrated thread; a Post keeps its one post. Off by default."),
     "budget": {"type": ["number", "null"], "description": "Dollars for each X billing cycle. No default."}, "billingCycleDay": {"type": ["integer", "null"]},
     "prices": {"type": "object", "description": "X's price list: createPost, createPostWithUrl, deletePost, readPost in dollars, and asOf, the date it was copied."},
     "labelConfirmed": flag(), "spacing": {"type": "object", "description": "Minutes between posts on each channel account, by <channel>#<account>. Empty: no spacing."},
@@ -672,6 +673,8 @@ _SETTINGS_CHANGES = {
     "removeRules": many(whole("A rule's number, from 1, as `settings show` lists them."), "Rules to remove, by number."),
     "requireReviewedSource": flag("On: an Announcement is made only for a Story a person has reviewed on its current version (its review step done by a person, or by an agent "
                                   "on a person's recorded instruction). Off by default. One setting for the whole site."),
+    "articleThreads": flag("On: an Article is announced on X as an illustrated thread (a lead, a post for each picture with its alt text, and the link last); a Post keeps its one post. Off by default. "
+                           "Needs a checked media-upload price in `prices`, and, with the mode On, the connection's permission to upload media (X's `media` scope, or the older `media.write`) and a Caducus that can post a thread."),
     "budget": text("Dollars for each X billing cycle, such as 10.00. No default."), "billingCycleDay": whole("The day of the month your X billing cycle starts."),
     "prices": {"type": "object", "description": "X's price list in dollars: createPost, createPostWithUrl, deletePost, readPost, and asOf (YYYY-MM-DD, the date you copied it)."},
     "labelConfirmed": flag("The account shows X's Automated label, managed by a person's account."),
@@ -771,11 +774,11 @@ ANNOUNCEMENT_OPERATIONS: tuple[Operation, ...] = (
         notes="Reads only. These are context for the announcement draft, not a menu: it proposes its own searchable hashtags and keeps at most two that X shows real activity for. A Story with no accepted concept has none. The order is how many Stories use the concept.",
     ),
     Operation(
-        "announcements_blocked", ("list-blocked",), "List the Stories that qualified for X and are waiting, each with its reason (paused, budget reached, the account needs connecting again, a failed check).", "read",
+        "announcements_blocked", ("list-blocked",), "List the Stories that qualified for X and are waiting, each with its reason (paused, budget reached, the account needs connecting again, a failed check) and the next step that moves it.", "read",
         obj({}), record({"blocked": many(record({"delivery": text(), "announcementId": text(), "stories": many(record({"lineageId": text()}, ("lineageId",))), "reason": text(), "words": text(),
-                                                  "since": text()}, ("delivery", "announcementId", "stories", "reason", "words")))}, ("blocked",)), (),
+                                                  "nextStep": text(), "since": text()}, ("delivery", "announcementId", "stories", "reason", "words")))}, ("blocked",)), (),
         (Example({}, {"blocked": [{"delivery": "announcement-1#x#handle-1#g1", "announcementId": "announcement-1", "stories": [{"lineageId": "slow-water"}], "reason": "paused",
-                                   "words": "Blocked: paused", "since": "2026-11-17T09:00:00Z"}]}),), group="announcements",
+                                   "words": "Blocked: paused", "nextStep": "Run `papyrus announcements resume`: it puts the paused Deliveries back to ready.", "since": "2026-11-17T09:00:00Z"}]}),), group="announcements",
         notes="One entry for each blocked X Delivery of the connected account, newest first, read from the account's Deliveries index. A Story that never qualified is not listed: `explain` says why it did not. "
               "Resuming (a bigger budget, `resume`, a reconnected account) puts the Deliveries back to ready.",
     ),

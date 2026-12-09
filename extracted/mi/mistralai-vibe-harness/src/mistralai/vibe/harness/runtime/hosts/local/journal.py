@@ -5,11 +5,62 @@ import os
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from typing import IO
 
-from ...model import validate_saved_state
+from pydantic import BaseModel, JsonValue, ValidationError
+
+from ....core import checkpoint_requires_newer_reader
+from ...model import saved_state_json, validate_saved_state
 from ...session.journal import SessionJournal
 from ...session.state import RuntimeSessionState
 from ...task_ownership import wait_for_owned_task
+
+
+class SavedByNewerBuildError(ValueError):
+    """A newer build saved the Runtime State in a version this build does not read.
+
+    Nothing is wrong with the saved Session: a build that reads that version opens it.
+    """
+
+
+def check_saved_versions(value: str | bytes) -> None:
+    """Refuse a saved Runtime State that a newer build wrote, before any other field is read.
+
+    Raises ``SavedByNewerBuildError`` when its ``state_version``, or the ``checkpoint_version``
+    of the Core checkpoint it holds, is newer than this build reads, even when its other fields
+    would not parse. Core reads the checkpoint's version: the Runtime keeps the checkpoint
+    opaque. Any other value, older or damaged, is left to the full read, which refuses it as
+    damaged.
+    """
+    try:
+        saved = _SavedVersions.model_validate_json(value)
+    except ValidationError:
+        return
+    newest_state_version = _newest_read_state_version()
+    if isinstance(saved.state_version, int) and saved.state_version > newest_state_version:
+        raise SavedByNewerBuildError(
+            f"the Runtime State is version {saved.state_version}; this build reads versions up "
+            f"to {newest_state_version}"
+        )
+    if not isinstance(saved.core_checkpoint, str):
+        return
+    checkpoint_version = checkpoint_requires_newer_reader(saved.core_checkpoint)
+    if checkpoint_version is not None:
+        raise SavedByNewerBuildError(
+            f"the Core checkpoint is version {checkpoint_version}, newer than this build reads"
+        )
+
+
+def _newest_read_state_version() -> int:
+    """The newest ``state_version`` of a saved Runtime State that this build reads."""
+    return RuntimeSessionState.model_fields["state_version"].default
+
+
+class _SavedVersions(BaseModel):
+    """The version fields of a saved Runtime State, each read whatever its type."""
+
+    state_version: JsonValue = None
+    core_checkpoint: JsonValue = None
 
 
 class InMemorySessionJournal(SessionJournal):
@@ -70,16 +121,18 @@ class JsonFileSessionJournal(SessionJournal):
 
     async def save(self, state: RuntimeSessionState) -> None:
         saved = state.without_model_input()
-        await write_file_atomically(self._path, saved.model_dump_json())
+        await write_file_atomically(self._path, saved_state_json(saved))
 
     def _load_sync(self) -> RuntimeSessionState | None:
         if not self._path.exists():
             return None
-        # An older SDK may have saved it: ignore what this build no longer has.
-        return validate_saved_state(RuntimeSessionState, self._path.read_text(encoding="utf-8"))
+        value = self._path.read_bytes()
+        check_saved_versions(value)
+        # Another build may have saved it: keep what this build does not know (ADR 0050).
+        return validate_saved_state(RuntimeSessionState, value)
 
 
-async def write_file_atomically(path: Path, value: str) -> None:
+async def write_file_atomically(path: Path, value: str | bytes) -> None:
     """``replace_file_atomically`` in a thread, which returns, even when cancelled, only once
     the thread is done.
 
@@ -92,20 +145,25 @@ async def write_file_atomically(path: Path, value: str) -> None:
         raise cancellation
 
 
-def replace_file_atomically(path: Path, value: str, *, fsync: bool = True) -> None:
+def replace_file_atomically(path: Path, value: str | bytes, *, fsync: bool = True) -> None:
     """Replace ``path`` with ``value``, fsyncing before replace when ``fsync`` holds."""
+    data = value if isinstance(value, bytes) else value.encode()
+    replace_file_with(path, lambda handle: handle.write(data), fsync=fsync)
+
+
+def replace_file_with(
+    path: Path, write: Callable[[IO[bytes]], object], *, fsync: bool = True
+) -> None:
+    """Replace ``path`` with what ``write`` writes to a temporary file beside it, fsyncing before
+    the replace when ``fsync`` holds. A failed write leaves ``path`` as it was."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            delete=False,
+            mode="wb", dir=path.parent, prefix=f".{path.name}.", delete=False
         ) as handle:
             temporary_path = handle.name
-            handle.write(value)
+            write(handle)
             if fsync:
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -118,7 +176,10 @@ def replace_file_atomically(path: Path, value: str, *, fsync: bool = True) -> No
 __all__ = [
     "InMemorySessionJournal",
     "JsonFileSessionJournal",
+    "SavedByNewerBuildError",
+    "check_saved_versions",
     "in_memory_journal",
     "replace_file_atomically",
+    "replace_file_with",
     "write_file_atomically",
 ]

@@ -32,7 +32,7 @@ class TestTemplates:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Welcome email",
@@ -65,8 +65,9 @@ class TestTemplates:
                                     "loop": "loop",
                                     "ref": "ref",
                                     "align": "left",
-                                    "bold": "bold",
-                                    "color": "color",
+                                    "background_color": "background_color",
+                                    "border_color": "border_color",
+                                    "border_size": "border_size",
                                     "content": "Welcome!",
                                     "elements": [
                                         {
@@ -88,7 +89,6 @@ class TestTemplates:
                                     ],
                                     "font_size": "font_size",
                                     "format": "markdown",
-                                    "italic": "italic",
                                     "line_height": "line_height",
                                     "locales": {
                                         "foo": {
@@ -100,9 +100,8 @@ class TestTemplates:
                                             "title": "title",
                                         }
                                     },
-                                    "strikethrough": "strikethrough",
+                                    "padding": "padding",
                                     "text_style": "text",
-                                    "underline": "underline",
                                     "type": "text",
                                 }
                             ],
@@ -133,7 +132,7 @@ class TestTemplates:
             provider_key="x",
             state="state",
             idempotency_key="order-ORD-456-user-123",
-            x_idempotency_expiration="1785312000",
+            x_idempotency_expiration="604800",
         )
         assert_matches_type(JourneyTemplateGetResponse, template, path=["response"])
 
@@ -146,7 +145,7 @@ class TestTemplates:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Welcome email",
@@ -169,7 +168,7 @@ class TestTemplates:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Welcome email",
@@ -195,7 +194,7 @@ class TestTemplates:
                 notification={
                     "brand": {"id": "id"},
                     "content": {
-                        "elements": [{}],
+                        "elements": [{"type": "channel"}],
                         "version": "2022-01-01",
                     },
                     "name": "Welcome email",
@@ -439,7 +438,7 @@ class TestTemplates:
             template_id="x",
             version="v321669910225",
             idempotency_key="order-ORD-456-user-123",
-            x_idempotency_expiration="1785312000",
+            x_idempotency_expiration="604800",
         )
         assert template is None
 
@@ -493,7 +492,7 @@ class TestTemplates:
             notification_id="x",
             template_id="x",
             content={
-                "elements": [{}],
+                "elements": [{"type": "channel"}],
                 "version": "2022-01-01",
             },
         )
@@ -527,8 +526,9 @@ class TestTemplates:
                                 "loop": "loop",
                                 "ref": "ref",
                                 "align": "left",
-                                "bold": "bold",
-                                "color": "color",
+                                "background_color": "background_color",
+                                "border_color": "border_color",
+                                "border_size": "border_size",
                                 "content": "Hello {{data.name}}.",
                                 "elements": [
                                     {
@@ -550,7 +550,6 @@ class TestTemplates:
                                 ],
                                 "font_size": "font_size",
                                 "format": "markdown",
-                                "italic": "italic",
                                 "line_height": "line_height",
                                 "locales": {
                                     "foo": {
@@ -562,9 +561,8 @@ class TestTemplates:
                                         "title": "title",
                                     }
                                 },
-                                "strikethrough": "strikethrough",
+                                "padding": "padding",
                                 "text_style": "text",
-                                "underline": "underline",
                                 "type": "text",
                             },
                         ],
@@ -599,7 +597,7 @@ class TestTemplates:
             notification_id="x",
             template_id="x",
             content={
-                "elements": [{}],
+                "elements": [{"type": "channel"}],
                 "version": "2022-01-01",
             },
         )
@@ -616,7 +614,7 @@ class TestTemplates:
             notification_id="x",
             template_id="x",
             content={
-                "elements": [{}],
+                "elements": [{"type": "channel"}],
                 "version": "2022-01-01",
             },
         ) as response:
@@ -636,7 +634,7 @@ class TestTemplates:
                 notification_id="x",
                 template_id="",
                 content={
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
             )
@@ -646,7 +644,7 @@ class TestTemplates:
                 notification_id="",
                 template_id="x",
                 content={
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
             )
@@ -761,7 +759,7 @@ class TestTemplates:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "text"}],
                     "version": "2022-01-01",
                 },
                 "name": "name",
@@ -787,8 +785,9 @@ class TestTemplates:
                             "loop": "loop",
                             "ref": "ref",
                             "align": "left",
-                            "bold": "bold",
-                            "color": "color",
+                            "background_color": "background_color",
+                            "border_color": "border_color",
+                            "border_size": "border_size",
                             "content": "content",
                             "elements": [
                                 {
@@ -810,7 +809,6 @@ class TestTemplates:
                             ],
                             "font_size": "font_size",
                             "format": "markdown",
-                            "italic": "italic",
                             "line_height": "line_height",
                             "locales": {
                                 "foo": {
@@ -822,9 +820,8 @@ class TestTemplates:
                                     "title": "title",
                                 }
                             },
-                            "strikethrough": "strikethrough",
+                            "padding": "padding",
                             "text_style": "text",
-                            "underline": "underline",
                             "type": "text",
                         }
                     ],
@@ -847,7 +844,7 @@ class TestTemplates:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "text"}],
                     "version": "2022-01-01",
                 },
                 "name": "name",
@@ -870,7 +867,7 @@ class TestTemplates:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "text"}],
                     "version": "2022-01-01",
                 },
                 "name": "name",
@@ -896,7 +893,7 @@ class TestTemplates:
                 notification={
                     "brand": {"id": "id"},
                     "content": {
-                        "elements": [{}],
+                        "elements": [{"type": "text"}],
                         "version": "2022-01-01",
                     },
                     "name": "name",
@@ -912,7 +909,7 @@ class TestTemplates:
                 notification={
                     "brand": {"id": "id"},
                     "content": {
-                        "elements": [{}],
+                        "elements": [{"type": "text"}],
                         "version": "2022-01-01",
                     },
                     "name": "name",
@@ -998,7 +995,7 @@ class TestAsyncTemplates:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Welcome email",
@@ -1031,8 +1028,9 @@ class TestAsyncTemplates:
                                     "loop": "loop",
                                     "ref": "ref",
                                     "align": "left",
-                                    "bold": "bold",
-                                    "color": "color",
+                                    "background_color": "background_color",
+                                    "border_color": "border_color",
+                                    "border_size": "border_size",
                                     "content": "Welcome!",
                                     "elements": [
                                         {
@@ -1054,7 +1052,6 @@ class TestAsyncTemplates:
                                     ],
                                     "font_size": "font_size",
                                     "format": "markdown",
-                                    "italic": "italic",
                                     "line_height": "line_height",
                                     "locales": {
                                         "foo": {
@@ -1066,9 +1063,8 @@ class TestAsyncTemplates:
                                             "title": "title",
                                         }
                                     },
-                                    "strikethrough": "strikethrough",
+                                    "padding": "padding",
                                     "text_style": "text",
-                                    "underline": "underline",
                                     "type": "text",
                                 }
                             ],
@@ -1099,7 +1095,7 @@ class TestAsyncTemplates:
             provider_key="x",
             state="state",
             idempotency_key="order-ORD-456-user-123",
-            x_idempotency_expiration="1785312000",
+            x_idempotency_expiration="604800",
         )
         assert_matches_type(JourneyTemplateGetResponse, template, path=["response"])
 
@@ -1112,7 +1108,7 @@ class TestAsyncTemplates:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Welcome email",
@@ -1135,7 +1131,7 @@ class TestAsyncTemplates:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Welcome email",
@@ -1161,7 +1157,7 @@ class TestAsyncTemplates:
                 notification={
                     "brand": {"id": "id"},
                     "content": {
-                        "elements": [{}],
+                        "elements": [{"type": "channel"}],
                         "version": "2022-01-01",
                     },
                     "name": "Welcome email",
@@ -1405,7 +1401,7 @@ class TestAsyncTemplates:
             template_id="x",
             version="v321669910225",
             idempotency_key="order-ORD-456-user-123",
-            x_idempotency_expiration="1785312000",
+            x_idempotency_expiration="604800",
         )
         assert template is None
 
@@ -1459,7 +1455,7 @@ class TestAsyncTemplates:
             notification_id="x",
             template_id="x",
             content={
-                "elements": [{}],
+                "elements": [{"type": "channel"}],
                 "version": "2022-01-01",
             },
         )
@@ -1493,8 +1489,9 @@ class TestAsyncTemplates:
                                 "loop": "loop",
                                 "ref": "ref",
                                 "align": "left",
-                                "bold": "bold",
-                                "color": "color",
+                                "background_color": "background_color",
+                                "border_color": "border_color",
+                                "border_size": "border_size",
                                 "content": "Hello {{data.name}}.",
                                 "elements": [
                                     {
@@ -1516,7 +1513,6 @@ class TestAsyncTemplates:
                                 ],
                                 "font_size": "font_size",
                                 "format": "markdown",
-                                "italic": "italic",
                                 "line_height": "line_height",
                                 "locales": {
                                     "foo": {
@@ -1528,9 +1524,8 @@ class TestAsyncTemplates:
                                         "title": "title",
                                     }
                                 },
-                                "strikethrough": "strikethrough",
+                                "padding": "padding",
                                 "text_style": "text",
-                                "underline": "underline",
                                 "type": "text",
                             },
                         ],
@@ -1565,7 +1560,7 @@ class TestAsyncTemplates:
             notification_id="x",
             template_id="x",
             content={
-                "elements": [{}],
+                "elements": [{"type": "channel"}],
                 "version": "2022-01-01",
             },
         )
@@ -1582,7 +1577,7 @@ class TestAsyncTemplates:
             notification_id="x",
             template_id="x",
             content={
-                "elements": [{}],
+                "elements": [{"type": "channel"}],
                 "version": "2022-01-01",
             },
         ) as response:
@@ -1602,7 +1597,7 @@ class TestAsyncTemplates:
                 notification_id="x",
                 template_id="",
                 content={
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
             )
@@ -1612,7 +1607,7 @@ class TestAsyncTemplates:
                 notification_id="",
                 template_id="x",
                 content={
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
             )
@@ -1727,7 +1722,7 @@ class TestAsyncTemplates:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "text"}],
                     "version": "2022-01-01",
                 },
                 "name": "name",
@@ -1753,8 +1748,9 @@ class TestAsyncTemplates:
                             "loop": "loop",
                             "ref": "ref",
                             "align": "left",
-                            "bold": "bold",
-                            "color": "color",
+                            "background_color": "background_color",
+                            "border_color": "border_color",
+                            "border_size": "border_size",
                             "content": "content",
                             "elements": [
                                 {
@@ -1776,7 +1772,6 @@ class TestAsyncTemplates:
                             ],
                             "font_size": "font_size",
                             "format": "markdown",
-                            "italic": "italic",
                             "line_height": "line_height",
                             "locales": {
                                 "foo": {
@@ -1788,9 +1783,8 @@ class TestAsyncTemplates:
                                     "title": "title",
                                 }
                             },
-                            "strikethrough": "strikethrough",
+                            "padding": "padding",
                             "text_style": "text",
-                            "underline": "underline",
                             "type": "text",
                         }
                     ],
@@ -1813,7 +1807,7 @@ class TestAsyncTemplates:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "text"}],
                     "version": "2022-01-01",
                 },
                 "name": "name",
@@ -1836,7 +1830,7 @@ class TestAsyncTemplates:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "text"}],
                     "version": "2022-01-01",
                 },
                 "name": "name",
@@ -1862,7 +1856,7 @@ class TestAsyncTemplates:
                 notification={
                     "brand": {"id": "id"},
                     "content": {
-                        "elements": [{}],
+                        "elements": [{"type": "text"}],
                         "version": "2022-01-01",
                     },
                     "name": "name",
@@ -1878,7 +1872,7 @@ class TestAsyncTemplates:
                 notification={
                     "brand": {"id": "id"},
                     "content": {
-                        "elements": [{}],
+                        "elements": [{"type": "text"}],
                         "version": "2022-01-01",
                     },
                     "name": "name",

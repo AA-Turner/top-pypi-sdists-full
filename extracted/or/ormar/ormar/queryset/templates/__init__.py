@@ -62,6 +62,7 @@ from ormar.queryset.templates.cache_keys import (
     value_cache_key,
 )
 from ormar.queryset.templates.reads import (
+    AggregateColumn,
     aggregate_statement,
     count_statement,
     exists_statement,
@@ -73,6 +74,7 @@ from ormar.queryset.templates.slots import (
     PK_SLOT,
     PKS_SLOT,
     SlotBinder,
+    action_params,
     canonical_actions,
     iter_actions,
     template_params,
@@ -82,13 +84,17 @@ from ormar.queryset.templates.slots import (
 from ormar.queryset.templates.writes import (
     build_insert,
     build_update_assignment,
+    conflict_target_columns,
     insert_statement,
     insert_template,
+    update_assignment_params,
+    update_list_keys,
     update_values_key,
     update_values_params,
 )
 
 __all__ = [
+    "AggregateColumn",
     "LIMIT_SLOT",
     "OFFSET_SLOT",
     "PK_SLOT",
@@ -97,9 +103,11 @@ __all__ = [
     "StatementTemplate",
     "TemplateCache",
     "action_cache_key",
+    "action_params",
     "aggregate_statement",
     "build_insert",
     "build_update_assignment",
+    "conflict_target_columns",
     "cached_statement",
     "canonical_actions",
     "clauses_cache_key",
@@ -113,6 +121,8 @@ __all__ = [
     "release_values",
     "template_cache_for",
     "template_params",
+    "update_assignment_params",
+    "update_list_keys",
     "update_values_key",
     "update_values_params",
     "value_binds",

@@ -16,8 +16,7 @@ class GetUserResponse200AddedVia:
         source (GetUserResponse200AddedViaSource): How the user was added to the workspace
         domain (Union[Unset, str]): The domain used for auto-invite (when source is 'domain')
         group (Union[Unset, str]): The instance group name (when source is 'instance_group')
-        self_joined (Union[Unset, bool]): False when another person added the user (source is 'manual'); apps then
-            render isolated for them unless they are an admin of the workspace or the app's author
+        self_joined (Union[Unset, bool]): False when another person added the user (source is 'manual')
     """
 
     source: GetUserResponse200AddedViaSource

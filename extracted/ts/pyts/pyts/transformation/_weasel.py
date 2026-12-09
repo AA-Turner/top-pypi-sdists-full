@@ -16,7 +16,7 @@ from sklearn.utils.validation import check_array, check_is_fitted, check_X_y
 
 from pyts._base import UnivariateTransformerMixin
 from pyts.approximation import SymbolicFourierApproximation
-from pyts.utils._utils import _windowed_view, _word_vectorizer_params
+from pyts.utils._utils import _ceil_sizes, _windowed_view, _word_vectorizer_params
 
 
 class WEASEL(BaseEstimator, UnivariateTransformerMixin):
@@ -55,7 +55,9 @@ class WEASEL(BaseEstimator, UnivariateTransformerMixin):
         is dropped. Otherwise, it is kept.
 
     norm_mean : bool (default = True)
-        If True, center each subseries before scaling.
+        If True, center each subseries before scaling. The first Fourier
+        coefficient of a centered subseries is zero, so it is not used in the
+        words.
 
     norm_std : bool (default = True)
         If True, scale each subseries to unit variance.
@@ -406,7 +408,7 @@ class WEASEL(BaseEstimator, UnivariateTransformerMixin):
                     "If the elements of 'window_sizes' are floats, they all "
                     "must be greater than 0 and lower than or equal to 1."
                 )
-            window_sizes = np.ceil(window_sizes * n_timestamps).astype('int64')
+            window_sizes = _ceil_sizes(window_sizes * n_timestamps)
         if not np.max(window_sizes) <= n_timestamps:
             raise ValueError(
                 "All the elements in 'window_sizes' must be "
@@ -452,7 +454,7 @@ class WEASEL(BaseEstimator, UnivariateTransformerMixin):
                         "all must be greater than 0 and lower than or equal "
                         "to 1."
                     )
-                window_steps = np.ceil(window_steps * n_timestamps).astype('int64')
+                window_steps = _ceil_sizes(window_steps * n_timestamps)
             if not (
                 (np.min(window_steps) >= 1) and (np.max(window_steps) <= n_timestamps)
             ):

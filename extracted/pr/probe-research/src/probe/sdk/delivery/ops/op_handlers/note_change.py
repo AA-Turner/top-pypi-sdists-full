@@ -28,6 +28,10 @@ class ChangeKind(StrEnum):
     EDIT = "edit"
     #: Replace the whole note with `text`, only while it is still at `base_version` (a checked-out push).
     REPLACE = "replace"
+    #: Make the sub-note titled `sub_note`, its body `text` (outbox T9.14, B17); sent under one key, never twice.
+    CREATE = "create"
+    #: Retitle the one sub-note `sub_note` names to `new` (B17).
+    RENAME = "rename"
 
 
 class NoteRefusal(StrEnum):
@@ -50,6 +54,8 @@ _NOT_REFUSALS = frozenset({408, 429})
 
 #: The entities a note lives on.
 TARGETS = ("project", "experiment", "run")
+#: The changes to a sub-note itself rather than to its text (`sub_note_change.py`).
+_SUB_NOTE_CHANGES = frozenset({ChangeKind.CREATE, ChangeKind.RENAME})
 
 
 @dataclass(frozen=True)
@@ -72,6 +78,8 @@ class NoteChange:
                                   "sub_note": self.sub_note}
         if self.change is ChangeKind.EDIT:
             record.update(old=self.old, new=self.new)
+        elif self.change is ChangeKind.RENAME:
+            record["new"] = self.new
         else:
             record["text"] = self.text
         if self.change is ChangeKind.REPLACE:
@@ -88,10 +96,12 @@ class NoteChange:
                          base_version=record.get("base_version"))
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             raise errors.ValidationError(f"malformed queued note change ({exc!r})", status=422) from None
-        required = ("old", "new") if change.change is ChangeKind.EDIT else ("text",)
+        required = {ChangeKind.EDIT: ("old", "new"), ChangeKind.RENAME: ("sub_note", "new")}.get(change.change, ("text",))
         if change.target not in TARGETS or any(not isinstance(record.get(key), str) for key in required) or (
                 change.change is ChangeKind.EDIT and not change.old) or (
-                change.change is ChangeKind.REPLACE and not _is_version(change.base_version)):
+                change.change is ChangeKind.REPLACE and not _is_version(change.base_version)) or (
+                change.change in _SUB_NOTE_CHANGES and not change.sub_note) or (
+                change.change is ChangeKind.RENAME and not change.new):
             raise errors.ValidationError(f"malformed queued note change ({record!r:.200})", status=422)
         return change
 
@@ -144,6 +154,10 @@ def deliver_note_change(journal: Any, client: Any, op: dict, op_path: Path) -> d
 def _deliver(client: Any, op: dict, op_path: Path) -> dict:
     change = NoteChange.from_record(op.get("note"))
     entity_id = _resolve_entity(client, change)
+    if change.change in _SUB_NOTE_CHANGES:
+        from .sub_note_change import deliver_sub_note_change
+
+        return deliver_sub_note_change(client, op, op_path, change, entity_id)
     sub_id = _resolve_sub_note(client, change, entity_id) if change.sub_note is not None else None
     where = _find_checkout(client, change, entity_id, sub_id)
     from ..ops import FIRST_SENT_KEY, KEY_EXPIRED_KEY, get_set_aside_text, is_key_past_life
@@ -353,7 +367,8 @@ def _pin_on_own_pushes(where: Any, change: NoteChange, document: str, version: i
 
 
 def _record_landed(where: Any, change: NoteChange, sent_version: int | None, answer: dict) -> dict:
-    """`answer`, after a delivered push moves its checkout's base (`record_delivery`)."""
+    """`answer`, after a delivered push moves its checkout's base (`record_delivery`; its lock held, the lock's next
+    holder records it, review of #6886 R3-2)."""
     from ....notes_file import record_delivery
 
     version = answer.get("notes_version")

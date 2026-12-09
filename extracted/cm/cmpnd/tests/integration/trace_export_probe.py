@@ -109,21 +109,36 @@ def read_back(endpoint: str, api_key: str, trace_id: str) -> tuple[dict[str, Any
     with httpx.Client(base_url=endpoint, headers={"X-API-Key": api_key}, timeout=10.0) as client:
         while time.monotonic() < deadline:
             try:
-                response = client.get(f"/api/v1/traces/{trace_id}")
+                detail, last = _read_pages(client, trace_id)
             except Exception as exc:  # noqa: BLE001 — any transport failure is just "not yet"
-                last = f"request failed: {exc}"
-            else:
-                if response.status_code == 200:
-                    detail = response.json()
-                    status = (detail.get("trace") or {}).get("status")
-                    spans = detail.get("spans") or []
-                    if status == STATUS_OK and len(spans) >= len(EXPECTED_SPANS):
-                        return detail, ""
-                    last = f"trace status {status!r} with {len(spans)} span(s)"
-                else:
-                    last = f"HTTP {response.status_code}: {response.text[:200]}"
+                detail, last = None, f"request failed: {exc}"
+            if detail is not None:
+                status = (detail.get("trace") or {}).get("status")
+                spans = detail.get("spans") or []
+                if status == STATUS_OK and len(spans) >= len(EXPECTED_SPANS):
+                    return detail, ""
+                last = f"trace status {status!r} with {len(spans)} span(s)"
             time.sleep(READBACK_INTERVAL_S)
     return None, last
+
+
+def _read_pages(client: Any, trace_id: str) -> tuple[dict[str, Any] | None, str]:
+    """Walk every page of ``GET /api/v1/traces/{trace_id}`` with raw httpx,
+    following ``next_cursor``. Returns the trace with every page's spans, or
+    ``None`` and why. A refusal, ``trace_read_restart`` included, reads as
+    "not yet", and the next poll walks from the first page again."""
+    spans: list[dict[str, Any]] = []
+    params: dict[str, str] = {}
+    while True:
+        response = client.get(f"/api/v1/traces/{trace_id}", params=params)
+        if response.status_code != 200:
+            return None, f"HTTP {response.status_code}: {response.text[:200]}"
+        page: dict[str, Any] = response.json()
+        spans.extend(page.get("spans") or [])
+        cursor = page.get("next_cursor")
+        if not cursor:
+            return {**page, "spans": spans}, ""
+        params = {"cursor": cursor}
 
 
 def check_spans(spans: list[dict[str, Any]]) -> list[str]:

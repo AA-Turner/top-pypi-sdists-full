@@ -1,0 +1,23 @@
+"""kept_key/: a credential queue's key kept on disk until its queue is empty (plan D6.2)."""
+
+from probe.sdk.delivery.outbox.kept_key.kept_key import (
+    KEY_FILE,
+    KEY_VARIABLES,
+    KeptKey,
+    clear_kept_keys,
+    keep_key_while_queued,
+    list_kept_key_queues,
+    pick_own_variables,
+    use_kept_key,
+)
+
+__all__ = [
+    "KEY_FILE",
+    "KEY_VARIABLES",
+    "KeptKey",
+    "clear_kept_keys",
+    "keep_key_while_queued",
+    "list_kept_key_queues",
+    "pick_own_variables",
+    "use_kept_key",
+]

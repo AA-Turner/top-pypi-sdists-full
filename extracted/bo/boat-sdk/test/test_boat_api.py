@@ -302,7 +302,7 @@ class TestBoatApi(unittest.TestCase):
     def test_disable_customer_key(self) -> None:
         """Test case for disable_customer_key
 
-        Stop locking new data
+        Turn the customer-held key off, or forget a lost key
         """
         pass
 

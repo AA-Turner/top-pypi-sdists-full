@@ -7,6 +7,7 @@ from typing import Any
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from probe.sdk.routes import WriteOp, path_for
+from probe.sdk.run.closing.pod_spill import save_spill_url
 
 
 #: How long a finishing writer's draining beat keeps its lease live (2.8):
@@ -49,6 +50,7 @@ class WriterLeaseMixin:
         self._lease_registered = True
         if not isinstance(resp, dict):
             return
+        save_spill_url(self, resp, is_beat_answer=True)  # T9.24: a renewed spill URL, or none granted
         if resp.get("liveness_protocol"):
             self._lease_protocol = resp["liveness_protocol"]
         if "commands_seq" in resp:

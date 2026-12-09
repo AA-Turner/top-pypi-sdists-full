@@ -35,6 +35,11 @@ message_collapses = [skip_pip_spam]
 import_failed_extensions = set()
 cm_global.variables['cm.on_revision_detected_handler'] = []
 enable_file_logging = True
+# When file logging is on, strip ANSI color/escape codes from the bytes written to
+# the disk log so the file stays plain and readable. The console ALWAYS keeps its
+# original (colored) output -- this only ever touches the file branch of sync_write.
+# Default on; set `strip_ansi_file_logging = False` in config.ini to keep ANSI in the file.
+strip_ansi_file_logging = True
 
 
 def register_message_collapse(f):
@@ -95,10 +100,29 @@ def read_unified_resolver_mode():
     if 'use_unified_resolver' in default_conf:
         manager_util.use_unified_resolver = default_conf['use_unified_resolver'].lower() == 'true'
 
+
+def read_dependency_management_mode():
+    # Config: [default] dependency_management = on|off (default on).
+    # Env override: COMFYUI_MANAGER_DEPENDENCY_MANAGEMENT=on|off wins over config.
+    # `off` opts out of automatic Python-package mutation Manager performs at
+    # startup (PIPFixer auto-heal, unified resolver batch).
+    # Intended for distro-packaged / externally-managed Python environments
+    # where the interpreter is read-only (Nix, Guix, system packages, etc.).
+    manager_util.apply_dependency_management_setting(default_conf.get('dependency_management'))
+
+    if not manager_util.dependency_management_enabled:
+        logging.info("[ComfyUI-Manager] dependency management disabled; auto-install/upgrade/uninstall paths will be skipped.")
+
+
 def check_file_logging():
     global enable_file_logging
     if 'file_logging' in default_conf and default_conf['file_logging'].lower() == 'false':
         enable_file_logging = False
+
+def check_strip_ansi_file_logging():
+    global strip_ansi_file_logging
+    if 'strip_ansi_file_logging' in default_conf and default_conf['strip_ansi_file_logging'].lower() == 'false':
+        strip_ansi_file_logging = False
 
 
 def set_git_executable():
@@ -114,8 +138,10 @@ from .common import git_compat  # noqa: E402
 print(git_compat.BACKEND_LINE, file=sys.stderr)
 read_uv_mode()
 read_unified_resolver_mode()
+read_dependency_management_mode()
 security_check.security_check()
 check_file_logging()
+check_strip_ansi_file_logging()
 
 # Module-level flag set by startup batch resolver when it succeeds.
 # Used by execute_lazy_install_script() to skip per-node pip installs.
@@ -262,6 +288,10 @@ try:
 
     pat_tqdm = r'\d+%.*\[(.*?)\]'
     pat_import_fail = r'seconds \(IMPORT FAILED\):(.*)$'
+    # CSI (ECMA-48) escape sequences: ESC [ <params: digits/;/> <?> <final letter>.
+    # Covers SGR color codes (m), cursor moves, clears, and the tqdm/progress-bar
+    # control codes that also land in the startup log.
+    pat_ansi = r'\x1b\[[0-9;?]*[a-zA-Z]'
 
     is_start_mode = True
 
@@ -369,15 +399,25 @@ try:
             except OSError:
                 self.console_is_gone = True
 
+        def _file_message(self, message):
+            # The disk log is the ONLY place file content and console content are
+            # allowed to diverge: here we drop ANSI so the file stays plain text.
+            # The console path below always uses the
+            # original, unmodified message, so its coloring is never affected.
+            if strip_ansi_file_logging:
+                return re.sub(pat_ansi, '', message)
+            return message
+
         def sync_write(self, message, file_only=False):
             with log_lock:
                 # after close_log() the output goes to the console only
                 if not log_file.closed:
+                    file_message = self._file_message(message)
                     timestamp = current_timestamp()
                     if self.last_char != '\n':
-                        log_file.write(message)
+                        log_file.write(file_message)
                     else:
-                        log_file.write(f"[{timestamp}] {message}")
+                        log_file.write(f"[{timestamp}] {file_message}")
 
                     try:
                         log_file.flush()
@@ -471,6 +511,16 @@ try:
                 if 'Starting server' in message:
                     is_start_mode = False
                     finalize_startup()
+
+            try:
+                if record.exc_info and not record.exc_text:
+                    record.exc_text = logging.Formatter().formatException(record.exc_info)
+                if record.exc_text:
+                    message += '\n' + record.exc_text
+                if record.stack_info:
+                    message += '\n' + record.stack_info
+            except Exception as e:
+                message += f"\n<<logging error>>: the traceback of {record.pathname}:{record.lineno} - {type(e).__name__}"
 
             if stderr_wrapper:
                 stderr_wrapper.sync_write(message+'\n', file_only=True)
@@ -673,7 +723,11 @@ def execute_lazy_cnr_switch(target, zip_url, from_path, to_path, no_deps, custom
     # 1. download
     archive_name = f"CNR_temp_{str(uuid.uuid4())}.zip"  # should be unpredictable name - security precaution
     download_path = os.path.join(custom_nodes_path, archive_name)
-    manager_downloader.download_url(zip_url, custom_nodes_path, archive_name)
+    try:
+        manager_downloader.download_url(zip_url, custom_nodes_path, archive_name)
+    except Exception:
+        manager_downloader.remove_failed_download(custom_nodes_path, archive_name)
+        raise
 
     try:
         extracted = manager_util.switch_package_files(download_path, from_path)
@@ -801,7 +855,10 @@ def execute_startup_script():
 
 # --- Unified dependency resolver: batch resolution at startup ---
 # Runs unconditionally when enabled, independent of install-scripts.txt existence.
-if manager_util.use_unified_resolver:
+if manager_util.use_unified_resolver and not manager_util.dependency_management_enabled:
+    logging.info("[ComfyUI-Manager] dependency management disabled; skipping unified dependency resolver, installs use per-node pip")
+    manager_util.use_unified_resolver = False
+elif manager_util.use_unified_resolver:
     try:
         from .common.unified_dep_resolver import (
             UnifiedDepResolver,

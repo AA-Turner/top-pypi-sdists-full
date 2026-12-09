@@ -26,6 +26,7 @@ from ...completion.models import (
 )
 from .state import (
     CompletionEventState,
+    CompletionHistoryEntry,
     CompletionMessageEntry,
     CompletionReasoningEntry,
     CompletionToolCallEntry,
@@ -137,17 +138,18 @@ def build_authoritative_completion_entries(
             )
             if opened is not None and opened.entry_index != entry_index:
                 raise RuntimeError("Harness reasoning history order changed after live publication")
+            entry_id = (
+                opened.entry_id
+                if opened is not None
+                else f"history:{completion.action_id}:reasoning"
+            )
             entries.append(
                 ReasoningHistoryEntry(
-                    id=(
-                        opened.entry_id
-                        if opened is not None
-                        else f"history:{completion.action_id}:reasoning"
-                    ),
+                    id=entry_id,
                     index=entry_index,
                     turn_id=completion.turn_id,
                     generation_status="complete",
-                    created_at=completion.created_at,
+                    created_at=_entry_created_at(completion, entry_id, opened),
                     updated_at=emitted_at,
                     summary=reasoning_summary,
                     text="".join(reasoning_text),
@@ -160,13 +162,14 @@ def build_authoritative_completion_entries(
         )
         if opened is not None and opened.entry_index != entry_index:
             raise RuntimeError("Harness assistant history order changed after live publication")
+        entry_id = opened.entry_id if opened is not None else f"history:{completion.action_id}"
         entries.append(
             MessageHistoryEntry(
-                id=(opened.entry_id if opened is not None else f"history:{completion.action_id}"),
+                id=entry_id,
                 index=entry_index,
                 turn_id=completion.turn_id,
                 generation_status="complete",
-                created_at=completion.created_at,
+                created_at=_entry_created_at(completion, entry_id, opened),
                 updated_at=emitted_at,
                 role="assistant",
                 content=assistant_content,
@@ -212,7 +215,7 @@ def build_discarded_completion_entries(
                     index=opened.entry_index,
                     turn_id=completion.turn_id,
                     generation_status="complete",
-                    created_at=completion.created_at,
+                    created_at=opened.created_at,
                     updated_at=emitted_at,
                     summary=list(opened.summary),
                     text=opened.text,
@@ -225,7 +228,7 @@ def build_discarded_completion_entries(
                 index=opened.entry_index,
                 turn_id=completion.turn_id,
                 generation_status="complete",
-                created_at=completion.created_at,
+                created_at=opened.created_at,
                 updated_at=emitted_at,
                 role="assistant",
                 content=[TextContentBlock(text=opened.text)],
@@ -305,7 +308,7 @@ def build_abandoned_completion_entries(
                     index=opened.entry_index,
                     turn_id=completion.turn_id,
                     generation_status="complete",
-                    created_at=completion.created_at,
+                    created_at=opened.created_at,
                     updated_at=emitted_at,
                     summary=[],
                     text="",
@@ -318,7 +321,7 @@ def build_abandoned_completion_entries(
                     index=opened.entry_index,
                     turn_id=completion.turn_id,
                     generation_status="complete",
-                    created_at=completion.created_at,
+                    created_at=opened.created_at,
                     updated_at=emitted_at,
                     role="assistant",
                     content=[],
@@ -333,14 +336,38 @@ def _entry_index(completion: CompletionEventState, entry_id: str, taken: set[int
     An entry keeps the index it was first published at, so a retry never moves it.
     """
 
-    for shown in completion.abandoned_entries:
-        if shown.entry_id == entry_id:
-            return shown.entry_index
+    if (shown := _shown_entry(completion, entry_id)) is not None:
+        return shown.entry_index
     taken = taken | {shown.entry_index for shown in completion.abandoned_entries}
     index = completion.base_index
     while index in taken:
         index += 1
     return index
+
+
+def _entry_created_at(
+    completion: CompletionEventState,
+    entry_id: str,
+    opened: CompletionReasoningEntry | CompletionMessageEntry | None,
+) -> int:
+    """When clients first saw this entry: as a failed attempt showed it, else as it opened.
+
+    An entry keeps the date it was first published with, as it keeps its index.
+    """
+
+    if (shown := _shown_entry(completion, entry_id)) is not None:
+        return shown.created_at
+    if opened is not None:
+        return opened.created_at
+    return completion.created_at
+
+
+def _shown_entry(completion: CompletionEventState, entry_id: str) -> CompletionHistoryEntry | None:
+    """The entry `entry_id` as a failed attempt showed it, if one did."""
+
+    return next(
+        (shown for shown in completion.abandoned_entries if shown.entry_id == entry_id), None
+    )
 
 
 def _open_tool_call_entry(
@@ -366,6 +393,7 @@ def _open_tool_call_entry(
         entry_index=_entry_index(
             completion, entry_id, {entry.entry_index for entry in completion.entries}
         ),
+        created_at=emitted_at,
         call_id=delta.call_id,
         name=delta.name if public is None else public.name,
         tool_kind="builtin" if public is None else public.kind,
@@ -377,7 +405,7 @@ def _open_tool_call_entry(
             index=opened.entry_index,
             turn_id=completion.turn_id,
             generation_status="generating",
-            created_at=completion.created_at,
+            created_at=opened.created_at,
             updated_at=emitted_at,
             tool_call_id=opened.call_id,
             tool_kind=opened.tool_kind,
@@ -424,7 +452,7 @@ def _closed_tool_call_entry(
         index=opened.entry_index,
         turn_id=completion.turn_id,
         generation_status="complete",
-        created_at=completion.created_at,
+        created_at=opened.created_at,
         updated_at=emitted_at,
         tool_call_id=opened.call_id,
         tool_kind=opened.tool_kind,
@@ -454,6 +482,7 @@ def _apply_reasoning_delta(
                 f"history:{completion.action_id}:reasoning",
                 {entry.entry_index for entry in completion.entries},
             ),
+            created_at=emitted_at,
             summary=[] if summary is None else [summary],
             text=text or "",
         )
@@ -464,7 +493,7 @@ def _apply_reasoning_delta(
                 index=opened.entry_index,
                 turn_id=completion.turn_id,
                 generation_status="generating",
-                created_at=completion.created_at,
+                created_at=opened.created_at,
                 updated_at=emitted_at,
                 summary=list(opened.summary),
                 text=opened.text,
@@ -508,6 +537,7 @@ def _apply_message_delta(
                 f"history:{completion.action_id}",
                 {entry.entry_index for entry in completion.entries},
             ),
+            created_at=emitted_at,
             text=text,
         )
         completion.entries.append(opened)
@@ -517,7 +547,7 @@ def _apply_message_delta(
                 index=opened.entry_index,
                 turn_id=completion.turn_id,
                 generation_status="generating",
-                created_at=completion.created_at,
+                created_at=opened.created_at,
                 updated_at=emitted_at,
                 role="assistant",
                 content=[TextContentBlock(text=text)],

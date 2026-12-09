@@ -36,7 +36,7 @@ Async REST API access:
 # Must stay the first import: it records when SDK import began.
 from render import _startup
 
-__version__ = "1.13.0"
+__version__ = "1.14.0"
 
 # Render/RenderAsync are lazy-loaded so the workflow worker path stays fast.
 from typing import TYPE_CHECKING
@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING
 from render.workflows import (
     FlowContext,
     FlowRunMetadata,
+    FlowSuspended,
     Options,
     Retry,
     TaskContext,
@@ -67,6 +68,7 @@ __all__ = [
     "TaskRunMetadata",
     "FlowContext",  # First parameter of every flow
     "FlowRunMetadata",
+    "FlowSuspended",  # Raised by ctx calls when the attempt suspends
     # Configuration
     "Options",
     "Retry",

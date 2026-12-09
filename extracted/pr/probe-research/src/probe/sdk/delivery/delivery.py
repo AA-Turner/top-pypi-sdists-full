@@ -215,10 +215,11 @@ class Delivery:
         return self.sink.land(method, path, body, policy=policy, blocking=blocking, admitted=admitted)
 
     def note_undelivered(self, method: str, path: str, exc: BaseException, *, queued: bool,
-                         set_aside_op: str | None = None) -> None:
+                         set_aside_op: str | None = None, op_id: str | None = None) -> None:
         """Hand a write that fell back to the outbox (`queued`) or was lost with it to
         `on_undelivered`, and keep it; nothing without a hook. Never raises (fail-open path).
-        ``set_aside_op``: not queued, yet kept as that set-aside dead letter (it may already be in Probe)."""
+        ``set_aside_op``: not queued, yet kept as that set-aside dead letter (it may already be in Probe).
+        ``op_id``: the op it was queued as, which a queued create prints for its id (outbox T9.13)."""
         client = self._client
         report = getattr(client, "on_undelivered", None)
         if report is None:
@@ -235,6 +236,8 @@ class Delivery:
                      "is_resend_single": is_resend_single(client, method, path)}
             if set_aside_op is not None:
                 entry.update(set_aside=True, op_id=set_aside_op)
+            elif op_id is not None:
+                entry["op_id"] = op_id
             client.undelivered_writes.append(entry)
             client.undelivered_count += 1
             report(entry)

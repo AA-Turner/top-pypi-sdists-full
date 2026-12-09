@@ -51,6 +51,7 @@ from .catalogue import (
     WorkflowCatalogueActivityRequest,
     WorkflowCatalogueActivityResult,
     completion_catalogue,
+    read_completion_catalogue,
 )
 from .completion import (
     COMPLETION_ACTIVITY_NAME,
@@ -199,6 +200,7 @@ __all__ = [
     "emit_workflow_task_lifecycles_activity",
     "materialize_marked_content",
     "completion_catalogue",
+    "read_completion_catalogue",
     "model_completion",
     "requires_workflow_attachment_resolution",
     "add_workflow_activity_sink",

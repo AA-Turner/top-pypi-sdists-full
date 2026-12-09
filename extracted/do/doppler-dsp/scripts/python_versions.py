@@ -19,6 +19,19 @@ Modes
     coverage run). CI's ``classify`` step emits it as an output and every
     such step compares ``matrix.python-version`` against that output, so no
     step names a version.
+``--dev [--venv DIR]``
+    Print the DEVELOPMENT interpreter, as a bare version string, which every
+    make target that syncs a venv asks uv for (doppler#3303): the Python of
+    the venv at ``DIR`` when that is a supported one, else the newest
+    classifier. ``requires-python`` alone lets uv take the newest
+    interpreter on the box, which may be one the package does not support
+    and the lock has no wheels for (3.15 against pillow 12.2.0, #3049), so a
+    fresh checkout or worktree failed to set up. A venv already on a
+    supported Python is kept: naming any other version makes uv rebuild it,
+    and a ``make`` run with a bare environment (as test_make_env_budget.py's
+    is) then replaced a CI leg's venv under the suite still using it. The
+    Makefile reads this once and exports it as ``UV_PYTHON`` unless the
+    environment already sets one, which is how CI's legs keep their own.
 (no argument)
     The gate. Exit 1 unless the lowest classifier equals the
     ``requires-python`` floor and every classifier satisfies every
@@ -147,6 +160,62 @@ def primary(project: dict) -> str | None:
     """
     versions = classifier_versions(project)
     return versions[0] if versions else None
+
+
+def venv_version(venv: Path) -> str | None:
+    """The ``3.N`` a venv was built on, from its ``pyvenv.cfg``.
+
+    ``None`` when there is no venv there, or its config names no version.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> with tempfile.TemporaryDirectory() as d:
+    ...     _ = (Path(d) / "pyvenv.cfg").write_text("version = 3.12.3\\n")
+    ...     venv_version(Path(d))
+    '3.12'
+    >>> venv_version(Path("/nonexistent")) is None
+    True
+    """
+    try:
+        text = (venv / "pyvenv.cfg").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    # uv writes version_info; the stdlib's `python -m venv` writes version.
+    m = re.search(r"^version(?:_info)?\s*=\s*(\d+\.\d+)", text, re.M)
+    return m.group(1) if m else None
+
+
+def dev(project: dict, current: str | None = None) -> str | None:
+    """The development interpreter: the venv's own, if supported.
+
+    ``current`` is the ``3.N`` of the venv already there, if any. It is kept
+    when it is a classifier, since naming another version makes uv rebuild
+    the venv. Otherwise the newest classifier, not the newest interpreter
+    installed: a version the classifiers do not list is one the lock may
+    have no wheels for. Returns ``None`` when there is no classifier.
+
+    Examples
+    --------
+    >>> dev(
+    ...     {
+    ...         "classifiers": [
+    ...             "Programming Language :: Python :: 3.14",
+    ...             "Programming Language :: Python :: 3.9",
+    ...         ]
+    ...     }
+    ... )
+    '3.14'
+    >>> dev(
+    ...     {"classifiers": ["Programming Language :: Python :: 3.12"]},
+    ...     current="3.15",
+    ... )
+    '3.12'
+    """
+    versions = classifier_versions(project)
+    if current in versions:
+        return current
+    return versions[-1] if versions else None
 
 
 def check(project: dict) -> list[str]:
@@ -300,6 +369,8 @@ def main(argv: list[str] | None = None) -> int:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--matrix", action="store_true")
     mode.add_argument("--primary", action="store_true")
+    mode.add_argument("--dev", action="store_true")
+    ap.add_argument("--venv", type=Path, default=None)
     ap.add_argument("--pyproject", type=Path, default=ROOT / "pyproject.toml")
     ap.add_argument("--release", type=Path, default=RELEASE_YML)
     args = ap.parse_args(argv)
@@ -315,6 +386,13 @@ def main(argv: list[str] | None = None) -> int:
         if lead is None:
             return 1
         print(lead)
+        return 0
+    if args.dev:
+        current = venv_version(args.venv) if args.venv else None
+        newest = dev(project, current)
+        if newest is None:
+            return 1
+        print(newest)
         return 0
     errors = check(project)
     release = args.release.read_text(encoding="utf-8")

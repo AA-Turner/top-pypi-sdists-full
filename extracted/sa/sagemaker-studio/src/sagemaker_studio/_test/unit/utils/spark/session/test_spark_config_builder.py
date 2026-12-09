@@ -144,6 +144,22 @@ class TestDefaultSparkProps:
 
 
 class TestBuildSparkConfigs:
+    def test_spark_catalog_uses_compute_region(self, mock_internals):
+        mock_internals.connection.return_value.catalogs = []
+        mock_internals.connections = []
+
+        result = build_spark_configs(account_id="123", region="eu-west-2")
+
+        assert result["spark.sql.catalog.spark_catalog.client.region"] == "eu-west-2"
+
+    def test_spark_catalog_defaults_to_domain_region(self, mock_internals):
+        mock_internals.connection.return_value.catalogs = []
+        mock_internals.connections = []
+
+        result = build_spark_configs(account_id="123")
+
+        assert result["spark.sql.catalog.spark_catalog.client.region"] == "us-west-2"
+
     @patch(
         f"{_CONFIG_BUILDER_PATH}.generate_spark_configs",
         return_value={"base.key": "base_value"},
@@ -441,6 +457,32 @@ class TestGenerateGlueCatalogSparkConfigs:
         mock_internals.connection.return_value.catalogs = []
         result = _generate_glue_catalog_spark_configs(mock_internals)
         assert result == {}
+
+    def test_client_region_uses_catalog_arn_region(self, mock_internals):
+        catalog = MagicMock()
+        catalog.type = "GLUE"
+        catalog.spark_catalog_name = "xr_catalog"
+        catalog.resource_arn = "arn:aws:glue:eu-west-2:111222333444:catalog/xr_catalog"
+        mock_internals.connection.return_value.catalogs = [catalog]
+
+        result = _generate_glue_catalog_spark_configs(mock_internals)
+
+        assert result["spark.sql.catalog.xr_catalog.client.region"] == "eu-west-2"
+
+    @pytest.mark.parametrize(
+        "arn", ["arn:aws:glue::111222333444:catalog/x", "", None, "not-an-arn"]
+    )
+    def test_client_region_falls_back_to_domain_region(self, mock_internals, arn):
+        catalog = MagicMock()
+        catalog.type = "GLUE"
+        catalog.spark_catalog_name = "fb_catalog"
+        catalog.resource_arn = arn
+        mock_internals.connection.return_value.catalogs = [catalog]
+
+        with patch(f"{_CONFIG_BUILDER_PATH}._get_account_id_from_arn", return_value="111"):
+            result = _generate_glue_catalog_spark_configs(mock_internals)
+
+        assert result["spark.sql.catalog.fb_catalog.client.region"] == "us-west-2"
 
 
 # -------------------------------------------------------------------

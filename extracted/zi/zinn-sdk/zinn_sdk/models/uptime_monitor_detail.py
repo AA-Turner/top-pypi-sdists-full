@@ -13,6 +13,7 @@ from ..models.uptime_monitor_state import UptimeMonitorState
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.uptime_escalation import UptimeEscalation
     from ..models.uptime_history_point import UptimeHistoryPoint
     from ..models.uptime_incident import UptimeIncident
     from ..models.uptime_migration_offer import UptimeMigrationOffer
@@ -40,6 +41,8 @@ class UptimeMonitorDetail:
         fast_checks (bool | Unset): The 30-second switch (A227). A preference: it applies only while the organisation
             holds a live 50 or 200 pack (`fast_checks_available` on the allowance); otherwise the monitor keeps its 60- or
             300-second cadence.
+        escalation (None | Unset | UptimeEscalation): ANS-123 slice 4: who else is told when an outage lasts this long;
+            null = off.
         site_id (None | Unset | UUID): Set only when the address happens to be one of this organisation's own sites.
             Navigation only — the monitor works identically without it, and must, because the product exists to watch
             addresses we do not host.
@@ -66,6 +69,7 @@ class UptimeMonitorDetail:
     expect_text: str | Unset = UNSET
     check_from: None | str | Unset = UNSET
     fast_checks: bool | Unset = UNSET
+    escalation: None | Unset | UptimeEscalation = UNSET
     site_id: None | Unset | UUID = UNSET
     last_result_at: datetime.datetime | None | Unset = UNSET
     last_up_at: datetime.datetime | None | Unset = UNSET
@@ -79,6 +83,7 @@ class UptimeMonitorDetail:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.uptime_escalation import UptimeEscalation  # noqa: PLC0415
         from ..models.uptime_migration_offer import UptimeMigrationOffer  # noqa: PLC0415
 
         id = str(self.id)
@@ -102,6 +107,14 @@ class UptimeMonitorDetail:
             check_from = self.check_from
 
         fast_checks = self.fast_checks
+
+        escalation: dict[str, Any] | None | Unset
+        if isinstance(self.escalation, Unset):
+            escalation = UNSET
+        elif isinstance(self.escalation, UptimeEscalation):
+            escalation = self.escalation.to_dict()
+        else:
+            escalation = self.escalation
 
         site_id: None | str | Unset
         if isinstance(self.site_id, Unset):
@@ -191,6 +204,8 @@ class UptimeMonitorDetail:
             field_dict["check_from"] = check_from
         if fast_checks is not UNSET:
             field_dict["fast_checks"] = fast_checks
+        if escalation is not UNSET:
+            field_dict["escalation"] = escalation
         if site_id is not UNSET:
             field_dict["site_id"] = site_id
         if last_result_at is not UNSET:
@@ -216,6 +231,7 @@ class UptimeMonitorDetail:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.uptime_escalation import UptimeEscalation  # noqa: PLC0415
         from ..models.uptime_history_point import UptimeHistoryPoint  # noqa: PLC0415
         from ..models.uptime_incident import UptimeIncident  # noqa: PLC0415
         from ..models.uptime_migration_offer import UptimeMigrationOffer  # noqa: PLC0415
@@ -247,6 +263,23 @@ class UptimeMonitorDetail:
         check_from = _parse_check_from(d.pop("check_from", UNSET))
 
         fast_checks = d.pop("fast_checks", UNSET)
+
+        def _parse_escalation(data: object) -> None | Unset | UptimeEscalation:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                escalation_type_1 = UptimeEscalation.from_dict(data)
+
+                return escalation_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UptimeEscalation, data)
+
+        escalation = _parse_escalation(d.pop("escalation", UNSET))
 
         def _parse_site_id(data: object) -> None | Unset | UUID:
             if data is None:
@@ -384,6 +417,7 @@ class UptimeMonitorDetail:
             expect_text=expect_text,
             check_from=check_from,
             fast_checks=fast_checks,
+            escalation=escalation,
             site_id=site_id,
             last_result_at=last_result_at,
             last_up_at=last_up_at,

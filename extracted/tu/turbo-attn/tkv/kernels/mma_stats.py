@@ -14,6 +14,9 @@ __all__ = ["CAPTURED", "COUNTERS", "record", "reset", "snapshot"]
 #: dispatched to whatever body ran it: ``verify_split_k`` (the split-K decode
 #: kernel's verify) or ``verify_prefill`` (the Turbo prefill verify route).
 COUNTERS = (
+    "mixed_verify_split",
+    "mixed_verify_combined",
+    "mixed_verify_declined",
     "decode_mma",
     "decode_mma_layout_fallback",
     "verify_mma",

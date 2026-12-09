@@ -21,9 +21,9 @@ __all__ = ['NotificationsTimeIntervalArgs', 'NotificationsTimeInterval']
 @pulumi.input_type
 class NotificationsTimeIntervalArgs:
     def __init__(__self__, *,
-                 metadata: Optional[pulumi.Input['NotificationsTimeIntervalMetadataArgs']] = None,
-                 options: Optional[pulumi.Input['NotificationsTimeIntervalOptionsArgs']] = None,
-                 spec: Optional[pulumi.Input['NotificationsTimeIntervalSpecArgs']] = None):
+                 metadata: pulumi.Input[Optional['NotificationsTimeIntervalMetadataArgs']] = None,
+                 options: pulumi.Input[Optional['NotificationsTimeIntervalOptionsArgs']] = None,
+                 spec: pulumi.Input[Optional['NotificationsTimeIntervalSpecArgs']] = None):
         """
         The set of arguments for constructing a NotificationsTimeInterval resource.
 
@@ -40,47 +40,47 @@ class NotificationsTimeIntervalArgs:
 
     @_builtins.property
     @pulumi.getter
-    def metadata(self) -> Optional[pulumi.Input['NotificationsTimeIntervalMetadataArgs']]:
+    def metadata(self) -> pulumi.Input[Optional['NotificationsTimeIntervalMetadataArgs']]:
         """
         The metadata of the resource.
         """
         return pulumi.get(self, "metadata")
 
     @metadata.setter
-    def metadata(self, value: Optional[pulumi.Input['NotificationsTimeIntervalMetadataArgs']]):
+    def metadata(self, value: pulumi.Input[Optional['NotificationsTimeIntervalMetadataArgs']]):
         pulumi.set(self, "metadata", value)
 
     @_builtins.property
     @pulumi.getter
-    def options(self) -> Optional[pulumi.Input['NotificationsTimeIntervalOptionsArgs']]:
+    def options(self) -> pulumi.Input[Optional['NotificationsTimeIntervalOptionsArgs']]:
         """
         Options for applying the resource.
         """
         return pulumi.get(self, "options")
 
     @options.setter
-    def options(self, value: Optional[pulumi.Input['NotificationsTimeIntervalOptionsArgs']]):
+    def options(self, value: pulumi.Input[Optional['NotificationsTimeIntervalOptionsArgs']]):
         pulumi.set(self, "options", value)
 
     @_builtins.property
     @pulumi.getter
-    def spec(self) -> Optional[pulumi.Input['NotificationsTimeIntervalSpecArgs']]:
+    def spec(self) -> pulumi.Input[Optional['NotificationsTimeIntervalSpecArgs']]:
         """
         The spec of the resource.
         """
         return pulumi.get(self, "spec")
 
     @spec.setter
-    def spec(self, value: Optional[pulumi.Input['NotificationsTimeIntervalSpecArgs']]):
+    def spec(self, value: pulumi.Input[Optional['NotificationsTimeIntervalSpecArgs']]):
         pulumi.set(self, "spec", value)
 
 
 @pulumi.input_type
 class _NotificationsTimeIntervalState:
     def __init__(__self__, *,
-                 metadata: Optional[pulumi.Input['NotificationsTimeIntervalMetadataArgs']] = None,
-                 options: Optional[pulumi.Input['NotificationsTimeIntervalOptionsArgs']] = None,
-                 spec: Optional[pulumi.Input['NotificationsTimeIntervalSpecArgs']] = None):
+                 metadata: pulumi.Input[Optional['NotificationsTimeIntervalMetadataArgs']] = None,
+                 options: pulumi.Input[Optional['NotificationsTimeIntervalOptionsArgs']] = None,
+                 spec: pulumi.Input[Optional['NotificationsTimeIntervalSpecArgs']] = None):
         """
         Input properties used for looking up and filtering NotificationsTimeInterval resources.
 
@@ -97,38 +97,38 @@ class _NotificationsTimeIntervalState:
 
     @_builtins.property
     @pulumi.getter
-    def metadata(self) -> Optional[pulumi.Input['NotificationsTimeIntervalMetadataArgs']]:
+    def metadata(self) -> pulumi.Input[Optional['NotificationsTimeIntervalMetadataArgs']]:
         """
         The metadata of the resource.
         """
         return pulumi.get(self, "metadata")
 
     @metadata.setter
-    def metadata(self, value: Optional[pulumi.Input['NotificationsTimeIntervalMetadataArgs']]):
+    def metadata(self, value: pulumi.Input[Optional['NotificationsTimeIntervalMetadataArgs']]):
         pulumi.set(self, "metadata", value)
 
     @_builtins.property
     @pulumi.getter
-    def options(self) -> Optional[pulumi.Input['NotificationsTimeIntervalOptionsArgs']]:
+    def options(self) -> pulumi.Input[Optional['NotificationsTimeIntervalOptionsArgs']]:
         """
         Options for applying the resource.
         """
         return pulumi.get(self, "options")
 
     @options.setter
-    def options(self, value: Optional[pulumi.Input['NotificationsTimeIntervalOptionsArgs']]):
+    def options(self, value: pulumi.Input[Optional['NotificationsTimeIntervalOptionsArgs']]):
         pulumi.set(self, "options", value)
 
     @_builtins.property
     @pulumi.getter
-    def spec(self) -> Optional[pulumi.Input['NotificationsTimeIntervalSpecArgs']]:
+    def spec(self) -> pulumi.Input[Optional['NotificationsTimeIntervalSpecArgs']]:
         """
         The spec of the resource.
         """
         return pulumi.get(self, "spec")
 
     @spec.setter
-    def spec(self, value: Optional[pulumi.Input['NotificationsTimeIntervalSpecArgs']]):
+    def spec(self, value: pulumi.Input[Optional['NotificationsTimeIntervalSpecArgs']]):
         pulumi.set(self, "spec", value)
 
 
@@ -138,14 +138,18 @@ class NotificationsTimeInterval(pulumi.CustomResource):
     def __init__(__self__,
                  resource_name: str,
                  opts: Optional[pulumi.ResourceOptions] = None,
-                 metadata: Optional[pulumi.Input[Union['NotificationsTimeIntervalMetadataArgs', 'NotificationsTimeIntervalMetadataArgsDict']]] = None,
-                 options: Optional[pulumi.Input[Union['NotificationsTimeIntervalOptionsArgs', 'NotificationsTimeIntervalOptionsArgsDict']]] = None,
-                 spec: Optional[pulumi.Input[Union['NotificationsTimeIntervalSpecArgs', 'NotificationsTimeIntervalSpecArgsDict']]] = None,
+                 metadata: pulumi.Input[Optional[Union['NotificationsTimeIntervalMetadataArgs', 'NotificationsTimeIntervalMetadataArgsDict', 'outputs.NotificationsTimeIntervalMetadata']]] = None,
+                 options: pulumi.Input[Optional[Union['NotificationsTimeIntervalOptionsArgs', 'NotificationsTimeIntervalOptionsArgsDict', 'outputs.NotificationsTimeIntervalOptions']]] = None,
+                 spec: pulumi.Input[Optional[Union['NotificationsTimeIntervalSpecArgs', 'NotificationsTimeIntervalSpecArgsDict', 'outputs.NotificationsTimeIntervalSpec']]] = None,
                  __props__=None):
         """
-        Manages Grafana Time Intervals.
+        Manages Grafana Alerting time intervals, which define when notifications are muted or active.
 
-        Requires Grafana 13.4.0-41840432882 or later, which accepts a time interval UID set by the client. Grafana 13.3.0 rejects the create call with `HTTP 400 - object's metadata.name should be empty`.
+        Requires Grafana 13.4.0 or later.
+
+        This resource replaces `alerting.MuteTiming`, which uses the deprecated legacy provisioning API scheduled for removal in Grafana 14.
+
+        * [Official documentation](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/mute-timings/)
 
         ## Example Usage
 
@@ -158,7 +162,6 @@ class NotificationsTimeInterval(pulumi.CustomResource):
                 "uid": "business-hours",
             },
             spec={
-                "name": "business-hours",
                 "time_intervals": [{
                     "weekdays": ["monday:friday"],
                     "times": [{
@@ -166,15 +169,185 @@ class NotificationsTimeInterval(pulumi.CustomResource):
                         "end_time": "17:00",
                     }],
                 }],
+                "name": "business-hours",
             })
+        ```
+
+        ## Migrating from `alerting.MuteTiming`
+
+        `alerting.MuteTiming` uses the legacy provisioning API scheduled for removal in Grafana 14. You can migrate to this resource without recreating the existing time interval.
+
+        Requires Grafana 13.4.0 or later. Complete the migration before upgrading to Grafana 14.
+
+        > **Do not destroy the legacy resource.** Follow the steps below to remove its Terraform state binding without deleting the time interval. Prepare all configuration changes before applying.
+
+        ### 1. Find the existing UIDs
+
+        Identify the `alerting.MuteTiming` resources you want to migrate:
+
+        ```sh
+        terraform state list
+        ```
+
+        Each time interval has a **UID** that the legacy resource does not store. Retrieve it through the Grafana API.
+
+        For example, for self-hosted Grafana organization 1:
+
+        ```sh
+        curl -fsS \\
+          -H "Authorization: Bearer $GRAFANA_AUTH" \\
+          "$GRAFANA_URL/apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/timeintervals" \\
+          | jq '.items[] | {
+              uid: .metadata.name,
+              name: .spec.name,
+              time_intervals: .spec.time_intervals
+            }'
+        ```
+
+        `GRAFANA_AUTH` is a service account token for the target organization. Organization 1 uses the namespace `default`; other self-hosted organizations use `org-<id>`; Grafana Cloud stacks use `stacks-<stack ID>`. Adjust the namespace and authentication for your organization or Grafana Cloud stack.
+
+        Match each time interval's `name` to the legacy resource's `name`, and keep its UID for the replacement configuration.
+
+        ### 2. Write the replacement configuration
+
+        Copy the legacy resource's configuration to a new `alerting/v1beta1.NotificationsTimeInterval` resource:
+
+        - Set `metadata.uid` to the existing **UID**.
+        - Move `name` to `spec.name`, keeping its value unchanged.
+        - Move `disable_provenance` under `spec`.
+        - Rename `intervals` blocks to `time_intervals`.
+        - Convert each `times` block, with `start` and `end`, to an entry in the `times` list, with `start_time` and `end_time`.
+        - Preserve the provider alias, variables and any `for_each` or `count` configuration.
+
+        For example:
+
+        ```python
+        import pulumi
+        import pulumiverse_grafana as grafana
+
+        # Before
+        weekend = grafana.alerting.MuteTiming("weekend",
+            intervals=[{
+                "times": [{
+                    "start": "04:56",
+                    "end": "14:17",
+                }],
+                "weekdays": [
+                    "saturday",
+                    "sunday",
+                ],
+                "months": [
+                    "1:3",
+                    "december",
+                ],
+                "location": "America/New_York",
+            }],
+            name="Weekend")
+        # After
+        weekend_notifications_time_interval = grafana.alerting.v1beta1.NotificationsTimeInterval("weekend",
+            metadata={
+                "uid": "existing-time-interval-uid",
+            },
+            spec={
+                "time_intervals": [{
+                    "times": [{
+                        "start_time": "04:56",
+                        "end_time": "14:17",
+                    }],
+                    "weekdays": [
+                        "saturday",
+                        "sunday",
+                    ],
+                    "months": [
+                        "1:3",
+                        "december",
+                    ],
+                    "location": "America/New_York",
+                }],
+                "name": "Weekend",
+            })
+        ```
+
+        Update references to the legacy resource:
+
+        ### 4. Review and apply
+
+        Run:
+
+        ```sh
+        pulumi preview
+        ```
+
+        Confirm that:
+
+        - Every time interval being migrated is imported into its intended new resource address.
+        - Legacy resources are removed from state without being destroyed.
+        - No time interval is created, destroyed or replaced.
+        - `spec.name`, `spec.time_intervals` and `spec.disable_provenance` match the existing time interval.
+
+        Grafana stores month names as numbers, so the plan can show a month name such as `december` as a change from `12`. This is expected, and the plan is clean after you apply.
+
+        Investigate any other unexpected changes before applying.
+
+        Apply the migration, then confirm that a subsequent plan has no changes:
+
+        ```sh
+        pulumi up
+        pulumi preview
+        ```
+
+        You can remove the `import` and `removed` blocks after successful migration, or retain them as a record of the hand-off.
+
+        ### Using Terraform CLI commands
+
+        For Terraform versions earlier than 1.7, prepare the replacement configuration and update references as described above, then delete the legacy resource block. Do not add the `removed` or `import` blocks.
+
+        On Grafana Cloud, set `stack_id` (or `GRAFANA_STACK_ID`) in the provider configuration first, as described in step 3.
+
+        Import the time interval into the new address, then remove the legacy state binding:
+
+        ```sh
+        terraform import \\
+          'grafana_apps_notifications_timeinterval_v1beta1.weekend' \\
+          'existing-time-interval-uid'
+        terraform state rm 'grafana_mute_timing.weekend'
+        ```
+
+        If the new resource sets `metadata.org_id`, use `"<orgID>:<uid>"` as the import ID, with the same organization ID.
+
+        Do not apply between the import and removing the legacy state binding. Use full instance addresses for resources in modules or using `for_each` or `count`.
+
+        Then review and apply as described in step 4.
+
+        ### Field mapping
+
+        | `alerting.MuteTiming` | `alerting/v1beta1.NotificationsTimeInterval` |
+        | --- | --- |
+        | `name` | `spec.name` |
+        | `intervals { ... }` | `time_intervals { ... }` inside `spec` |
+        | `times { start, end }` | `times = [{ start_time, end_time }]` |
+        | `weekdays`, `days_of_month`, `months`, `years`, `location` | Same names |
+        | `disable_provenance` | `spec.disable_provenance` |
+        | `org_id` | `metadata.org_id` when using an explicit organization override; self-hosted Grafana with basic authentication only |
+        | Time interval identified by name | `metadata.uid`: use the existing UID |
+
+        `spec.disable_provenance` retains the legacy behavior: `true` allows editing from other sources, such as the Grafana UI; the default `false` locks the time interval to Terraform management.
+
+        ## Import
+
+        Import using the time interval UID (`metadata.name`), or `<org id>:<time interval uid>` for an organization other than the
+        provider's default:
+
+        ```sh
+        terraform import grafana_apps_notifications_timeinterval_v1beta1.name "<time interval uid>"
         ```
 
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
-        :param pulumi.Input[Union['NotificationsTimeIntervalMetadataArgs', 'NotificationsTimeIntervalMetadataArgsDict']] metadata: The metadata of the resource.
-        :param pulumi.Input[Union['NotificationsTimeIntervalOptionsArgs', 'NotificationsTimeIntervalOptionsArgsDict']] options: Options for applying the resource.
-        :param pulumi.Input[Union['NotificationsTimeIntervalSpecArgs', 'NotificationsTimeIntervalSpecArgsDict']] spec: The spec of the resource.
+        :param pulumi.Input[Union['NotificationsTimeIntervalMetadataArgs', 'NotificationsTimeIntervalMetadataArgsDict', 'outputs.NotificationsTimeIntervalMetadata']] metadata: The metadata of the resource.
+        :param pulumi.Input[Union['NotificationsTimeIntervalOptionsArgs', 'NotificationsTimeIntervalOptionsArgsDict', 'outputs.NotificationsTimeIntervalOptions']] options: Options for applying the resource.
+        :param pulumi.Input[Union['NotificationsTimeIntervalSpecArgs', 'NotificationsTimeIntervalSpecArgsDict', 'outputs.NotificationsTimeIntervalSpec']] spec: The spec of the resource.
         """
         ...
     @overload
@@ -183,9 +356,13 @@ class NotificationsTimeInterval(pulumi.CustomResource):
                  args: Optional[NotificationsTimeIntervalArgs] = None,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        Manages Grafana Time Intervals.
+        Manages Grafana Alerting time intervals, which define when notifications are muted or active.
 
-        Requires Grafana 13.4.0-41840432882 or later, which accepts a time interval UID set by the client. Grafana 13.3.0 rejects the create call with `HTTP 400 - object's metadata.name should be empty`.
+        Requires Grafana 13.4.0 or later.
+
+        This resource replaces `alerting.MuteTiming`, which uses the deprecated legacy provisioning API scheduled for removal in Grafana 14.
+
+        * [Official documentation](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/mute-timings/)
 
         ## Example Usage
 
@@ -198,7 +375,6 @@ class NotificationsTimeInterval(pulumi.CustomResource):
                 "uid": "business-hours",
             },
             spec={
-                "name": "business-hours",
                 "time_intervals": [{
                     "weekdays": ["monday:friday"],
                     "times": [{
@@ -206,7 +382,177 @@ class NotificationsTimeInterval(pulumi.CustomResource):
                         "end_time": "17:00",
                     }],
                 }],
+                "name": "business-hours",
             })
+        ```
+
+        ## Migrating from `alerting.MuteTiming`
+
+        `alerting.MuteTiming` uses the legacy provisioning API scheduled for removal in Grafana 14. You can migrate to this resource without recreating the existing time interval.
+
+        Requires Grafana 13.4.0 or later. Complete the migration before upgrading to Grafana 14.
+
+        > **Do not destroy the legacy resource.** Follow the steps below to remove its Terraform state binding without deleting the time interval. Prepare all configuration changes before applying.
+
+        ### 1. Find the existing UIDs
+
+        Identify the `alerting.MuteTiming` resources you want to migrate:
+
+        ```sh
+        terraform state list
+        ```
+
+        Each time interval has a **UID** that the legacy resource does not store. Retrieve it through the Grafana API.
+
+        For example, for self-hosted Grafana organization 1:
+
+        ```sh
+        curl -fsS \\
+          -H "Authorization: Bearer $GRAFANA_AUTH" \\
+          "$GRAFANA_URL/apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/timeintervals" \\
+          | jq '.items[] | {
+              uid: .metadata.name,
+              name: .spec.name,
+              time_intervals: .spec.time_intervals
+            }'
+        ```
+
+        `GRAFANA_AUTH` is a service account token for the target organization. Organization 1 uses the namespace `default`; other self-hosted organizations use `org-<id>`; Grafana Cloud stacks use `stacks-<stack ID>`. Adjust the namespace and authentication for your organization or Grafana Cloud stack.
+
+        Match each time interval's `name` to the legacy resource's `name`, and keep its UID for the replacement configuration.
+
+        ### 2. Write the replacement configuration
+
+        Copy the legacy resource's configuration to a new `alerting/v1beta1.NotificationsTimeInterval` resource:
+
+        - Set `metadata.uid` to the existing **UID**.
+        - Move `name` to `spec.name`, keeping its value unchanged.
+        - Move `disable_provenance` under `spec`.
+        - Rename `intervals` blocks to `time_intervals`.
+        - Convert each `times` block, with `start` and `end`, to an entry in the `times` list, with `start_time` and `end_time`.
+        - Preserve the provider alias, variables and any `for_each` or `count` configuration.
+
+        For example:
+
+        ```python
+        import pulumi
+        import pulumiverse_grafana as grafana
+
+        # Before
+        weekend = grafana.alerting.MuteTiming("weekend",
+            intervals=[{
+                "times": [{
+                    "start": "04:56",
+                    "end": "14:17",
+                }],
+                "weekdays": [
+                    "saturday",
+                    "sunday",
+                ],
+                "months": [
+                    "1:3",
+                    "december",
+                ],
+                "location": "America/New_York",
+            }],
+            name="Weekend")
+        # After
+        weekend_notifications_time_interval = grafana.alerting.v1beta1.NotificationsTimeInterval("weekend",
+            metadata={
+                "uid": "existing-time-interval-uid",
+            },
+            spec={
+                "time_intervals": [{
+                    "times": [{
+                        "start_time": "04:56",
+                        "end_time": "14:17",
+                    }],
+                    "weekdays": [
+                        "saturday",
+                        "sunday",
+                    ],
+                    "months": [
+                        "1:3",
+                        "december",
+                    ],
+                    "location": "America/New_York",
+                }],
+                "name": "Weekend",
+            })
+        ```
+
+        Update references to the legacy resource:
+
+        ### 4. Review and apply
+
+        Run:
+
+        ```sh
+        pulumi preview
+        ```
+
+        Confirm that:
+
+        - Every time interval being migrated is imported into its intended new resource address.
+        - Legacy resources are removed from state without being destroyed.
+        - No time interval is created, destroyed or replaced.
+        - `spec.name`, `spec.time_intervals` and `spec.disable_provenance` match the existing time interval.
+
+        Grafana stores month names as numbers, so the plan can show a month name such as `december` as a change from `12`. This is expected, and the plan is clean after you apply.
+
+        Investigate any other unexpected changes before applying.
+
+        Apply the migration, then confirm that a subsequent plan has no changes:
+
+        ```sh
+        pulumi up
+        pulumi preview
+        ```
+
+        You can remove the `import` and `removed` blocks after successful migration, or retain them as a record of the hand-off.
+
+        ### Using Terraform CLI commands
+
+        For Terraform versions earlier than 1.7, prepare the replacement configuration and update references as described above, then delete the legacy resource block. Do not add the `removed` or `import` blocks.
+
+        On Grafana Cloud, set `stack_id` (or `GRAFANA_STACK_ID`) in the provider configuration first, as described in step 3.
+
+        Import the time interval into the new address, then remove the legacy state binding:
+
+        ```sh
+        terraform import \\
+          'grafana_apps_notifications_timeinterval_v1beta1.weekend' \\
+          'existing-time-interval-uid'
+        terraform state rm 'grafana_mute_timing.weekend'
+        ```
+
+        If the new resource sets `metadata.org_id`, use `"<orgID>:<uid>"` as the import ID, with the same organization ID.
+
+        Do not apply between the import and removing the legacy state binding. Use full instance addresses for resources in modules or using `for_each` or `count`.
+
+        Then review and apply as described in step 4.
+
+        ### Field mapping
+
+        | `alerting.MuteTiming` | `alerting/v1beta1.NotificationsTimeInterval` |
+        | --- | --- |
+        | `name` | `spec.name` |
+        | `intervals { ... }` | `time_intervals { ... }` inside `spec` |
+        | `times { start, end }` | `times = [{ start_time, end_time }]` |
+        | `weekdays`, `days_of_month`, `months`, `years`, `location` | Same names |
+        | `disable_provenance` | `spec.disable_provenance` |
+        | `org_id` | `metadata.org_id` when using an explicit organization override; self-hosted Grafana with basic authentication only |
+        | Time interval identified by name | `metadata.uid`: use the existing UID |
+
+        `spec.disable_provenance` retains the legacy behavior: `true` allows editing from other sources, such as the Grafana UI; the default `false` locks the time interval to Terraform management.
+
+        ## Import
+
+        Import using the time interval UID (`metadata.name`), or `<org id>:<time interval uid>` for an organization other than the
+        provider's default:
+
+        ```sh
+        terraform import grafana_apps_notifications_timeinterval_v1beta1.name "<time interval uid>"
         ```
 
 
@@ -225,9 +571,9 @@ class NotificationsTimeInterval(pulumi.CustomResource):
     def _internal_init(__self__,
                  resource_name: str,
                  opts: Optional[pulumi.ResourceOptions] = None,
-                 metadata: Optional[pulumi.Input[Union['NotificationsTimeIntervalMetadataArgs', 'NotificationsTimeIntervalMetadataArgsDict']]] = None,
-                 options: Optional[pulumi.Input[Union['NotificationsTimeIntervalOptionsArgs', 'NotificationsTimeIntervalOptionsArgsDict']]] = None,
-                 spec: Optional[pulumi.Input[Union['NotificationsTimeIntervalSpecArgs', 'NotificationsTimeIntervalSpecArgsDict']]] = None,
+                 metadata: pulumi.Input[Optional[Union['NotificationsTimeIntervalMetadataArgs', 'NotificationsTimeIntervalMetadataArgsDict', 'outputs.NotificationsTimeIntervalMetadata']]] = None,
+                 options: pulumi.Input[Optional[Union['NotificationsTimeIntervalOptionsArgs', 'NotificationsTimeIntervalOptionsArgsDict', 'outputs.NotificationsTimeIntervalOptions']]] = None,
+                 spec: pulumi.Input[Optional[Union['NotificationsTimeIntervalSpecArgs', 'NotificationsTimeIntervalSpecArgsDict', 'outputs.NotificationsTimeIntervalSpec']]] = None,
                  __props__=None):
         opts = pulumi.ResourceOptions.merge(_utilities.get_resource_opts_defaults(), opts)
         if not isinstance(opts, pulumi.ResourceOptions):
@@ -250,9 +596,9 @@ class NotificationsTimeInterval(pulumi.CustomResource):
     def get(resource_name: str,
             id: pulumi.Input[str],
             opts: Optional[pulumi.ResourceOptions] = None,
-            metadata: Optional[pulumi.Input[Union['NotificationsTimeIntervalMetadataArgs', 'NotificationsTimeIntervalMetadataArgsDict']]] = None,
-            options: Optional[pulumi.Input[Union['NotificationsTimeIntervalOptionsArgs', 'NotificationsTimeIntervalOptionsArgsDict']]] = None,
-            spec: Optional[pulumi.Input[Union['NotificationsTimeIntervalSpecArgs', 'NotificationsTimeIntervalSpecArgsDict']]] = None) -> 'NotificationsTimeInterval':
+            metadata: pulumi.Input[Optional[Union['NotificationsTimeIntervalMetadataArgs', 'NotificationsTimeIntervalMetadataArgsDict', 'outputs.NotificationsTimeIntervalMetadata']]] = None,
+            options: pulumi.Input[Optional[Union['NotificationsTimeIntervalOptionsArgs', 'NotificationsTimeIntervalOptionsArgsDict', 'outputs.NotificationsTimeIntervalOptions']]] = None,
+            spec: pulumi.Input[Optional[Union['NotificationsTimeIntervalSpecArgs', 'NotificationsTimeIntervalSpecArgsDict', 'outputs.NotificationsTimeIntervalSpec']]] = None) -> 'NotificationsTimeInterval':
         """
         Get an existing NotificationsTimeInterval resource's state with the given name, id, and optional extra
         properties used to qualify the lookup.
@@ -260,9 +606,9 @@ class NotificationsTimeInterval(pulumi.CustomResource):
         :param str resource_name: The unique name of the resulting resource.
         :param pulumi.Input[str] id: The unique provider ID of the resource to lookup.
         :param pulumi.ResourceOptions opts: Options for the resource.
-        :param pulumi.Input[Union['NotificationsTimeIntervalMetadataArgs', 'NotificationsTimeIntervalMetadataArgsDict']] metadata: The metadata of the resource.
-        :param pulumi.Input[Union['NotificationsTimeIntervalOptionsArgs', 'NotificationsTimeIntervalOptionsArgsDict']] options: Options for applying the resource.
-        :param pulumi.Input[Union['NotificationsTimeIntervalSpecArgs', 'NotificationsTimeIntervalSpecArgsDict']] spec: The spec of the resource.
+        :param pulumi.Input[Union['NotificationsTimeIntervalMetadataArgs', 'NotificationsTimeIntervalMetadataArgsDict', 'outputs.NotificationsTimeIntervalMetadata']] metadata: The metadata of the resource.
+        :param pulumi.Input[Union['NotificationsTimeIntervalOptionsArgs', 'NotificationsTimeIntervalOptionsArgsDict', 'outputs.NotificationsTimeIntervalOptions']] options: Options for applying the resource.
+        :param pulumi.Input[Union['NotificationsTimeIntervalSpecArgs', 'NotificationsTimeIntervalSpecArgsDict', 'outputs.NotificationsTimeIntervalSpec']] spec: The spec of the resource.
         """
         opts = pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(id=id))
 
@@ -272,6 +618,18 @@ class NotificationsTimeInterval(pulumi.CustomResource):
         __props__.__dict__["options"] = options
         __props__.__dict__["spec"] = spec
         return NotificationsTimeInterval(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            metadata: pulumi.Input[Optional[Union['NotificationsTimeIntervalMetadataArgs', 'NotificationsTimeIntervalMetadataArgsDict', 'outputs.NotificationsTimeIntervalMetadata']]] = None,
+            options: pulumi.Input[Optional[Union['NotificationsTimeIntervalOptionsArgs', 'NotificationsTimeIntervalOptionsArgsDict', 'outputs.NotificationsTimeIntervalOptions']]] = None,
+            spec: pulumi.Input[Optional[Union['NotificationsTimeIntervalSpecArgs', 'NotificationsTimeIntervalSpecArgsDict', 'outputs.NotificationsTimeIntervalSpec']]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["metadata"] = metadata
+        __props__["options"] = options
+        __props__["spec"] = spec
+        return pulumi.runtime.exists_resource(None, 'grafana:alerting/v1beta1/notificationsTimeInterval:NotificationsTimeInterval', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter

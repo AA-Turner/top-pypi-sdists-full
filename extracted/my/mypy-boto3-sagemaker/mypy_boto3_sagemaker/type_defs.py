@@ -353,6 +353,7 @@ from .literals import (
     SortTrackingServerByType,
     SortTrialComponentsByType,
     SortTrialsByType,
+    SpaceFeatureType,
     SpaceSortKeyType,
     SpaceStatusType,
     SplitTypeType,
@@ -12062,6 +12063,7 @@ class StudioWebPortalSettingsOutputTypeDef(TypedDict):
     HiddenInstanceTypes: NotRequired[list[AppInstanceTypeType]]
     HiddenSageMakerImageVersionAliases: NotRequired[list[HiddenSageMakerImageOutputTypeDef]]
     ExecutionRoleSessionNameMode: NotRequired[ExecutionRoleSessionNameModeType]
+    HiddenSpaceFeatures: NotRequired[list[SpaceFeatureType]]
 
 
 class StudioWebPortalSettingsTypeDef(TypedDict):
@@ -12070,6 +12072,7 @@ class StudioWebPortalSettingsTypeDef(TypedDict):
     HiddenInstanceTypes: NotRequired[Sequence[AppInstanceTypeType]]
     HiddenSageMakerImageVersionAliases: NotRequired[Sequence[HiddenSageMakerImageTypeDef]]
     ExecutionRoleSessionNameMode: NotRequired[ExecutionRoleSessionNameModeType]
+    HiddenSpaceFeatures: NotRequired[Sequence[SpaceFeatureType]]
 
 
 class ListHubContentVersionsResponseTypeDef(TypedDict):

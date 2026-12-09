@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: testmuai-appium-bindings
-Version: 0.4.15
+Version: 0.4.17
 Summary: Testmu binding for Appium Python — thin mobile test runtime for LambdaTest exports
 Author-email: LambdaTest <engineering@lambdatest.com>
 License-Expression: LicenseRef-Proprietary
@@ -107,7 +107,7 @@ an optional `app_package`. The session is the one `run()` starts for that entry;
 | `TESTMU_SMART` | `1` | Autoheal + AI-backed helpers |
 | `TESTMU_AI_API_HOST` | `https://kaneai-api.lambdatest.com/v16-server` | Autoheal / query endpoints |
 | `TESTMU_ACTION_TIMEOUT_MS` | `10000` | Per-action find budget (`default_action_timeout_ms`) |
-| `TESTMU_SETTLE_TIMEOUT_MS` | `3000` | Pre-action stability wait budget |
+| `TESTMU_SETTLE_TIMEOUT_MS` | `3000` | Page stability wait budget (web, vision, point-only calls, and before a coordinate fallback tap) |
 | `TESTMU_SCREENSHOT_SOURCE` | `auto` | `auto`, `mjpeg` or `appium` (`screenshot_source`) |
 | `TESTMU_MJPEG_PORT` | `7813` | Host port Appium forwards the MJPEG stream to (`mjpeg_port`) |
 
@@ -136,7 +136,9 @@ Both tables carry the same rows and are edited together.
 Verbs come in three shapes:
 
 - **element** — `click`, `type`, `search`, `clear`, `select`, `scroll`,
-  `scroll_until`. Take `selectors`; run settle → find → act → heal.
+  `scroll_until`. Take `selectors`; run settle → find → act → heal. On a native
+  screen, a call with selectors waits on its selectors instead of settling the
+  whole page first; the page is settled before a recorded-coordinate fallback tap.
 - **driver** — `drag`, `navigate`, `keyevent`, `app_lifecycle`,
   `device_control`, `wait`, `smartui_screenshot`, `check_until_condition`,
   `verify_assertion`, `textual_query`, `vision_query`, `network_query`,
@@ -149,6 +151,14 @@ Verbs come in three shapes:
 `assertion_tree` / `mathmatic_tree` the generator emits. `assertion(...)` and
 `math(expression=...)` are the flat-argument forms behind them and stay
 available for hand-written tests.
+
+## Frame-streamed screenshots
+
+With `KANE_MOBILE_FRAME_STREAM=true` in the environment, a cloud session's `LT:Options`
+carries `deviceFrameScreenshot: true`. On a real device whose org has the feature on, the
+LambdaTest mobile hub then serves screenshots from the device's video frame: a smaller JPEG,
+which SmartUI snapshots also receive. Otherwise screenshots are unchanged. Unset or any
+other value leaves the capability out.
 
 ## Network capture contracts
 

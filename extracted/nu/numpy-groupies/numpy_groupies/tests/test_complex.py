@@ -4,11 +4,11 @@ import numpy as np
 import pytest
 
 from numpy_groupies import npg_numba, npg_numpy
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     assert_result_dtype,
     impl_name,
 )
-from numpy_groupies.tests.reference import aggregate_ref
 
 # The functions with a well-defined complex result, following numpy semantics -
 # the order statistics included, as numpy orders complex values lexicographically.
@@ -72,9 +72,7 @@ complex_asymmetric_funcs = complex_order_funcs + complex_arg_funcs
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 def test_cumsum_nan_components_stay_in_group(impl, dtype):
     """A NaN in one component of a complex cumulative sum must not contaminate
-    the other groups' other component. Pandas decides on its own what a nan
-    in a complex value is, so it is excluded alongside purepy (which does
-    not implement cumsum).
+    the other groups' other component.
     """
     group_idx = np.array([0, 1, 0, 1, 2, 2, 3])
     a = np.array([1 + 2j, 3 + 4j, complex(np.nan, 5), 2 + 1j, complex(7, np.nan), 1 + 3j, 4 + 6j], dtype=dtype)
@@ -326,6 +324,9 @@ def test_accepts_complex_scalar_dtype_classes(impl, dtype, func, as_list):
         ("sumofsquares", np.float64),
         ("nanvar", np.float64),
         ("len", np.int64),
+        ("nunique", np.int64),
+        ("nannunique", np.int64),
+        ("argmax", np.int64),
         ("all", bool),
     ],
 )

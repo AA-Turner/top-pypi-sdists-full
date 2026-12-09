@@ -3,9 +3,11 @@ from __future__ import annotations
 import copy
 import datetime
 import json
+import posixpath
 import re
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import unquote
 
 from bitfab import service_calls
 from bitfab.mock_override import MockOverrideCtx, SpanNodeMeta
@@ -17,6 +19,7 @@ from bitfab.rest_calls import (
     call_from_params,
     install,
     refuse,
+    register,
 )
 from bitfab.sandbox import Sandbox, SandboxStartCtx, sandbox_now
 from bitfab.whole_objects import is_whole, mark_whole
@@ -31,6 +34,8 @@ ISSUE = "Issue"
 SITE_SUFFIX = ".atlassian.net"
 GATEWAY_HOST = "api.atlassian.com"
 GATEWAY_PREFIX = re.compile(r"^/ex/jira/[^/]+")
+CONFLUENCE_PREFIX = "/wiki/"
+DOT_SEGMENTS = frozenset({".", ".."})
 API = r"/rest/api/(?:2|3|latest)"
 ROUTES: list[tuple[str, re.Pattern[str], str]] = [
     ("GET", re.compile(rf"^{API}/search(?:/jql)?$"), "search"),
@@ -65,7 +70,7 @@ STATE_KEYS = ("issues", "issueKeys", "comments", "searches", "reads", "wholeObje
 API_VERSION = re.compile(r"^/rest/api/(2|3|latest)/")
 
 
-class JiraNotRecordedError(RuntimeError):
+class JiraNotRecordedError(service_calls.ServiceCallHeldBackError):
     pass
 
 
@@ -94,6 +99,46 @@ def owns_jira(host: str | None, path: str) -> bool:
     if host == GATEWAY_HOST:
         return GATEWAY_PREFIX.match(path) is not None
     return host.endswith(SITE_SUFFIX) and path.startswith("/rest/api/")
+
+
+def jira_host(host: str) -> bool:
+    return host == GATEWAY_HOST or host.endswith(SITE_SUFFIX)
+
+
+def _decoded(path: str) -> str:
+    text = path
+    for _ in range(4):
+        decoded = unquote(text)
+        if decoded == text:
+            break
+        text = decoded
+    return text.replace("\\", "/")
+
+
+def _segments(path: str) -> list[str]:
+    return [segment.split(";", 1)[0] for segment in _decoded(path).split("/")]
+
+
+def _has_dot_segment(path: str) -> bool:
+    return not DOT_SEGMENTS.isdisjoint(_segments(path))
+
+
+def _normal_path(path: str) -> str:
+    joined = re.sub("/+", "/", "/".join(_segments(path)))
+    normal = posixpath.normpath(joined) if joined else "/"
+    return f"{normal}/" if joined.endswith("/") and normal != "/" else normal
+
+
+def _is_confluence(path: str) -> bool:
+    return path.startswith(CONFLUENCE_PREFIX) and not _has_dot_segment(path)
+
+
+def held_back_by_jira(host: str, path: str) -> bool:
+    if host == GATEWAY_HOST:
+        return any(
+            GATEWAY_PREFIX.match(candidate) for candidate in (path, _normal_path(path))
+        )
+    return host.endswith(SITE_SUFFIX) and not _is_confluence(path)
 
 
 def local_path(path: str) -> str:
@@ -502,6 +547,8 @@ JIRA_SERVICE = RestService(
     span_prefix=JIRA_SPAN_PREFIX,
     marker="_bitfab_jira_patched",
     owns=owns_jira,
+    hosts=jira_host,
+    claims=held_back_by_jira,
     route=route,
     local_path=local_path,
     touched_before=touched_before,
@@ -515,6 +562,9 @@ JIRA_SERVICE = RestService(
         "plus editing an issue and adding or editing a comment, made with requests or httpx"
     ),
 )
+
+
+register(JIRA_SERVICE)
 
 
 def install_jira_interception() -> None:

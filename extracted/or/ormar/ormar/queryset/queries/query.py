@@ -8,6 +8,7 @@ from sqlalchemy.sql.roles import FromClauseRole
 import ormar  # noqa I100
 from ormar.models.helpers.models import group_related_list
 from ormar.queryset.actions.filter_action import FilterAction
+from ormar.queryset.annotations import NO_ANNOTATIONS
 from ormar.queryset.join import SqlJoin
 from ormar.queryset.queries import FilterQuery, LimitQuery, OffsetQuery, OrderQuery
 from ormar.relations.aliases import prefixed_columns
@@ -16,6 +17,7 @@ if TYPE_CHECKING:  # pragma no cover
     from ormar import Model
     from ormar.models.excludable import ExcludableItems
     from ormar.queryset import OrderAction
+    from ormar.queryset.annotations import Annotations
     from ormar.queryset.templates import SlotBinder
 
 
@@ -28,6 +30,8 @@ class Query:
     With a ``binder`` (see ``templates.SlotBinder``) every filter value, the
     limit and the offset are bound as named parameters, so the select can be
     cached as a statement template.
+
+    ``annotations`` are selected after the columns, each under its name.
     """
 
     def __init__(  # noqa CFQ002
@@ -42,6 +46,7 @@ class Query:
         order_bys: Optional[list["OrderAction"]],
         limit_raw_sql: bool,
         binder: Optional["SlotBinder"] = None,
+        annotations: Optional["Annotations"] = None,
     ) -> None:
         self.query_offset = offset
         self.limit_count = limit_count
@@ -63,6 +68,7 @@ class Query:
 
         self.limit_raw_sql = limit_raw_sql
         self.binder = binder
+        self.annotations = annotations or NO_ANNOTATIONS
 
     def _init_sorted_orders(self) -> None:
         """
@@ -125,6 +131,7 @@ class Query:
         :rtype: sqlalchemy.sql.selectable.Select
         """
         self._join_related_models()
+        columns = [*self.columns, *self.annotations.columns()]
 
         if self._pagination_query_required():
             limit_qry, on_clause = self._build_pagination_condition()
@@ -132,7 +139,7 @@ class Query:
                 cast("FromClauseRole", self.select_from), limit_qry, on_clause
             )
 
-        expr = sqlalchemy.sql.select(*self.columns)
+        expr = sqlalchemy.sql.select(*columns)
         expr = expr.select_from(cast("FromClauseRole", self.select_from))
 
         expr = self._apply_expression_modifiers(expr)
@@ -311,3 +318,63 @@ class Query:
         self.select_from = []
         self.columns = []
         self.used_aliases = []
+
+
+def matched_rows_clause(
+    model_cls: type["Model"],
+    filter_clauses: list,
+    exclude_clauses: list,
+    select_related: list,
+    binder: Optional["SlotBinder"],
+    excludable: Optional["ExcludableItems"] = None,
+) -> Any:
+    """
+    Return the condition keeping the rows of a model the filters select with
+    outer joins, by primary key, for writes reading related models::
+
+        tracks.id IN (SELECT ormar_matched.id FROM (
+            SELECT tracks.id FROM tracks LEFT OUTER JOIN albums AS ... ON ...
+            WHERE <filters>
+        ) AS ormar_matched)
+
+    The select is wrapped in a derived table, as MySQL does not let a
+    statement select from the table it updates or deletes from (error
+    1093). A composite primary key is compared as a tuple.
+
+    :param model_cls: written model
+    :type model_cls: type[Model]
+    :param filter_clauses: filter actions and groups
+    :type filter_clauses: list
+    :param exclude_clauses: exclude actions and groups
+    :type exclude_clauses: list
+    :param select_related: relations the filters join
+    :type select_related: list
+    :param binder: names filter values for templates, None binds them as
+        plain values
+    :type binder: Optional[SlotBinder]
+    :param excludable: selected fields, none excluded when not given
+    :type excludable: Optional[ExcludableItems]
+    :return: condition on the primary key columns
+    :rtype: Any
+    """
+    matched = (
+        Query(
+            model_cls=model_cls,
+            filter_clauses=filter_clauses,
+            exclude_clauses=exclude_clauses,
+            select_related=select_related,
+            limit_count=None,
+            offset=None,
+            excludable=(
+                excludable
+                if excludable is not None
+                else ormar.models.excludable.ExcludableItems()
+            ),
+            order_bys=None,
+            limit_raw_sql=False,
+            binder=binder,
+        )
+        .build_primary_key_select()
+        .subquery(name="ormar_matched")
+    )
+    return model_cls.ormar_config.pk.row_value().in_(sqlalchemy.select(*matched.c))

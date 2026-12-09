@@ -15,17 +15,17 @@ repos:
     exclude: (cibuildwheel/resources/pinned_docker_images.cfg)|(.svg$)
   - id: mixed-line-ending
   - id: trailing-whitespace
-    exclude: ^cibuildwheel/resources/android/android.patch$
+    exclude: ^cibuildwheel/resources/.*\.patch$
 
 - repo: https://github.com/astral-sh/ruff-pre-commit
-  rev: f12be1ebaa5351c1fc76472de98db2c3446c8253  # frozen: v0.16.10
+  rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # frozen: v0.17.6
   hooks:
   - id: ruff-check
     args: ["--fix"]
   - id: ruff-format
 
 - repo: https://github.com/pre-commit/mirrors-mypy
-  rev: 2834ec6639549dd6796205c8f011dedcd587288b  # frozen: v2.4.0
+  rev: ad26ebfa797fcb9b8f83275937c1c1d6e126719c  # frozen: v2.4.1
   hooks:
   - id: mypy
     name: mypy 3.11 on cibuildwheel/
@@ -77,7 +77,7 @@ repos:
     additional_dependencies: [cogapp>=3.5]
 
 - repo: https://github.com/henryiii/flake8-lazy
-  rev: 2db69f40494cc912ede966160695ede82eb6ebac  # frozen: v0.10.1
+  rev: 902f401b8bf051ff7e0acb03c4bee38005204859  # frozen: v1.0.0
   hooks:
   - id: flake8-lazy
     args: ["--apply=set"]
@@ -93,7 +93,7 @@ repos:
 
 
 - repo: https://github.com/python-jsonschema/check-jsonschema
-  rev: 4f85d46a92dc17713078e5de73f8a13190edf6fc  # frozen: 0.38.2
+  rev: d1da4c0f8c655437c971dd11256394e34b4dbedd  # frozen: 0.40.0
   hooks:
     - id: check-dependabot
     - id: check-github-actions

@@ -802,6 +802,56 @@ AsyncDsssReceiverObj_set_refine_min_blocks (AsyncDsssReceiverObject *self,
 }
 
 static PyObject *
+AsyncDsssReceiverObj_configure_reference (AsyncDsssReceiverObject *self,
+                                          PyObject *args, PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  static char       *_kwlist[]      = { "window_len", NULL };
+  PyObject          *window_len_obj = NULL;
+  unsigned long long window_len_raw = 0ULL;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "O", _kwlist, &window_len_obj))
+    return NULL;
+  if (window_len_obj != NULL)
+    {
+      PyObject *_ix = PyNumber_Index (window_len_obj);
+      if (_ix == NULL)
+        {
+          return NULL;
+        }
+      window_len_raw = PyLong_AsUnsignedLongLong (_ix);
+      if ((window_len_raw == (unsigned long long)-1 && PyErr_Occurred ())
+          || window_len_raw > (unsigned long long)SIZE_MAX)
+        {
+          PyErr_Format (PyExc_OverflowError,
+                        "window_len: %S is out of range for size_t [0, %llu]",
+                        _ix, (unsigned long long)SIZE_MAX);
+          Py_DECREF (_ix);
+          return NULL;
+        }
+      Py_DECREF (_ix);
+    }
+  size_t window_len = (size_t)window_len_raw;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  int _rc
+      = dp_async_dsss_receiver_configure_reference (self->handle, window_len);
+  if (_rc != 0)
+    {
+      PyErr_Format (PyExc_ValueError, "%s (rc=%lld)",
+                    "configure_reference failed", (long long)_rc);
+      return NULL;
+    }
+  Py_RETURN_NONE;
+}
+
+static PyObject *
 AsyncDsssReceiverObj_configure_lock_raw (AsyncDsssReceiverObject *self,
                                          PyObject *args, PyObject *kwds)
 {
@@ -1260,6 +1310,42 @@ AsyncDsssReceiver_getprop_consumed (AsyncDsssReceiverObject *self,
       (unsigned long long)dp_async_dsss_receiver_get_consumed (self->handle));
 }
 static PyObject *
+AsyncDsssReceiver_getprop_window_len (AsyncDsssReceiverObject *self,
+                                      void *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyLong_FromUnsignedLongLong ((
+      unsigned long long)dp_async_dsss_receiver_get_window_len (self->handle));
+}
+static PyObject *
+AsyncDsssReceiver_getprop_polarity_known (AsyncDsssReceiverObject *self,
+                                          void *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyLong_FromLong (
+      (long)dp_async_dsss_receiver_get_polarity_known (self->handle));
+}
+static PyObject *
+AsyncDsssReceiver_getprop_polarity (AsyncDsssReceiverObject *self,
+                                    void *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyLong_FromLong (
+      (long)dp_async_dsss_receiver_get_polarity (self->handle));
+}
+static PyObject *
 AsyncDsssReceiver_getprop_rank (AsyncDsssReceiverObject *self,
                                 void                    *Py_UNUSED (closure))
 {
@@ -1599,6 +1685,18 @@ static PyGetSetDef AsyncDsssReceiver_getset[] = {
   { "consumed", (getter)AsyncDsssReceiver_getprop_consumed, NULL,
     "Inputs the last dp_async_dsss_receiver_steps() call took: its x_len, or "
     "0 when it held its input back.\n",
+    NULL },
+  { "window_len", (getter)AsyncDsssReceiver_getprop_window_len, NULL,
+    "The code-only reference's window: the `window_len` the last "
+    "dp_async_dsss_receiver_configure_reference() took, 0 when off.\n",
+    NULL },
+  { "polarity_known", (getter)AsyncDsssReceiver_getprop_polarity_known, NULL,
+    "Whether the code-only reference has found its window, so the outputs are "
+    "polarity-corrected.\n",
+    NULL },
+  { "polarity", (getter)AsyncDsssReceiver_getprop_polarity, NULL,
+    "The polarity the outputs are flipped by: +1, or -1 when the window "
+    "summed negative.\n",
     NULL },
   { "rank", (getter)AsyncDsssReceiver_getprop_rank, NULL,
     "Which surviving peak of a dwell the search takes; 0 = the strongest. Set "
@@ -2135,6 +2233,76 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     ">>> rx.set_refine_min_blocks(12)\n"
     ">>> rx.refine_min_blocks\n"
     "12\n" },
+  { "configure_reference",
+    (PyCFunction)(void *)AsyncDsssReceiverObj_configure_reference,
+    METH_VARARGS | METH_KEYWORDS,
+    "configure_reference(window_len) -> None\n"
+    "\n"
+    "Resolve the 180 degree ambiguity from a known code-only window.\n"
+    "\n"
+    "A frame opens with `window_len` code-only symbols (the code alone, data\n"
+    "bit 0), whose truth the receiver knows. The carrier can lock at either\n"
+    "0 or pi, so the demodulated payload may arrive inverted. This finds the\n"
+    "window in the output: the decisions of the most recent `min(window_len,\n"
+    "126)` symbols are counted for transitions, and a count below the\n"
+    "threshold sized by dp_det_transition_threshold() at a decision error of\n"
+    "0.019 and a 5e-4 target declares a window. The polarity is the sign of\n"
+    "the summed real parts over that same span, and the receiver's outputs\n"
+    "from there on are multiplied by it. The window is data bit 0, which the\n"
+    "library's 1 - 2b map reads +1, so a window that sums negative is an\n"
+    "inverted lock. It is recomputed at every detection and held in between,\n"
+    "so `polarity_known` is false, and outputs unflipped, until the first\n"
+    "window is found.\n"
+    "\n"
+    "A decision is one output of the receiver, which emits one output per\n"
+    "symbol.\n"
+    "\n"
+    "The bound. The receiver knows only \"a data-free window of N symbols\",\n"
+    "so it cannot tell a code window from payload with the same run, and it\n"
+    "does not try: any run of identical decisions at least `span` long is\n"
+    "taken as a window. Three cases follow from that.\n"
+    "\n"
+    "- A run of zeros is harmless: it reads as the gap does, so the polarity\n"
+    "  it sets is the one the frame had.\n"
+    "- A run of ones of at least `span` decisions inverts the output until\n"
+    "  the next window is declared.\n"
+    "- Random payload has about half its pairs transitioning, far above the\n"
+    "  threshold, and never declares.\n"
+    "\n"
+    "The span is the design choice that sets how long a run it takes, so it\n"
+    "is measured, not argued. Gating the declaration on the frame position\n"
+    "was considered and refused: it needs the frame period, which varies\n"
+    "with the data length and the user's framing, and it would tie the\n"
+    "receiver to one frame layout.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "window_len : int\n"
+    "    Code-only symbols at a frame's start: 0 switches the reference off\n"
+    "    (the default). Otherwise the window is refused when no transition\n"
+    "    count meets the target at its span, min(window_len, 126). Every\n"
+    "    window of 43 or more is taken, and 1 is always refused; the windows\n"
+    "    below 43 are the threshold's answer and are not a contract. The 415\n"
+    "    frame passes DP_CCSDS_415_CODE_ONLY_SYM (275).\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If the C call returns a non-zero status. The exception message is\n"
+    "    ``configure_reference failed``, with the return code appended\n"
+    "    (gh-869).\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> import numpy as np\n"
+    ">>> from doppler.dsss import AsyncDsssReceiver\n"
+    ">>> from doppler.wfm import Gold\n"
+    ">>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)\n"
+    ">>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,\n"
+    "...                        sample_rate=6.138e6, "
+    "doppler_uncertainty=500.0)\n"
+    ">>> rx.configure_reference(window_len=275)  # the 415 frame's window\n"
+    ">>> rx.configure_reference(window_len=0)    # and off again\n" },
   { "configure_lock_raw",
     (PyCFunction)(void *)AsyncDsssReceiverObj_configure_lock_raw,
     METH_VARARGS | METH_KEYWORDS,
@@ -2374,6 +2542,23 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "  on, once per emitted symbol; \"<prefix>.sym.num\" and\n"
     "  \"<prefix>.sym.den\", the metric's two EMAs (their ratio is\n"
     "  \".sym.lock\"), on the same symbols;\n"
+    "- \"<prefix>.sym.t\" -- where each emitted symbol's strobe sits on the\n"
+    "  INPUT clock, once per emitted symbol beside \".sym.lock\": the "
+    "record's\n"
+    "  stamp is the call's first sample (as every once-a-call probe here),\n"
+    "  and the value the samples past it, so the time is `n + value` and\n"
+    "  reads negative by the chain's delay. It names the symbol's CONTENT --\n"
+    "  an I&D symbol's centre -- through the demodulator's strobe, the rate\n"
+    "  converter's group delay and the code loop's partials placed between\n"
+    "  its NCO's wraps, so it follows everything the code and timing loops\n"
+    "  steer. On a noiseless scene it is on the sent symbols to under 0.002\n"
+    "  symbol rms and its mean to one input sample\n"
+    "  (test_async_dsss_receiver_core.c, `_test_sym_t_on_the_truth`).\n"
+    "  Read-only: the symbols and every other record are the same attached\n"
+    "  or not. Not in the blob: after dp_async_dsss_receiver_set_state() it\n"
+    "  reads NaN until the next seed rebuilds the chain, as does a symbol\n"
+    "  from the first code period after a build, before the code NCO has\n"
+    "  wrapped twice to place its partials between;\n"
     "- \"<prefix>.ref\" -- the refine's estimator, the data template's\n"
     "  (dp_carrier_acq_set_telemetry(): \".stat\", \".thr\", \".hz\", "
     "\".n\",\n"
@@ -2462,7 +2647,8 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "\"rx.h\",\n"
     "...                                                    \"rx.refu\")))\n"
     "['rx.had_lock', 'rx.handover_hz', 'rx.ho_src', 'rx.hold', 'rx.refused', "
-    "'rx.state', 'rx.sym.den', 'rx.sym.lock', 'rx.sym.locked', 'rx.sym.num']\n"
+    "'rx.state', 'rx.sym.den', 'rx.sym.lock', 'rx.sym.locked', 'rx.sym.num', "
+    "'rx.sym.t']\n"
     ">>> sorted(p for p in tlm.probe_names if p.startswith((\"rx.ph\", "
     "\"rx.cn\")))\n"
     "['rx.cn0', 'rx.phase.car', 'rx.phase.code']\n"
@@ -2737,7 +2923,12 @@ static PyTypeObject AsyncDsssReceiverObjType = {
     "period\n"
     "    is resampled, for the search alone, to a power of two.\n"
     "m : int, default 2\n"
-    "    PSK order, 2/4/8; default 2 (BPSK).\n"
+    "    PSK order, 2 (BPSK, the default) or 4 (QPSK). 8 is refused (returns\n"
+    "    NULL): the demodulator's timing loop is decision-directed (DTTL), "
+    "which\n"
+    "    decides each rail by its sign, the nearest decision for BPSK and "
+    "QPSK\n"
+    "    but not for 8PSK.\n"
     "cn0_dbhz : float, default 55.0\n"
     "    Design C/N0, dB-Hz; default 55.0 -- feeds BOTH the embedded "
     "search's\n"

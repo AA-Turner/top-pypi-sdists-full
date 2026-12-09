@@ -44,7 +44,8 @@ class ClientReport:
             ClientReportNarrativeNoteType3Type1 | None): Why there is or is not an opening (for the agency, never printed):
             no connected site covers the report, no Zinn® credit, the site may not spend credit, or the writer failed.
         failure (ClientReportFailure | None): Why a failed report failed, or why a ready one could not be e-mailed.
-        share_url (None | str): `null` once revoked or expired.
+        share_url (None | str): `null` once revoked or expired. On the agency's own panel hostname once the edge serves
+            it, our API host until then (ANS-131).
         share_expires_at (datetime.datetime | None):
         revoked (bool):
         views (int):

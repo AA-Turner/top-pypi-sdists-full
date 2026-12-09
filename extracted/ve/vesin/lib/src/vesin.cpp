@@ -7,13 +7,16 @@
 #include <string>
 #include <thread>
 
-#include "cpu_cell_list.hpp"
 #include "vesin.h"
-#include "vesin_cuda.hpp"
+
+#include "./outputs.hpp"
+
+#include "./cpu/neighbors.hpp"
+#include "./cuda/neighbors.hpp"
 
 // used to store dynamically allocated error messages before giving a pointer
 // to them back to the user
-thread_local std::string LAST_ERROR;
+static thread_local std::string LAST_ERROR;
 
 static size_t resolve_n_threads(int32_t n_threads) {
     if (n_threads > 0) {
@@ -38,62 +41,74 @@ static size_t resolve_n_threads(int32_t n_threads) {
     return 1;
 }
 
-extern "C" int vesin_neighbors(
+extern "C" int32_t vesin_neighbors(
     const double (*points)[3],
     size_t n_points,
     const double box[3][3],
     const bool periodic[3],
     VesinDevice device,
+    void* stream,
     VesinOptions options,
     VesinNeighborList* neighbors,
     const char** error_message
 ) {
     if (error_message == nullptr) {
-        return EXIT_FAILURE;
+        return VESIN_FAILURE;
+    }
+
+    if (n_points == 0) {
+        neighbors->length = 0;
+        return VESIN_SUCCESS;
     }
 
     if (points == nullptr) {
         *error_message = "`points` can not be a NULL pointer";
-        return EXIT_FAILURE;
+        return VESIN_FAILURE;
     }
 
     if (box == nullptr) {
         *error_message = "`cell` can not be a NULL pointer";
-        return EXIT_FAILURE;
+        return VESIN_FAILURE;
     }
 
     if (neighbors == nullptr) {
         *error_message = "`neighbors` can not be a NULL pointer";
-        return EXIT_FAILURE;
+        return VESIN_FAILURE;
     }
 
     if (!std::isfinite(options.cutoff) || options.cutoff <= 0) {
         *error_message = "cutoff must be a finite, positive number";
-        return EXIT_FAILURE;
-    }
-
-    if (options.cutoff <= 1e-6) {
-        *error_message = "cutoff is too small";
-        return EXIT_FAILURE;
+        return VESIN_FAILURE;
     }
 
     if (!std::isfinite(options.skin) || options.skin < 0.0) {
         *error_message = "skin must be a finite, non-negative number";
+        return VESIN_FAILURE;
     }
 
     if (options.n_threads < 0) {
         *error_message = "n_threads must be zero or a positive integer";
-        return EXIT_FAILURE;
+        return VESIN_FAILURE;
+    }
+
+    if (options.padded_to > 0 && !options.full) {
+        *error_message = "`padded_to` requires `full=true`";
+        return VESIN_FAILURE;
     }
 
     if (neighbors->device.type != VesinUnknownDevice && neighbors->device.type != device.type) {
         *error_message = "`neighbors` device and data `device` do not match, free the neighbors first";
-        return EXIT_FAILURE;
+        return VESIN_FAILURE;
     }
 
     if (device.type == VesinUnknownDevice) {
         *error_message = "got an unknown device type";
-        return EXIT_FAILURE;
+        return VESIN_FAILURE;
+    }
+
+    if (device.type == VesinCPU && stream != nullptr) {
+        *error_message = "`stream` must be NULL for CPU devices";
+        return VESIN_FAILURE;
     }
 
     if (neighbors->device.type == VesinUnknownDevice) {
@@ -101,24 +116,24 @@ extern "C" int vesin_neighbors(
         neighbors->device = device;
     } else if (neighbors->device.type != device.type) {
         *error_message = "`neighbors.device` and `device` do not match, free the neighbors first";
-        return EXIT_FAILURE;
+        return VESIN_FAILURE;
     }
 
     try {
         options.n_threads = static_cast<int32_t>(resolve_n_threads(options.n_threads));
 
         if (device.type == VesinCPU) {
-            auto matrix = vesin::Matrix{{{
+            auto matrix = vesin::cpu::Matrix{{{
                 {{box[0][0], box[0][1], box[0][2]}},
                 {{box[1][0], box[1][1], box[1][2]}},
                 {{box[2][0], box[2][1], box[2][2]}},
             }}};
 
-            auto box = vesin::BoundingBox(matrix, periodic);
-            box.make_bounding_for(points, n_points);
+            auto box = vesin::cpu::BoundingBox(matrix, periodic);
+            box.make_bounding_for(points, n_points, options.cutoff);
 
             vesin::cpu::neighbors(
-                reinterpret_cast<const vesin::Vector*>(points),
+                reinterpret_cast<const vesin::cpu::Vector*>(points),
                 n_points,
                 std::move(box),
                 options,
@@ -130,26 +145,32 @@ extern "C" int vesin_neighbors(
                 n_points,
                 box,
                 periodic,
+                stream,
                 options,
                 *neighbors
             );
         } else {
             throw std::runtime_error("unknown device " + std::to_string(device.type));
         }
+    } catch (const vesin::OutputTooSmall& e) {
+        neighbors->length = e.needed;
+        LAST_ERROR = e.what();
+        *error_message = LAST_ERROR.c_str();
+        return VESIN_OUTPUT_TOO_SMALL;
     } catch (const std::bad_alloc&) {
         LAST_ERROR = "failed to allocate memory";
         *error_message = LAST_ERROR.c_str();
-        return EXIT_FAILURE;
+        return VESIN_FAILURE;
     } catch (const std::exception& e) {
         LAST_ERROR = e.what();
         *error_message = LAST_ERROR.c_str();
-        return EXIT_FAILURE;
+        return VESIN_FAILURE;
     } catch (...) {
         *error_message = "fatal error: unknown type thrown as exception";
-        return EXIT_FAILURE;
+        return VESIN_FAILURE;
     }
 
-    return EXIT_SUCCESS;
+    return VESIN_SUCCESS;
 }
 
 extern "C" void vesin_free(VesinNeighborList* neighbors) {

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from typing import Any
+
+import temporalio.workflow
 from pydantic import BaseModel
 
 from mistralai.workflows import Depends, activity, workflow
@@ -100,3 +103,24 @@ class ReregNonOBOContinueAsNewWorkflow:
             await set_obo_flag(REREG_NON_OBO_CAN, True)
             workflow.continue_as_new(IterationInput(iteration=1))
         return await api_call_with_credentials()
+
+
+class MemoParams(BaseModel):
+    memo: dict[str, Any] | None
+    via_temporalio: bool = False
+    upsert: dict[str, Any] | None = None
+    continued: bool = False
+
+
+@workflow.define(name="test-continue-as-new-memo")
+class MemoContinueAsNewWorkflow:
+    @workflow.entrypoint
+    async def run(self, params: MemoParams) -> dict[str, Any]:
+        if not params.continued:
+            if params.upsert:
+                temporalio.workflow.upsert_memo(params.upsert)
+            next_params = MemoParams(memo=None, continued=True)
+            if params.via_temporalio:
+                temporalio.workflow.continue_as_new(next_params.model_dump(), memo=params.memo)
+            workflow.continue_as_new(next_params, memo=params.memo)
+        return dict(temporalio.workflow.memo())

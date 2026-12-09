@@ -6,6 +6,7 @@ from typing import Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 
+from ..models.site_mode_preview_request_layout_item import SiteModePreviewRequestLayoutItem
 from ..models.site_mode_preview_request_mode import SiteModePreviewRequestMode
 from ..types import UNSET, Unset
 
@@ -28,6 +29,7 @@ class SiteModePreviewRequest:
         accent_colour (str | Unset):
         logo (str | Unset):
         launch_at (datetime.datetime | None | Unset):
+        layout (list[SiteModePreviewRequestLayoutItem] | Unset):
     """
 
     mode: SiteModePreviewRequestMode
@@ -41,6 +43,7 @@ class SiteModePreviewRequest:
     accent_colour: str | Unset = UNSET
     logo: str | Unset = UNSET
     launch_at: datetime.datetime | None | Unset = UNSET
+    layout: list[SiteModePreviewRequestLayoutItem] | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         mode = self.mode.value
@@ -73,6 +76,13 @@ class SiteModePreviewRequest:
         else:
             launch_at = self.launch_at
 
+        layout: list[str] | Unset = UNSET
+        if not isinstance(self.layout, Unset):
+            layout = []
+            for layout_item_data in self.layout:
+                layout_item = layout_item_data.value
+                layout.append(layout_item)
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -100,6 +110,8 @@ class SiteModePreviewRequest:
             field_dict["logo"] = logo
         if launch_at is not UNSET:
             field_dict["launch_at"] = launch_at
+        if layout is not UNSET:
+            field_dict["layout"] = layout
 
         return field_dict
 
@@ -143,6 +155,15 @@ class SiteModePreviewRequest:
 
         launch_at = _parse_launch_at(d.pop("launch_at", UNSET))
 
+        _layout = d.pop("layout", UNSET)
+        layout: list[SiteModePreviewRequestLayoutItem] | Unset = UNSET
+        if _layout is not UNSET:
+            layout = []
+            for layout_item_data in _layout:
+                layout_item = SiteModePreviewRequestLayoutItem(layout_item_data)
+
+                layout.append(layout_item)
+
         site_mode_preview_request = cls(
             mode=mode,
             locale=locale,
@@ -155,6 +176,7 @@ class SiteModePreviewRequest:
             accent_colour=accent_colour,
             logo=logo,
             launch_at=launch_at,
+            layout=layout,
         )
 
         return site_mode_preview_request

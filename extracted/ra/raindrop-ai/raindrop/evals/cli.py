@@ -15,7 +15,7 @@ from typing import Any
 
 from .client import EvalClient, credential_endpoint
 from .datasets import publish_eval_suite, read_evaluator
-from .models import Destination, EvalSuite
+from .models import AgentEndpoint, Destination, EvalSuite, SuiteRunVerdict
 from .runner import run_eval_suite
 
 ENDPOINT_VARIABLE_PREFIX = "EVAL_ENDPOINT_"
@@ -132,6 +132,28 @@ async def _save_endpoint(
     }
 
 
+def print_verdict(verdict: SuiteRunVerdict) -> None:
+    """A short human-readable verdict on stderr; stdout stays the JSON result."""
+    compared = verdict.compared_to
+    against = (
+        f" against run {compared.run_id}"
+        + (f" on {compared.branch}" if compared.branch else "")
+        + (f" at {compared.commit_sha[:12]}" if compared.commit_sha else "")
+        if compared
+        else ""
+    )
+    lines = [f"Verdict: {verdict.status}{against}"]
+    for check in verdict.checks:
+        figure = "" if check.value is None else f" {check.value:g}"
+        limit = "" if check.limit is None else f" (limit {check.limit:g})"
+        note = f": {check.note}" if check.note else ""
+        lines.append(
+            f"  {check.result:<7} {check.evaluator or 'agent'} {check.check}"
+            f"{figure}{limit}{note}"
+        )
+    print("\n".join(lines), file=sys.stderr)
+
+
 async def _main(args: argparse.Namespace) -> int:
     client = EvalClient(
         project_id=args.project,
@@ -171,14 +193,25 @@ async def _main(args: argparse.Namespace) -> int:
                 ],
             }
         else:
+            if bool(args.endpoint_id) != bool(args.agent):
+                raise ValueError("--endpoint-id and --agent go together")
             run = await run_eval_suite(
                 client,
                 suite,
                 run_id=args.run_id,
                 repetitions=args.repetitions,
                 destination=Destination(replay_ingest_url=args.replay_ingest_url),
+                baseline=args.baseline or os.getenv("RAINDROP_BASELINE") or None,
+                agent_endpoint=(
+                    AgentEndpoint(endpoint_id=args.endpoint_id, agent=args.agent)
+                    if args.endpoint_id
+                    else None
+                ),
             )
             print(json.dumps(run.wire(), ensure_ascii=False))
+            if run.verdict is not None:
+                print_verdict(run.verdict)
+                return 0 if run.verdict.status == "passed" else 1
             return 0 if run.passed else 1
     print(json.dumps(result, ensure_ascii=False))
     return 0
@@ -186,7 +219,10 @@ async def _main(args: argparse.Namespace) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Run local agents and evaluators; save results in Raindrop."
+        description="Run local agents and evaluators; save results in Raindrop.",
+        epilog="run exits 0 when the run passes and 1 when it fails. When an evaluator "
+        "sets criteria, Raindrop decides pass or fail and the checks are printed to "
+        "stderr. Setup and API errors exit 2.",
     )
     parser.add_argument("command", choices=("publish", "run", "read", "endpoint"))
     parser.add_argument(
@@ -203,6 +239,18 @@ def main() -> None:
         "--repetitions",
         type=int,
         help="Run every row n times (1 to 20); cannot be combined with --run-id",
+    )
+    parser.add_argument(
+        "--baseline",
+        help="run: branch or commit SHA whose newest completed run the criteria compare "
+        "to (default: $RAINDROP_BASELINE, else the suite's baseline)",
+    )
+    parser.add_argument(
+        "--endpoint-id",
+        help="run: saved agent endpoint that Raindrop calls for every row; needs --agent",
+    )
+    parser.add_argument(
+        "--agent", help="run: agent slug on the --endpoint-id endpoint"
     )
     parser.add_argument("--id", help="endpoint save: update this saved endpoint")
     parser.add_argument("--name", help="endpoint save: endpoint name")

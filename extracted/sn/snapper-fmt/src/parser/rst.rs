@@ -2,7 +2,7 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 use crate::parser::{
-    ByteSpan, FormatParser, Line, Region, SpannedRegion, flush_prose_spanned, iter_lines,
+    ByteSpan, FormatParser, Line, ProseBuf, Region, SpannedRegion, flush_prose_spanned, iter_lines,
     join_prose_gap, push_prose_line,
 };
 
@@ -64,7 +64,7 @@ impl FormatParser for RstParser {
 /// same-line values are leftover Prose (GitHub #434).
 fn parse_line_based(input: &str) -> Vec<SpannedRegion> {
     let mut regions = Vec::new();
-    let mut current_prose = String::new();
+    let mut current_prose = ProseBuf::default();
     let mut prose_span: Option<ByteSpan> = None;
     let mut in_literal_block = false;
     let mut literal_indent: usize = 0;
@@ -364,38 +364,38 @@ fn parse_line_based(input: &str) -> Vec<SpannedRegion> {
                 .or_else(|| rst_substitution_replace_marker_len(line_text))
                 .or_else(|| rst_table_marker_len(line_text))
                 .or_else(|| rst_include_marker_len(line_text))
+                && line_text.len() > marker_len
+                && !line_text[marker_len..].trim().is_empty()
             {
-                if line_text.len() > marker_len && !line_text[marker_len..].trim().is_empty() {
-                    in_meta = false;
-                    regions.push(SpannedRegion::structure(
-                        input,
-                        ByteSpan::new(line.start, line.start + marker_len),
-                    ));
-                    current_prose.push_str(line_text[marker_len..].trim());
-                    prose_span = Some(ByteSpan::new(line.start + marker_len, line.end));
-                    if rst_table_marker_len(line_text).is_some() {
-                        flush_prose_spanned(&mut current_prose, &mut prose_span, &mut regions);
-                        let leading = line_text.len() - trimmed.len();
-                        directive_indent = leading + 2;
-                        // Docutils arg_block continues until a blank or
-                        // a table border. The indented continuation
-                        // stays Structure, not a body paragraph.
-                        in_table_title = true;
-                        list_hang = Some(marker_len);
-                    } else if rst_include_marker_len(line_text).is_some() {
-                        // include / raw / literalinclude leftover: hang
-                        // same-line Prose, then freeze the indented body
-                        // (snapper-5den).
-                        flush_prose_spanned(&mut current_prose, &mut prose_span, &mut regions);
-                        let leading = line_text.len() - trimmed.len();
-                        directive_indent = leading + 2;
-                        in_directive = true;
-                    } else {
-                        list_hang = Some(marker_len);
-                    }
-                    i += 1;
-                    continue;
+                in_meta = false;
+                regions.push(SpannedRegion::structure(
+                    input,
+                    ByteSpan::new(line.start, line.start + marker_len),
+                ));
+                current_prose.push_str(line_text[marker_len..].trim());
+                prose_span = Some(ByteSpan::new(line.start + marker_len, line.end));
+                if rst_table_marker_len(line_text).is_some() {
+                    flush_prose_spanned(&mut current_prose, &mut prose_span, &mut regions);
+                    let leading = line_text.len() - trimmed.len();
+                    directive_indent = leading + 2;
+                    // Docutils arg_block continues until a blank or
+                    // a table border. The indented continuation
+                    // stays Structure, not a body paragraph.
+                    in_table_title = true;
+                    list_hang = Some(marker_len);
+                } else if rst_include_marker_len(line_text).is_some() {
+                    // include / raw / literalinclude leftover: hang
+                    // same-line Prose, then freeze the indented body
+                    // (snapper-5den).
+                    flush_prose_spanned(&mut current_prose, &mut prose_span, &mut regions);
+                    let leading = line_text.len() - trimmed.len();
+                    directive_indent = leading + 2;
+                    in_directive = true;
+                } else {
+                    list_hang = Some(marker_len);
                 }
+                i += 1;
+                continue;
             }
             regions.push(SpannedRegion::structure(input, line.span()));
             let dir_name = rst_directive_name(trimmed);
@@ -1171,6 +1171,7 @@ pub(crate) fn is_rst_comment_opener(trimmed: &str) -> bool {
 /// Comment openers pandoc's RST reader drops (zero blocks). Hyperlink
 /// targets (`.. _name:`) and footnotes (`.. [1]`) start with `..` but
 /// survive the reader, so they are not a drop.
+#[cfg_attr(not(feature = "pandoc"), allow(dead_code))]
 pub(crate) fn is_rst_dropped_comment_opener(trimmed: &str) -> bool {
     if !is_rst_comment_opener(trimmed) {
         return false;
@@ -1183,6 +1184,7 @@ pub(crate) fn is_rst_dropped_comment_opener(trimmed: &str) -> bool {
 }
 
 /// Source has an RST `..` comment that `pandoc -f rst` would delete.
+#[cfg_attr(not(feature = "pandoc"), allow(dead_code))]
 pub(crate) fn source_has_dropped_rst_comments(input: &str) -> bool {
     input
         .lines()

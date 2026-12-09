@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, SupportsInt, cast
+from typing import TYPE_CHECKING, Any
 
-from numpy_groupies.functions import complex_real_result, fill_value_key, fixed_result_types
+from numpy_groupies.functions import FUNCTIONS, complex_real_result, takes_strings
 
 if TYPE_CHECKING:
     import numpy.typing as npt
 
-    from numpy_groupies.typing import AFillValue, AScalar
+    from numpy_groupies.typing import AScalar
 
 # ---------------------------------------------------------------------------
 # the words of the complaints - one spelling for every path of the package
@@ -86,6 +86,21 @@ OBJECT_COLUMN_NOT_FOR_NUMBA = (
     "and has none for an object column, the numpy implementation takes it"
 )
 
+# the strings of numpy: a column of them is counted, ordered and handed out by
+# the functions that compute nothing with their values
+STRING_KINDS = "U"
+BYTES_KINDS = "S"
+STRINGS_NOT_TAKEN = "{func} is not defined for strings - they are counted, ordered and handed out, by: {known}"
+BYTES_NOT_TAKEN = "byte strings are not taken as values - decode them into strings (numpy's str dtype)"
+STRING_DTYPE_NEEDED = "the dtype of a result of strings is one of strings, not {dtype}"
+STRING_DTYPE_TOO_NARROW = "the dtype {dtype} is narrower than the strings of the values ({width} characters)"
+STRINGS_NOT_COMPILED = (
+    "the kernel {func} is not compiled for strings - aggregate() answers them with the numpy implementation"
+)
+FILL_IS_STRING_OF_ARRAY = "the fill value is the element of an array of strings - hand it over as str(value)"
+FILL_NOT_A_STRING = "the fill value of a result of strings is a string, not {fill!r}"
+FILL_STRING_TOO_LONG = "the fill value {fill!r} is longer than the strings of the result ({width} characters)"
+
 # the dtypes a call may have: the labels are integers, the values are numbers
 INTEGER_KINDS = "iu"
 NUMERIC_KINDS = "iufcb"
@@ -140,9 +155,40 @@ def count_dimensions(values: Any) -> int:
     return depth
 
 
+def is_string_dtype(dtype: Any) -> bool:
+    """Whether the dtype is the one of the strings of numpy - the dtype, its
+    name (``"U5"``, ``"str"``) or the python type."""
+    kind = _dtype_kind(dtype)
+    if kind is not None:
+        return kind in STRING_KINDS
+    if isinstance(dtype, str):
+        return dtype.lstrip("<>=|").startswith(("U", "str"))
+    return isinstance(dtype, type) and issubclass(dtype, str)
+
+
+def is_bytes_dtype(dtype: Any) -> bool:
+    """Whether the dtype is the one of the byte strings of numpy, or the python ``bytes``."""
+    kind = _dtype_kind(dtype)
+    if kind is not None:
+        return kind in BYTES_KINDS
+    return isinstance(dtype, type) and issubclass(dtype, bytes)
+
+
+def check_string_function(func: Any) -> None:
+    """Refuse a function that computes with its values for a column of strings.
+
+    A callable of the caller is no function of the table and is not asked: it
+    gets the strings and says itself what it makes of them.
+    """
+    if isinstance(func, str) and not takes_strings(func):
+        known = ", ".join(name for name, spec in FUNCTIONS.items() if spec.strings)
+        raise TypeError(STRINGS_NOT_TAKEN.format(func=func, known=known))
+
+
 def is_numeric_dtype(dtype: Any) -> bool:
-    """Whether the values are of a dtype the kernels can read (numba refuses
-    datetime, text and structured dtypes - a harder error than this one).
+    """Whether the values are numbers - the dtypes every function computes
+    with (strings and temporal values have rules of their own, bytes and
+    structured dtypes are refused).
     """
     kind = _dtype_kind(dtype)
     if kind is not None:
@@ -183,6 +229,18 @@ def is_complex_dtype(dtype: Any) -> bool:
     )
 
 
+# a single value stands for a column of it only where the answer needs no
+# more than the number of the rows
+SCALAR_INPUT_FUNCS = ("sum", "prod", "len")
+SCALAR_INPUT_REFUSED = "scalar inputs are supported only for 'sum', 'prod' and 'len'"
+
+
+def check_scalar_input(func: Any) -> None:
+    """Refuse a single value as the input of a function that needs the values."""
+    if func not in SCALAR_INPUT_FUNCS:
+        raise ValueError(SCALAR_INPUT_REFUSED)
+
+
 def is_scalar_input(a: Any) -> bool:
     """Whether the aggregated data is a single value instead of a sequence.
 
@@ -190,29 +248,6 @@ def is_scalar_input(a: Any) -> bool:
     would miss non-python numpy scalars like ``np.float32``.
     """
     return getattr(a, "ndim", None) == 0 or isinstance(a, (int, float, complex))
-
-
-# ---------------------------------------------------------------------------
-# the checks of the fill value of a call
-#
-# A fill value is the one argument every function takes; these checks say what
-# a result can hold, without knowing the result itself.
-
-
-def check_boolean(x: AFillValue) -> None:
-    """Refuse a fill value that is not one of the two booleans."""
-    if x not in (0, 1):
-        raise ValueError(FILL_NOT_BOOLEAN)
-
-
-def check_filling_with_none(key: str) -> None:
-    """Refuse ``None`` as fill where no result can hold it (``DEFAULT_FILL_VALUE``
-    asks for a function's default; ``None`` is only the fill of ``func='array'``).
-
-    ``key`` is the caller-resolved name in the fill value table.
-    """
-    if key not in NONE_RESULT_FUNCTIONS:
-        raise TypeError(FILL_NONE_NOT_HELD)
 
 
 # the pure python implementation computes with python objects and has no
@@ -228,105 +263,6 @@ def temporal_kind(value: Any) -> str | None:
     if isinstance(kind, str) and kind in TEMPORAL_KINDS:
         return kind
     return None
-
-
-def fill_kind_refusal(fill: str, fill_kind: str, a_dtype: Any, a_kind: str | None = None) -> TypeError:
-    """The complaint about a fill of one kind among values of another.
-
-    ``fill`` is the subject of the sentence, as far as the caller reaches the
-    value: the python call names it, the typing function of a kernel knows its
-    type only and says "the fill value".  ``a_kind`` is the kind of the values
-    where the caller had to look it up itself - of a python type, say, which
-    carries no dtype of its own.
-    """
-    fill_word = KIND_WORDS[fill_kind]
-    kind = a_kind if a_kind is not None else getattr(a_dtype, "kind", None)
-    value_word = KIND_WORDS.get(kind if isinstance(kind, str) else "?", "value")
-    return TypeError(
-        FILL_NOT_A_VALUE_OF_THESE.format(
-            fill=fill,
-            fill_kind=fill_word,
-            value_word=value_word,
-            dtype=getattr(a_dtype, "name", None) or getattr(a_dtype, "__name__", None) or "no dtype",
-        )
-    )
-
-
-# what a plain python sequence of numbers is made of, as a kind of the
-# table above: the sequence has no dtype, its values tell what it holds
-PYTHON_KINDS = {bool: "b", int: "i", float: "f", complex: "c"}
-
-
-def check_fill_kind(fill_value: AFillValue, a_dtype: Any) -> None:
-    """Refuse a date and a duration as the fill of values that hold neither.
-
-    Asked of the dtype of the *values* and not of the answer: the answer of a
-    function is often no temporal value (a count, a position, the ticks of a
-    duration) and takes a number, while the fill of a temporal column is a
-    value of that column's kind and unit.  NumPy casts the one into the other
-    anyway - five seconds into the number five, a date into its seconds since
-    the epoch - which fills no group with what the caller named.
-    """
-    fill_kind = temporal_kind(fill_value)
-    kind = getattr(a_dtype, "kind", None)
-    if not isinstance(kind, str):
-        # no dtype: the python type of the values, where one exists
-        a_type = a_dtype if isinstance(a_dtype, type) else None
-        kind = PYTHON_KINDS.get(a_type, "") if a_type is not None else ""
-    if fill_kind is None or not isinstance(kind, str):
-        # neither the fill a date and a duration, nor the dtype a kind
-        return
-    if kind not in KNOWN_KINDS or kind == fill_kind:
-        return
-    raise fill_kind_refusal(f"fill_value {fill_value!r}", fill_kind, a_dtype, kind)
-
-
-def check_fill_value_for_type(fill_value: AFillValue, target: type) -> None:
-    """Refuse a ``fill_value`` the result type cannot hold, told without numpy:
-    booleans fill with 0 or 1, counts and positions with anything int()-able.
-    """
-    if target is bool:
-        check_boolean(fill_value)
-    elif target is int:
-        try:
-            int(cast("SupportsInt", fill_value))
-        except ValueError:
-            raise ValueError(FILL_NOT_INTEGER)
-
-
-def check_fill_value_for_dtype(fill_value: AFillValue, dtype: npt.DTypeLike) -> AScalar:
-    """The fill value as the output dtype holds it - a kernel's check, without
-    the function-specific part (a nan does not fit an integer output).
-    """
-    # numpy imported here, not at the top: the module must be importable
-    # without numpy, but a dtype is one of numpy's
-    import numpy as np
-
-    out_dtype: np.dtype = np.dtype(dtype)
-    if issubclass(out_dtype.type, np.bool_) and not isinstance(fill_value, (list, tuple, np.ndarray)):
-        # a sequence fill (the sorting function) is no boolean and need not be one
-        check_boolean(fill_value)
-        return np.bool_(fill_value)
-    try:
-        return cast("AScalar", out_dtype.type(fill_value))
-    except (ValueError, TypeError, OverflowError) as err:
-        raise ValueError(FILL_NOT_CONVERTIBLE.format(dtype=out_dtype.type.__name__)) from err
-
-
-def check_fill_value(
-    fill_value: AFillValue, dtype: npt.DTypeLike, func: str | Callable[..., AScalar] | None = None
-) -> AFillValue | None:
-    if func in ("all", "any", "allnan", "anynan"):
-        check_boolean(fill_value)
-        return None
-    return check_fill_value_for_dtype(fill_value, dtype)
-
-
-def check_fixed_fill_value(func: str | Callable[..., AScalar], fill_value: AFillValue) -> None:
-    """Refuse a ``fill_value`` the fixed result type of ``func`` cannot hold."""
-    target = fixed_result_types.get(fill_value_key(func))
-    if target is not None:
-        check_fill_value_for_type(fill_value, target)
 
 
 # ---------------------------------------------------------------------------

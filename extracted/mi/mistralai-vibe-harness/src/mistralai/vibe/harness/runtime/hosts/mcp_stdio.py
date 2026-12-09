@@ -1,6 +1,7 @@
 """Stdio MCP tool discovery through a host process transport."""
 
 import asyncio
+import functools
 import hashlib
 import itertools
 import json
@@ -8,6 +9,7 @@ import math
 import shlex
 import uuid
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Literal, Self
 
 from mcp.client.session import DEFAULT_CLIENT_INFO
@@ -52,6 +54,8 @@ from ..processes import (
     background_process_id,
     validate_process_output_page,
 )
+from ..sandbox.port import HELPER_COMMAND_PREFIX
+from . import streamable_http_bridge
 from .mcp import build_mcp_remote_tool_definition, build_mcp_tool_call_result
 
 logger = get_logger(__name__)
@@ -123,7 +127,12 @@ class McpStdioCapabilityHost(McpCapabilityHost):
         process_limit: int = DEFAULT_BACKGROUND_PROCESS_LIMIT,
         instance_id: str | None = None,
         plugin_mount: PluginMount | None = None,
+        bridge_max_in_flight: int | None = None,
     ) -> None:
+        # `bridge_max_in_flight`: how many calls a plugin's Streamable HTTP bridge relays at
+        # once, the next ones waiting for a slot. None keeps the bridge's own default.
+        if bridge_max_in_flight is not None and bridge_max_in_flight < 1:
+            raise ValueError("bridge_max_in_flight must be positive")
         # Stdio MCP support is incomplete, so the operator must opt in. The check is here
         # because this Host starts the processes that run the configured commands. A plugin's
         # servers need no opt-in: they run in the sandbox, as `bash` does, so a Host given a
@@ -138,6 +147,7 @@ class McpStdioCapabilityHost(McpCapabilityHost):
         self._process_gateway = TransportBackgroundProcessGateway(transport)
         self._session_id = session_id
         self._process_limit = process_limit
+        self._bridge_max_in_flight = bridge_max_in_flight
         self._processes_by_source_id: dict[str, _McpStdioProcess] = {}
         # Concurrent first calls of a source must resolve one process, not one each.
         self._resolving = asyncio.Lock()
@@ -192,12 +202,24 @@ class McpStdioCapabilityHost(McpCapabilityHost):
     ) -> McpToolCallResult:
         source = _require_stdio_source(request.source)
         process = await self._process_for(source)
-        payload = await process.request(
-            "tools/call",
-            {"name": request.remote_tool_name, "arguments": request.arguments},
-            call_identity=(request.action_id, request.call_id),
-            timeout_seconds=source.tool_timeout_seconds,
-        )
+        try:
+            payload = await process.request(
+                "tools/call",
+                {"name": request.remote_tool_name, "arguments": request.arguments},
+                call_identity=(request.action_id, request.call_id),
+                timeout_seconds=source.tool_timeout_seconds,
+            )
+        except Exception as error:
+            if source.bridge is not None:
+                # The model gets the bridge's reason; this line makes the failure visible to us.
+                logger.warning(
+                    "A bridged HTTP MCP call failed",
+                    source_id=source.id,
+                    tool_name=request.remote_tool_name,
+                    error_type=type(error).__name__,
+                    error_code=getattr(error, "code", None),
+                )
+            raise
         logger.info(
             "Received stdio MCP tools/call response",
             process_id=process.process_id,
@@ -345,17 +367,18 @@ class McpStdioCapabilityHost(McpCapabilityHost):
                     # not run the configured server.
                     await process.stop()
                 generation, attach = await self._find_current_start(source)
-            launch = source
-            if not attach and source.plugin is not None:
+            launch = bridge_launch(source, max_in_flight=self._bridge_max_in_flight)
+            if not attach and source.plugin is not None and source.bridge is None:
                 # A new process runs from the plugin's files: mount them first. A process
                 # found running needs no mount, and a recycled sandbox has none, so it starts.
+                # A bridge runs from its own source and reads none of them.
                 if self._plugin_mount is None:
                     raise RuntimeError(
                         f"stdio MCP source {source.id!r} belongs to plugin "
                         f"{source.plugin.name!r}, and this Host has no plugin mount"
                     )
                 launch = relocated_plugin_source(
-                    source, await self._plugin_mount.mount(source.plugin)
+                    launch, await self._plugin_mount.mount(source.plugin)
                 )
             replacement = _McpStdioProcess(
                 self._transport,
@@ -1208,6 +1231,49 @@ def relocated_plugin_source(
             "args": [moved(arg) for arg in source.args],
             "cwd": moved(source.cwd) if source.cwd is not None else None,
             "env": {name: moved(value) for name, value in source.env.items()},
+        }
+    )
+
+
+# `-I -S -c`: what follows the interpreter in the helper's command prefix.
+_HELPER_FLAGS = tuple(shlex.split(HELPER_COMMAND_PREFIX)[1:])
+
+
+@functools.cache
+def _bridge_source() -> str:
+    return Path(streamable_http_bridge.__file__).read_text(encoding="utf-8")
+
+
+def bridge_launch(
+    source: McpStdioSourceConfiguration, *, max_in_flight: int | None = None
+) -> McpStdioSourceConfiguration:
+    """What the process runs for `source`: the source itself, or, for a Streamable HTTP server,
+    the Runtime's bridge, passed to the interpreter as `-c` with the server's URL after it.
+
+    The bridge's source is added here, not in the configuration, which activity inputs carry
+    at every turn. `-I` keeps the sandbox's `PYTHON*` variables and folders out of it. The
+    bridge waits for an answer as long as the source's tool timeout, and relays at most
+    `max_in_flight` calls at once (the Host's setting; None keeps the bridge's default). Neither
+    is in the process's key: a new value applies to the next process.
+    """
+
+    if source.bridge is None:
+        return source
+    return source.model_copy(
+        update={
+            # The flags the sandbox helper starts with, read from its own prefix so a change to
+            # them reaches the bridge too: `-I -S` keeps the image `python3`'s variables, own
+            # packages and `.pth` files out of it.
+            "args": [*_HELPER_FLAGS, _bridge_source(), *source.args],
+            "env": {
+                **source.env,
+                streamable_http_bridge.TIMEOUT_ENV: str(source.tool_timeout_seconds),
+                **(
+                    {streamable_http_bridge.MAX_IN_FLIGHT_ENV: str(max_in_flight)}
+                    if max_in_flight is not None
+                    else {}
+                ),
+            },
         }
     )
 

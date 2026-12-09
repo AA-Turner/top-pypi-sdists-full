@@ -176,6 +176,12 @@ class OpenShellStub:
     Disabled unless the gateway sets enable_secret_reveal. Only directly
     authenticated mTLS operators may call this method. Every call is audited.
     """
+    SetSecretRefreshUse: _grpc.UnaryUnaryMultiCallable[_openshell_pb2.SetSecretRefreshUseRequest, _openshell_pb2.SecretResponse]
+    """Replace a workspace secret's allowed token endpoints without reading or
+    rewriting its value. Disabled unless the gateway sets
+    enable_secret_endpoint_updates. Only directly authenticated mTLS operators
+    may call this method. Every call is audited.
+    """
     GetSandboxConfig: _grpc.UnaryUnaryMultiCallable[_sandbox_pb2.GetSandboxConfigRequest, _sandbox_pb2.GetSandboxConfigResponse]
     """Get sandbox settings by id (called by users, and by supervisors at startup
     and in their poll loop). A supervisor whose session pushes configuration
@@ -478,6 +484,12 @@ class OpenShellAsyncStub(OpenShellStub):
     """Return a workspace secret's plaintext value to a control-plane caller.
     Disabled unless the gateway sets enable_secret_reveal. Only directly
     authenticated mTLS operators may call this method. Every call is audited.
+    """
+    SetSecretRefreshUse: _aio.UnaryUnaryMultiCallable[_openshell_pb2.SetSecretRefreshUseRequest, _openshell_pb2.SecretResponse]  # type: ignore[assignment]
+    """Replace a workspace secret's allowed token endpoints without reading or
+    rewriting its value. Disabled unless the gateway sets
+    enable_secret_endpoint_updates. Only directly authenticated mTLS operators
+    may call this method. Every call is audited.
     """
     GetSandboxConfig: _aio.UnaryUnaryMultiCallable[_sandbox_pb2.GetSandboxConfigRequest, _sandbox_pb2.GetSandboxConfigResponse]  # type: ignore[assignment]
     """Get sandbox settings by id (called by users, and by supervisors at startup
@@ -1040,6 +1052,17 @@ class OpenShellServicer:
         authenticated mTLS operators may call this method. Every call is audited.
         """
 
+    def SetSecretRefreshUse(
+        self,
+        request: _openshell_pb2.SetSecretRefreshUseRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_openshell_pb2.SecretResponse, _abc.Awaitable[_openshell_pb2.SecretResponse]]:
+        """Replace a workspace secret's allowed token endpoints without reading or
+        rewriting its value. Disabled unless the gateway sets
+        enable_secret_endpoint_updates. Only directly authenticated mTLS operators
+        may call this method. Every call is audited.
+        """
+
     def GetSandboxConfig(
         self,
         request: _sandbox_pb2.GetSandboxConfigRequest,
@@ -1410,36 +1433,45 @@ class OpenShellServicer:
 def add_OpenShellServicer_to_server(servicer: OpenShellServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...
 
 class ServiceDiscoveryStub:
-    """Application ingress consumers discover routes independently of sandbox management."""
+    """Experimental: application ingress consumers discover routes independently of sandbox
+    management. The installation-report contract requires coordinated gateway,
+    supervisor, and discovery-consumer upgrades; mixed lease/report versions are unsupported.
+    """
 
     @_typing.overload
     def __new__(cls, channel: _grpc.Channel) -> _Self: ...
     @_typing.overload
     def __new__(cls, channel: _aio.Channel) -> ServiceDiscoveryAsyncStub: ...
     GetServiceRouteSnapshot: _grpc.UnaryUnaryMultiCallable[_openshell_pb2.GetServiceRouteSnapshotRequest, _openshell_pb2.GetServiceRouteSnapshotResponse]
-    """Read installed, unexpired application routes in one explicit workspace."""
+    """Read installed application routes; expires_at is a consumer refresh hint."""
     WatchServiceRoutes: _grpc.UnaryStreamMultiCallable[_openshell_pb2.WatchServiceRoutesRequest, _openshell_pb2.WatchServiceRoutesResponse]
     """Full replacement views; reauthorize during the bounded watch lifetime."""
 
 @_typing.type_check_only
 class ServiceDiscoveryAsyncStub(ServiceDiscoveryStub):
-    """Application ingress consumers discover routes independently of sandbox management."""
+    """Experimental: application ingress consumers discover routes independently of sandbox
+    management. The installation-report contract requires coordinated gateway,
+    supervisor, and discovery-consumer upgrades; mixed lease/report versions are unsupported.
+    """
 
     def __init__(self, channel: _aio.Channel) -> None: ...
     GetServiceRouteSnapshot: _aio.UnaryUnaryMultiCallable[_openshell_pb2.GetServiceRouteSnapshotRequest, _openshell_pb2.GetServiceRouteSnapshotResponse]  # type: ignore[assignment]
-    """Read installed, unexpired application routes in one explicit workspace."""
+    """Read installed application routes; expires_at is a consumer refresh hint."""
     WatchServiceRoutes: _aio.UnaryStreamMultiCallable[_openshell_pb2.WatchServiceRoutesRequest, _openshell_pb2.WatchServiceRoutesResponse]  # type: ignore[assignment]
     """Full replacement views; reauthorize during the bounded watch lifetime."""
 
 class ServiceDiscoveryServicer:
-    """Application ingress consumers discover routes independently of sandbox management."""
+    """Experimental: application ingress consumers discover routes independently of sandbox
+    management. The installation-report contract requires coordinated gateway,
+    supervisor, and discovery-consumer upgrades; mixed lease/report versions are unsupported.
+    """
 
     def GetServiceRouteSnapshot(
         self,
         request: _openshell_pb2.GetServiceRouteSnapshotRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_openshell_pb2.GetServiceRouteSnapshotResponse, _abc.Awaitable[_openshell_pb2.GetServiceRouteSnapshotResponse]]:
-        """Read installed, unexpired application routes in one explicit workspace."""
+        """Read installed application routes; expires_at is a consumer refresh hint."""
 
     def WatchServiceRoutes(
         self,

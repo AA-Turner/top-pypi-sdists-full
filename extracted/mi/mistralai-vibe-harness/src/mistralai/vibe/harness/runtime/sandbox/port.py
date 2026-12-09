@@ -18,6 +18,7 @@ import shlex
 import signal
 import sys
 from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol
 
 from pydantic import Field, JsonValue, field_validator, model_validator
@@ -25,6 +26,8 @@ from pydantic import Field, JsonValue, field_validator, model_validator
 from ... import sandbox_helpers
 from ...core import protocol as core_protocol
 from ...sandbox_helpers import installed as installed_helper
+from ...sandbox_helpers.partial_result_frames import remove_frames
+from ...sandbox_helpers.shell import COMMAND_MARKER_ENV
 from ...session_values import EXPERIMENTAL
 from ..logging import get_logger
 from ..model import RuntimeModel
@@ -56,6 +59,21 @@ from .partial_results import (
     show_command_partial_results_at,
 )
 from .provisioning import SandboxProvisioningError
+from .recovery import (
+    NAMED_PROGRAMS,
+    PROCESS_RESET_OPERATION_NAME,
+    ProcessReset,
+    ProcessResetReport,
+    SandboxExhaustion,
+    SandboxRecoverySettings,
+    kept_notice,
+    open_file_limit,
+    record_unhealthy_sandbox,
+    recovery_notice,
+    reset_meanwhile_notice,
+    sandbox_exhaustion,
+    unrecovered_here_notice,
+)
 
 logger = get_logger(__name__)
 
@@ -69,6 +87,7 @@ class SandboxTransportSettings(RuntimeModel):
     """Workflow infrastructure reserves around a portable helper request."""
 
     transport_reserve_seconds: Annotated[int, Field(ge=1, le=MAX_TRANSPORT_RESERVE_SECONDS)] = 5
+    recovery: SandboxRecoverySettings = Field(default_factory=SandboxRecoverySettings)
 
 
 class SandboxExecuteRequest(RuntimeModel):
@@ -458,11 +477,25 @@ class SandboxHelperRoute(SandboxToolExecutor):
         reads_partial_results: bool,
         calls: SandboxCalls,
         command_environment: core_protocol.CommandEnvironment | None = None,
+        process_reset: ProcessReset = "none",
+        unnamed_signal_exits: bool = False,
     ) -> None:
+        """``process_reset`` says who stops the commands' processes of a sandbox that can no longer
+        start processes: this route only for the Session that owns a sandbox of its own
+        (``SandboxProcessReset``). ``unnamed_signal_exits`` says the sandbox reports a helper
+        killed by a signal as exit code -1 (``SandboxUnnamedSignalExit``)."""
+
         self._sandbox = sandbox
         self._settings = settings
         self._reads_partial_results = reads_partial_results
         self._calls = calls
+        self._process_reset = process_reset
+        self._unnamed_signal_exits = unnamed_signal_exits
+        # One process reset at a time; a call that started before another call's reset ended runs
+        # again without one.
+        self._reset_lock = asyncio.Lock()
+        self._resets = 0
+        self._last_reset: tuple[SandboxExhaustion, ProcessResetReport] | None = None
         # The Windows shell the Session's command environment names, which Core describes to
         # the model: `bash` runs in it, as background processes do.
         self._windows_shell: str | None = (
@@ -514,19 +547,26 @@ class SandboxHelperRoute(SandboxToolExecutor):
             async with self._requests.command(request.operation, payload, cwd=workspace) as command:
                 operation_may_have_run = True
                 try:
+                    execute_request = SandboxExecuteRequest(
+                        command=command,
+                        operation_name=request.name,
+                        arguments=effective_arguments,
+                        cwd=workspace,
+                        timeout_seconds=execution_timeout_seconds,
+                        retry_mode=request.retry_mode,
+                        stop_process_group_on_cancel=True,
+                    )
+                    # The helper fails as the command starts: a reset that ends after this call
+                    # started may already have freed the sandbox for it.
+                    resets = self._resets
                     # Only the command that asked the helper for frames reads them.
                     with show_command_partial_results_at(partial_results):
-                        result = await self._requests.execute(
-                            SandboxExecuteRequest(
-                                command=command,
-                                operation_name=request.name,
-                                arguments=effective_arguments,
-                                cwd=workspace,
-                                timeout_seconds=execution_timeout_seconds,
-                                retry_mode=request.retry_mode,
-                                stop_process_group_on_cancel=True,
-                            )
+                        result = await self._run_helper(request, execute_request)
+                        recovery = await self._recover(
+                            request, execute_request, result, resets=resets
                         )
+                    if isinstance(recovery, ToolExecutionFailed):
+                        return recovery
                 except HelperInstallError as error:
                     # The install runs before the operation: it fails as a staging step does.
                     operation_may_have_run = False
@@ -580,17 +620,22 @@ class SandboxHelperRoute(SandboxToolExecutor):
             if failure is None:
                 raise
             return failure
+        tool_result = self._tool_result(request, recovery.result)
+        if recovery.notice is None:
+            return tool_result
+        return _with_notice(tool_result, recovery.notice)
+
+    def _tool_result(
+        self, request: SandboxToolRequest, result: SandboxExecuteResult
+    ) -> ToolExecutionResult:
         if result.exit_code != 0:
-            logger.warning(
-                "Sandbox helper exited before reporting a result",
-                exit_code=result.exit_code,
-                operation=request.operation,
-                tool=request.name,
-                error_type="SandboxHelperExited",
-            )
             if result.exit_code in _HELPER_NOT_STARTED_EXIT_CODES:
                 return _build_helper_not_started_failure(result)
-            return _build_helper_exit_failure(result, retry_mode=request.retry_mode)
+            return _build_helper_exit_failure(
+                result,
+                retry_mode=request.retry_mode,
+                unnamed_signal_exits=self._unnamed_signal_exits,
+            )
         try:
             return fail_invalid_image_data(
                 ToolExecutionResultAdapter.validate_json(result.stdout).model_copy(
@@ -605,6 +650,242 @@ class SandboxHelperRoute(SandboxToolExecutor):
                 error_type="SandboxHelperInvalidResponse",
             )
             return _build_helper_invalid_response_failure(error, retry_mode=request.retry_mode)
+
+    async def _run_helper(
+        self, request: SandboxToolRequest, execute_request: SandboxExecuteRequest
+    ) -> SandboxExecuteResult:
+        result = await self._requests.execute(execute_request)
+        if result.exit_code != 0:
+            logger.warning(
+                "Sandbox helper exited before reporting a result",
+                exit_code=result.exit_code,
+                operation=request.operation,
+                tool=request.name,
+                error_type="SandboxHelperExited",
+                exhaustion=sandbox_exhaustion(result.exit_code, result.stderr),
+                stderr_tail=_stderr_tail(result.stderr),
+            )
+        return result
+
+    async def _recover(
+        self,
+        request: SandboxToolRequest,
+        execute_request: SandboxExecuteRequest,
+        result: SandboxExecuteResult,
+        *,
+        resets: int,
+    ) -> "_Recovery | ToolExecutionFailed":
+        """Recover a sandbox that can no longer start processes, then run the call again.
+
+        Only the helper's own signal that it did not start the call starts it (`recovery`). The
+        sandbox's processes are stopped, then the call runs once more: it did not run, so even an
+        at-most-once call may. When the reset fails, or the call fails the same way again, the
+        sandbox and its files are kept and the call fails, saying what was tried: a sandbox that
+        cannot start processes cannot take a checkpoint either, so a replacement would lose its
+        newest files. A process's own open file limit is never reset: no other process holds it.
+        """
+
+        if result.exit_code == 0:
+            return _Recovery(result, self._reset_meanwhile_notice(request, resets))
+        exhaustion = sandbox_exhaustion(result.exit_code, result.stderr)
+        if exhaustion == "emfile":
+            record_unhealthy_sandbox(exhaustion, "open_file_limit")
+            return _build_open_file_limit_failure(open_file_limit(result.stderr))
+        if exhaustion is None:
+            return _Recovery(result, self._reset_meanwhile_notice(request, resets))
+        if self._process_reset != "this_session":
+            # A borrower, or a sandbox whose processes may not be stopped: only the Session that
+            # owns a sandbox of its own frees it, so retrying this call would fail the same way.
+            record_unhealthy_sandbox(exhaustion, "not_reset")
+            return _build_not_recovered_here_failure(
+                exhaustion, borrowed=self._process_reset == "owning_session"
+            )
+        report = await self._reset_processes(
+            request, execute_request.cwd, exhaustion, resets=resets
+        )
+        if report is None:
+            return _keep_sandbox(request, result, exhaustion, None)
+        # The helper did not start the operation, so even an at-most-once call may run again.
+        retried = await self._run_helper(request, execute_request)
+        retried_exhaustion = sandbox_exhaustion(retried.exit_code, retried.stderr)
+        if retried_exhaustion == "emfile":
+            # A process's own limit, which no new sandbox frees either.
+            record_unhealthy_sandbox(retried_exhaustion, "open_file_limit")
+            return _build_open_file_limit_failure(open_file_limit(retried.stderr))
+        if retried_exhaustion is not None:
+            return _keep_sandbox(request, retried, exhaustion, report)
+        record_unhealthy_sandbox(exhaustion, "retried")
+        return _Recovery(retried, recovery_notice(exhaustion, report))
+
+    async def _reset_processes(
+        self,
+        request: SandboxToolRequest,
+        cwd: str,
+        exhaustion: SandboxExhaustion,
+        *,
+        resets: int,
+    ) -> ProcessResetReport | None:
+        """Stop the sandbox's processes, or reuse a reset another call made since this call
+        started; return what the reset saw and stopped, or None when it could not run."""
+
+        async with self._reset_lock:
+            if self._resets != resets and self._last_reset is not None:
+                return self._last_reset[1]
+            report = await self._run_process_reset(request, cwd, exhaustion)
+            if report is not None:
+                self._resets += 1
+                self._last_reset = (exhaustion, report)
+            return report
+
+    def _reset_meanwhile_notice(self, request: SandboxToolRequest, resets: int) -> str | None:
+        """Tell the model that another call's reset ran while this command ran: it may have
+        stopped this command's processes too."""
+
+        if request.operation != "bash" or self._resets == resets or self._last_reset is None:
+            return None
+        return reset_meanwhile_notice(*self._last_reset, resets=self._resets - resets)
+
+    async def _run_process_reset(
+        self, request: SandboxToolRequest, cwd: str, exhaustion: SandboxExhaustion
+    ) -> ProcessResetReport | None:
+        settings = self._settings.recovery
+        command = build_process_reset_command(settings)
+        # One interpreter process that starts nothing itself: what a sandbox that cannot start
+        # processes is most likely to still run. It may not start either, so it is tried again
+        # after a pause.
+        for attempt in range(1, settings.reset_attempts + 1):
+            if attempt > 1:
+                await asyncio.sleep(settings.reset_retry_delay_seconds)
+            # Only an exit, a timeout's too, says the reset did not work in the sandbox. Any error
+            # raised, such as a cancellation, a lost sandbox or a refused call, ends the call as it
+            # would any sandbox call's, not as a failed reset.
+            with show_command_partial_results_at(None):
+                reset = await self._sandbox.execute(
+                    SandboxExecuteRequest(
+                        command=command,
+                        operation_name=PROCESS_RESET_OPERATION_NAME,
+                        arguments={},
+                        cwd=cwd,
+                        timeout_seconds=_HOST_STEP_TIMEOUT_SECONDS,
+                        retry_mode="retry_safe",
+                    )
+                )
+            report = _process_reset_report(reset)
+            if report is None:
+                logger.warning(
+                    "sandbox_soft_reset_attempt_failed",
+                    tool=request.name,
+                    exhaustion=exhaustion,
+                    attempt=attempt,
+                    exit_code=reset.exit_code,
+                    stderr_tail=_stderr_tail(reset.stderr),
+                )
+                continue
+            logger.warning(
+                "sandbox_unhealthy_detected",
+                tool=request.name,
+                exhaustion=exhaustion,
+                file_nr=report.file_nr,
+                process_count=report.processes,
+                top_open_files=[entry.model_dump() for entry in report.top_open_files],
+            )
+            logger.warning(
+                "sandbox_soft_reset",
+                tool=request.name,
+                exhaustion=exhaustion,
+                success=True,
+                attempt=attempt,
+                stopped=report.stopped,
+                stopped_programs=[entry.model_dump() for entry in report.stopped_programs],
+                not_permitted=report.not_permitted,
+            )
+            return report
+        logger.warning(
+            "sandbox_soft_reset",
+            tool=request.name,
+            exhaustion=exhaustion,
+            success=False,
+            attempt=settings.reset_attempts,
+        )
+        return None
+
+
+def _keep_sandbox(
+    request: SandboxToolRequest,
+    result: SandboxExecuteResult,
+    exhaustion: SandboxExhaustion,
+    report: ProcessResetReport | None,
+) -> ToolExecutionFailed:
+    """Fail a call the reset could not recover, and keep the sandbox and its files: the Session
+    recovers it when it goes idle and releases it."""
+
+    logger.warning(
+        "sandbox_unhealthy_not_recovered",
+        tool=request.name,
+        exhaustion=exhaustion,
+        exit_code=result.exit_code,
+    )
+    record_unhealthy_sandbox(exhaustion, "failed")
+    return build_tool_execution_failure(
+        kept_notice(exhaustion, report),
+        code="sandbox_helper_failed",
+        details={"exhaustion": exhaustion, "exit_code": result.exit_code},
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Recovery:
+    """The helper run a call's result comes from, and what the model is told of a recovery."""
+
+    result: SandboxExecuteResult
+    notice: str | None = None
+
+
+def _process_reset_report(result: SandboxExecuteResult) -> ProcessResetReport | None:
+    if result.exit_code != 0:
+        return None
+    try:
+        return ProcessResetReport.model_validate_json(result.stdout)
+    except ValueError:
+        return None
+
+
+def _stderr_tail(stderr: str) -> str:
+    return remove_frames(stderr).strip()[-_HELPER_STDERR_TAIL_CHARS:]
+
+
+def _with_notice[ResultT: ToolExecutionResult](
+    result: ResultT, notice: str, *, first: bool = False
+) -> ResultT:
+    """``result`` with ``notice`` where the model reads it, without changing its outcome.
+
+    The model reads a result's content when it has some, in place of the rest. Otherwise a
+    failure's message carries it, ``first`` before what the message says, and a success's output:
+    at the end of a command's ``stderr``, as the helper's own notes are, or as ``notice``.
+    """
+
+    if result.content:
+        block = core_protocol.TextContentBlock(text=notice)
+        content = [block, *result.content] if first else [*result.content, block]
+        return result.model_copy(update={"content": content})
+    if isinstance(result, ToolExecutionFailed):
+        message = (
+            f"{notice} {result.failure.message}" if first else f"{result.failure.message} {notice}"
+        )
+        return result.model_copy(
+            update={"failure": result.failure.model_copy(update={"message": message})}
+        )
+    output = result.output
+    if isinstance(output, dict):
+        stderr = output.get("stderr")
+        if isinstance(stderr, str):
+            noted = {**output, "stderr": f"{stderr}\n{notice}" if stderr else notice}
+        else:
+            noted = {**output, "notice": notice}
+        return result.model_copy(update={"output": noted})
+    if isinstance(output, str):
+        return result.model_copy(update={"output": f"{output}\n{notice}" if output else notice})
+    return result.model_copy(update={"content": [core_protocol.TextContentBlock(text=notice)]})
 
 
 class _SandboxCommandPort(Protocol):
@@ -814,6 +1095,8 @@ class SandboxTools:
         command_environment: core_protocol.CommandEnvironment | None = None,
         *,
         calls: SandboxCalls,
+        process_reset: ProcessReset = "none",
+        unnamed_signal_exits: bool = False,
     ) -> None:
         resolved_settings = settings or SandboxTransportSettings()
         helper = SandboxHelperRoute(
@@ -822,6 +1105,8 @@ class SandboxTools:
             reads_partial_results=reads_partial_results,
             command_environment=command_environment,
             calls=calls,
+            process_reset=process_reset,
+            unnamed_signal_exits=unnamed_signal_exits,
         )
         self._handlers = build_sandbox_tool_handlers(helper, bash_guard=bash_guard)
         self._filesystem = SandboxFilesystemHandler(helper)
@@ -1098,7 +1383,122 @@ with open(sys.argv[1], "r+", encoding="ascii") as handle:
 """
 
 
-_STAGING_SCRIPTS = (_CREATE_REQUEST_FILE, _REMOVE_REQUEST_FILE, _WRITE_REQUEST_CHUNK)
+# Stops the processes the tools' commands started, those whose environment holds `marker`, and
+# prints a `ProcessResetReport`: what the sandbox held before, and what it stopped. It sends
+# SIGTERM, and SIGKILL after `grace` seconds to those still running, then does the same to those
+# started meanwhile. That includes the commands of the other calls and Sessions that share the
+# sandbox: they cannot run either. It opens one file at a time and starts no process, so it can
+# run where nothing else starts.
+_RESET_PROCESSES = """
+import errno, json, os, signal, sys, time
+config = json.loads(sys.argv[1])
+proc, marker = config["proc"], config["marker"].encode()
+sent, refused = set(), set()
+fatal = {getattr(errno, name) for name in config["fatal"]}
+def readable(error):
+    # Still full: fail, so that the host tries again or replaces the sandbox.
+    if error.errno in fatal:
+        raise error
+def read(path):
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError as error:
+        readable(error)
+        return None
+def scan():
+    found = {}
+    for name in os.listdir(proc):
+        stat = read(proc + "/" + name + "/stat") if name.isdigit() else None
+        if stat:
+            head, _, tail = stat.rpartition(b")")
+            program = head.partition(b"(")[2].decode(errors="replace")
+            found[int(name)] = (tail.split()[0] == b"Z", program)
+    return found
+def marked(pid):
+    return marker in (read(proc + "/" + str(pid) + "/environ") or b"").split(b"\\0")
+def targets(found):
+    kept = (1, os.getpid())
+    return [pid for pid, (dead, _) in found.items() if not (dead or pid in kept) and marked(pid)]
+def running(pid):
+    stat = read(proc + "/" + str(pid) + "/stat")
+    return bool(stat) and stat.rpartition(b")")[2].split()[0] != b"Z"
+def stop(pids, number):
+    for pid in pids:
+        try:
+            os.kill(pid, number)
+            sent.add(pid)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            refused.add(pid)
+def wait(pids):
+    deadline = time.monotonic() + config["grace"]
+    while time.monotonic() < deadline and any(running(pid) for pid in pids if pid in sent):
+        time.sleep(0.05)
+def end(pids):
+    stop(pids, signal.SIGTERM)
+    wait(pids)
+    stop([pid for pid in pids if pid in sent and running(pid)], signal.SIGKILL)
+    wait(pids)
+def open_files(pid):
+    try:
+        return len(os.listdir(proc + "/" + str(pid) + "/fd"))
+    except OSError as error:
+        readable(error)
+        return None
+file_nr = read(proc + "/sys/fs/file-nr")
+before = scan()
+files = [(count, pid) for pid in before if (count := open_files(pid)) is not None]
+first = targets(before)
+end(first)
+after = scan()
+end([pid for pid in targets(after) if pid not in before])
+counts = {}
+for pid in sent:
+    program = (before.get(pid) or after[pid])[1]
+    counts[program] = counts.get(program, 0) + 1
+print(json.dumps({
+    "file_nr": [int(value) for value in file_nr.split()] if file_nr else None,
+    "processes": len(before),
+    "top_open_files": [
+        {"pid": pid, "program": before[pid][1], "open_files": count}
+        for count, pid in sorted(files, reverse=True)[: config["top"]]
+    ],
+    "stopped": len(sent),
+    "stopped_programs": [
+        {"program": program, "count": count}
+        for program, count in sorted(counts.items(), key=lambda item: -item[1])[: config["named"]]
+    ],
+    "not_permitted": len(refused),
+}))
+"""
+
+
+# The errors on which the reset fails instead of skipping the file it could not read: the sandbox
+# is still full, and a partial view would stop too few processes.
+_RESET_FATAL_ERRORS = ("ENFILE", "EMFILE", "ENOMEM")
+
+
+def build_process_reset_command(settings: SandboxRecoverySettings, *, proc: str = "/proc") -> str:
+    """Build the command that stops the processes the tools' commands started in the sandbox, and
+    prints a ``ProcessResetReport``.
+
+    ``proc`` is where it reads the processes: ``/proc`` in a Linux sandbox.
+    """
+
+    config = {
+        "proc": proc,
+        "marker": f"{COMMAND_MARKER_ENV}=1",
+        "grace": settings.stop_grace_seconds,
+        "top": settings.reported_processes,
+        "named": NAMED_PROGRAMS,
+        "fatal": list(_RESET_FATAL_ERRORS),
+    }
+    return _python_command(_RESET_PROCESSES, json.dumps(config, separators=(",", ":")))
+
+
+_HOST_SCRIPTS = (_CREATE_REQUEST_FILE, _REMOVE_REQUEST_FILE, _WRITE_REQUEST_CHUNK, _RESET_PROCESSES)
 
 
 def _python_command(script: str, *arguments: str) -> str:
@@ -1121,7 +1521,7 @@ def _compact(script: str) -> str:
 
 def helper_command_on(python: str, command: str) -> str:
     """Return ``command`` run on the interpreter ``python`` in place of the image's `python3`,
-    when the host built it to install or run the helper, or to stage a request.
+    when the host built it to install or run the helper, to stage a request or to reset processes.
 
     ``python`` is one the sandbox names for the helper, such as the worker's own, so the
     helper in its own packages runs. Any other command comes back unchanged.
@@ -1133,7 +1533,8 @@ def helper_command_on(python: str, command: str) -> str:
 
 
 def is_helper_command(command: str) -> bool:
-    """Whether the host built ``command`` to install or run the helper, or to stage a request.
+    """Whether the host built ``command`` to install or run the helper, to stage a request, or to
+    reset the sandbox's processes.
 
     It matches the host's own trusted scripts, not the ``HELPER_COMMAND_PREFIX`` they start
     with, so a command of the agent's own that starts the same way is never taken for a helper.
@@ -1143,7 +1544,7 @@ def is_helper_command(command: str) -> bool:
         return True
     if command.startswith(f"{build_helper_run_command()} "):
         return True
-    return any(command.startswith(_python_command(script) + " ") for script in _STAGING_SCRIPTS)
+    return any(command.startswith(_python_command(script) + " ") for script in _HOST_SCRIPTS)
 
 
 def _staging_chunk_bytes(script: str, *arguments: str) -> int:
@@ -1183,6 +1584,7 @@ def build_helper_command(
 
 _HELPER_NOT_STARTED_EXIT_CODES = frozenset({126, 127})
 _SHELL_SIGNAL_EXIT_OFFSET = 128
+_UNNAMED_SIGNAL_EXIT_CODE = -1
 _HELPER_STDERR_TAIL_CHARS = 2_000
 
 
@@ -1199,6 +1601,34 @@ def _build_helper_not_started_failure(result: SandboxExecuteResult) -> ToolExecu
         f" {stderr or '<empty stderr>'}. Trying again is unlikely to help.",
         code="sandbox_helper_failed",
         details={"exit_code": result.exit_code},
+    )
+
+
+def _build_open_file_limit_failure(limit: int | None) -> ToolExecutionFailed:
+    """Report a command the helper could not start within a process's open file limit: no reset
+    or new sandbox frees it, so the call fails, and says what would."""
+
+    allowed = f"{limit} files" if limit is not None else "too few files"
+    return build_tool_execution_failure(
+        f"The sandbox could not start the command, so it did not run: a process there may open "
+        f"only {allowed} (`ulimit -n`), which the sandbox tool needs more than. Stopping other "
+        "processes or replacing the sandbox cannot help. Tell the user that the sandbox's open "
+        "file limit must be raised.",
+        code="sandbox_helper_failed",
+        details={"exhaustion": "emfile", "open_file_limit": limit},
+    )
+
+
+def _build_not_recovered_here_failure(
+    exhaustion: SandboxExhaustion, *, borrowed: bool
+) -> ToolExecutionFailed:
+    """Report a command that did not start on an exhausted sandbox this Session does not recover:
+    retrying fails the same way, so the call says not to."""
+
+    return build_tool_execution_failure(
+        unrecovered_here_notice(exhaustion, borrowed=borrowed),
+        code="sandbox_helper_failed",
+        details={"exhaustion": exhaustion},
     )
 
 
@@ -1303,6 +1733,7 @@ def _build_helper_exit_failure(
     result: SandboxExecuteResult,
     *,
     retry_mode: SandboxToolRetryMode,
+    unnamed_signal_exits: bool,
 ) -> ToolExecutionFailed:
     """Report a helper process that died before reporting a result as a tool failure.
 
@@ -1313,7 +1744,14 @@ def _build_helper_exit_failure(
     """
 
     decoded = _decode_exit_signal(result.exit_code)
-    if decoded is None:
+    if unnamed_signal_exits and result.exit_code == _UNNAMED_SIGNAL_EXIT_CODE:
+        # The signal may be the out-of-memory killer's.
+        message = (
+            f"The sandbox helper running this tool was killed by a signal (exit code"
+            f" {result.exit_code}), most likely by the sandbox running out of memory or by a"
+            " command that killed it."
+        )
+    elif decoded is None:
         stderr = result.stderr.strip()[-_HELPER_STDERR_TAIL_CHARS:] or "<empty stderr>"
         message = (
             f"The sandbox helper running this tool exited with code {result.exit_code}: {stderr}."
@@ -1363,6 +1801,7 @@ __all__ = [
     "WorkflowSandboxUnavailableError",
     "SandboxTools",
     "build_helper_command",
+    "build_process_reset_command",
     "build_sandbox_lost_failure",
     "build_sandbox_command_preparation_failure",
     "sandbox_command_preparation_failure_message",

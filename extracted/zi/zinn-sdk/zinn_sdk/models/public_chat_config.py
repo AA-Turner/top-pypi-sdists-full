@@ -11,6 +11,8 @@ from ..models.public_chat_config_position import PublicChatConfigPosition
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.public_chat_config_prechat import PublicChatConfigPrechat
+    from ..models.public_chat_config_proactive import PublicChatConfigProactive
     from ..models.public_chat_config_strings import PublicChatConfigStrings
     from ..models.public_chat_desk import PublicChatDesk
 
@@ -36,6 +38,10 @@ class PublicChatConfig:
         logo_url (str | Unset): The customer's logo for the chat header, or empty. Served only when the chat is on
             Premium, the same tier gate as `branding`.
         ai_enabled (bool | Unset):
+        prechat (PublicChatConfigPrechat | Unset): Present only when the form is switched on AND the tier includes it
+            (Premium): the widget asks name, email and question before the first message.
+        proactive (PublicChatConfigProactive | Unset): Present only when a proactive bubble is set AND the tier includes
+            it (Premium). Shown on the page only, `after` seconds in, when the path contains `path`.
         strings (PublicChatConfigStrings | Unset): The widget's own words in the visitor's language (`?locale=`).
         desk (PublicChatDesk | Unset): Present only on OUR OWN chat (zinndigital.com and the product sites): the extra
             routes the launcher offers — a ticket form and links — and the Turnstile site key the ticket form must solve
@@ -51,6 +57,8 @@ class PublicChatConfig:
     position: PublicChatConfigPosition | Unset = UNSET
     logo_url: str | Unset = UNSET
     ai_enabled: bool | Unset = UNSET
+    prechat: PublicChatConfigPrechat | Unset = UNSET
+    proactive: PublicChatConfigProactive | Unset = UNSET
     strings: PublicChatConfigStrings | Unset = UNSET
     desk: PublicChatDesk | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -75,6 +83,14 @@ class PublicChatConfig:
         logo_url = self.logo_url
 
         ai_enabled = self.ai_enabled
+
+        prechat: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.prechat, Unset):
+            prechat = self.prechat.to_dict()
+
+        proactive: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.proactive, Unset):
+            proactive = self.proactive.to_dict()
 
         strings: dict[str, Any] | Unset = UNSET
         if not isinstance(self.strings, Unset):
@@ -105,6 +121,10 @@ class PublicChatConfig:
             field_dict["logo_url"] = logo_url
         if ai_enabled is not UNSET:
             field_dict["ai_enabled"] = ai_enabled
+        if prechat is not UNSET:
+            field_dict["prechat"] = prechat
+        if proactive is not UNSET:
+            field_dict["proactive"] = proactive
         if strings is not UNSET:
             field_dict["strings"] = strings
         if desk is not UNSET:
@@ -114,6 +134,8 @@ class PublicChatConfig:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.public_chat_config_prechat import PublicChatConfigPrechat  # noqa: PLC0415
+        from ..models.public_chat_config_proactive import PublicChatConfigProactive  # noqa: PLC0415
         from ..models.public_chat_config_strings import PublicChatConfigStrings  # noqa: PLC0415
         from ..models.public_chat_desk import PublicChatDesk  # noqa: PLC0415
 
@@ -141,6 +163,20 @@ class PublicChatConfig:
 
         ai_enabled = d.pop("ai_enabled", UNSET)
 
+        _prechat = d.pop("prechat", UNSET)
+        prechat: PublicChatConfigPrechat | Unset
+        if isinstance(_prechat, Unset):
+            prechat = UNSET
+        else:
+            prechat = PublicChatConfigPrechat.from_dict(_prechat)
+
+        _proactive = d.pop("proactive", UNSET)
+        proactive: PublicChatConfigProactive | Unset
+        if isinstance(_proactive, Unset):
+            proactive = UNSET
+        else:
+            proactive = PublicChatConfigProactive.from_dict(_proactive)
+
         _strings = d.pop("strings", UNSET)
         strings: PublicChatConfigStrings | Unset
         if isinstance(_strings, Unset):
@@ -165,6 +201,8 @@ class PublicChatConfig:
             position=position,
             logo_url=logo_url,
             ai_enabled=ai_enabled,
+            prechat=prechat,
+            proactive=proactive,
             strings=strings,
             desk=desk,
         )

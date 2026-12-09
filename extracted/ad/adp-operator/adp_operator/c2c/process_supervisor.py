@@ -35,6 +35,7 @@ class ProcessBusinessSupervisor:
         self._lock = threading.RLock()
         self._records = {}
         self._stopping = set()
+        self._reclaiming = set()
         self._execution_timer = None
         self._execution_timer_generation = 0
         self.instance_id = None
@@ -605,6 +606,46 @@ class ProcessBusinessSupervisor:
             self._start_record(record, parent_runtime)
         self._changed()
         return self.generation_state(instance_id)
+
+    def reclaim_disconnected_generation(self, instance_id, endpoint):
+        with self._lock:
+            if instance_id in self._reclaiming:
+                return
+            record = self._records.get(instance_id)
+            if record is None or record.get("endpoint") is not endpoint:
+                return
+            self._reclaiming.add(instance_id)
+        threading.Thread(
+            target=self._reclaim_after_disconnect,
+            args=(instance_id, endpoint),
+            name=f"c2c-business-reclaim-{instance_id[:8]}",
+            daemon=True,
+        ).start()
+
+    def _reclaim_after_disconnect(self, instance_id, endpoint):
+        try:
+            time.sleep(0.2)
+            with self._lock:
+                record = self._records.get(instance_id)
+                if record is None or record.get("endpoint") is not endpoint:
+                    return
+                runtime = endpoint.get_runtime_info()
+                if endpoint.connection_count or not int(runtime.get("running_tasks") or 0):
+                    return
+            logging.warning(
+                "[运行] 任务连接已断开但 Generation 仍忙碌，重启: "
+                "operator=%s instance_id=%s",
+                self.operator_name, instance_id,
+            )
+            self.restart_generation(instance_id)
+        except Exception:
+            logging.exception(
+                "[运行] Generation 自动回收失败: operator=%s instance_id=%s",
+                self.operator_name, instance_id,
+            )
+        finally:
+            with self._lock:
+                self._reclaiming.discard(instance_id)
 
     def _require_generation(self, instance_id):
         if not isinstance(instance_id, str) or not instance_id:

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-webtest
-Version: 1.9.15
+Version: 1.9.16
 Summary: Instant integration of Ian Bicking's WebTest (http://docs.pylonsproject.org/projects/webtest/) with Django's testing framework.
 Home-page: https://github.com/django-webtest/django-webtest
 Author: Mikhail Korobov
@@ -27,6 +27,7 @@ Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
@@ -255,6 +256,12 @@ from the source checkout.
 
 CHANGES
 =======
+
+1.9.16 (2026-12-09)
+-------------------
+
+- Add py3.14 support
+
 
 1.9.15 (2026-10-10)
 -------------------

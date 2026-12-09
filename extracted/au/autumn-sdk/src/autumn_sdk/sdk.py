@@ -512,6 +512,7 @@ class Autumn(BaseSDK):
         idempotency_key: Optional[str] = None,
         timestamp: Optional[int] = None,
         overage_behavior: Optional[models.TrackOverageBehavior] = None,
+        deduct: Optional[bool] = None,
         async_: Optional[bool] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
@@ -531,6 +532,7 @@ class Autumn(BaseSDK):
         :param idempotency_key: Deduplicates this track: a second track with the same key within 24 hours is ignored, and answered with a 409 `duplicate_idempotency_key`. The key is shared with the edge cache, so a track recorded there and resent to Autumn under the same key counts once.
         :param timestamp: Unix timestamp in milliseconds to use for the usage event. Defaults to the current time.
         :param overage_behavior: How to handle usage that exceeds the available balance. \"cap\" (default) deducts only what fits, stopping at zero. \"overflow\" deducts the full value: the balance can go negative and usage limits do not clamp the deduction, though spend limits still apply.
+        :param deduct: Defaults to true. Set to false to record the usage event without deducting from any balance: it shows in analytics and the events list, and nothing is charged. Use it for backfills, internal usage, or bring-your-own-key usage.
         :param async_: Defaults to true: the event is queued and the response is a 202 with balance: null. Set to false to apply the usage before responding with a 200 and the updated balance.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
@@ -557,6 +559,7 @@ class Autumn(BaseSDK):
             idempotency_key=idempotency_key,
             timestamp=timestamp,
             overage_behavior=overage_behavior,
+            deduct=deduct,
             async_=async_,
         )
 
@@ -633,6 +636,7 @@ class Autumn(BaseSDK):
         idempotency_key: Optional[str] = None,
         timestamp: Optional[int] = None,
         overage_behavior: Optional[models.TrackOverageBehavior] = None,
+        deduct: Optional[bool] = None,
         async_: Optional[bool] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
@@ -652,6 +656,7 @@ class Autumn(BaseSDK):
         :param idempotency_key: Deduplicates this track: a second track with the same key within 24 hours is ignored, and answered with a 409 `duplicate_idempotency_key`. The key is shared with the edge cache, so a track recorded there and resent to Autumn under the same key counts once.
         :param timestamp: Unix timestamp in milliseconds to use for the usage event. Defaults to the current time.
         :param overage_behavior: How to handle usage that exceeds the available balance. \"cap\" (default) deducts only what fits, stopping at zero. \"overflow\" deducts the full value: the balance can go negative and usage limits do not clamp the deduction, though spend limits still apply.
+        :param deduct: Defaults to true. Set to false to record the usage event without deducting from any balance: it shows in analytics and the events list, and nothing is charged. Use it for backfills, internal usage, or bring-your-own-key usage.
         :param async_: Defaults to true: the event is queued and the response is a 202 with balance: null. Set to false to apply the usage before responding with a 200 and the updated balance.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
@@ -678,6 +683,7 @@ class Autumn(BaseSDK):
             idempotency_key=idempotency_key,
             timestamp=timestamp,
             overage_behavior=overage_behavior,
+            deduct=deduct,
             async_=async_,
         )
 
@@ -760,6 +766,7 @@ class Autumn(BaseSDK):
         properties: Optional[Dict[str, Any]] = None,
         timestamp: Optional[int] = None,
         overage_behavior: Optional[models.TrackTokensOverageBehavior] = None,
+        deduct: Optional[bool] = None,
         async_: Optional[bool] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
@@ -785,6 +792,7 @@ class Autumn(BaseSDK):
         :param properties: Additional properties to attach to this usage event.
         :param timestamp: Unix timestamp in milliseconds to use for the usage event. Defaults to the current time.
         :param overage_behavior: How to handle usage that exceeds the available balance. \"cap\" (default) deducts only what fits, stopping at zero. \"overflow\" deducts the full value: the balance can go negative and usage limits do not clamp the deduction, though spend limits still apply.
+        :param deduct: Defaults to true. Set to false to record the usage event without deducting from any balance: it shows in analytics and the events list, and nothing is charged. Use it for backfills, internal usage, or bring-your-own-key usage.
         :param async_: Defaults to true: the event is queued and the response is a 202 with balance: null. Set to false to apply the usage before responding with a 200 and the updated balance.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
@@ -817,6 +825,7 @@ class Autumn(BaseSDK):
             properties=properties,
             timestamp=timestamp,
             overage_behavior=overage_behavior,
+            deduct=deduct,
             async_=async_,
         )
 
@@ -899,6 +908,7 @@ class Autumn(BaseSDK):
         properties: Optional[Dict[str, Any]] = None,
         timestamp: Optional[int] = None,
         overage_behavior: Optional[models.TrackTokensOverageBehavior] = None,
+        deduct: Optional[bool] = None,
         async_: Optional[bool] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
@@ -924,6 +934,7 @@ class Autumn(BaseSDK):
         :param properties: Additional properties to attach to this usage event.
         :param timestamp: Unix timestamp in milliseconds to use for the usage event. Defaults to the current time.
         :param overage_behavior: How to handle usage that exceeds the available balance. \"cap\" (default) deducts only what fits, stopping at zero. \"overflow\" deducts the full value: the balance can go negative and usage limits do not clamp the deduction, though spend limits still apply.
+        :param deduct: Defaults to true. Set to false to record the usage event without deducting from any balance: it shows in analytics and the events list, and nothing is charged. Use it for backfills, internal usage, or bring-your-own-key usage.
         :param async_: Defaults to true: the event is queued and the response is a 202 with balance: null. Set to false to apply the usage before responding with a 200 and the updated balance.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
@@ -956,6 +967,7 @@ class Autumn(BaseSDK):
             properties=properties,
             timestamp=timestamp,
             overage_behavior=overage_behavior,
+            deduct=deduct,
             async_=async_,
         )
 

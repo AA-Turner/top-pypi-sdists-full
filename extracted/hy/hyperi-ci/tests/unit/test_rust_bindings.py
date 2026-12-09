@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from hyperi_ci.config import CIConfig
+from hyperi_ci.languages.python import parallel
 from hyperi_ci.languages.python import release as py_release
 from hyperi_ci.languages.rust import bindings
 from hyperi_ci.stamp import StampError
@@ -118,6 +119,120 @@ class TestTestPythons:
         config = _config({"test_pythons": "3.15"})
 
         assert bindings.test_bindings(config, tmp_path, "x86_64-unknown-linux-gnu") == 1
+
+
+class TestBindingPytestWorkers:
+    @pytest.fixture(autouse=True)
+    def _clean_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("HYPERCI_TEST_WORKERS", raising=False)
+        monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+        monkeypatch.setattr(parallel, "xdist_version", lambda _cmd: (3, 8))
+
+    @pytest.mark.parametrize(
+        ("parallel_setting", "pytest_section", "expected_tail"),
+        [
+            (3, "", ["-n", "3", "--dist", "worksteal"]),
+            (3, '[tool.pytest.ini_options]\naddopts = "-n 2"\n', []),
+            (3, '[tool.pytest.ini_options]\naddopts = "-p no:xdist"\n', []),
+            (False, "", []),
+            (
+                False,
+                '[dependency-groups]\ntest = ["hypothesis==6.170.17"]\n',
+                [],
+            ),
+        ],
+    )
+    def test_the_binding_suite_runs_on_xdist_unless_told_not_to(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        parallel_setting: object,
+        pytest_section: str,
+        expected_tail: list[str],
+    ) -> None:
+        path = _binding(tmp_path, "a-py", MATURIN + pytest_section)
+        (path / "tests").mkdir()
+        pytest_runs: list[list[str]] = []
+
+        class _Done:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        def fake_run(cmd: list[str], **_kwargs: Any) -> _Done:
+            if cmd[0] == "uv" and "--isolated" in cmd:
+                pytest_runs.append(cmd)
+            else:
+                out = Path(cmd[cmd.index("--out") + 1])
+                (out / "a_py-0.1.0-cp315-cp315-linux_x86_64.whl").touch()
+            return _Done()
+
+        monkeypatch.setattr(bindings, "run_cmd", fake_run)
+        config = CIConfig(_raw={"test": {"python": {"parallel": parallel_setting}}})
+
+        rc = bindings.test_bindings(config, tmp_path, "x86_64-unknown-linux-gnu")
+
+        assert rc == 0
+        [argv] = pytest_runs
+        tests_at = argv.index(str(path / "tests"))
+        assert "pytest-xdist" in argv[:tests_at]
+        assert ("hypothesis==6.170.17" in argv) == (
+            "dependency-groups" in pytest_section
+        )
+        assert argv[tests_at + 1 :] == expected_tail
+
+
+class TestTestRequirements:
+    @pytest.mark.parametrize(
+        ("groups", "expected"),
+        [
+            ("", []),
+            ('[dependency-groups]\nlint = ["ruff"]\n', []),
+            (
+                '[dependency-groups]\ntest = ["hypothesis==6.170.17", "mypy"]\n',
+                ["hypothesis==6.170.17", "mypy"],
+            ),
+            ('[dependency-groups]\nTest = ["mypy"]\n', ["mypy"]),
+            (
+                "[dependency-groups]\n"
+                'typing = ["mypy"]\n'
+                'test = ["hypothesis", {include-group = "typing"}]\n',
+                ["hypothesis", "mypy"],
+            ),
+        ],
+    )
+    def test_the_test_group_is_read_and_expanded(
+        self, tmp_path: Path, groups: str, expected: list[str]
+    ) -> None:
+        path = _binding(tmp_path, "a-py", MATURIN + groups)
+
+        found = bindings.test_requirements(bindings.Binding(path, ""))
+
+        assert found == expected
+
+    @pytest.mark.parametrize(
+        ("groups", "message"),
+        [
+            ('[dependency-groups]\ntest = "mypy"\n', "must be a list"),
+            ("[dependency-groups]\ntest = [3]\n", "neither a requirement"),
+            (
+                '[dependency-groups]\ntest = [{include-group = "missing"}]\n',
+                "group missing must be a list",
+            ),
+            (
+                '[dependency-groups]\ntest = [{include-group = "test"}]\n',
+                "includes itself",
+            ),
+            ('dependency-groups = ["x"]\n', "must be a table"),
+        ],
+    )
+    def test_a_bad_group_is_refused(
+        self, tmp_path: Path, groups: str, message: str
+    ) -> None:
+        path = _binding(tmp_path, "a-py", groups + MATURIN)
+
+        with pytest.raises(ValueError, match=message):
+            bindings.test_requirements(bindings.Binding(path, ""))
 
 
 class TestWheels:

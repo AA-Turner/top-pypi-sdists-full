@@ -11,22 +11,30 @@ second section: the measurement of a pair of calls, the crossover of the
 paths and the report of the decisions.
 """
 
+import math
 import time
 
 import numpy as np
 import pytest
 
+from numpy_groupies import aggregate, aggregate_np
 from numpy_groupies.benchmarks import (
     COLUMN_ORDER,
+    _assert_same_result,
     _byte_snapshot,
     _numbagg,
     _restore,
+    _versions_line,
+    benchmark_data,
+    compose_threads_note,
     func_list,
     mt,
+    read_cpu_model,
     select_funcs,
     select_temporal_funcs,
     temporal_benchmark_data,
 )
+from numpy_groupies.benchmarks._shared import scatter_groups
 from numpy_groupies.npg_numba import mt as package_mt
 
 
@@ -117,6 +125,136 @@ def test_numbagg_column_exists_in_numbagg():
     assert "numbagg-mt" not in COLUMN_ORDER
 
 
+# what a participant has to answer the way the package does: a group without
+# a nan, one with a nan in front, one of nans alone, one with a nan behind,
+# and a last group of nans alone, which a library may leave out of its answer
+PARTICIPANT_LABELS = np.array([0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5])
+PARTICIPANT_CLEAN = np.array([3.0, 0.0, 3.0, 6.0, 2.0, 5.0, 7.0, 7.0, 4.0, 1.0, 0.0, 2.0, 9.0, 9.0, 1.0, 5.0, 8.0, 6.0])
+PARTICIPANT_MIXED = PARTICIPANT_CLEAN.copy()
+PARTICIPANT_MIXED[[3, 6, 7, 10, 16, 17]] = np.nan
+
+
+# the functions a participant has no counterpart of - the rest it answers
+_UFUNC_FUNCS = {"sum", "prod", "min", "max", "len", "all", "any", "anynan", "allnan"}
+_NUMBAGG_FUNCS = {"len", "all", "any", "anynan", "allnan", "nansum", "nanprod", "nansumofsquares", "nanmin", "nanmax"}
+_NUMBAGG_FUNCS |= {"nanlen", "nanall", "nanany", "nanmean", "nanvar", "nanstd", "nanfirst", "nanlast"}
+_NUMBAGG_FUNCS |= {"nanargmin", "nanargmax"}
+_ALL_FUNCS = {getattr(func, "__name__", func) for func in func_list}
+MISSING_FUNCS = {
+    "_pandas": {"trapezoid", "nantrapezoid"},
+    "_polars": set(),
+    "_numbagg": _ALL_FUNCS - _NUMBAGG_FUNCS,
+    "_ufunc": _ALL_FUNCS - _UFUNC_FUNCS,
+}
+
+
+@pytest.mark.parametrize("values", [PARTICIPANT_CLEAN, PARTICIPANT_MIXED], ids=["clean", "mixed"])
+@pytest.mark.parametrize("func", func_list, ids=lambda func: getattr(func, "__name__", func))
+@pytest.mark.parametrize("participant", sorted(MISSING_FUNCS))
+def test_participant_answers_what_package_answers(participant, func, values):
+    """A number measured on another answer says nothing: a plain function
+    answers a group that holds a nan with the nan, a nan function leaves the
+    nans out, a group of nans alone is a group without values - or the
+    participant says that it has no such function, where it has none.  The
+    answer is the one of the first column of the benchmark, the one every
+    answer is compared with: the numpy backend, or the numba one where numpy
+    has no such function."""
+    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
+    func_name = getattr(func, "__name__", func)
+    if func_name in MISSING_FUNCS[participant]:
+        with pytest.raises(NotImplementedError):
+            module.aggregate(PARTICIPANT_LABELS, values, func=func)
+        return
+    try:
+        want = aggregate_np(PARTICIPANT_LABELS, values, func=func)
+    except NotImplementedError:
+        # the running extremes and products the numpy backend has not: the
+        # numba column is the first one there
+        want = aggregate(PARTICIPANT_LABELS, values, func=func)
+    _assert_same_result(module.aggregate(PARTICIPANT_LABELS, values, func=func), want, func_name)
+
+
+@pytest.mark.parametrize("participant", sorted(MISSING_FUNCS))
+def test_participant_refuses_temporal_values(participant):
+    """The participants are measured on numbers: a temporal value is a
+    function they do not have, and its cell shows "----"."""
+    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
+    values = np.arange(4).astype("datetime64[ns]")
+    with pytest.raises(NotImplementedError):
+        module.aggregate(np.array([0, 0, 1, 1]), values, func="min")
+
+
+@pytest.mark.parametrize("participant", ["_pandas", "_polars"])
+def test_participant_answers_empty_array_for_group_without_value(participant):
+    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
+    got = module.aggregate(np.array([0, 2]), np.array([1.0, 2.0]), func="array")
+    _assert_same_result(got, aggregate_np(np.array([0, 2]), np.array([1.0, 2.0]), func="array"), "array")
+
+
+def _sum_of_distinct(values):
+    """A callable the numba engine of pandas does not compile: a dict of python."""
+    return float(sum(dict.fromkeys(values.tolist())))
+
+
+def test_pandas_callable_numba_refuses_runs_in_interpreter():
+    """A callable the numba engine refused once is not handed to it again: a
+    timed call would pay for the refusal every time."""
+    _pandas = pytest.importorskip("numpy_groupies.benchmarks._pandas")
+    labels, values = np.array([0, 0, 1]), np.array([1.0, 1.0, 2.0])
+    for _ in range(2):
+        np.testing.assert_array_equal(_pandas.aggregate(labels, values, func=_sum_of_distinct), [1.0, 2.0])
+    assert _sum_of_distinct in _pandas._NOT_COMPILED
+
+
+@pytest.mark.skipif(_numbagg is None, reason="numbagg is not installed")
+def test_numbagg_column_has_no_plain_reductions():
+    """numbagg has nan functions alone: a plain function that would answer a
+    nan with the nan is none of it, whatever the values hold."""
+    labels, values = np.array([0, 0, 1]), np.array([1.0, 3.0, 2.0])
+    for func in ("sum", "min", "mean", "std", "first", "argmax"):
+        with pytest.raises(NotImplementedError):
+            _numbagg.aggregate(labels, values, func=func)
+    np.testing.assert_array_equal(_numbagg.aggregate(labels, values, func="nansum"), [4.0, 2.0])
+    # the plain functions numbagg answers by its own means
+    np.testing.assert_array_equal(_numbagg.aggregate(labels, values, func="len"), [2, 1])
+    np.testing.assert_array_equal(_numbagg.aggregate(labels, values, func="all"), [True, True])
+
+
+def test_benchmark_data_holds_group_of_nans_and_group_without():
+    a, nana, group_idx = benchmark_data(size=50_000, groups=100)
+    assert np.isnan(nana[group_idx == 0]).all()
+    assert not np.isnan(nana[group_idx == 1]).any()
+    assert not np.isnan(a).any()
+    # few groups are large ones: a group of nans alone would be a share of
+    # the values the nan functions are not measured on
+    _, nana, group_idx = benchmark_data(size=5000, groups=10)
+    assert not np.isnan(nana[group_idx == 0]).all()
+
+
+def test_versions_line_names_machine_and_threads_of_participants():
+    """The numbers of a table say little without the machine and the threads
+    the participants worked with: the team of the numba backend, the pool of
+    polars."""
+    pytest.importorskip("polars")
+    line = _versions_line([("numpy", None), ("numba", None), ("polars", None)])
+    assert read_cpu_model() in line
+    assert f"{package_mt.physical_core_count()} cores" in line
+    assert compose_threads_note(["numpy", "numba", "polars"]) in line
+    assert compose_threads_note(["numpy"]) == ""
+    assert compose_threads_note(["numba"]).startswith("numba ")
+
+
+def test_groups_are_scattered_by_their_labels():
+    got = scatter_groups(np.array([3, 0]), np.array([1.5, 2.5]), "min")
+    np.testing.assert_array_equal(got, [2.5, np.nan, np.nan, 1.5])
+    # a position that is not there, a count of nothing
+    np.testing.assert_array_equal(scatter_groups(np.array([2]), np.array([7]), "argmax"), [-1, -1, 7])
+    np.testing.assert_array_equal(scatter_groups(np.array([2]), np.array([7]), "len"), [0, 0, 7])
+    # a row per group, and a group the library left out of its answer
+    got = scatter_groups(np.array([1]), np.array([[1.0, 2.0]]), "topk", size=3)
+    np.testing.assert_array_equal(got, [[np.nan, np.nan], [1.0, 2.0], [np.nan, np.nan]])
+
+
 @pytest.mark.skipif(_numbagg is None, reason="numbagg is not installed")
 def test_numbagg_column_reports_missing_counterpart():
     # an operation without a numbagg counterpart is reported as "----", not as
@@ -204,11 +342,15 @@ def test_decision_of_package_matches_model():
     The tool does not change the constants of the package - it says what
     they do, so that a decision can be compared with the measurement.
     """
-
-    row = {"path": "chunked", "n_values": 1_000_000, "n_groups": 1000, "n_threads": 6}
+    machine = package_mt.machine_limits()
+    row = {"path": "chunked", "n_values": 1_000_000, "n_groups": 1000, "n_threads": 2, "state_bytes": 16}
     decision, modelled = mt._package_decision(row)
-    assert decision == bool(package_mt.should_use_mt(1000, 6, 1_000_000))
-    assert modelled == pytest.approx(package_mt.estimate_mt_ratio(1000, 6, 1_000_000))
+    if machine.physical_cores < 2:
+        assert decision is None
+    else:
+        expected = package_mt.estimate_thread_ratio(1000, 2, 1_000_000, 16, machine.cache_size, machine.physical_cores)
+        assert modelled == pytest.approx(expected)
+        assert decision == (expected <= package_mt.MT_MAX_RATIO)
 
     row = {"path": "gather", "n_values": 1_000_000, "n_groups": 1, "n_threads": 6}
     decision, modelled = mt._package_decision(row)
@@ -216,6 +358,91 @@ def test_decision_of_package_matches_model():
         1_000_000 >= package_mt.GATHER_MT_MIN_VALUES
         and package_mt.estimate_mt_ratio(0, 6, 1_000_000, 0) <= package_mt.MT_MAX_RATIO
     )
+
+
+def test_model_has_no_answer_beyond_cores():
+    """The plan picks among the thread counts up to the physical cores: a
+    measurement of more threads is reported, and compared with nothing."""
+    machine = package_mt.MachineLimits(32 << 20, 4, 0)
+    row = {"path": "chunked", "n_values": 1_000_000, "n_groups": 1000, "n_threads": 8, "state_bytes": 8}
+    assert math.isnan(mt.modelled_ratio(row, machine))
+    assert not math.isnan(mt.modelled_ratio({**row, "n_threads": 4}, machine))
+
+
+def test_default_thread_counts_end_at_cores_and_pool():
+    assert mt.default_thread_counts(12, 6) == [1, 2, 3, 4, 6, 12]
+    assert mt.default_thread_counts(6, 3) == [1, 2, 3, 6]
+    # the cores are all the hardware threads there are
+    assert mt.default_thread_counts(4, 4) == [1, 2, 3, 4]
+    # a ladder on a large machine, and never a count beyond the pool
+    assert mt.default_thread_counts(128, 64) == [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128]
+    assert mt.default_thread_counts(2, 8) == [1, 2]
+    assert mt.default_thread_counts(1, 1) == [1]
+
+
+def test_regime_names_values_and_states_against_cache():
+    cache = 32 << 20
+    # 16 MB of values, the states of two threads a few kilobytes
+    assert mt.regime_of(1_000_000, 100, 2, 8, cache) == "the values in the cache, the states small"
+    # 160 MB of values
+    assert mt.regime_of(10_000_000, 100, 2, 8, cache) == "the values beyond the cache, the states small"
+    # states of 3.2 MB beside 16 MB of values
+    assert mt.regime_of(1_000_000, 100_000, 4, 8, cache) == "the values in the cache, the states in the cache"
+    # states of 32 MB
+    assert (
+        mt.regime_of(10_000_000, 1_000_000, 4, 8, cache) == "the values beyond the cache, the states beyond the cache"
+    )
+
+
+def test_turns_are_measured_round_after_round():
+    """The turns take turns: a hitch of the machine hits one round of all of
+    them and not all the rounds of one."""
+    order = []
+
+    def turn_of(name, seconds):
+        def turn():
+            order.append(name)
+            return seconds
+
+        return turn
+
+    times = mt.measure_turns({"a": turn_of("a", 0.02), "b": turn_of("b", 0.01)}, budget=0.1)
+    # the first turn is called once to size the rounds - five of them here
+    assert order == ["a"] + ["a", "b"] * 5
+    assert times["a"] == pytest.approx((20_000.0, 20_000.0))
+    assert times["b"] == pytest.approx((10_000.0, 10_000.0))
+
+
+def test_plan_is_summarized_against_sequential_and_best():
+    plan_rows = [
+        {"seq_us": 100.0, "best_us": 50.0, "own_us": 50.0},
+        {"seq_us": 100.0, "best_us": 100.0, "own_us": 120.0},
+    ]
+    summary = mt.summarize_plan(plan_rows, "own_us")
+    assert summary["against_seq"] == pytest.approx(math.sqrt(0.5 * 1.2))
+    assert summary["worst_against_seq"] == pytest.approx(1.2)
+    assert summary["slower"] == 1
+    assert summary["regret"] == pytest.approx(math.sqrt(1.0 * 1.2))
+    assert summary["worst_regret"] == pytest.approx(1.2)
+
+
+def test_regimes_hold_measurement_against_model():
+    machine = package_mt.MachineLimits(32 << 20, 4, 0)
+    rows = [
+        {"n_values": 1_000_000, "n_groups": 100, "n_threads": 2, "state_bytes": 8, "seq_us": 100.0, "mt_us": ratio}
+        for ratio in (50.0, 60.0, 70.0)
+    ]
+    ((regime, n_threads, cases, measured, modelled),) = mt.summarize_regimes(rows, machine)
+    assert regime == "the values in the cache, the states small"
+    assert (n_threads, cases) == (2, 3)
+    assert measured == pytest.approx(0.6)
+    assert modelled == pytest.approx(package_mt.estimate_thread_ratio(100, 2, 1_000_000, 8, 32 << 20, 4))
+
+
+def test_state_bytes_of_chunked_operations_grow_with_state():
+    """The model weighs the state of an operation in bytes: the sum holds a
+    cell per group, the mean and the std more."""
+    assert mt.state_bytes_of("sum") < mt.state_bytes_of("mean") < mt.state_bytes_of("std")
 
 
 def test_model_of_group_path_has_term_for_groups():

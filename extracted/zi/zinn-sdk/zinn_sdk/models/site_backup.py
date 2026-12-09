@@ -11,6 +11,7 @@ from attrs import field as _attrs_field
 from ..models.backup_status import BackupStatus
 from ..models.backup_trigger import BackupTrigger
 from ..models.site_backup_kind import SiteBackupKind
+from ..models.site_backup_malware_verdict import SiteBackupMalwareVerdict
 from ..models.site_backup_restore_failure import SiteBackupRestoreFailure
 from ..models.site_backup_restore_status import SiteBackupRestoreStatus
 from ..models.site_backup_retention_tier import SiteBackupRetentionTier
@@ -91,6 +92,11 @@ class SiteBackup:
             ⛔ Not `size_bytes`, which is the compressed object we re-read from storage and the only figure we can prove.
             This one exists because a transfer onto our hosting has no live source left to compare against, so it is the
             only thing an arrival can be asserted against.
+        malware_verdict (SiteBackupMalwareVerdict | Unset): Result of the fresh malware scan taken after this backup
+            finished. Empty means no scan has been recorded (older backups, or still running). Say "Malware scan at backup
+            time", never "backup scanned": it is a scan of the site when the backup was taken.
+        malware_found_count (int | Unset): Number of detections when `malware_verdict` is `found`, else 0.
+        malware_scanned_at (datetime.datetime | None | Unset): When the post-backup scan finished; null if none.
     """
 
     id: UUID
@@ -112,6 +118,9 @@ class SiteBackup:
     retention_tier: SiteBackupRetentionTier | Unset = UNSET
     has_database: bool | None | Unset = UNSET
     source_bytes: int | Unset = UNSET
+    malware_verdict: SiteBackupMalwareVerdict | Unset = UNSET
+    malware_found_count: int | Unset = UNSET
+    malware_scanned_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -176,6 +185,20 @@ class SiteBackup:
 
         source_bytes = self.source_bytes
 
+        malware_verdict: str | Unset = UNSET
+        if not isinstance(self.malware_verdict, Unset):
+            malware_verdict = self.malware_verdict.value
+
+        malware_found_count = self.malware_found_count
+
+        malware_scanned_at: None | str | Unset
+        if isinstance(self.malware_scanned_at, Unset):
+            malware_scanned_at = UNSET
+        elif isinstance(self.malware_scanned_at, datetime.datetime):
+            malware_scanned_at = self.malware_scanned_at.isoformat()
+        else:
+            malware_scanned_at = self.malware_scanned_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -204,6 +227,12 @@ class SiteBackup:
             field_dict["has_database"] = has_database
         if source_bytes is not UNSET:
             field_dict["source_bytes"] = source_bytes
+        if malware_verdict is not UNSET:
+            field_dict["malware_verdict"] = malware_verdict
+        if malware_found_count is not UNSET:
+            field_dict["malware_found_count"] = malware_found_count
+        if malware_scanned_at is not UNSET:
+            field_dict["malware_scanned_at"] = malware_scanned_at
 
         return field_dict
 
@@ -317,6 +346,32 @@ class SiteBackup:
 
         source_bytes = d.pop("source_bytes", UNSET)
 
+        _malware_verdict = d.pop("malware_verdict", UNSET)
+        malware_verdict: SiteBackupMalwareVerdict | Unset
+        if isinstance(_malware_verdict, Unset):
+            malware_verdict = UNSET
+        else:
+            malware_verdict = SiteBackupMalwareVerdict(_malware_verdict)
+
+        malware_found_count = d.pop("malware_found_count", UNSET)
+
+        def _parse_malware_scanned_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                malware_scanned_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return malware_scanned_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        malware_scanned_at = _parse_malware_scanned_at(d.pop("malware_scanned_at", UNSET))
+
         site_backup = cls(
             id=id,
             status=status,
@@ -337,6 +392,9 @@ class SiteBackup:
             retention_tier=retention_tier,
             has_database=has_database,
             source_bytes=source_bytes,
+            malware_verdict=malware_verdict,
+            malware_found_count=malware_found_count,
+            malware_scanned_at=malware_scanned_at,
         )
 
         site_backup.additional_properties = d

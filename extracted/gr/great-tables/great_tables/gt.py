@@ -1,8 +1,7 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
-
-from typing_extensions import Self
 
 # Main gt imports ----
 from ._body import body_reassemble
@@ -87,6 +86,7 @@ from ._pipe import pipe
 from ._render import infer_render_env_defaults
 from ._render_checks import _render_check
 from ._rm import rm_footnotes, rm_header, rm_source_notes, rm_spanners, rm_stubhead
+from ._shared_css import opt_shared_css
 from ._source_notes import tab_source_note
 from ._spanners import (
     cols_hide,
@@ -102,6 +102,7 @@ from ._spanners import (
     cols_width,
     tab_spanner,
     tab_spanner_delim,
+    tab_spanner_label_with,
 )
 from ._stub import reorder_stub_df
 from ._stubhead import tab_stubhead
@@ -116,6 +117,7 @@ from ._tab_create_modify import (
 )
 from ._tab_stub_indent import tab_stub_indent
 from ._tbl_data import _get_cell, _set_cell, _set_cells, n_rows
+from ._theme import color_scheme_style_attr, opt_theme, render_mode, resolve_options, uses_variables
 from ._utils import _migrate_unformatted_to_output
 from ._utils_render_html import (
     _get_table_aria_attrs,
@@ -127,6 +129,8 @@ from ._utils_render_html import (
 )
 
 if TYPE_CHECKING:
+    from typing_extensions import Self
+
     from ._gt_data import Body, Boxhead, Stub
     from ._helpers import BaseText
     from ._locations import CellPos
@@ -272,9 +276,20 @@ class GT(
     """
     Create a **Great Tables** object.
 
-    The `GT()` class creates the `GT` object when provided with tabular data. Using this class is
-    the the first step in a typical **Great Tables** workflow. Once we have this object, we can
-    take advantage of numerous methods to get the desired display table for publication.
+    A DataFrame is made for working with data, and a table is made for reading it: with a title,
+    labels that say what the columns hold, values formatted for people, and notes on where the
+    data came from. The `GT()` class creates the `GT` object when provided with tabular data (a
+    Polars or Pandas DataFrame, or a PyArrow Table; other types raise a `NotImplementedError`).
+    Using this class is the first step in a typical **Great Tables** workflow. Once we have this
+    object, we can take advantage of numerous methods to get the desired display table for
+    publication.
+
+    Each method returns a new `GT` object and leaves the one it's called on as it was, so the
+    methods can be chained, as in `GT(df).tab_header(title="Sales").fmt_currency(columns="price")`,
+    and a table can be the start of several others. The table is drawn as HTML when shown in a
+    notebook, and [`as_raw_html()`](`great_tables.GT.as_raw_html`),
+    [`as_latex()`](`great_tables.GT.as_latex`) and [`gtsave()`](`great_tables.GT.gtsave`) give it
+    in other forms.
 
     There are a few table structuring options we can consider at this stage. We can choose to create
     a table stub containing row labels through the use of the `rowname_col=` argument. Further to
@@ -448,6 +463,8 @@ class GT(
     sub_values = sub_values
 
     opt_stylize = opt_stylize
+    opt_theme = opt_theme
+    opt_shared_css = opt_shared_css
     opt_align_table_header = opt_align_table_header
     opt_all_caps = opt_all_caps
     opt_css = opt_css
@@ -483,6 +500,7 @@ class GT(
     tab_footnote = tab_footnote
     tab_spanner = tab_spanner
     tab_spanner_delim = tab_spanner_delim
+    tab_spanner_label_with = tab_spanner_label_with
     tab_stubhead = tab_stubhead
     tab_stub_indent = tab_stub_indent
     tab_style = tab_style
@@ -567,7 +585,7 @@ class GT(
                 f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self
             )
 
-    def _render_formats(self, context: str) -> Self:
+    def _render_formats(self, context: str, condense_floats: bool = False) -> Self:
         new_body = self._body.copy()
 
         # TODO: this body method performs a mutation. Should we make a copy of body?
@@ -582,6 +600,7 @@ class GT(
             data_tbl=self._tbl_data,
             formatted_cells=formatted_cells,
             context=context,
+            condense_floats=condense_floats,
         )
 
         # Update group row labels with formatted values when a row_group column exists
@@ -589,10 +608,10 @@ class GT(
 
         return result._replace(_stub=new_stub)
 
-    def _build_data(self, context: str) -> Self:
+    def _build_data(self, context: str, condense_floats: bool = False) -> Self:
         # Build the body of the table by generating a dictionary
         # of lists with cells initially set to nan values
-        built = self._render_formats(context)
+        built = self._render_formats(context, condense_floats=condense_floats)
 
         # Perform column merging
         built = perform_col_merge(built, context=context)
@@ -612,12 +631,30 @@ class GT(
 
         # ...
 
-        return built._replace(_body=final_body, _stub=final_stub, _boxhead=final_boxhead)
+        return built._replace(
+            _body=final_body,
+            _stub=final_stub,
+            _boxhead=final_boxhead,
+            _options=resolve_options(built, "light"),
+        )
 
     def render(
         self,
         context: str,
     ) -> str:
+        """
+        Render the table as an HTML fragment (the `<div>` holding its styles and `<table>`).
+
+        Parameters
+        ----------
+        context
+            The output its values are formatted for, usually `"html"`.
+
+        Returns
+        -------
+        str
+            The table's HTML. Use `as_raw_html()` for more control over it.
+        """
         # Note ideally, this function will forward to things like .as_raw_html(), using a
         # context dataclass to set the options on those functions. E.g. a LatexContext
         # would have the options for a .as_latex() method, etc..
@@ -631,9 +668,13 @@ class GT(
         self,
         make_page: bool = False,
         all_important: bool = False,
+        variables: bool = True,
     ) -> str:
         # TODO: better to put these checks in a pre render hook?
         _render_check(self)
+
+        # Non-HTML Quarto formats (like Typst or Word) can't use CSS variables or media queries
+        variables = uses_variables(variables)
 
         heading_component = create_heading_component_h(data=self)
         column_labels_component = create_columns_component_h(data=self)
@@ -672,6 +713,9 @@ class GT(
 </table>
 """
 
+        if not variables:
+            html_table = _resolve_cell_colors(self, html_table)
+
         # Obtain the `table_id` value from the Options (might be set, might be None)
         table_id = self._options.table_id.value
 
@@ -680,7 +724,14 @@ class GT(
         # Compile the SCSS as CSS
         from ._scss import compile_scss
 
-        css = compile_scss(data=self, id=id, all_important=all_important)
+        # (A page that the table makes has no shared stylesheet, so the table has its own CSS)
+        shared = self._shared_css and variables and not make_page
+
+        css = compile_scss(
+            data=self, id=id, all_important=all_important, variables=variables, shared=shared
+        )
+        class_attr = ' class="gt_shared"' if shared else ""
+        style = f"<style>\n{css}\n</style>\n" if css or not shared else ""
 
         # Obtain options set for overflow and container dimensions
 
@@ -691,18 +742,18 @@ class GT(
         container_width = self._options.container_width.value
         container_height = self._options.container_height.value
 
-        finalized_table = f"""<div id="{id}" style="padding-left:{container_padding_x};padding-right:{container_padding_x};padding-top:{container_padding_y};padding-bottom:{container_padding_y};overflow-x:{container_overflow_x};overflow-y:{container_overflow_y};width:{container_width};height:{container_height};">
-<style>
-{css}
-</style>
-{html_table}
+        finalized_table = f"""<div id="{id}"{class_attr} style="padding-left:{container_padding_x};padding-right:{container_padding_x};padding-top:{container_padding_y};padding-bottom:{container_padding_y};overflow-x:{container_overflow_x};overflow-y:{container_overflow_y};width:{container_width};height:{container_height};">
+{style}{html_table}
 </div>
 """
 
         if make_page:
+            # Declare which color schemes the page supports, so that its own chrome follows suit
+            color_scheme = color_scheme_style_attr(self, variables)
+
             # Create an HTML page and place the table within it
             finalized_table = f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="en"{color_scheme}>
 <head>
 <meta charset="utf-8"/>
 </head>
@@ -712,6 +763,31 @@ class GT(
 </html>
 """
         return finalized_table
+
+
+def _resolve_cell_colors(data: GT, html_table: str) -> str:
+    """Replace the cell colors that depend on the mode with literal ones: the authored colors stay."""
+    mode = render_mode(data)
+    options = resolve_options(data, mode)
+
+    html_table = html_table.replace("var(--_gt-text-dark)", options.table_font_color.value)
+    html_table = html_table.replace("var(--_gt-text-light)", options.table_font_color_light.value)
+
+    # (A `data_color(autocolor_text=False)` fill's text color is the inherited one in light mode)
+    html_table = re.sub(
+        r"color: light-dark\(currentcolor, ([^;]+?)\); ",
+        r"color: \1; " if mode == "dark" else "",
+        html_table,
+    )
+
+    # (Only the blends that `_dark_aware_color()` and `_dark_aware_borders()` write: a declaration
+    # the user wrote stays)
+    return re.sub(
+        r" ((?:border-(?:top|right|bottom|left)-)?color): light-dark\(([^;]+?), "
+        r"color-mix\(in srgb, \2 35%, currentcolor\)\);",
+        "",
+        html_table,
+    )
 
 
 # =============================================================================

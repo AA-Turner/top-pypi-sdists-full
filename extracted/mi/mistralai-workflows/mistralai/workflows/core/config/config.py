@@ -770,7 +770,7 @@ class GraphConfig(_SdkSettings):
 
 _EXPLICIT_HEADER_FIELDS = ("mistral_api_headers", "mistral_api_header_files")
 _INIT_SOURCE_NAME = InitSettingsSource.__name__
-# Set while AppConfig validates its worker: the parent has already marked which header mappings came
+# Set while WorkflowsConfig validates its worker: the parent has already marked which header mappings came
 # from code, and the nested WorkerConfig cannot tell them apart from mappings inherited through WORKER.
 _resolving_nested_worker_config: ContextVar[bool] = ContextVar("resolving_nested_worker_config", default=False)
 
@@ -1068,7 +1068,7 @@ class HttpConfig(_SdkSettings):
         return self
 
 
-class AppConfig(_SdkSettings):
+class WorkflowsConfig(_SdkSettings):
     common: CommonConfig = Field(default_factory=CommonConfig)
     worker: WorkerConfig = Field(default_factory=WorkerConfig)
     temporal: TemporalConfig = Field(default_factory=TemporalConfig)
@@ -1126,6 +1126,9 @@ class AppConfig(_SdkSettings):
         if not self.worker.agent.mistral_client_api_key and has_mistral_key:
             self.worker.agent.mistral_client_api_key = self.common.mistral_api_key
         return self
+
+
+AppConfig = WorkflowsConfig
 
 
 def _redact_proxy_url(url: str) -> str:
@@ -1548,6 +1551,8 @@ def setup_default_logging(app_config: AppConfig | None = None) -> None:
         extra_config=[
             # noisy
             LoggerConfig(name="httpx", level=LogLevel.WARNING),
+            # mistralai 3 sends with httpx2, which logs each request at INFO, as httpx does.
+            LoggerConfig(name="httpx2", level=LogLevel.WARNING),
             LoggerConfig(name="httpcore", level=LogLevel.WARNING),
             LoggerConfig(name="asyncio", level=LogLevel.WARNING),
             LoggerConfig(name="aiocache", level=LogLevel.WARNING),

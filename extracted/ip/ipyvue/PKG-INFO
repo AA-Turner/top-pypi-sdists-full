@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ipyvue
-Version: 3.2.0
+Version: 3.2.1
 Summary: Jupyter widgets base for Vue libraries
 Home-page: https://github.com/widgetti/ipyvue
 Author: Mario Buikhuizen, Maarten Breddels
@@ -17,6 +17,9 @@ Classifier: Programming Language :: Python :: 3.8
 Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Requires-Python: >=3.8
 License-File: LICENSE
 Requires-Dist: ipywidgets>=7.0.0

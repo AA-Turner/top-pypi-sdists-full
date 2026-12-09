@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: code_sandboxes
-Version: 1.12.6
+Version: 1.13.0
 Project-URL: Home, https://github.com/datalayer/code-sandboxes
 Author-email: Datalayer <info@datalayer.io>
 License: BSD 3-Clause License
@@ -39,7 +39,10 @@ Classifier: Intended Audience :: System Administrators
 Classifier: License :: OSI Approved :: BSD License
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Requires-Python: >=3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Requires-Python: >=3.11
 Requires-Dist: faker
 Requires-Dist: jupyter-kernel-client>=1.0.3
 Requires-Dist: jupyter-server
@@ -58,7 +61,7 @@ Requires-Dist: daytona>=0.205.1; extra == 'all'
 Requires-Dist: docker>=6.0; extra == 'all'
 Requires-Dist: e2b-code-interpreter>=2.9.1; extra == 'all'
 Requires-Dist: httpx>=0.27; extra == 'all'
-Requires-Dist: kaggle>=1.6; extra == 'all'
+Requires-Dist: kaggle>=2.2.5; extra == 'all'
 Requires-Dist: modal>=1.5.2; extra == 'all'
 Requires-Dist: pydantic-monty; extra == 'all'
 Provides-Extra: bridge
@@ -82,7 +85,7 @@ Requires-Dist: boto3>=1.34; extra == 'environments-builder'
 Requires-Dist: httpx>=0.27; extra == 'environments-builder'
 Provides-Extra: google-colab
 Provides-Extra: kaggle
-Requires-Dist: kaggle>=1.6; extra == 'kaggle'
+Requires-Dist: kaggle>=2.2.5; extra == 'kaggle'
 Provides-Extra: lint
 Requires-Dist: mdformat-gfm>=0.3.5; extra == 'lint'
 Requires-Dist: mdformat>0.7; extra == 'lint'
@@ -355,8 +358,8 @@ from Python or from the CLI, rendered as [rich](https://rich.readthedocs.io/)
 tables:
 
 ```bash
-code-sandboxes list                 # every variant that answers, one table
-code-sandboxes list -v kaggle       # one variant
+code-sandboxes ls                 # every variant that answers, one table
+code-sandboxes ls -v kaggle       # one variant
 code-sandboxes get <id> -v modal    # one sandbox, live status
 code-sandboxes create -v modal      # create detached, leave it running
 code-sandboxes update <id> -v modal --tag team=ai   # tags (modal), --name

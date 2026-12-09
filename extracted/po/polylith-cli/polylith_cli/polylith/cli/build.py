@@ -1,9 +1,9 @@
 from pathlib import Path
+from typing import Annotated
 import tomlkit
+from typer import Exit, Typer
 from polylith_cli.polylith import building, repo, toml
 from polylith_cli.polylith.cli import options
-from typer import Exit, Typer
-from typing_extensions import Annotated
 app = Typer()
 
 def get_work_dir(root: Path, directory: str) -> Path:

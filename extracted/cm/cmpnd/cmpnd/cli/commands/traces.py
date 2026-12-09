@@ -6,12 +6,13 @@ import json
 import sys
 import time
 from argparse import ArgumentParser, ArgumentTypeError, _SubParsersAction
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from cmpnd_ingest.bodies import metadata_fact_json
 from cmpnd_ingest.trace_facts import LabelsChange, MetadataFact
 
-from ... import _timespec, _traces
+from ... import _timespec, _traces, resolve_references
 from ... import labels as trace_labels
 from .. import api_client, deprecation, label_args, pagination, trace_render
 from . import programs
@@ -181,7 +182,13 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     deprecation.alias(sub, "search", "list", func=handle_list, configure=_add_list_args)
 
     show = sub.add_parser("show", help="Show a trace (raw JSON by default; --tree / --timeline for human views)")
-    show.add_argument("id", help="Trace ID: the whole UUID, or a prefix only one trace has")
+    show.add_argument("id", nargs="?", help="Trace ID: the whole UUID, or a prefix only one trace has")
+    show.add_argument(
+        "--file",
+        metavar="PATH",
+        help="Read the trace from a file the trace page's Download JSON saved, instead of the trace ID. "
+        "Needs no API key, and takes --expand, --span, --tree and --timeline",
+    )
     view = show.add_mutually_exclusive_group()
     view.add_argument("--tree", action="store_true", help="Colorized span tree (Tree view)")
     view.add_argument("--timeline", action="store_true", help="Gantt-style timeline (mirrors the web Timeline view)")
@@ -197,7 +204,18 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         "from the start time it claims — how you tell a late flush, a skewed clock or a replay "
         "from work that really ran then. The default JSON always carries it as created_at",
     )
-    show.set_defaults(func=handle_show)
+    show.add_argument(
+        "--expand",
+        action="store_true",
+        help="Resolve every span reference (_same_as, _extends) to the value it names. Holds every "
+        "span's stored body; a long chain's output grows with the square of its turns, so pair it with --span",
+    )
+    show.add_argument(
+        "--span",
+        metavar="SPAN_ID",
+        help="Print only this span (its UUID, with or without dashes)",
+    )
+    show.set_defaults(func=handle_show, _skip_resolve_config=_reads_a_file)
 
     update = sub.add_parser(
         "update",
@@ -376,30 +394,154 @@ def handle_list(client: api_client.ApiClient, args: Any) -> Any:
     return resp
 
 
-def handle_show(client: api_client.ApiClient, args: Any) -> Any:
+def _reads_a_file(args: Any) -> bool:
+    return bool(getattr(args, "file", None))
+
+
+def _file_pages(path: str) -> Iterator[_traces.TracePage]:
+    """A downloaded trace document as the one page it holds."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            document = json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        raise api_client.CliError(f"traces show: cannot read {path}: {e}") from e
+    if (
+        not isinstance(document, dict)
+        or not isinstance(document.get("trace"), dict)
+        or not isinstance(document.get("spans"), list)
+    ):
+        raise api_client.CliError(
+            f"traces show: {path} is not a trace document; save one with the trace page's Download JSON"
+        )
+    yield _traces.TracePage(document=document, restarted=False)
+
+
+def handle_show(client: api_client.ApiClient | None, args: Any) -> Any:
+    path = getattr(args, "file", None)
+    if (path is None) == (args.id is None):
+        raise api_client.CliError("traces show: name either a trace ID or --file")
     if getattr(args, "notebook", False):
+        if client is None:
+            raise api_client.CliError("traces show: --notebook reads the trace from serve; it takes a trace ID")
         # Reconstructed .ipynb straight to stdout (the framework pretty-prints
         # the returned dict as JSON — a valid notebook file). A non-RLM or
         # missing trace 404s, which ApiClient raises → non-zero exit; a valid
         # RLM trace returns the notebook → exit 0.
         return client.get(f"/api/v1/traces/{resolve_trace_id(client, args.id)}/notebook.ipynb")
-    resp = client.get(f"/api/v1/traces/{resolve_trace_id(client, args.id)}")
-    trace = resp.get("trace") or {}
-    spans = resp.get("spans") or []
+    if path is not None:
+        pages = _file_pages(path)
+    else:
+        assert client is not None
+        pages = _traces.iter_pages(client, resolve_trace_id(client, args.id))
     # --arrivals never reaches the wire: the route returns created_at on the
     # trace and on every span whether or not it is asked to, so the flag only
     # decides whether the human views spend a column on it.
     arrivals = bool(getattr(args, "arrivals", False))
-    if getattr(args, "tree", False):
-        # Color for readability, but only on a TTY (a pipe/file/CI gets plain).
-        print(trace_render.render_tree(trace, spans, color=trace_render.use_color(sys.stdout), arrivals=arrivals))
+    tree, timeline = getattr(args, "tree", False), getattr(args, "timeline", False)
+    if tree or timeline:
+        # The human views render no bodies, so drop them as pages arrive.
+        trace, spans = _span_metadata(pages)
+        color = trace_render.use_color(sys.stdout)
+        if tree:
+            print(trace_render.render_tree(trace, spans, color=color, arrivals=arrivals))
+        else:
+            print(trace_render.render_timeline(trace, spans, color=color, arrivals=arrivals))
         return None
-    if getattr(args, "timeline", False):
-        print(trace_render.render_timeline(trace, spans, color=trace_render.use_color(sys.stdout), arrivals=arrivals))
-        return None
-    # Default: raw trace+spans JSON — the CLI framework pretty-prints the dict,
-    # matching `traces list` (JSON-first). Human views are opt-in above.
-    return resp
+    span = getattr(args, "span", None)
+    if getattr(args, "expand", False):
+        _print_expanded(_traces.read_document_from(pages), span)
+    else:
+        _print_stored(pages, span)
+    return None
+
+
+def _span_metadata(pages: Iterable[_traces.TracePage]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The last page's trace and every span without its bodies."""
+    trace: dict[str, Any] = {}
+    spans: list[dict[str, Any]] = []
+    for page in pages:
+        if page.restarted:
+            spans = []
+        trace = page.document.get("trace") or {}
+        spans.extend({k: v for k, v in s.items() if k not in _BODIES} for s in page.document.get("spans") or [])
+    return trace, spans
+
+
+_BODIES = ("inputs", "outputs", "attributes")
+
+
+def _matches(span: dict[str, Any], wanted: str | None) -> bool:
+    return wanted is None or resolve_references.canonical(str(span.get("span_id") or "")) == (
+        resolve_references.canonical(wanted)
+    )
+
+
+def _print_stored(pages: Iterable[_traces.TracePage], wanted: str | None) -> None:
+    """Print the trace's document as JSON a page at a time, so the CLI holds one
+    page. Bodies print as stored. The header is written with the first span
+    printed, from that span's page, so a walk that restarts before then prints
+    the new walk's header; a restart after a span printed is an error."""
+    out = sys.stdout
+    printed = 0
+    opened = False
+    doc: dict[str, Any] = {}
+
+    def open_document() -> None:
+        out.write('{\n  "schema_version": ' + json.dumps(doc.get("schema_version")) + ",\n")
+        out.write('  "trace": ' + _indent(json.dumps(doc.get("trace") or {}, indent=2, default=str)) + ",\n")
+        out.write('  "spans": [')
+
+    for page in pages:
+        if page.restarted and printed:
+            raise api_client.CliError(
+                "traces show: the trace changed while it printed; run the command again for a whole copy"
+            )
+        doc = page.document
+        for span in doc.get("spans") or []:
+            if not _matches(span, wanted):
+                continue
+            if not opened:
+                open_document()
+                opened = True
+            out.write(("," if printed else "") + "\n    " + _indent(json.dumps(span, indent=2, default=str), 4))
+            printed += 1
+    if wanted is not None and not printed:
+        raise api_client.CliError(f"traces show: the trace has no span {wanted}")
+    if not opened:
+        open_document()
+    out.write(("\n  " if printed else "") + "],\n")
+    out.write('  "changes_token": ' + json.dumps(doc.get("changes_token")) + "\n}\n")
+
+
+def _indent(text: str, by: int = 2) -> str:
+    return text.replace("\n", "\n" + " " * by)
+
+
+def _print_expanded(document: dict[str, Any], wanted: str | None) -> None:
+    """Print the document with every reference resolved, one span at a time.
+    The resolver holds every stored body, because a later span may name any
+    earlier one, and a capped memo of what it resolved. Each span is resolved,
+    printed and dropped before the next, so a long chain's answer, which grows
+    with the square of its turns, is never held whole."""
+    spans = document.get("spans") or []
+    resolver = resolve_references.Resolver(spans, memo_chars=resolve_references.DEFAULT_MEMO_CHARS)
+    selected = [s for s in spans if _matches(s, wanted)]
+    if wanted is not None and not selected:
+        raise api_client.CliError(f"traces show: the trace has no span {wanted}")
+
+    def pages() -> Iterator[_traces.TracePage]:
+        if not selected:
+            # A trace with no spans yet still prints its header and token.
+            yield _traces.TracePage(document={**document, "spans": []}, restarted=False)
+        for s in selected:
+            resolved = {
+                **s,
+                "inputs": resolver.field(str(s["span_id"]), "inputs"),
+                "outputs": resolver.field(str(s["span_id"]), "outputs"),
+            }
+            yield _traces.TracePage(document={**document, "spans": [resolved]}, restarted=False)
+
+    _print_stored(pages(), None)
 
 
 def handle_update(client: api_client.ApiClient, args: Any) -> Any:
@@ -455,11 +597,16 @@ def handle_delete(client: api_client.ApiClient, args: Any) -> Any:
 
 def handle_follow(client: api_client.ApiClient, args: Any) -> Any:
     """Tail a trace's spans as they land, exiting when it reaches a terminal
-    status. Polls GET /api/v1/traces/{id}, emits only spans not seen before
-    (ordered by start time), and owns its output — NDJSON by default (one
-    compact span per line, flushed), or a human span-line stream + closing tree
-    under --tree. `tail -f` semantics: no timeout unless --timeout asks for one,
-    and Ctrl-C is a clean stop."""
+    status on a read that caught up (the last page's caught_up), so a span
+    serve admitted past the read's frontier is not left behind. The first poll
+    walks the trace's pages; every later poll asks only for the spans serve
+    admitted after the last poll's changes_token, so a poll never re-reads what
+    it printed. A span the walk and a poll both return prints once. A walk that
+    restarts drops the spans its abandoned pages returned, and the closing tree
+    holds the new walk's spans. Output: NDJSON by default (one compact span per line,
+    flushed), or a human span-line stream + closing tree under --tree.
+    `tail -f` semantics: no timeout unless --timeout asks for one, and Ctrl-C is
+    a clean stop."""
     trace_id = resolve_trace_id(client, args.id)
     interval = max(0.0, getattr(args, "interval", 1.0))
     timeout = getattr(args, "timeout", 0.0) or 0.0
@@ -469,17 +616,31 @@ def handle_follow(client: api_client.ApiClient, args: Any) -> Any:
     seen: set[str] = set()
     started = time.monotonic()
     trace: dict[str, Any] = {}
-    spans: list[dict[str, Any]] = []
+    # The closing tree renders span metadata, so only that is kept, by span id.
+    spans: dict[str, dict[str, Any]] = {}
+    token: str | None = None
     settled = False
     try:
         while True:
-            resp = client.get(f"/api/v1/traces/{trace_id}")
-            trace = resp.get("trace") or {}
-            spans = resp.get("spans") or []
+            arrived: list[dict[str, Any]] = []
+            caught_up = False
+            for page in _traces.iter_pages(client, trace_id, changes_after=token):
+                if page.restarted:
+                    # A whole new walk: the abandoned pages' spans may belong to
+                    # a read model serve no longer selects.
+                    arrived = []
+                    spans = {}
+                trace = page.document.get("trace") or {}
+                arrived.extend(page.document.get("spans") or [])
+                token = page.document.get("changes_token") or token
+                caught_up = bool(page.document.get("caught_up"))
             # Emit spans not seen yet, in arrival (start-time) order.
-            for s in sorted(spans, key=lambda x: (str(x.get("start_time") or ""), str(x.get("span_id") or ""))):
+            for s in sorted(arrived, key=lambda x: (str(x.get("start_time") or ""), str(x.get("span_id") or ""))):
                 sid = str(s.get("span_id") or "")
-                if not sid or sid in seen:
+                if not sid:
+                    continue
+                spans[sid] = {k: v for k, v in s.items() if k not in _BODIES}
+                if sid in seen:
                     continue
                 seen.add(sid)
                 if as_human:
@@ -487,7 +648,7 @@ def handle_follow(client: api_client.ApiClient, args: Any) -> Any:
                 else:
                     print(json.dumps(s, separators=(",", ":")), flush=True)
             status = str(trace.get("status") or "")
-            if status and status != "in_progress":
+            if status and status != "in_progress" and caught_up:
                 settled = True  # terminal: ok / error / incomplete
                 break
             if timeout > 0 and (time.monotonic() - started) >= timeout:
@@ -498,5 +659,5 @@ def handle_follow(client: api_client.ApiClient, args: Any) -> Any:
         return None
     # Human view closes with the full tree once the trace settles.
     if as_human and settled:
-        print(trace_render.render_tree(trace, spans, color=color))
+        print(trace_render.render_tree(trace, list(spans.values()), color=color))
     return None

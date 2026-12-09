@@ -1289,6 +1289,244 @@ def test_new_duplicate_child():
         iso.add_directory('/DIR1')
     assert(str(excinfo.value) == 'Failed adding duplicate name to parent')
 
+def _dup_add_fp_iso(iso):
+    iso.add_fp(io.BytesIO(b'second'), 6, '/FOO.;1', rr_name='bar', joliet_path='/bar')
+
+def _dup_add_fp_joliet(iso):
+    iso.add_fp(io.BytesIO(b'second'), 6, '/BAR.;1', rr_name='bar', joliet_path='/foo')
+
+def _dup_hard_link_iso(iso):
+    iso.add_fp(io.BytesIO(b'second'), 6, '/BAR.;1', rr_name='bar')
+    iso.add_hard_link(iso_old_path='/BAR.;1', iso_new_path='/FOO.;1', rr_name='foo2')
+
+def _dup_hard_link_joliet(iso):
+    iso.add_fp(io.BytesIO(b'second'), 6, '/BAR.;1', rr_name='bar')
+    iso.add_hard_link(iso_old_path='/BAR.;1', joliet_new_path='/foo')
+
+def _dup_symlink_iso(iso):
+    iso.add_symlink('/FOO.;1', 'foo2', 'target')
+
+def _dup_symlink_joliet(iso):
+    iso.add_symlink('/BAR.;1', 'bar', 'target', joliet_path='/foo')
+
+@pytest.mark.parametrize('add_duplicate', [
+    _dup_add_fp_iso,
+    _dup_add_fp_joliet,
+    _dup_hard_link_iso,
+    _dup_hard_link_joliet,
+    _dup_symlink_iso,
+    _dup_symlink_joliet,
+])
+def test_new_duplicate_file_child(add_duplicate):
+    # A file (or symlink) with the same name as an existing file must be
+    # rejected, rather than silently appended to the existing file as if it
+    # were a continuation extent of a multi-extent file.
+    iso = pycdlib.PyCdlib()
+    iso.new(joliet=3, rock_ridge='1.09')
+
+    iso.add_fp(io.BytesIO(b'first'), 5, '/FOO.;1', rr_name='foo', joliet_path='/foo')
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput) as excinfo:
+        add_duplicate(iso)
+    assert(str(excinfo.value) == 'Failed adding duplicate name to parent')
+
+    iso.close()
+
+def test_new_joliet_long(tmpdir):
+    # With joliet_long, Joliet names of up to 103 characters are allowed.
+    iso = pycdlib.PyCdlib(joliet_long=True)
+    iso.new(joliet=3)
+
+    filename = 'f' * 103
+    dirname = 'd' * 103
+    iso.add_fp(io.BytesIO(b'foo\n'), 4, '/FOO.;1', joliet_path='/' + filename)
+    iso.add_directory('/DIR1', joliet_path='/' + dirname)
+    iso.add_hard_link(iso_old_path='/FOO.;1', joliet_new_path='/' + dirname + '/' + filename)
+
+    outfile = str(tmpdir.join('jolietlong.iso'))
+    iso.write(outfile)
+    iso.close()
+
+    iso = pycdlib.PyCdlib()
+    iso.open(outfile)
+    for joliet_path in ('/' + filename, '/' + dirname + '/' + filename):
+        out = io.BytesIO()
+        iso.get_file_from_iso_fp(out, joliet_path=joliet_path)
+        assert(out.getvalue() == b'foo\n')
+    iso.close()
+
+@pytest.mark.parametrize('joliet_long,length', [(False, 64), (True, 103)])
+def test_new_joliet_long_name_too_long(joliet_long, length):
+    iso = pycdlib.PyCdlib(joliet_long=joliet_long)
+    iso.new(joliet=3)
+
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput) as excinfo:
+        iso.add_directory('/DIR1', joliet_path='/' + 'a' * (length + 1))
+    assert(str(excinfo.value) == 'Joliet names can be a maximum of %d characters' % (length))
+
+    iso.close()
+
+def test_new_joliet_long_no_joliet():
+    # joliet_long has no effect on an ISO without Joliet.
+    iso = pycdlib.PyCdlib(joliet_long=True)
+    iso.new()
+    iso.add_fp(io.BytesIO(b'foo\n'), 4, '/FOO.;1')
+    iso.close()
+
+def test_new_joliet_long_kept_across_close():
+    # joliet_long belongs to the object, so it still applies to the next ISO
+    # after close().
+    iso = pycdlib.PyCdlib(joliet_long=True)
+    iso.new(joliet=3)
+    iso.close()
+
+    iso.new(joliet=3)
+    iso.add_directory('/DIR1', joliet_path='/' + 'a' * 103)
+    iso.close()
+
+def _udf_dup_add_fp(iso):
+    iso.add_fp(io.BytesIO(b'second'), 6, udf_path='/foo')
+
+def _udf_dup_hard_link(iso):
+    iso.add_fp(io.BytesIO(b'second'), 6, udf_path='/bar')
+    iso.add_hard_link(udf_old_path='/bar', udf_new_path='/foo')
+
+def _udf_dup_directory(iso):
+    iso.add_directory(udf_path='/foo')
+
+def _udf_dup_symlink(iso):
+    iso.add_symlink(udf_symlink_path='/foo', udf_target='target')
+
+@pytest.mark.parametrize('add_duplicate', [
+    _udf_dup_add_fp,
+    _udf_dup_hard_link,
+    _udf_dup_directory,
+    _udf_dup_symlink,
+])
+def test_new_duplicate_udf_child(tmpdir, add_duplicate):
+    # A UDF name that is already in use must be rejected, rather than
+    # silently replacing the existing File Identifier and producing an ISO
+    # that cannot be parsed.
+    iso = pycdlib.PyCdlib()
+    iso.new(udf='2.60')
+
+    iso.add_fp(io.BytesIO(b'first'), 5, udf_path='/foo')
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput) as excinfo:
+        add_duplicate(iso)
+    assert(str(excinfo.value) == 'Failed adding duplicate name to parent')
+
+    outfile = str(tmpdir.join('udfdup.iso'))
+    iso.write(outfile)
+    iso.close()
+
+    iso = pycdlib.PyCdlib()
+    iso.open(outfile)
+    out = io.BytesIO()
+    iso.get_file_from_iso_fp(out, udf_path='/foo')
+    assert(out.getvalue() == b'first')
+    iso.close()
+
+def _no_setup(iso):
+    pass
+
+def _setup_deep_dirs(iso):
+    path = ''
+    for i in range(1, 8):
+        path += '/D%d' % (i)
+        iso.add_directory(path, rr_name='d%d' % (i), joliet_path=path.lower(), udf_path=path.lower())
+    iso.add_fp(io.BytesIO(b'x'), 1, path + '/D8.;1', rr_name='d8file', joliet_path=path.lower() + '/d8file', udf_path=path.lower() + '/d8file')
+
+def _setup_eltorito(iso):
+    iso.add_fp(io.BytesIO(b'boot'), 4, '/BOOT.;1', rr_name='boot', joliet_path='/boot', udf_path='/boot')
+    iso.add_fp(io.BytesIO(b'cat'), 3, '/CAT.;1', rr_name='cat', joliet_path='/boot.cat', udf_path='/cat')
+
+def _setup_eltorito_existing(iso):
+    _setup_eltorito(iso)
+    iso.add_eltorito('/BOOT.;1', joliet_bootcatfile='/newcat', udf_bootcatfile='/newcat')
+
+_DEEP = '/D1/D2/D3/D4/D5/D6/D7'
+
+@pytest.mark.parametrize('setup,failing_add', [
+    (_no_setup, lambda iso: iso.add_fp(io.BytesIO(b'x'), 1, '/NEW.;1', rr_name='new', joliet_path='/' + 'n' * 65, udf_path='/new')),
+    (_no_setup, lambda iso: iso.add_fp(io.BytesIO(b'x'), 1, '/NEW.;1', rr_name='new', joliet_path='/nodir/new', udf_path='/new')),
+    (_no_setup, lambda iso: iso.add_fp(io.BytesIO(b'x'), 1, '/NEW.;1', rr_name='new', joliet_path='/foo/new', udf_path='/new')),
+    (_no_setup, lambda iso: iso.add_fp(io.BytesIO(b'x'), 1, '/NEW.;1', rr_name='new', joliet_path='/new', udf_path='/nodir/new')),
+    (_no_setup, lambda iso: iso.add_fp(io.BytesIO(b'x'), 1, '/NEW.;1', rr_name='new', joliet_path='/new', udf_path='/foo')),
+    (_no_setup, lambda iso: iso.add_fp(io.BytesIO(b'x'), 1, '/NEW.;1', rr_name='new', joliet_path='/new', udf_path='/' + 'n' * 254)),
+    (_no_setup, lambda iso: iso.add_directory('/NEWDIR', rr_name='newdir', joliet_path='/foo', udf_path='/newdir')),
+    (_no_setup, lambda iso: iso.add_directory('/NEWDIR', rr_name='newdir', joliet_path='/newdir', udf_path='/nodir/newdir')),
+    # A directory at depth 8 is relocated under RR_MOVED; a later failure
+    # must not leave RR_MOVED or the relocation placeholder behind.
+    (_setup_deep_dirs, lambda iso: iso.add_directory(_DEEP + '/D8', rr_name='d8', joliet_path=_DEEP.lower() + '/d8file', udf_path=_DEEP.lower() + '/d8')),
+    (_no_setup, lambda iso: iso.add_symlink('/LINK.;1', 'link', 'foo', joliet_path='/' + 'n' * 65, udf_symlink_path='/link', udf_target='foo')),
+    (_no_setup, lambda iso: iso.add_symlink('/LINK.;1', 'link', 'foo', joliet_path='/link', udf_symlink_path='/foo', udf_target='foo')),
+    (_setup_eltorito, lambda iso: iso.add_eltorito('/BOOT.;1')),
+    # The boot file is too short to hold an MBR; the boot info table must not
+    # be left attached to it.
+    (_setup_eltorito, lambda iso: iso.add_eltorito('/BOOT.;1', joliet_bootcatfile='/newcat', udf_bootcatfile='/newcat', media_name='hdemul', boot_info_table=True)),
+    (_setup_eltorito_existing, lambda iso: iso.add_eltorito('/CAT.;1', media_name='hdemul', boot_info_table=True)),
+    # Bad input that the Boot Catalog rejects must not leave a Boot Record,
+    # a half-built Boot Catalog, or a boot info table behind.
+    (_setup_eltorito, lambda iso: iso.add_eltorito('/BOOT.;1', joliet_bootcatfile='/newcat', udf_bootcatfile='/newcat', media_name='bogus', boot_info_table=True)),
+    (_setup_eltorito, lambda iso: iso.add_eltorito('/BOOT.;1', joliet_bootcatfile='/newcat', udf_bootcatfile='/newcat', media_name='floppy', boot_info_table=True)),
+    (_setup_eltorito, lambda iso: iso.add_eltorito('/BOOT.;1', joliet_bootcatfile='/newcat', udf_bootcatfile='/newcat', platform_id=3, boot_info_table=True)),
+    (_setup_eltorito_existing, lambda iso: iso.add_eltorito('/CAT.;1', media_name='bogus', boot_info_table=True)),
+    (_setup_eltorito_existing, lambda iso: iso.add_eltorito('/CAT.;1', media_name='floppy', boot_info_table=True)),
+], ids=['fp-joliet-too-long', 'fp-joliet-no-parent', 'fp-joliet-parent-file',
+        'fp-udf-no-parent', 'fp-udf-duplicate', 'fp-udf-too-long',
+        'dir-joliet-duplicate', 'dir-udf-no-parent', 'dir-relocated',
+        'symlink-joliet-too-long', 'symlink-udf-duplicate',
+        'eltorito-joliet-catalog-duplicate', 'eltorito-short-mbr',
+        'eltorito-section-short-mbr', 'eltorito-bad-media',
+        'eltorito-bad-floppy-size', 'eltorito-bad-platform',
+        'eltorito-section-bad-media', 'eltorito-section-bad-floppy-size'])
+def test_new_failed_add_is_atomic(setup, failing_add):
+    # An add that fails for one of the ISO9660, Joliet, or UDF trees must
+    # not leave the entries for the other trees behind, and the ISO must
+    # still be usable afterwards.
+    iso = pycdlib.PyCdlib()
+    iso.new(interchange_level=3, joliet=3, rock_ridge='1.09', udf='2.60')
+    iso.add_fp(io.BytesIO(b'foo\n'), 4, '/FOO.;1', rr_name='foo', joliet_path='/foo', udf_path='/foo')
+    setup(iso)
+
+    def _tree(key, path):
+        names = []
+        for child in iso.list_children(**{key: path}):
+            if child is None or child.is_dot() or child.is_dotdot():
+                continue
+            ident = child.file_identifier()
+            names.append(ident)
+            if child.is_dir():
+                if key == 'joliet_path':
+                    ident = ident.decode('utf-16_be').encode('utf-8')
+                names.extend(_tree(key, path.rstrip('/') + '/' + ident.decode('utf-8')))
+        return names
+
+    def _snapshot():
+        return ([_tree(key, '/') for key in ('iso_path', 'joliet_path', 'udf_path')],
+                len(iso.brs), iso.eltorito_boot_catalog is None,
+                len(iso.inodes),
+                [(ino.boot_info_table is None, len(ino.linked_records))
+                 for ino in iso.inodes])
+
+    before = _snapshot()
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput):
+        failing_add(iso)
+    assert(_snapshot() == before)
+
+    # The ISO must still be writable after another, valid, add.
+    iso.add_fp(io.BytesIO(b'bar\n'), 4, '/BAR.;1', rr_name='bar', joliet_path='/bar', udf_path='/bar')
+    out = io.BytesIO()
+    iso.write_fp(out)
+    iso.close()
+
+    iso = pycdlib.PyCdlib()
+    iso.open_fp(out)
+    for kwargs in ({'iso_path': '/BAR.;1'}, {'joliet_path': '/bar'}, {'udf_path': '/bar'}):
+        data = io.BytesIO()
+        iso.get_file_from_iso_fp(data, **kwargs)
+        assert(data.getvalue() == b'bar\n')
+    iso.close()
+
 def test_new_eltorito_multi_boot():
     # Create a new ISO.
     iso = pycdlib.PyCdlib()
@@ -1674,6 +1912,36 @@ def test_new_add_dir_joliet_name_too_long():
         iso.add_directory('/DIR1', joliet_path='/'+'a'*65)
     assert(str(excinfo.value) == 'Joliet names can be a maximum of 64 characters')
 
+    iso.close()
+
+def test_new_joliet_name_length_counts_ucs2_characters(tmpdir):
+    # The Joliet name limit is in UCS-2 characters, not UTF-8 bytes, so 64
+    # two-byte UTF-8 characters fit, while 65 do not.  A character outside the
+    # BMP takes two UCS-2 units.
+    for too_long in ('é' * 65, 'é' * 63 + '\U0001f600'):
+        iso = pycdlib.PyCdlib()
+        iso.new(joliet=3)
+        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput) as excinfo:
+            iso.add_fp(io.BytesIO(b'bar\n'), 4, '/BAR.;1', joliet_path='/' + too_long)
+        assert(str(excinfo.value) == 'Joliet names can be a maximum of 64 characters')
+        iso.close()
+
+    iso = pycdlib.PyCdlib()
+    iso.new(joliet=3)
+
+    name = 'é' * 64
+    iso.add_fp(io.BytesIO(b'foo\n'), 4, '/FOO.;1', joliet_path='/' + name)
+    iso.add_directory('/DIR1', joliet_path='/' + 'é' * 63 + 'd')
+
+    outfile = str(tmpdir.join('ucs2.iso'))
+    iso.write(outfile)
+    iso.close()
+
+    iso = pycdlib.PyCdlib()
+    iso.open(outfile)
+    out = io.BytesIO()
+    iso.get_file_from_iso_fp(out, joliet_path='/' + name)
+    assert(out.getvalue() == b'foo\n')
     iso.close()
 
 def test_new_close_not_initialized():
@@ -3022,6 +3290,78 @@ def test_new_in_place_editor_rm_file_joliet(tmpdir):
         iso2.get_file_from_iso_fp(io.BytesIO(), joliet_path='/b')
     iso2.close()
 
+def test_new_in_place_editor_rm_file_by_joliet_path(tmpdir):
+    # rm_file can identify the file through its Joliet path; the
+    # ISO9660 record goes away too.
+    iso_path = str(tmpdir.join('test.iso'))
+    iso = pycdlib.PyCdlib()
+    iso.new(joliet=3)
+    iso.add_fp(io.BytesIO(b'AAA\n'), 4, '/A.;1', joliet_path='/a')
+    iso.add_fp(io.BytesIO(b'BBB\n'), 4, '/B.;1', joliet_path='/b')
+    with open(iso_path, 'wb') as f:
+        iso.write_fp(f)
+    iso.close()
+
+    with pycdlib.InPlaceEditor(iso_path) as ed:
+        ed.rm_file(joliet_path='/b')
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open(iso_path)
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput):
+        iso2.get_file_from_iso_fp(io.BytesIO(), iso_path='/B.;1')
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput):
+        iso2.get_file_from_iso_fp(io.BytesIO(), joliet_path='/b')
+    buf = io.BytesIO()
+    iso2.get_file_from_iso_fp(buf, joliet_path='/a')
+    assert buf.getvalue() == b'AAA\n'
+    iso2.close()
+
+def test_new_in_place_editor_rm_file_by_rr_path(tmpdir):
+    # rm_file can identify the file through its Rock Ridge path.
+    iso_path = str(tmpdir.join('test.iso'))
+    iso = pycdlib.PyCdlib()
+    iso.new(rock_ridge='1.09')
+    iso.add_fp(io.BytesIO(b'AAA\n'), 4, '/A.;1', rr_name='a')
+    iso.add_fp(io.BytesIO(b'BBB\n'), 4, '/B.;1', rr_name='b')
+    with open(iso_path, 'wb') as f:
+        iso.write_fp(f)
+    iso.close()
+
+    with pycdlib.InPlaceEditor(iso_path) as ed:
+        ed.rm_file(rr_path='/b')
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open(iso_path)
+    children = sorted(
+        ch.file_identifier()
+        for ch in iso2.pvd.root_dir_record.children
+        if ch.file_identifier() not in (b'.', b'..')
+    )
+    assert children == [b'A.;1']
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput):
+        iso2.get_file_from_iso_fp(io.BytesIO(), rr_path='/b')
+    iso2.close()
+
+def test_new_in_place_editor_rm_file_requires_exactly_one_path(tmpdir):
+    iso_path = str(tmpdir.join('test.iso'))
+    iso = pycdlib.PyCdlib()
+    iso.new(joliet=3)
+    iso.add_fp(io.BytesIO(b'AAA\n'), 4, '/A.;1', joliet_path='/a')
+    with open(iso_path, 'wb') as f:
+        iso.write_fp(f)
+    iso.close()
+
+    with pycdlib.InPlaceEditor(iso_path) as ed:
+        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput) as excinfo:
+            ed.rm_file()
+        assert(str(excinfo.value) == "Exactly one of 'iso_path', 'rr_path', 'joliet_path', or 'udf_path' must be passed")
+        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput) as excinfo:
+            ed.rm_file(iso_path='/A.;1', joliet_path='/a')
+        assert(str(excinfo.value) == "Exactly one of 'iso_path', 'rr_path', 'joliet_path', or 'udf_path' must be passed")
+        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput) as excinfo:
+            ed.rm_file(rr_path='/a')
+        assert(str(excinfo.value) == 'Cannot fetch a rr_path from a non-Rock Ridge ISO')
+
 def test_new_in_place_editor_rm_file_rejects_directory(tmpdir):
     iso_path = str(tmpdir.join('test.iso'))
     iso = pycdlib.PyCdlib()
@@ -3090,8 +3430,170 @@ def test_new_in_place_editor_rm_file_rejects_eltorito_boot_file(tmpdir):
     iso.close()
 
     with pycdlib.InPlaceEditor(iso_path) as ed:
-        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput):
+        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput) as excinfo:
             ed.rm_file('/BOOT.;1')
+        assert(str(excinfo.value) == 'Cannot remove a file that is an El Torito boot image; use PyCdlib.rm_eltorito + write_fp() to produce a new ISO instead')
+
+def test_new_in_place_editor_modify_file_udf_path_not_udf(tmpdir):
+    # Looking a file up through udf_path on an ISO without UDF is an
+    # input error, not a crash.
+    iso_path = str(tmpdir.join('test.iso'))
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_fp(io.BytesIO(b'foo\n'), 4, '/FOO.;1')
+    with open(iso_path, 'wb') as f:
+        iso.write_fp(f)
+    iso.close()
+
+    with pycdlib.InPlaceEditor(iso_path) as ed:
+        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput) as excinfo:
+            ed.modify_file(io.BytesIO(b'bar\n'), 4, udf_path='/foo')
+        assert(str(excinfo.value) == 'Cannot fetch a udf_path from a non-UDF ISO')
+
+def test_new_in_place_editor_modify_file_joliet_path_not_joliet(tmpdir):
+    # Looking a file up through joliet_path on an ISO without Joliet is
+    # an input error, not a crash.
+    iso_path = str(tmpdir.join('test.iso'))
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_fp(io.BytesIO(b'foo\n'), 4, '/FOO.;1')
+    with open(iso_path, 'wb') as f:
+        iso.write_fp(f)
+    iso.close()
+
+    with pycdlib.InPlaceEditor(iso_path) as ed:
+        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput) as excinfo:
+            ed.modify_file(io.BytesIO(b'bar\n'), 4, joliet_path='/foo')
+        assert(str(excinfo.value) == 'Cannot fetch a joliet_path from a non-Joliet ISO')
+
+def test_new_in_place_editor_modify_file_rejects_unknown_linked_record(tmpdir):
+    # Every record linked to a file's Inode must be an ISO9660/Joliet
+    # DirectoryRecord or a UDF File Entry; anything else is an internal
+    # inconsistency that the editor refuses to write out.  Inject a
+    # bogus linked record to exercise that guard.
+    iso_path = str(tmpdir.join('test.iso'))
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_fp(io.BytesIO(b'foo\n'), 4, '/FOO.;1')
+    with open(iso_path, 'wb') as f:
+        iso.write_fp(f)
+    iso.close()
+
+    with pycdlib.InPlaceEditor(iso_path) as ed:
+        rec = ed._iso._find_iso_record(b'/FOO.;1')
+        rec.inode.linked_records.append((object(), False))
+        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInternalError) as excinfo:
+            ed.modify_file(io.BytesIO(b'bar\n'), 4, iso_path='/FOO.;1')
+        assert(str(excinfo.value) == 'Invalid record type')
+
+def test_new_in_place_editor_modify_file_rejects_parentless_record(tmpdir):
+    # A DirectoryRecord linked to a file's Inode must have a parent so
+    # the editor knows which directory extent to rewrite.  Detach the
+    # record from its parent to exercise that guard.
+    iso_path = str(tmpdir.join('test.iso'))
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_fp(io.BytesIO(b'foo\n'), 4, '/FOO.;1')
+    with open(iso_path, 'wb') as f:
+        iso.write_fp(f)
+    iso.close()
+
+    with pycdlib.InPlaceEditor(iso_path) as ed:
+        rec = ed._iso._find_iso_record(b'/FOO.;1')
+        rec.parent = None
+        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInternalError) as excinfo:
+            ed.modify_file(io.BytesIO(b'bar\n'), 4, iso_path='/FOO.;1')
+        assert(str(excinfo.value) == 'Modifying file with empty parent')
+
+def test_new_in_place_editor_rm_file_zero_byte(tmpdir):
+    # A zero-byte file has no data extent; make sure removing one only
+    # drops the named record and leaves the other zero-byte file alone.
+    iso_path = str(tmpdir.join('test.iso'))
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_fp(io.BytesIO(b'AAA\n'), 4, '/A.;1')
+    iso.add_fp(io.BytesIO(b''), 0, '/EMPTY.;1')
+    iso.add_fp(io.BytesIO(b''), 0, '/EMPTY2.;1')
+    iso.add_fp(io.BytesIO(b'CCC\n'), 4, '/C.;1')
+    with open(iso_path, 'wb') as f:
+        iso.write_fp(f)
+    iso.close()
+
+    with pycdlib.InPlaceEditor(iso_path) as ed:
+        ed.rm_file('/EMPTY.;1')
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open(iso_path)
+    children = sorted(
+        ch.file_identifier()
+        for ch in iso2.pvd.root_dir_record.children
+        if ch.file_identifier() not in (b'.', b'..')
+    )
+    # Only the named zero-byte file is gone; the other zero-byte file
+    # and the real files survive.
+    assert children == [b'A.;1', b'C.;1', b'EMPTY2.;1']
+    for path, expected in [('/A.;1', b'AAA\n'), ('/C.;1', b'CCC\n'),
+                           ('/EMPTY2.;1', b'')]:
+        buf = io.BytesIO()
+        iso2.get_file_from_iso_fp(buf, iso_path=path)
+        assert buf.getvalue() == expected
+    iso2.close()
+
+def test_new_in_place_editor_rm_file_record_without_inode(tmpdir):
+    # rm_file has a dedicated path for a directory record that carries
+    # no Inode (the parser always attaches one today, but the in-memory
+    # model allows it).  Detach the Inode to exercise that path, and
+    # put the file in a subdirectory so the rewrite has to walk up to
+    # root.
+    iso_path = str(tmpdir.join('test.iso'))
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_directory('/DIR')
+    iso.add_fp(io.BytesIO(b''), 0, '/DIR/EMPTY.;1')
+    iso.add_fp(io.BytesIO(b'BBB\n'), 4, '/DIR/B.;1')
+    with open(iso_path, 'wb') as f:
+        iso.write_fp(f)
+    iso.close()
+
+    with pycdlib.InPlaceEditor(iso_path) as ed:
+        rec = ed._iso._find_iso_record(b'/DIR/EMPTY.;1')
+        rec.inode = None
+        ed.rm_file('/DIR/EMPTY.;1')
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open(iso_path)
+    assert [c.file_identifier() for c in iso2.list_children(iso_path='/DIR')] == [b'.', b'..', b'B.;1']
+    buf = io.BytesIO()
+    iso2.get_file_from_iso_fp(buf, iso_path='/DIR/B.;1')
+    assert buf.getvalue() == b'BBB\n'
+    iso2.close()
+
+def test_new_in_place_editor_rm_file_rejects_unknown_linked_record(tmpdir):
+    # rm_file only knows how to unlink DirectoryRecords; a foreign
+    # object in the Inode's linked_records is an internal inconsistency
+    # that must be caught before any on-disk change is made.
+    iso_path = str(tmpdir.join('test.iso'))
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_fp(io.BytesIO(b'foo\n'), 4, '/FOO.;1')
+    with open(iso_path, 'wb') as f:
+        iso.write_fp(f)
+    iso.close()
+
+    with pycdlib.InPlaceEditor(iso_path) as ed:
+        rec = ed._iso._find_iso_record(b'/FOO.;1')
+        rec.inode.linked_records.append((object(), False))
+        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInternalError) as excinfo:
+            ed.rm_file('/FOO.;1')
+        assert(str(excinfo.value) == 'Unsupported linked record type for in-place rm_file')
+
+    # Nothing was written: the file is still there and intact.
+    iso2 = pycdlib.PyCdlib()
+    iso2.open(iso_path)
+    buf = io.BytesIO()
+    iso2.get_file_from_iso_fp(buf, iso_path='/FOO.;1')
+    assert buf.getvalue() == b'foo\n'
+    iso2.close()
 
 def test_new_in_place_editor_add_fp_basic(tmpdir):
     # add_fp appends a new file to the volume and inserts its
@@ -3951,7 +4453,9 @@ def test_new_udf_boot_descriptor_parsed():
     assert(len(iso2.udf_boots) == 1)
     iso2.close()
 
-def test_new_udf_creation_time_forces_efe_round_trip():
+def test_new_udf_creation_time_forces_efe_round_trip(set_tz):
+    # 1234567890 is 2009-02-13 23:31:30 UTC, so the day depends on the zone.
+    set_tz('UTC')
     # Regression test for https://github.com/clalancette/pycdlib/issues/94.
     # When the user supplies creation_time on add_directory/add_file for a
     # UDF path, pycdlib must emit an Extended File Entry (tag 266) for that
@@ -4030,7 +4534,9 @@ def test_new_creation_time_no_compatible_storage_errors():
     assert('creation_time' in str(excinfo.value))
     iso.close()
 
-def test_new_rock_ridge_creation_time_round_trip():
+def test_new_rock_ridge_creation_time_round_trip(set_tz):
+    # 1234567890 is 2009-02-13 23:31:30 UTC, so the day depends on the zone.
+    set_tz('UTC')
     # On a Rock Ridge ISO, creation_time should land in the TF record's
     # CREATION timestamp (bit 0).  Verify by re-opening and inspecting
     # the parsed RRTFRecord.
@@ -6707,6 +7213,27 @@ def test_new_udf_symlink():
 
     do_a_test(iso, check_udf_symlink)
 
+    iso.close()
+
+def test_new_udf_symlink_joliet(tmpdir):
+    # A UDF symlink on an ISO without Rock Ridge gets a single zero-length
+    # Joliet record when a Joliet path is given.
+    iso = pycdlib.PyCdlib()
+    iso.new(joliet=3, udf='2.60')
+
+    iso.add_symlink('/BAR.;1', joliet_path='/bar', udf_symlink_path='/bar', udf_target='foo')
+
+    outfile = str(tmpdir.join('udfsymlinkjoliet.iso'))
+    iso.write(outfile)
+    iso.close()
+
+    iso = pycdlib.PyCdlib()
+    iso.open(outfile)
+    joliet_children = [c for c in iso.list_children(joliet_path='/')][2:]
+    assert([c.file_identifier() for c in joliet_children] == ['bar'.encode('utf-16_be')])
+    assert(joliet_children[0].data_length == 0)
+    assert(joliet_children[0].data_continuation is None)
+    assert(iso.get_record(udf_path='/bar').is_symlink())
     iso.close()
 
 def test_new_udf_symlink_in_dir():
@@ -9677,3 +10204,792 @@ def test_new_isohybrid_gpt_parts_before_start_of_iso(tmpdir):
     with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidISO) as excinfo:
         iso.open(outfile)
     assert(str(excinfo.value) == 'Secondary GPT partition entries start before the start of the ISO')
+
+def test_new_eltorito_hide_boot_then_rm_eltorito():
+    # Regression test: hiding every directory record view of the boot image
+    # with rm_hard_link and then calling rm_eltorito left the boot image's
+    # Inode with no links but still tracked, so the next write failed with
+    # an internal error about an Inode with no extent.
+    iso = pycdlib.PyCdlib()
+    iso.new()
+
+    bootstr = b'boot\n'
+    iso.add_fp(io.BytesIO(bootstr), len(bootstr), '/BOOT.;1')
+    iso.add_eltorito('/BOOT.;1', '/BOOT.CAT;1')
+
+    iso.rm_hard_link(iso_path='/BOOT.;1')
+    iso.rm_eltorito()
+
+    assert(len(iso.inodes) == 0)
+
+    do_a_test(iso, check_nofiles)
+
+    iso.close()
+
+def test_new_eltorito_hide_boot_joliet_then_rm_eltorito():
+    iso = pycdlib.PyCdlib()
+    iso.new(joliet=3)
+
+    bootstr = b'boot\n'
+    iso.add_fp(io.BytesIO(bootstr), len(bootstr), '/BOOT.;1', joliet_path='/boot')
+    iso.add_eltorito('/BOOT.;1', '/BOOT.CAT;1')
+
+    iso.rm_hard_link(iso_path='/BOOT.;1')
+    iso.rm_hard_link(joliet_path='/boot')
+    iso.rm_eltorito()
+
+    assert(len(iso.inodes) == 0)
+
+    do_a_test(iso, check_joliet_nofiles)
+
+    iso.close()
+
+def test_new_eltorito_hide_boot_udf_then_rm_eltorito():
+    iso = pycdlib.PyCdlib()
+    iso.new(udf='2.60')
+
+    bootstr = b'boot\n'
+    iso.add_fp(io.BytesIO(bootstr), len(bootstr), '/BOOT.;1', udf_path='/boot')
+    iso.add_eltorito('/BOOT.;1', '/BOOT.CAT;1')
+
+    iso.rm_hard_link(iso_path='/BOOT.;1')
+    iso.rm_hard_link(udf_path='/boot')
+    iso.rm_eltorito()
+
+    assert(len(iso.inodes) == 0)
+
+    do_a_test(iso, check_udf_nofiles)
+
+    iso.close()
+
+def test_new_eltorito_hidden_boot_reopen_then_rm_eltorito():
+    # The same sequence across a write/reopen: the hidden boot image is
+    # re-created at parse time as an Inode linked only from the El Torito
+    # entry, so rm_eltorito must reap it there too, instead of silently
+    # writing the orphaned data back out.
+    iso = pycdlib.PyCdlib()
+    iso.new()
+
+    bootstr = b'boot\n'
+    iso.add_fp(io.BytesIO(bootstr), len(bootstr), '/BOOT.;1')
+    iso.add_eltorito('/BOOT.;1', '/BOOT.CAT;1')
+    iso.rm_hard_link(iso_path='/BOOT.;1')
+
+    out = io.BytesIO()
+    iso.write_fp(out)
+    iso.close()
+
+    iso = pycdlib.PyCdlib()
+    iso.open_fp(out)
+    iso.rm_eltorito()
+
+    assert(len(iso.inodes) == 0)
+
+    do_a_test(iso, check_nofiles)
+
+    iso.close()
+
+def test_new_hard_link_above_multi_extent_threshold(tmpdir):
+    # Regression test: add_hard_link to an ISO9660 or Joliet path on a file
+    # above the multi-extent boundary (0xfffff800) used to try to describe
+    # the whole file with a single directory record and fail with
+    # 'Maximum supported file length is 2^32-1', while add_fp split the
+    # same file into chunks.  Both must now produce the same chunk layout.
+    # Use a sparse input and verify the in-memory state without writing
+    # the (~5 GiB) ISO out.
+    indir = tmpdir.mkdir('hardlinkabovemulti')
+    largefile = os.path.join(str(indir), 'big')
+
+    SIZE = 5*1024*1024*1024
+    with open(largefile, 'wb') as outfp:
+        outfp.truncate(SIZE)
+
+    iso = pycdlib.PyCdlib()
+    iso.new(interchange_level=3, joliet=3, rock_ridge='1.09', udf='2.60')
+    iso.add_file(largefile, '/BIG.;1', rr_name='big')
+
+    iso.add_hard_link(iso_old_path='/BIG.;1', iso_new_path='/BIG2.;1', rr_name='big2')
+    iso.add_hard_link(iso_old_path='/BIG.;1', joliet_new_path='/big')
+    iso.add_hard_link(iso_old_path='/BIG.;1', udf_new_path='/big')
+
+    def chunks(rec):
+        out = []
+        while rec is not None:
+            out.append((rec.data_length, rec.data_extent_offset))
+            rec = rec.data_continuation
+        return out
+
+    expected = [(0xfffff800, 0), (SIZE - 0xfffff800, 0xfffff800 // 2048)]
+    orig = iso.get_record(iso_path='/BIG.;1')
+    assert(chunks(orig) == expected)
+    assert(chunks(iso.get_record(iso_path='/BIG2.;1')) == expected)
+    assert(chunks(iso.get_record(joliet_path='/big')) == expected)
+
+    udf_rec = iso.get_record(udf_path='/big')
+    assert(udf_rec.get_data_length() == SIZE)
+    assert(udf_rec.inode is orig.inode)
+
+    # One inode, linked from every chunk of every view plus the UDF entry.
+    assert(len(iso.inodes) == 1)
+    assert(len(orig.inode.linked_records) == 3 * 2 + 1)
+
+    # A hard link made from the UDF view (whose record carries the full
+    # length) must be chunked the same way.
+    iso.add_hard_link(udf_old_path='/big', iso_new_path='/BIG3.;1', rr_name='big3')
+    assert(chunks(iso.get_record(iso_path='/BIG3.;1')) == expected)
+
+    # Removing a chunked hard link drops every chunk of just that link.
+    iso.rm_hard_link(iso_path='/BIG2.;1')
+    assert(len(orig.inode.linked_records) == 4 * 2 + 1 - 2)
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput):
+        iso.get_record(iso_path='/BIG2.;1')
+    assert(chunks(iso.get_record(iso_path='/BIG.;1')) == expected)
+
+    # rm_file through any view removes all of them and the data.
+    iso.rm_file(joliet_path='/big')
+    assert(len(iso.inodes) == 0)
+    for kw in ({'iso_path': '/BIG.;1'}, {'iso_path': '/BIG3.;1'},
+               {'joliet_path': '/big'}, {'udf_path': '/big'}):
+        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput):
+            iso.get_record(**kw)
+
+    iso.close()
+
+@pytest.mark.slow
+def test_new_hard_link_above_multi_extent_threshold_roundtrip(tmpdir):
+    # Round-trip companion to test_new_hard_link_above_multi_extent_threshold:
+    # write an ISO with a >4 GiB file and chunked hard links to it on the
+    # ISO9660 and Joliet sides, then read every view back across the
+    # multi-extent boundary.
+    indir = tmpdir.mkdir('hardlinkabovemultirt')
+    largefile = os.path.join(str(indir), 'big')
+    output_iso = os.path.join(str(indir), 'hardlink.iso')
+
+    SIZE = 0xfffff800 + 4096
+    boundary = 0xfffff800
+    with open(largefile, 'wb') as outfp:
+        outfp.truncate(SIZE)
+        outfp.seek(0)
+        outfp.write(b'\xaa' * 16)
+        outfp.seek(boundary - 8)
+        outfp.write(b'\xbb' * 16)
+        outfp.seek(SIZE - 16)
+        outfp.write(b'\xcc' * 16)
+
+    iso = pycdlib.PyCdlib()
+    iso.new(interchange_level=3, joliet=3)
+    iso.add_file(largefile, '/BIG.;1')
+    iso.add_hard_link(iso_old_path='/BIG.;1', iso_new_path='/BIG2.;1')
+    iso.add_hard_link(iso_old_path='/BIG.;1', joliet_new_path='/big')
+    iso.write(output_iso)
+    iso.close()
+
+    # One copy of the data on disc, plus the metadata.
+    assert(os.stat(output_iso).st_size < SIZE + 1024*1024)
+
+    newiso = pycdlib.PyCdlib()
+    newiso.open(output_iso)
+    for kw in ({'iso_path': '/BIG.;1'}, {'iso_path': '/BIG2.;1'},
+               {'joliet_path': '/big'}):
+        extracted = os.path.join(str(indir), 'extracted')
+        newiso.get_file_from_iso(extracted, **kw)
+        assert(os.stat(extracted).st_size == SIZE)
+        with open(extracted, 'rb') as fp:
+            assert(fp.read(16) == b'\xaa' * 16)
+            fp.seek(boundary - 8)
+            assert(fp.read(16) == b'\xbb' * 16)
+            fp.seek(SIZE - 16)
+            assert(fp.read(16) == b'\xcc' * 16)
+        os.unlink(extracted)
+    newiso.close()
+
+def test_new_parse_invalid_logical_block_size():
+    # The PVD's logical block size must be 512, 1024, or 2048; anything
+    # else is rejected before any descriptor is parsed.
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_fp(io.BytesIO(b'a'), 1, '/A.;1')
+    out = io.BytesIO()
+    iso.write_fp(out)
+    iso.close()
+
+    data = bytearray(out.getvalue())
+    pvd_offset = 16 * 2048
+    data[pvd_offset + 128:pvd_offset + 130] = (4096).to_bytes(2, 'little')
+
+    iso2 = pycdlib.PyCdlib()
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidISO) as excinfo:
+        iso2.open_fp(io.BytesIO(bytes(data)))
+    assert(str(excinfo.value) == 'Invalid logical block size 4096; must be 512, 1024, or 2048')
+
+class _NoSeekEndBytesIO(io.BytesIO):
+    """A file object that cannot seek relative to the end, like a raw
+    Windows device; forces the slow path in PyCdlib._get_iso_size."""
+    def seek(self, offset, whence=os.SEEK_SET):
+        if whence == os.SEEK_END:
+            raise OSError('seek from end not supported')
+        return super().seek(offset, whence)
+
+def test_new_open_fp_without_seek_end():
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    # Make the ISO bigger than 1MB so the coarse 1MB probe in
+    # _get_iso_size actually advances before the fine 2048-byte probe.
+    big = b'\xaa' * (1024 * 1024 + 4096)
+    iso.add_fp(io.BytesIO(big), len(big), '/BIG.;1')
+    iso.add_fp(io.BytesIO(b'small\n'), 6, '/SMALL.;1')
+    out = io.BytesIO()
+    iso.write_fp(out)
+    iso.close()
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open_fp(_NoSeekEndBytesIO(out.getvalue()))
+    assert(iso2.pvd.space_size * 2048 == len(out.getvalue()))
+    buf = io.BytesIO()
+    iso2.get_file_from_iso_fp(buf, iso_path='/SMALL.;1')
+    assert(buf.getvalue() == b'small\n')
+    buf = io.BytesIO()
+    iso2.get_file_from_iso_fp(buf, iso_path='/BIG.;1')
+    assert(buf.getvalue() == big)
+    iso2.close()
+
+def test_new_open_fp_without_seek_end_small():
+    # An ISO under 1MB never advances the coarse probe, so the fine probe
+    # starts at extent 0.
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_fp(io.BytesIO(b'a'), 1, '/A.;1')
+    out = io.BytesIO()
+    iso.write_fp(out)
+    iso.close()
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open_fp(_NoSeekEndBytesIO(out.getvalue()))
+    assert(iso2.pvd.space_size * 2048 == len(out.getvalue()))
+    iso2.close()
+
+def test_new_parse_inconsistent_rock_ridge_versions():
+    # Rewrite the ER record's extension identifier from the 1.09 string
+    # to the 1.12 string.  The root dot record (which carries the ER)
+    # then parses as 1.12 while every other record still parses as
+    # 1.09, and the parser refuses the mix.
+    iso = pycdlib.PyCdlib()
+    iso.new(rock_ridge='1.09')
+    iso.add_fp(io.BytesIO(b'a'), 1, '/A.;1', rr_name='a')
+    out = io.BytesIO()
+    iso.write_fp(out)
+    iso.close()
+
+    data = bytearray(out.getvalue())
+    idx = data.find(b'RRIP_1991A')
+    assert(idx > 0)
+    data[idx:idx + 10] = b'IEEE_P1282'
+
+    iso2 = pycdlib.PyCdlib()
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidISO) as excinfo:
+        iso2.open_fp(io.BytesIO(bytes(data)))
+    assert(str(excinfo.value) == 'Inconsistent Rock Ridge versions on the ISO! (established 1.12, new record reports 1.09)')
+
+def test_new_udf_boot_descriptor_round_trip():
+    # pycdlib never generates a UDF Boot Descriptor, but it must preserve
+    # one it parses.  Splice a BOOT2 descriptor into the volume
+    # recognition sequence ahead of the TEA, then write and re-parse.
+    iso = pycdlib.PyCdlib()
+    iso.new(udf='2.60')
+    iso.add_fp(io.BytesIO(b'a'), 1, '/A.;1', udf_path='/a')
+    out = io.BytesIO()
+    iso.write_fp(out)
+    tea_extent = iso.udf_teas[0].extent_location()
+    iso.close()
+
+    data = bytearray(out.getvalue())
+    boot = pycdlib.udf.UDFBootDescriptor()
+    boot.new()
+    tea = pycdlib.udf.TEAVolumeStructure()
+    tea.new()
+    data[tea_extent * 2048:(tea_extent + 1) * 2048] = boot.record()
+    data[(tea_extent + 1) * 2048:(tea_extent + 2) * 2048] = tea.record()
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open_fp(io.BytesIO(bytes(data)))
+    assert(len(iso2.udf_boots) == 1)
+    # Add a file so the writer has to re-lay out the volume, which
+    # reassigns the boot descriptor's extent along with everything else.
+    iso2.add_fp(io.BytesIO(b'b'), 1, '/B.;1', udf_path='/b')
+    out2 = io.BytesIO()
+    iso2.write_fp(out2)
+    iso2.close()
+
+    iso3 = pycdlib.PyCdlib()
+    iso3.open_fp(out2)
+    assert(len(iso3.udf_boots) == 1)
+    # The boot descriptor stays inside the extended area, between the
+    # BEA and the TEA.
+    assert(iso3.udf_beas[0].extent_location() < iso3.udf_boots[0].extent_location() < iso3.udf_teas[0].extent_location())
+    buf = io.BytesIO()
+    iso3.get_file_from_iso_fp(buf, udf_path='/a')
+    assert(buf.getvalue() == b'a')
+    iso3.close()
+
+def test_new_udf_volume_descriptor_pointer_round_trip():
+    # A Volume Descriptor Pointer ends a descriptor sequence in place of
+    # the terminator.  Overwrite the main sequence's terminator with one
+    # and check that it survives a write.
+    iso = pycdlib.PyCdlib()
+    iso.new(udf='2.60')
+    iso.add_fp(io.BytesIO(b'a'), 1, '/A.;1', udf_path='/a')
+    out = io.BytesIO()
+    iso.write_fp(out)
+    term_extent = iso.udf_main_descs.terminator.extent_location()
+    iso.close()
+
+    data = bytearray(out.getvalue())
+    vdp = pycdlib.udf.UDFVolumeDescriptorPointer()
+    vdp.new()
+    vdp.set_extent_location(term_extent)
+    rec = vdp.record()
+    data[term_extent * 2048:term_extent * 2048 + len(rec)] = rec
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open_fp(io.BytesIO(bytes(data)))
+    assert(iso2.udf_main_descs.desc_pointer.initialized)
+    out2 = io.BytesIO()
+    iso2.write_fp(out2)
+    iso2.close()
+
+    iso3 = pycdlib.PyCdlib()
+    iso3.open_fp(out2)
+    assert(iso3.udf_main_descs.desc_pointer.initialized)
+    buf = io.BytesIO()
+    iso3.get_file_from_iso_fp(buf, udf_path='/a')
+    assert(buf.getvalue() == b'a')
+    iso3.close()
+
+def _three_anchor_udf_iso():
+    # Build a UDF ISO carrying the optional middle anchor at N-256 (ECMA-167
+    # Part 3 8.4.2.1), which pycdlib never generates itself.  The ISO is tiny
+    # enough that N-256 falls in the unused space before the first anchor,
+    # so the extra anchor overwrites nothing.
+    iso = pycdlib.PyCdlib()
+    iso.new(udf='2.60')
+    iso.add_fp(io.BytesIO(b'a'), 1, '/A.;1', udf_path='/a')
+    out = io.BytesIO()
+    iso.write_fp(out)
+    middle = iso.pvd.space_size - 1 - 256
+    assert(middle < 256)
+    main_extent = iso.udf_main_descs.pvds[0].extent_location()
+    reserve_extent = iso.udf_reserve_descs.pvds[0].extent_location()
+    iso.close()
+
+    data = bytearray(out.getvalue())
+    anchor = pycdlib.udf.UDFAnchorVolumeStructure()
+    anchor.new()
+    anchor.set_extent_location(middle, main_extent, reserve_extent)
+    rec = anchor.record()
+    data[middle * 2048:middle * 2048 + len(rec)] = rec
+    return bytes(data)
+
+def _anchor_extents(iso):
+    return sorted(a.extent_location() for a in iso.udf_anchors)
+
+def test_new_udf_three_anchors_round_trip():
+    # An unmodified write keeps all three anchors where they were.
+    iso = pycdlib.PyCdlib()
+    iso.open_fp(io.BytesIO(_three_anchor_udf_iso()))
+    assert(len(iso.udf_anchors) == 3)
+    out = io.BytesIO()
+    iso.write_fp(out)
+    iso.close()
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open_fp(out)
+    n = iso2.pvd.space_size
+    assert(_anchor_extents(iso2) == sorted([256, n - 1 - 256, n - 1]))
+    buf = io.BytesIO()
+    iso2.get_file_from_iso_fp(buf, udf_path='/a')
+    assert(buf.getvalue() == b'a')
+    iso2.close()
+
+def test_new_udf_three_anchors_relayout_exact_fill():
+    # Changing the layout has to re-place the middle anchor exactly 256
+    # extents before the last one.  Files cannot straddle it, so the
+    # writer picks files whose data exactly fills the 255 extents between
+    # the two anchors when it can: here 100 + 155 blocks.
+    iso = pycdlib.PyCdlib()
+    iso.open_fp(io.BytesIO(_three_anchor_udf_iso()))
+    big = b'\xaa' * (1024 * 1024)
+    f100 = b'1' * (100 * 2048)
+    f155 = b'2' * (155 * 2048)
+    iso.add_fp(io.BytesIO(big), len(big), '/BIG.;1', udf_path='/big')
+    iso.add_fp(io.BytesIO(f100), len(f100), '/F100.;1', udf_path='/f100')
+    iso.add_fp(io.BytesIO(f155), len(f155), '/F155.;1', udf_path='/f155')
+    out = io.BytesIO()
+    iso.write_fp(out)
+    n = iso.pvd.space_size
+    assert(_anchor_extents(iso) == [256, n - 1 - 256, n - 1])
+    # Nothing but the anchor's own extent was spent on it.
+    assert(n * 2048 == len(out.getvalue()))
+    middle = n - 1 - 256
+    data_blocks = sum((ino.get_data_length() + 2047) // 2048 for ino in iso.inodes)
+    first_data = min(ino.extent_location() for ino in iso.inodes)
+    assert(n - 1 == first_data + data_blocks + 1)
+    for ino in iso.inodes:
+        start = ino.extent_location()
+        end = start + (ino.get_data_length() + 2047) // 2048
+        assert(not start <= middle < end)
+    iso.close()
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open_fp(out)
+    assert(len(iso2.udf_anchors) == 3)
+    for path, expected in (('/a', b'a'), ('/big', big), ('/f100', f100), ('/f155', f155)):
+        buf = io.BytesIO()
+        iso2.get_file_from_iso_fp(buf, udf_path=path)
+        assert(buf.getvalue() == expected)
+        buf = io.BytesIO()
+        iso2.get_file_from_iso_fp(buf, iso_path='/' + path[1:].upper() + '.;1')
+        assert(buf.getvalue() == expected)
+    iso2.close()
+
+def test_new_udf_three_anchors_relayout_padding():
+    # When no combination of files fills the gap, the rest is zero padding
+    # and the partition length grows to match.  Reshuffling again must not
+    # grow it a second time.
+    iso = pycdlib.PyCdlib()
+    iso.open_fp(io.BytesIO(_three_anchor_udf_iso()))
+    part_len_before = iso.udf_main_descs.partitions[0].part_length
+    big = b'\xbb' * (1024 * 1024)
+    iso.add_fp(io.BytesIO(big), len(big), '/BIG.;1', udf_path='/big')
+    out = io.BytesIO()
+    iso.write_fp(out)
+    n = iso.pvd.space_size
+    assert(_anchor_extents(iso) == [256, n - 1 - 256, n - 1])
+    assert(n * 2048 == len(out.getvalue()))
+    # Only the one-block file fits after the anchor: 1 anchor + 254 padding.
+    assert(iso._udf_middle_anchor_blocks == 255)
+    # The new file costs 512 data blocks plus one for its UDF File Entry.
+    part_len_after_big = part_len_before + 512 + 1 + 255
+    assert(iso.udf_main_descs.partitions[0].part_length == part_len_after_big)
+    assert(iso.udf_reserve_descs.partitions[0].part_length == part_len_after_big)
+
+    iso.add_fp(io.BytesIO(b'z'), 1, '/Z.;1', udf_path='/z')
+    out2 = io.BytesIO()
+    iso.write_fp(out2)
+    n2 = iso.pvd.space_size
+    assert(_anchor_extents(iso) == [256, n2 - 1 - 256, n2 - 1])
+    # Now both one-block files fit: 1 anchor + 253 padding.  The second
+    # file costs one data block plus one for its File Entry, and the
+    # padding shrinks by one; the first reshuffle's padding is not
+    # counted again.
+    assert(iso._udf_middle_anchor_blocks == 254)
+    assert(iso.udf_main_descs.partitions[0].part_length == part_len_after_big + 1 + 1 - 1)
+    iso.close()
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open_fp(out2)
+    assert(len(iso2.udf_anchors) == 3)
+    for path, expected in (('/a', b'a'), ('/big', big), ('/z', b'z')):
+        buf = io.BytesIO()
+        iso2.get_file_from_iso_fp(buf, udf_path=path)
+        assert(buf.getvalue() == expected)
+    iso2.close()
+
+def test_new_interchange_level4_udf_space_size():
+    # On a UDF ISO the final space size is set after the last anchor is
+    # placed; the Enhanced VD must pick up that size too.
+    iso = pycdlib.PyCdlib()
+    iso.new(interchange_level=4, udf='2.60')
+    iso.add_fp(io.BytesIO(b'a'), 1, '/a', udf_path='/a')
+    out = io.BytesIO()
+    iso.write_fp(out)
+    iso.close()
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open_fp(out)
+    assert(iso2.enhanced_vd is not None)
+    assert(iso2.enhanced_vd.space_size == iso2.pvd.space_size)
+    assert(iso2.pvd.space_size * 2048 == len(out.getvalue()))
+    iso2.close()
+
+def test_new_interchange_level4_dir_alignment_padding():
+    # With 512-byte blocks, directories are aligned to 2048-byte sectors
+    # and the padding is added to every volume descriptor's space size,
+    # including the Enhanced VD.
+    iso = pycdlib.PyCdlib()
+    iso.new(interchange_level=4, log_block_size=512)
+    iso.add_directory('/dir')
+    iso.add_fp(io.BytesIO(b'a'), 1, '/dir/a')
+    out = io.BytesIO()
+    iso.write_fp(out)
+    assert(iso.enhanced_vd.space_size == iso.pvd.space_size)
+    iso.close()
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open_fp(out)
+    assert(iso2.enhanced_vd.space_size == iso2.pvd.space_size)
+    assert(iso2.pvd.space_size * 512 == len(out.getvalue()))
+    buf = io.BytesIO()
+    iso2.get_file_from_iso_fp(buf, iso_path='/dir/a')
+    assert(buf.getvalue() == b'a')
+    iso2.close()
+
+def test_new_file_mode_px_in_ce_block():
+    # A long Rock Ridge name fills the directory record, so the PX
+    # record spills into the Continuation Entry block; file_mode must
+    # look for it there.
+    iso = pycdlib.PyCdlib()
+    iso.new(rock_ridge='1.09')
+    name = 'a' * 240
+    iso.add_fp(io.BytesIO(b'a'), 1, '/A.;1', rr_name=name, file_mode=0o0100755)
+
+    rec = iso._find_rr_record(('/' + name).encode('utf-8'))
+    assert(rec.rock_ridge.dr_entries.px_record is None)
+    assert(rec.rock_ridge.ce_entries.px_record is not None)
+    assert(iso.file_mode(rr_path='/' + name) == 0o0100755)
+    iso.close()
+
+@uses_deprecated("get_and_write_fp")
+def test_new_get_and_write_fp_symlink_on_joliet_iso():
+    # On a Joliet ISO, get_and_write_fp tries the path as Joliet first and
+    # only swallows a not-found error; any other error propagates.
+    iso = pycdlib.PyCdlib()
+    iso.new(rock_ridge='1.09', joliet=3)
+    iso.add_fp(io.BytesIO(b'a'), 1, '/A.;1', rr_name='a', joliet_path='/a')
+    iso.add_symlink('/SYM.;1', 'sym', 'a')
+
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput) as excinfo:
+        iso.get_and_write_fp('/SYM.;1', io.BytesIO())
+    assert(str(excinfo.value) == 'Symlinks have no data associated with them')
+    iso.close()
+
+@uses_deprecated("get_and_write_fp")
+def test_new_get_and_write_fp_joliet_directory():
+    # When the Joliet lookup itself fails for a reason other than
+    # not-found (here: the path is a directory), that error propagates
+    # instead of falling through to the ISO9660 lookup.
+    iso = pycdlib.PyCdlib()
+    iso.new(joliet=3)
+    iso.add_directory('/DIR', joliet_path='/dir')
+
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidInput) as excinfo:
+        iso.get_and_write_fp('/dir', io.BytesIO())
+    assert(str(excinfo.value) == 'Cannot write out a directory')
+    iso.close()
+
+def test_new_vol_expire_date(set_tz):
+    # 1234567890 is 2009-02-13 23:31:30 UTC, so the day depends on the zone.
+    set_tz('UTC')
+    iso = pycdlib.PyCdlib()
+    iso.new(vol_expire_date=1234567890.0)
+    out = io.BytesIO()
+    iso.write_fp(out)
+    iso.close()
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open_fp(out)
+    assert(iso2.pvd.volume_expiration_date.year == 2009)
+    assert(iso2.pvd.volume_expiration_date.month == 2)
+    assert(iso2.pvd.volume_expiration_date.dayofmonth == 13)
+    iso2.close()
+
+def test_new_add_fp_real_file_takes_mode_from_fstat(tmpdir):
+    # On a Rock Ridge ISO, add_fp with a real file object and no explicit
+    # file_mode takes the mode from the file itself.
+    path = str(tmpdir.join('mode.txt'))
+    with open(path, 'wb') as fp:
+        fp.write(b'hello\n')
+    os.chmod(path, 0o640)
+
+    iso = pycdlib.PyCdlib()
+    iso.new(rock_ridge='1.09')
+    with open(path, 'rb') as fp:
+        iso.add_fp(fp, 6, '/MODE.;1', rr_name='mode.txt')
+        assert(iso.file_mode(rr_path='/mode.txt') == 0o0100640)
+        out = io.BytesIO()
+        iso.write_fp(out)
+    iso.close()
+
+    iso2 = pycdlib.PyCdlib()
+    iso2.open_fp(out)
+    assert(iso2.file_mode(rr_path='/mode.txt') == 0o0100640)
+    iso2.close()
+
+def test_new_get_file_from_iso_blocksize_kwarg(tmpdir):
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    data = b'x' * 5000
+    iso.add_fp(io.BytesIO(data), len(data), '/X.;1')
+
+    path = str(tmpdir.join('x.out'))
+    iso.get_file_from_iso(path, iso_path='/X.;1', blocksize=1024)
+    with open(path, 'rb') as fp:
+        assert(fp.read() == data)
+    iso.close()
+
+def test_new_write_fp_without_write_tracking():
+    # The test suite runs with PYCDLIB_TRACK_WRITES set; make sure the
+    # plain write path produces the same output.  Build the ISO once, so
+    # that its record dates are the same in both writes.
+    iso = pycdlib.PyCdlib()
+    iso.new(joliet=3, rock_ridge='1.09')
+    iso.add_directory('/DIR', rr_name='dir', joliet_path='/dir')
+    iso.add_fp(io.BytesIO(b'a\n'), 2, '/DIR/A.;1', rr_name='a', joliet_path='/dir/a')
+
+    tracked = io.BytesIO()
+    iso.write_fp(tracked)
+
+    iso._track_writes = False
+    untracked = io.BytesIO()
+    iso.write_fp(untracked)
+    iso.close()
+
+    # Each write stamps the Volume Modification Date (17 bytes at offset 830)
+    # of the PVD (extent 16) and Joliet SVD (extent 17) with the current
+    # time, so blank it out; the two writes may straddle a second boundary.
+    def without_mod_dates(data):
+        data = bytearray(data)
+        for extent in (16, 17):
+            start = extent * 2048 + 830
+            data[start:start + 17] = b'\x00' * 17
+        return bytes(data)
+
+    assert(without_mod_dates(tracked.getvalue()) == without_mod_dates(untracked.getvalue()))
+
+def test_new_write_range_overlap_detection():
+    WriteRange = pycdlib.PyCdlib._WriteRange
+    assert(repr(WriteRange(0, 10)) == 'WriteRange: 0 10')
+    assert(WriteRange(0, 10) < WriteRange(20, 30))
+    assert(not WriteRange(20, 30) < WriteRange(0, 10))
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInternalError) as excinfo:
+        WriteRange(0, 10) < WriteRange(5, 30)
+    assert(str(excinfo.value) == 'Overlapping write WriteRange: 0 10, WriteRange: 5 30')
+
+
+# The tests below are the UDF half of the unbounded-allocation tests; they use
+# BOGUS_LENGTH, MAX_ALLOWED_PEAK, and open_measuring_peak() from test_common.py.
+# Each one builds a small UDF ISO, patches one of the extent lengths that
+# pycdlib reads during open() to be enormous, and checks that opening the ISO
+# never allocates anything close to the claimed length.
+UDF_MAX_EXTENT_AD_LENGTH = 0x3ffffffe
+
+def _make_udf_iso(tmpdir, name):
+    # Build a UDF ISO with a directory and a file in it and write it out to a
+    # real file, returning its path along with the extents needed to find the
+    # structures that the tests patch.  As with the isohybrid tests above, the
+    # ISO has to be a real file for the allocation peak to be meaningful.
+    iso = pycdlib.PyCdlib()
+    iso.new(udf='2.60')
+    iso.add_directory('/DIR1', udf_path='/dir1')
+    foostr = b'foo\n'
+    iso.add_fp(io.BytesIO(foostr), len(foostr), '/DIR1/FOO.;1', udf_path='/dir1/foo')
+
+    outfile = os.path.join(str(tmpdir), name)
+    with open(outfile, 'wb') as outfp:
+        iso.write_fp(outfp)
+
+    part_start = iso.udf_main_descs.partitions[0].part_start_location
+    extents = {
+        'lvd': iso.udf_main_descs.logical_volumes[0].extent_location(),
+        'file_set': part_start,
+        'root_file_entry': iso.udf_root.extent_location(),
+        'root_file_idents': part_start + iso.udf_root.alloc_descs[0].log_block_num,
+        'root_len_extended_attrs': iso.udf_root.len_extended_attrs,
+    }
+    iso.close()
+
+    return outfile, extents
+
+def _patch_udf_descriptor(path, desc_offset, field_offset, value):
+    # Overwrite a 32-bit little-endian field within a UDF descriptor, and then
+    # recompute the CRC and checksum in the descriptor tag (ECMA-167, Part 3,
+    # 7.2) so that the descriptor still parses.
+    with open(path, 'r+b') as fp:
+        fp.seek(desc_offset + field_offset)
+        fp.write(struct.pack('<L', value))
+
+        fp.seek(desc_offset)
+        tag = bytearray(fp.read(16))
+        crc_len, = struct.unpack_from('<H', tag, 10)
+        struct.pack_into('<H', tag, 8, pycdlib.udf.crc_ccitt(fp.read(crc_len)))
+        tag[4] = (sum(tag[:4]) + sum(tag[5:])) % 256
+        fp.seek(desc_offset)
+        fp.write(bytes(tag))
+
+def test_new_udf_anchor_main_vd_length_larger_than_iso(tmpdir):
+    outfile, extents = _make_udf_iso(tmpdir, 'udfanchortoobig.iso')
+
+    # The Main Volume Descriptor Sequence extent is at offset 16 of the Anchor
+    # Volume Descriptor Pointer, which lives at extent 256.
+    _patch_udf_descriptor(outfile, 256*2048, 16, UDF_MAX_EXTENT_AD_LENGTH)
+
+    err, peak = open_measuring_peak(outfile)
+
+    # The Volume Descriptor Sequence is ended by its Terminating Descriptor
+    # no matter how long the extent claims to be, so the ISO still opens.
+    assert(err is None)
+    assert(peak < MAX_ALLOWED_PEAK)
+
+def test_new_udf_integrity_sequence_length_larger_than_iso(tmpdir):
+    outfile, extents = _make_udf_iso(tmpdir, 'udfintegritytoobig.iso')
+
+    # The Integrity Sequence extent is at offset 432 of the Logical Volume
+    # Descriptor.
+    _patch_udf_descriptor(outfile, extents['lvd']*2048, 432,
+                          UDF_MAX_EXTENT_AD_LENGTH)
+
+    err, peak = open_measuring_peak(outfile)
+
+    assert(err is None)
+    assert(peak < MAX_ALLOWED_PEAK)
+
+def test_new_udf_root_dir_icb_length_larger_than_iso(tmpdir):
+    outfile, extents = _make_udf_iso(tmpdir, 'udfrooticbtoobig.iso')
+
+    # The Root Directory ICB is at offset 400 of the File Set Descriptor.
+    _patch_udf_descriptor(outfile, extents['file_set']*2048, 400, BOGUS_LENGTH)
+
+    err, peak = open_measuring_peak(outfile)
+
+    # A File Entry never spans more than one logical block, so the rest of
+    # the claimed extent is ignored and the ISO still opens.
+    assert(err is None)
+    assert(peak < MAX_ALLOWED_PEAK)
+
+def test_new_udf_dir_alloc_desc_length_larger_than_iso(tmpdir):
+    outfile, extents = _make_udf_iso(tmpdir, 'udfallocdesctoobig.iso')
+
+    # The allocation descriptors of a File Entry start at offset 176, after
+    # the extended attributes; the length is the first field of a short_ad.
+    _patch_udf_descriptor(outfile, extents['root_file_entry']*2048,
+                          176 + extents['root_len_extended_attrs'],
+                          BOGUS_LENGTH)
+
+    err, peak = open_measuring_peak(outfile)
+
+    # Exactly which error comes out depends on what the data past the end of
+    # the real File Identifiers happens to look like, so just check that the
+    # ISO is rejected rather than pinning the message.
+    assert(isinstance(err, pycdlib.pycdlibexception.PyCdlibInvalidISO))
+    assert(peak < MAX_ALLOWED_PEAK)
+
+def test_new_udf_file_ident_icb_length_larger_than_iso(tmpdir):
+    outfile, extents = _make_udf_iso(tmpdir, 'udffidicbtoobig.iso')
+
+    # The first File Identifier Descriptor in a directory is the parent; skip
+    # over it to get to the one for dir1.  A File Identifier Descriptor is 38
+    # bytes plus the implementation use (length at offset 36) and the file
+    # identifier (length at offset 19), padded to a multiple of 4.  The ICB is
+    # at offset 20.
+    fid_offset = extents['root_file_idents']*2048
+    with open(outfile, 'rb') as fp:
+        fp.seek(fid_offset)
+        parent = fp.read(38)
+    parent_len = 38 + parent[19] + struct.unpack_from('<H', parent, 36)[0]
+    parent_len += (4 - parent_len % 4) % 4
+
+    _patch_udf_descriptor(outfile, fid_offset + parent_len, 20, BOGUS_LENGTH)
+
+    err, peak = open_measuring_peak(outfile)
+
+    assert(err is None)
+    assert(peak < MAX_ALLOWED_PEAK)

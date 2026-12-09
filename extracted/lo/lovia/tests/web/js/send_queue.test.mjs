@@ -105,6 +105,21 @@ test('a run the user stopped pauses the queue even if it ended completed (#322)'
   assert.deepEqual(s.sent, ['A']);
 });
 
+test('a run the user stopped pauses the queue before its record is written', async () => {
+  const { s, q } = fixture();
+  s.live = [{ session_id: 'c', run_id: 'R' }];
+  s.records.R = 'running';
+  q.enqueue('c', 'A', 'R');
+  await settled();
+  q.markStopped('R');
+  await wake(q); // the stop not landed yet: the run still has the chat
+  assert.equal(q.view('c').paused, null);
+  s.live = []; // landed; a tool call keeps the record `running`
+  await wake(q);
+  assert.equal(q.view('c').paused, 'failed');
+  assert.deepEqual(s.sent, []);
+});
+
 test('no record for a run that is gone is not a success', async () => {
   const { s, q } = fixture();
   q.enqueue('c', 'A', 'R');
@@ -329,6 +344,29 @@ test('put back into an emptied queue still honours a run that failed', async () 
   await settled();
   assert.deepEqual(s.sent, []);
   assert.equal(q.view('c').paused, 'failed');
+});
+
+test('a steer put back ahead of a forced head waits, and does not take its send now', async () => {
+  const { s, q } = fixture();
+  s.records.R = 'cancelled';
+  q.enqueue('c', 'A', 'R');
+  await settled();
+  assert.equal(q.view('c').paused, 'failed');
+  s.live = [{ session_id: 'c', run_id: 'X' }]; // another run has the chat
+  q.sendNow('c');
+  await settled();
+  assert.deepEqual(s.sent, []);
+  // X fails with a steer it never read: it goes back ahead of A.
+  s.live = [];
+  s.records.X = 'failed';
+  q.putBack('c', { text: 'S', attachments: [] }, 'X');
+  await settled();
+  assert.deepEqual(s.sent, []);
+  assert.equal(q.view('c').paused, 'failed');
+  assert.deepEqual(
+    q.view('c').items.map((i) => i.text),
+    ['S', 'A'],
+  );
 });
 
 test('a steer with no answer goes back paused as unknown, never resent alone', async () => {

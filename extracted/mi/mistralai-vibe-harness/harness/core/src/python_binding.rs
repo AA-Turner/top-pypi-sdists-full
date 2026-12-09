@@ -192,6 +192,14 @@ impl Drop for PyHarnessSession {
     }
 }
 
+/// The `checkpoint_version` of the saved checkpoint `checkpoint` when a newer
+/// build saved it, in a version this build does not restore; `None` otherwise.
+/// Stateless, so a Runtime can refuse such a checkpoint before it restores it.
+#[pyfunction]
+fn checkpoint_requires_newer_reader(py: Python<'_>, checkpoint: &str) -> Option<u64> {
+    py.detach(|| crate::core::checkpoint_requires_newer_reader(checkpoint))
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyHarnessSession>()?;
     module.add(
@@ -209,6 +217,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(process_tools_timeout_advice, module)?)?;
     module.add_function(wrap_pyfunction!(process_tools_shell_guidance, module)?)?;
     module.add_function(wrap_pyfunction!(restored_bash_call, module)?)?;
+    module.add_function(wrap_pyfunction!(checkpoint_requires_newer_reader, module)?)?;
     module.add_function(wrap_pyfunction!(
         unmatched_permission_tool_patterns,
         module

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: modelica
-Version: 0.1.78
+Version: 0.1.79
 Summary: Parse, flatten and simulate Modelica models in Python, with no external compiler
 Project-URL: Homepage, https://gitlab.com/cardona-oss/modelica
 Project-URL: Repository, https://gitlab.com/cardona-oss/modelica

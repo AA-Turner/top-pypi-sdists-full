@@ -46,7 +46,7 @@ def test_parser(tmp_path):
 
         assert "True if the user has set Firefox as the default browser." in content
         assert "جمع 搜集" in content
-        assert 'category: ""' in content
+        assert 'identifier: "' in content
         assert "class GleanBuild" in content
         assert "BuildInfo(buildDate:" in content
 
@@ -112,6 +112,7 @@ def test_parser_all_metrics(tmp_path):
     with (tmp_path / "Metrics.swift").open("r", encoding="utf-8") as fd:
         content = fd.read()
         assert "inSession: true" in content
+        assert "category: " not in content
 
     run_linters(tmp_path.glob("*.swift"))
 
@@ -240,7 +241,7 @@ def test_order_of_fields(tmp_path):
         elif re.search("CommonMetricData", line):
             found_metric = True
 
-    expected_fields = ["category", "name", "sendInPings", "lifetime", "disabled"]
+    expected_fields = ["identifier", "sendInPings", "lifetime", "disabled"]
 
     # We only check the limited list of always available fields.
     size = len(expected_fields)

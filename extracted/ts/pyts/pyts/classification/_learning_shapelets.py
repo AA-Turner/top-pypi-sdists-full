@@ -5,7 +5,6 @@
 
 import warnings
 from itertools import chain
-from math import ceil
 from typing import Any, Literal, Self, cast
 
 import numpy as np
@@ -35,7 +34,7 @@ from sklearn.utils.validation import (
 )
 
 from pyts._base import UnivariateClassifierMixin
-from pyts.utils._utils import _windowed_view
+from pyts.utils._utils import _ceil_size, _windowed_view
 
 # A ragged collection of shapelets, grouped by length: one 2D array of
 # shape (n_shapelets_per_size, length) per shapelet length/scale.
@@ -43,6 +42,10 @@ _Shapelets = tuple[npt.NDArray[np.float64], ...]
 # One 1D array of the (repeated) shapelet length per shapelet length/scale,
 # aligned with ``_Shapelets``.
 _Lengths = tuple[npt.NDArray[np.int64], ...]
+# Maximum number of times the learning rate is divided by 5 within an
+# iteration of the gradient descent when the loss increases (5 ** -50 is
+# about 1e-35, so the step is then negligible).
+_MAX_BACKTRACKS = 50
 
 
 @njit(
@@ -83,11 +86,14 @@ def _xlogy(
 )
 def _softmin(arr: npt.NDArray[np.float64], alpha: float) -> np.float64:
     """Derive the soft-minimum of an array."""
-    maximum = np.max(alpha * arr)
-    exp = np.exp(alpha * arr - maximum)
-    num = np.sum(arr * exp)
+    # Subtract before scaling: fastmath can fuse alpha * arr - maximum,
+    # leaving a large rounding residual even at the maximizing element.
+    anchor = float(np.min(arr)) if alpha <= 0 else float(np.max(arr))
+    shifted = arr - anchor
+    exp = np.exp(alpha * shifted)
+    num = np.sum(shifted * exp)
     den = np.sum(exp)
-    return num / den
+    return anchor + num / den
 
 
 @njit(
@@ -101,11 +107,14 @@ def _softmin_grad(
     arr: npt.NDArray[np.float64], alpha: float
 ) -> npt.NDArray[np.float64]:
     """Derive the gradient of the softmin function."""
-    minimum = _softmin(arr, alpha)
-    maximum = np.max(alpha * arr)
-    exp = np.exp(alpha * arr - maximum)
-    num = exp * (1 + alpha * (arr - minimum))
+    anchor = float(np.min(arr)) if alpha <= 0 else float(np.max(arr))
+    shifted = arr - anchor
+    exp = np.exp(alpha * shifted)
     den = np.sum(exp)
+    # Keep the weighted mean centered here too, so a large common offset
+    # cannot change the derivative of equal or nearly equal distances.
+    minimum = np.sum(shifted * exp) / den
+    num = exp * (1 + alpha * (shifted - minimum))
     return num / den
 
 
@@ -750,7 +759,14 @@ class CrossEntropyLearningShapelets(UnivariateClassifierMixin, BaseEstimator):
         if self.verbose:
             print(f'Iteration {0}: loss = {loss_iteration:0.6f}')
         losses.append(loss_iteration)
+        converged = False
         for iteration in range(1, self.max_iter + 1):
+            # Keep the current state to go back to it if the loss increases.
+            # ``weights`` is updated in place below; ``shapelets`` is always
+            # rebuilt from a new array, so the tuple itself is never mutated.
+            weights_previous = weights.copy()
+            shapelets_previous = shapelets
+
             # Update weights
             gradient_weights = _grad_weights(
                 X,
@@ -803,61 +819,65 @@ class CrossEntropyLearningShapelets(UnivariateClassifierMixin, BaseEstimator):
                 sample_weight[:, 0],
             )
 
-            # If loss is increasing, decrease the learning rate
+            # If loss is increasing, decrease the learning rate. The step is
+            # always taken from the previous state (instead of undoing it
+            # with the opposite step, which does not exactly restore it in
+            # floating point), and the number of reductions is bounded: once
+            # no step decreases the loss, the previous state is kept and the
+            # optimization stops instead of looping forever (see #160).
+            n_backtracks = 0
+            while losses[-1] < loss_iteration and n_backtracks < _MAX_BACKTRACKS:
+                n_backtracks += 1
+                learning_rate /= 5
+
+                weights = weights_previous - learning_rate * gradient_weights
+                gradient_shapelets = _grad_shapelets(
+                    X,
+                    y_ind,
+                    n_classes,
+                    weights,
+                    shapelets_previous,
+                    lengths,
+                    self.alpha,
+                    self.penalty,
+                    self.C,
+                    self.fit_intercept,
+                    self.intercept_scaling,
+                    sample_weight,
+                )
+                shapelets_array = _reshape_array_shapelets(shapelets_previous, lengths)
+                shapelets_array -= learning_rate * gradient_shapelets
+                shapelets = tuple(_reshape_list_shapelets(shapelets_array, lengths))
+
+                loss_iteration = _loss(
+                    X,
+                    y_ind,
+                    n_classes,
+                    weights,
+                    shapelets,
+                    lengths,
+                    self.alpha,
+                    self.penalty,
+                    self.C,
+                    self.fit_intercept,
+                    self.intercept_scaling,
+                    sample_weight[:, 0],
+                )
             if losses[-1] < loss_iteration:
-                while losses[-1] < loss_iteration:
-                    # Go back to previous state
-                    weights += learning_rate * gradient_weights
-                    shapelets_array = _reshape_array_shapelets(shapelets, lengths)
-                    shapelets_array += learning_rate * gradient_shapelets
-                    shapelets = tuple(_reshape_list_shapelets(shapelets_array, lengths))
-
-                    # Update learning  rate
-                    learning_rate /= 5
-
-                    # Recompute shapelet gradient
-                    weights -= learning_rate * gradient_weights
-                    gradient_shapelets = _grad_shapelets(
-                        X,
-                        y_ind,
-                        n_classes,
-                        weights,
-                        shapelets,
-                        lengths,
-                        self.alpha,
-                        self.penalty,
-                        self.C,
-                        self.fit_intercept,
-                        self.intercept_scaling,
-                        sample_weight,
-                    )
-                    shapelets_array = _reshape_array_shapelets(shapelets, lengths)
-                    shapelets_array -= learning_rate * gradient_shapelets
-                    shapelets = tuple(_reshape_list_shapelets(shapelets_array, lengths))
-
-                    loss_iteration = _loss(
-                        X,
-                        y_ind,
-                        n_classes,
-                        weights,
-                        shapelets,
-                        lengths,
-                        self.alpha,
-                        self.penalty,
-                        self.C,
-                        self.fit_intercept,
-                        self.intercept_scaling,
-                        sample_weight[:, 0],
-                    )
+                weights = weights_previous
+                shapelets = shapelets_previous
+                loss_iteration = losses[-1]
+                converged = True
             if self.verbose:
                 print(f'Iteration {iteration}: loss = {loss_iteration:0.6f}')
             losses.append(loss_iteration)
 
             # Stopping criterion
-            if abs(losses[-2] - losses[-1]) < self.tol * losses[-1]:
+            if converged or abs(losses[-2] - losses[-1]) < self.tol * losses[-1]:
+                converged = True
                 break
 
-        if iteration == self.max_iter:
+        if not converged:
             warnings.warn(
                 'Maximum number of iterations reached without '
                 'converging. Increase the maximum number of '
@@ -1018,7 +1038,7 @@ class CrossEntropyLearningShapelets(UnivariateClassifierMixin, BaseEstimator):
                     "greater than 0 and lower than or equal to 1 "
                     f"(got {self.n_shapelets_per_size})."
                 )
-            n_shapelets_per_size = ceil(self.n_shapelets_per_size * n_timestamps)
+            n_shapelets_per_size = _ceil_size(self.n_shapelets_per_size * n_timestamps)
 
         if not isinstance(
             self.min_shapelet_length, (int, np.integer, float, np.floating)
@@ -1042,7 +1062,7 @@ class CrossEntropyLearningShapelets(UnivariateClassifierMixin, BaseEstimator):
                     "greater than 0 and lower than or equal to 1 "
                     f"(got {self.min_shapelet_length})."
                 )
-            min_shapelet_length = ceil(self.min_shapelet_length * n_timestamps)
+            min_shapelet_length = _ceil_size(self.min_shapelet_length * n_timestamps)
 
         if not (
             isinstance(self.shapelet_scale, (int, np.integer))

@@ -12,22 +12,26 @@ parser: numpy
 # Dynamic Introspection
 dynamic: true
 
-# Logo
-logo:
-  light: assets/GT_logo.svg
-  dark: assets/GT_logo.svg
+# Logo (the small 'GT' mark in the navbar, which reads well at small sizes in both light and dark
+# modes; the full wordmark stays in the homepage's hero)
+logo: assets/GT_mark.svg
+favicon: assets/GT_favicon.svg
 
 # Homepage
 homepage: index
 hero:
-  logo: assets/GT_logo.svg
+  logo:
+    light: assets/GT_logo.light.svg
+    dark: assets/GT_logo.dark.svg
   logo_height: 200px
+  name: false
   tagline: "Absolutely Delightful Table-making in Python"
 
 # Scale-to-fit for Great Tables output (but not interactive tables, which scroll sideways in place,
-# with their stub and pinned columns in view)
+# with their stub and pinned columns in view, nor tables as wide as the page, as with widths in
+# percent: great-docs measures a table at its widest, which for those is a million pixels)
 scale_to_fit:
-  - ".gt_table:not(gt-table .gt_table)"
+  - ".gt_table:not(gt-table .gt_table):not([style*='width: 100%'])"
 
 # GitHub Integration
 github_style: widget
@@ -59,14 +63,39 @@ funding:
   homepage: https://posit.co
   ror: https://ror.org/03wc8by49
 
+# Live app demos (each a page of its own, which `python demos/build.py` builds into `_demos/`).
+# The blog moved to the Posit Open Source site, so `blog/` holds pages that redirect the old URLs
+# there (the `navbar:` key of `blog/index.html` adds the Blog link)
+custom_pages:
+  - dir: _demos
+    output: demos
+  - dir: blog
+    output: blog
+
 # Custom Sections
 sections:
   - title: Examples
     dir: examples
     type: blog
-  - title: Blog
-    dir: blog
-    type: blog
+
+# Page Tags (set in the front matter of the User Guide and Examples pages, shown at the foot of
+# each page and gathered on a tags page)
+tags:
+  enabled: true
+  location: bottom
+  icons:
+    Structure: layout-panel-top
+    Formatting: hash
+    Styling: paintbrush
+    Colors: palette
+    Nanoplots: chart-line
+    Selection: crosshair
+    Interactive: mouse-pointer-click
+    Apps: app-window
+    Export: file-output
+    Accessibility: accessibility
+    Extending: puzzle
+    Data: database
 
 # API Reference Structure
 reference:
@@ -93,6 +122,7 @@ reference:
         - GT.tab_header
         - GT.tab_spanner
         - GT.tab_spanner_delim
+        - GT.tab_spanner_label_with
         - GT.tab_stub
         - GT.tab_stubhead
         - GT.tab_stub_indent
@@ -219,9 +249,11 @@ reference:
         - loc.spanner_labels
         - loc.column_labels
         - loc.grand_summary_stub
+        - loc.summary_stub
         - loc.stub
         - loc.row_groups
         - loc.grand_summary
+        - loc.summary
         - loc.body
         - loc.footer
         - loc.source_notes
@@ -242,10 +274,17 @@ reference:
         - md
         - html
         - from_column
+        - stub
         - google_font
         - system_fonts
+        - Theme
+        - Theme.from_brand
+        - shared_css
         - define_units
         - nanoplot_options
+        - px
+        - pct
+        - random_id
 
     - title: Table options
       desc: >
@@ -253,6 +292,8 @@ reference:
         having to use `tab_options()` directly.
       contents:
         - GT.opt_stylize
+        - GT.opt_theme
+        - GT.opt_shared_css
         - GT.opt_footnote_marks
         - GT.opt_footnote_spec
         - GT.opt_footnote_order
@@ -316,10 +357,10 @@ reference:
     - title: Interactive tables in Python and apps
       desc: >
         An interactive table's view (its search, filters and sort) and selection can be read and
-        set from Python: in a notebook, with the table as a widget, and in Shiny, Streamlit, Panel
-        and Solara apps. A table with many rows can keep them in Python and send the browser a page
-        at a time. Pages an app makes itself (with Flask, Django or FastHTML) can show the tables,
-        with their runtime once.
+        set from Python: in a notebook, with the table as a widget; in marimo, as a UI element; and
+        in Shiny, Streamlit, Panel and Solara apps. A table with many rows can keep them in Python
+        and send the browser a page at a time. Pages an app makes itself (with Flask, Django or
+        FastHTML) can show the tables, with their runtime once.
       contents:
         - GTI.i_as_widget
         - GTI.i_scale
@@ -337,14 +378,17 @@ reference:
     - title: Export
       desc: >
         There may come a day when you need to export a table to some specific format. A great method
-        for that is `gtsave()`, which allows us to save the table as a standalone image file or PDF.
-        You can also get the table code as an HTML fragment with the `*_raw_html()` methods.
+        for that is `gtsave()`, which allows us to save the table as an image file, a PDF, or (with
+        gridwell) a format such as Word or Excel. You can also get the table code as an HTML
+        fragment with the `*_raw_html()` methods, as LaTeX with `as_latex()`, and as gridwell's JSON
+        description of the table with `as_gridwell()`.
       contents:
         - GT.gtsave
         - GT.show
         - GT.as_raw_html
         - GT.write_raw_html
         - GT.as_latex
+        - GT.as_gridwell
 
     - title: Pipeline
       desc: >
@@ -357,7 +401,7 @@ reference:
     - title: Value Formatting Functions
       desc: >
         If you have single values (or lists of them) in need of formatting, we have a set of
-        `val_fmt_*()` functions that have been adapted from the corresponding `fmt_*()` methods.
+        `vals.fmt_*()` functions that have been adapted from the corresponding `fmt_*()` methods.
       contents:
         - vals.fmt_number
         - vals.fmt_integer

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Literal, Type, overload
 
 import temporalio.workflow
 from pydantic import BaseModel
+from temporalio.exceptions import ChildWorkflowError
 from temporalio.workflow import ChildWorkflowHandle as TemporalChildWorkflowHandle
 from temporalio.workflow import ParentClosePolicy
 
@@ -15,6 +16,7 @@ from mistralai.workflows.core.definition.workflow_definition import (
     _get_workflow_entrypoint_method,
     get_workflow_definition,
 )
+from mistralai.workflows.core.execution.child_spend_denial import explain_child_failure
 from mistralai.workflows.core.execution.child_start_budget import charge_for, child_start_budget_var
 from mistralai.workflows.core.utils.contextvars import unwrap_contextual_result
 from mistralai.workflows.exceptions import ErrorCode, WorkflowsException
@@ -179,6 +181,8 @@ async def execute_workflow(
     Raises:
         WorkflowsException: With code ``CHILD_WORKFLOW_OUTSIDE_WORKFLOW`` when called outside workflow code,
             including from inside an activity.
+        ChildWorkflowSpendDeniedError: With wait=True, when Billing denied the child before any worker ran it.
+            It is a ``ChildWorkflowError``, like the error of any other failed child.
     """
     _raise_if_outside_workflow(f"execute_workflow() to start '{workflow.__name__}' as a child workflow")
 
@@ -233,7 +237,13 @@ async def execute_workflow(
         _patch_child_workflow_handle(handle, entrypoint_method)
         return handle
 
-    return_value = await handle
+    try:
+        return_value = await handle
+    except ChildWorkflowError as error:
+        explained = await explain_child_failure(error)
+        if explained is error:
+            raise
+        raise explained from error.cause
 
     _, return_value = unwrap_contextual_result(return_value)
 

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from probe.foundation.compat.compat import StrEnum
 from probe.foundation.durable.durable import file_lock, fsync_directory, write_text_atomic
+from probe.sdk.delivery.journal.contract import is_plain_name
 
 #: The quarantine folder beside a queue's ``ops/`` (and ``multipart/held/`` beside ``multipart/ops/``).
 HELD_DIR = "held"
@@ -299,9 +300,12 @@ def _get_lane_server_key(queue_dir: Path, marker: dict) -> str | None:
 
 
 def _load_lane_head(queue_dir: Path, marker: dict) -> dict | None:
-    """A lane hold's head write, read from ``ops/``; None when it is gone or unreadable."""
+    """A lane hold's head write, read from ``ops/``; None when it is gone or unreadable, or its name is not one plain
+    name (`contract.is_plain_name`: never a file outside ``ops/``)."""
+    if not is_plain_name(marker.get("head")):
+        return None
     try:
-        head = json.loads((Path(queue_dir) / "ops" / str(marker.get("head") or "")).read_text())
+        head = json.loads((Path(queue_dir) / "ops" / marker["head"]).read_text())
     except (OSError, ValueError):
         return None
     return head if isinstance(head, dict) else None

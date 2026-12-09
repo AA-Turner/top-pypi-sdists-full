@@ -1,12 +1,6 @@
 version: 2
 defaults:
-  owners:
-    any:
-      - '@mistralai/engineering-workflows'
-      # vibe-bump's PRs (bumps and reconciles) merge on a Felix verdict at or below Medium.
-      - all:
-          - author_in: ['@vibe-bump[bot]', '@vibe-bump-reconcile[bot]']
-          - auto: {from: '@mistralai-felix[bot]', risk: Medium}
+  owners: '@mistralai/engineering-workflows'
   blocking: true
 rules:
   - 'plugins/': '@mistralai/solution-workflows'
@@ -18,7 +12,7 @@ rules:
   - 'plugins/search/': ['@mistralai/engineering-context-platform', '@mistralai/engineering-workflows']
   - 'plugins/sequence/': '@mistralai/engineering-workflows'
   - 'plugins/triggers/': '@mistralai/engineering-workflows'
-  - 'plugins/webhook/': ['@mistralai/applied-for-mistral', '@mistralai/engineering-workflows']
+  - 'plugins/webhook/': ['@mistralai/ai-for-mistral', '@mistralai/engineering-workflows']
   # Tests: a team approval, or both bots with only mild findings left open.
   - 'tests/':
       any:

@@ -352,16 +352,30 @@ def asks_of(p: dict) -> list:
     opens a box, and what he writes is the answer, said with its label (OTHER_SEP). ITS SUGGESTED ANSWER (`recommend`) IS ONE OF ITS CHOICES,
     first - one that is none is no pick (the walks, 2026-12-07: "Tell me the bakery's name" stood as pick 1, and `other` alone drew a lone "1.
     Other"): a question with no real choices is answered in his own words, in the box."""
-    qs, flat = (p or {}).get(ASKS), lambda x: ' '.join(str(x or '').split()) if not isinstance(x, (dict, list)) else ''
+    qs = (p or {}).get(ASKS)
     def one(q):
-        o, cs = flat(q.get('other'))[:80], q.get('choices') if isinstance(q.get('choices'), list) else []
-        cs = [c for c in dict.fromkeys(flat(c)[:80] for c in cs) if c and c != o][:6]
-        cs = sorted(cs, key=lambda c: c != flat(q.get('recommend'))[:80])
-        return {'question': flat(q.get('question'))[:300], 'choices': cs, **({'other': o} if o and cs else {})}
-    return [one(q) for q in (qs if isinstance(qs, list) else []) if isinstance(q, dict) and flat(q.get('question'))]
+        o, cs = _flat(q.get('other'))[:PICK_MAX], q.get('choices') if isinstance(q.get('choices'), list) else []
+        cs = [c for c in dict.fromkeys(_flat(c)[:PICK_MAX] for c in cs) if c and c != o][:6]
+        cs = sorted(cs, key=lambda c: c != _flat(q.get('recommend'))[:PICK_MAX])
+        return {'question': _flat(q.get('question'))[:QUESTION_MAX], 'choices': cs, **({'other': o} if o and cs else {})}
+    return [one(q) for q in (qs if isinstance(qs, list) else []) if isinstance(q, dict) and _flat(q.get('question'))]
+def _flat(x) -> str: return ' '.join(str(x or '').split()) if not isinstance(x, (dict, list)) else ''
 OTHER_SEP = ' - '
+# ...WHAT A QUESTIONS CARD HOLDS IS WHOLE (the real-AI walk, 2026-12-08: a choice cut at 80 characters mid-word - "...build the table fro" - stood
+# on the card, and the agent was answered the cut pick): over its length it is no card - its agent is answered the exact limit (locked rule 1)
+QUESTION_MAX, PICK_MAX = 300, 80
+def too_long(qs) -> str:
+    "What of ask_owner's `questions` is over its length, with the limit - '' when all fits."
+    for i, q in enumerate(q for q in qs if isinstance(q, dict)):
+        n = f'question {i + 1}' if len(qs) > 1 else 'the question'
+        if len(w := _flat(q.get('question'))) > QUESTION_MAX: return f"{n} is {len(w)} characters - a question is at most {QUESTION_MAX}"
+        for f, ws in (('choice', q.get('choices') if isinstance(q.get('choices'), list) else []), ('other', [q.get('other')]), ('recommend', [q.get('recommend')])):
+            for j, w in enumerate(map(_flat, ws)):
+                if len(w) > PICK_MAX: return f"{n}'s {f}{f' {j + 1}' if f == 'choice' else ''} is {len(w)} characters ({w[:40]!r}...) - each is at most {PICK_MAX}"
+    return ''
 def asks_card(question, qs) -> tuple:
     "(the card ask_owner's `questions` make, '') - or (None, what to give instead)."
+    if (over := too_long(qs)): return None, f'{over}; nothing was raised - say it within that'
     p = {'action': ASKS, ASKS: asks_of({ASKS: qs}), **({'title': t} if (t := ' '.join(str(question or '').split())[:200]) else {})}
     n = len(p[ASKS])
     if n < ASKS_MIN or n > ASKS_MAX or n != len(qs):
@@ -730,12 +744,15 @@ def break_out_words(p: dict) -> str:
 # AN ACT ON "THE LINKED ISSUE" NEEDS ONE (the stress round, 2026-11-10): a comment or a close proposed on a task that came from mail passed
 # every check, stood as a card, and its Approve could only ever fail - "this task carries no GitHub issue/PR to act on". Asked at the door,
 # so the agent is told while it can still ask another way, and read by the press from the same place
-_LINKED = re.compile(r'github\.com/([^/]+/[^/]+)/(?:issues|pull)/(\d+)')
+_LINKED, _ITEM = re.compile(r'github\.com/([^/]+/[^/]+)/(?:issues|pull)/(\d+)'), re.compile(r'^gh:([^#\s]+)#(\d+)$')
 NO_LINK = 'this task carries no GitHub issue/PR to act on'
 def linked(store, tid) -> tuple | None:
-    "(repo, number) of the GitHub issue or pull request task `tid` came from - None when it came from anywhere else."
-    m = _LINKED.search(str((store.get_task(tid) or {}).get('SourceRef') or '')) if tid else None
-    return (m.group(1), int(m.group(2))) if m else None
+    """(repo, number) of the GitHub issue or pull request task `tid` is about: the one it came from, else the one item its mail names - a repo's
+    batch of one (the conversation every row of an item shares, 'gh:<repo>#<n>') - None when it came from anywhere else, or names several."""
+    if not tid: return None
+    if (m := _LINKED.search(str((store.get_task(tid) or {}).get('SourceRef') or ''))): return m.group(1), int(m.group(2))
+    items = {(g.group(1), int(g.group(2))) for x in store.list_messages(tid) if (g := _ITEM.match(str(x.get('ConversationId') or '')))}
+    return items.pop() if len(items) == 1 else None
 
 
 def refusal_line(why) -> str:
@@ -765,6 +782,7 @@ def tool_words(store, p: dict) -> str:
     q = code(p) if t in RUNS else kq
     op = ' '.join(str(p[k]) for k in ('service', 'operation') if p.get(k))
     if t in SQL and (k := statement(q)) and k not in READS: verb, what = clause(q), f'on {where}' if where else ''
+    elif t == 'mcp' and str(p.get('tool') or '').strip(): verb, what = '', ' '.join(re.sub(r'[_\-.]+', ' ', str(p['tool'])).split())   # ...an MCP call is its tool
     else: what = where or (f'a {kq}' if q else op or t.replace('_', ' '))
     try: c = reports._connector(store, reports.card_of(t), p.get('connector_id'))
     except (TypeError, ValueError): c = None
@@ -1189,6 +1207,8 @@ def _written_past(store, tid: int) -> dict:
 def passed_why(store, r: dict) -> str:
     """WHY A CARD STANDS GREYED (aside): said as the chat set it aside and kept on it - or, moved past and not yet heard by its agent, said from
     the input that moved past it (written_past). Never worked out again from the thread."""
+    from .card import closed_with
+    if closed_with(r): return CLOSED_WHY
     if r.get('DecideNote') == NOT_NEEDED: return 'Not needed - the agent finished without it'
     if r.get('DecideNote') == PAGE_LEFT: return ''
     if r.get('DecideNote') == RUN_REPLACED: return "Replaced by the routine's next run - nothing of it was done"
@@ -1198,6 +1218,7 @@ def passed_why(store, r: dict) -> str:
 # ...the sentence his line greys a card with - sent with each card it could grey (conversation `aside`), so the page says it from the frame he
 # presses Enter, his line cut as _cut cuts it (chatStream.withMine), never words of its own that the read then swaps
 WROTE_PAST = 'Not sent - you wrote "{line}" after it'
+CLOSED_WHY = 'Set aside - the task was closed with it waiting'
 def _cut(w: str, n: int = 60) -> str: return (w := ' '.join(str(w or '').split()))[:n] + ('…' if len(w) > n else '')
 
 
@@ -1481,7 +1502,7 @@ def _run(store, rv: dict, p: dict, tid, a: str, actor: str, edited, skip_checks:
             raise RuntimeError(f"the {p.get('kind') or 'report'} has changed since this was written - nothing was changed; ask the agent again")
         workflows.save(store, {'SourceId': int(p['source_id']), 'ConfigPatch': p['patch']}, actor)      # ...its editor's own save
         out = {'source': int(p['source_id']), 'changed': str(p.get('changes') or '')[:1200]}
-    elif a in HELD_ACTS: out = _gate(a).perform(store, tid, p)
+    elif a in HELD_ACTS: out = _gate(a).perform(store, tid, {**p, 'review': rv.get('ReviewId')} if a == 'shell_act' else p)   # ...its card, for an end that comes later (shellgate.ran_out)
     elif a == 'start_task':
         from .server import new_task_from                  # ...the new_task door's own road, made and started on his press
         out = new_task_from(int(tid), str(p['title']), str(p['ask']), str(p.get('kind') or 'general'), str(p.get('model') or ''),

@@ -93,6 +93,8 @@ jobs:
     permissions:
       id-token: write  # Required for OIDC
       contents: read
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
     env:
       TAG: ${{ inputs.tag }}
       # "true" for a real publish; anything else makes publish.sh use --dry-run.
@@ -123,4 +125,25 @@ jobs:
           run_install: true
 
       - name: Publish @discord/markdown-react-native
+        id: publish
         run: .github/workflows/publish.sh lib/react-native
+
+  # Tags the published version as <name>@<version> on the commit it was built from. No tag
+  # if publish.sh skipped an already-published version. A separate job keeps the write token
+  # away from the jobs that install and build dependencies.
+  tag:
+    needs: publish
+    if: ${{ inputs.publish && needs.publish.outputs.tag != '' }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Tag published version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.publish.outputs.tag }}
+        run: .github/workflows/tag-release.sh "$TAG_NAME"

@@ -43,18 +43,19 @@ def make_cylinder_bell_funnel(
         classes are balanced. Note that if ``len(weights) == 2``,
         then the last class weight is automatically inferred.
         More than ``n_samples`` samples may be returned if the sum of
-        ``weights`` exceeds 1.
+        ``weights`` exceeds 1. If it is lower than 1, the remaining samples
+        are assigned to each class in turn.
 
     shuffle : bool (default = True)
         If True, shuffle the samples.
 
-    return_params : bool (default = False)
-        If True, a dictionary containing the parameters used to make the
-        time series is returned.
-
     random_state : int, RandomState instance or None (default = None)
         Determines random number generation for dataset creation. Pass an int
         for reproducible output across multiple function calls.
+
+    return_params : bool (default = False)
+        If True, a dictionary containing the parameters used to make the
+        time series is returned.
 
     Returns
     -------
@@ -88,8 +89,8 @@ def make_cylinder_bell_funnel(
         \epsilon(t)
 
     where :math:`t=1,\ldots,128`, :math:`a` is an integer-valued uniform random
-    variable on the inverval :math:`[16, 32]`, :math:`b-a` is an integer-valued
-    uniform distribution on the inveral :math:`[32, 96]`, :math:`\eta` and
+    variable on the interval :math:`[16, 32]`, :math:`b-a` is an integer-valued
+    uniform distribution on the interval :math:`[32, 96]`, :math:`\eta` and
     :math:`\epsilon(t)` are standard normal variables,
     :math:`{1}_{[a, b]}` is the characteristic function on the interval
     :math:`[a, b]`. :math:`c`, :math:`b`, and :math:`f` stand for "cylinder",
@@ -136,8 +137,10 @@ def make_cylinder_bell_funnel(
     rng = check_random_state(random_state)
 
     n_samples_per_class = [int(n_samples * weights[k]) for k in range(3)]
+    # Distribute the samples lost by rounding down over the classes in turn
+    # (there can be more than 3 if the weights sum to less than 1).
     for i in range(n_samples - sum(n_samples_per_class)):
-        n_samples_per_class[i] += 1
+        n_samples_per_class[i % 3] += 1
     n_samples = sum(n_samples_per_class)
 
     y = (

@@ -18,7 +18,8 @@ class ClientPortalLink:
         id (UUID):
         client_id (UUID):
         label (str):
-        url (None | str): `null` once revoked or expired.
+        url (None | str): `null` once revoked or expired. On the agency's own panel hostname once the edge serves it,
+            our API host until then (ANS-131).
         live (bool):
         expires_at (datetime.datetime | None):
         revoked_at (datetime.datetime | None):

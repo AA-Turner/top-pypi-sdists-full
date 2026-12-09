@@ -2,9 +2,18 @@ from __future__ import annotations
 
 import difflib
 import re
-from typing import TYPE_CHECKING, Any, Callable, Literal, TypedDict, TypeVar
+from functools import cache
+from importlib.metadata import version
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, Literal, TypeAlias, TypedDict, TypeVar
 
-from great_tables._tbl_data import DataFrameLike, PdDataFrame, PlDataFrame, SeriesLike
+from great_tables._tbl_data import (
+    DataFrameLike,
+    PdDataFrame,
+    PlDataFrame,
+    SeriesLike,
+    _re_version,
+)
 from great_tables._utils_render_html import (
     create_body_component_h,
     create_columns_component_h,
@@ -13,7 +22,6 @@ from great_tables._utils_render_html import (
 
 if TYPE_CHECKING:
     from syrupy.assertion import SnapshotAssertion
-    from typing_extensions import TypeAlias
 
     from great_tables import GT
 
@@ -24,6 +32,17 @@ SeriesConstructor: TypeAlias = Callable[[list[Any]], SeriesLike]
 Backend: TypeAlias = Literal["pandas", "polars", "pyarrow"]
 Render: TypeAlias = Callable[[DataFrameConstructor], str]
 T = TypeVar("T")
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# (The docs' live app demos, each run in the browser where its code is shown)
+DEMOS = ROOT / "demos"
+
+
+@cache
+def older_than(distribution: str, minimum: str) -> bool:
+    """Whether the installed `distribution` is older than `minimum`, e.g. "1.0.0"."""
+    return _re_version(version(distribution)) < _re_version(minimum)
 
 
 class Divergent(TypedDict, total=False):
@@ -56,6 +75,12 @@ def by_backend(df: DataFrameLike, *, pandas: T, polars: T, pyarrow: T) -> T:
 def cast_to_categorical(df: DataFrameLike, column: str, *, ordered: bool) -> DataFrameLike:
     # Python values can't build categorical columns. Ordered categories follow first appearance.
     # Imports are deferred so this module can be loaded in the no-pandas test environment.
+    import narwhals.stable.v2 as nw
+
+    if isinstance(df, nw.DataFrame):
+        native = cast_to_categorical(df.to_native(), column, ordered=ordered)
+        return nw.from_native(native, eager_only=True)
+
     if isinstance(df, PdDataFrame):
         import pandas as pd
 
@@ -160,9 +185,14 @@ def assert_parity(
 
 def assert_frame_equal(src: DataFrameLike, target: DataFrameLike):
     # Imports are deferred so this module can be loaded in the no-pandas test environment
+    import narwhals.stable.v2 as nw
+
     type_name = f"{type(src).__module__}.{type(src).__name__}"
 
-    if type_name.startswith("pandas."):
+    if isinstance(src, nw.DataFrame):
+        assert isinstance(target, nw.DataFrame)
+        assert_frame_equal(src.to_native(), target.to_native())
+    elif type_name.startswith("pandas."):
         import pandas as pd
 
         pd.testing.assert_frame_equal(src, target)
@@ -174,3 +204,10 @@ def assert_frame_equal(src: DataFrameLike, target: DataFrameLike):
         assert src.equals(target)
     else:
         raise NotImplementedError(f"Unsupported data type: {type(src)}")
+
+
+def docs_code(page: str, heading: str) -> list[str]:
+    """The Python code shown in a section of a user guide page (under `## {heading}`)."""
+    text = (ROOT / "user_guide" / page).read_text(encoding="utf-8")
+    section = text.split(f"\n## {heading}\n", 1)[1].split("\n## ", 1)[0]
+    return re.findall(r"^```python\n(.*?)^```$", section, flags=re.MULTILINE | re.DOTALL)

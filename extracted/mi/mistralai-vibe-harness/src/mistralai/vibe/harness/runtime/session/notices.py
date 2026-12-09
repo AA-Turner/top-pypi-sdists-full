@@ -18,6 +18,7 @@ from ...core import protocol as core_protocol
 from ...core._native import HarnessSession
 from ...session_values import ForkedContext, SubagentContext
 from ..capabilities.models import (
+    DECLARED_TOOLS_NOT_FOUND,
     TOOL_SCHEMA_NOT_OBJECT,
     CapabilitySourceNotice,
     ConnectorAllSelection,
@@ -389,7 +390,7 @@ def _capability_notice_key(notice: CapabilitySourceNotice) -> str:
     key = _CAPABILITY_NOTICE_PREFIX + notice.source_id
     if notice.connector is not None:
         return f"{key}#{notice.connector.status}"
-    if notice.reason == TOOL_SCHEMA_NOT_OBJECT:
+    if notice.reason in (TOOL_SCHEMA_NOT_OBJECT, DECLARED_TOOLS_NOT_FOUND):
         return f"{key}#{notice.reason}#{notice.public_message}"
     return key if notice.reason is None else f"{key}#{notice.reason}"
 

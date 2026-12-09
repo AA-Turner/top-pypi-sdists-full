@@ -25,6 +25,141 @@ class YouTubePostEditOptions(TypedDict, total=False):
     defaultAudioLanguage: str
 
 
+class ParkAccountsRequest(TypedDict, total=False):
+    accountIds: Required[list[str]]
+
+
+class AccountConnectedWebhookDataObjectOption2(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["account"]]
+
+
+class AccountConnectedWebhookData(TypedDict, total=False):
+    reconnected: Required[bool]
+    replacedAccountId: str
+    object: Required[Account | AccountConnectedWebhookDataObjectOption2]
+    legId: str
+
+
+class AccountConnectedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["account.connected"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[AccountConnectedWebhookData]
+    dataTruncated: Literal[True]
+
+
+class AccountDisconnectedWebhookDataReasonProviderError(TypedDict, total=False):
+    code: Required[str]
+    error: Required[str]
+    message: Required[str | None]
+    errorCodes: list[float]
+
+
+class AccountDisconnectedWebhookDataReason(TypedDict, total=False):
+    type: Required[Literal["intentional", "unintentional"]]
+    message: Required[str]
+    code: Literal[
+        "auth_failed",
+        "imap_disabled",
+        "tls_error",
+        "unreachable",
+        "replaced",
+        "app_uninstalled",
+    ]
+    reconnectUrl: str
+    providerError: AccountDisconnectedWebhookDataReasonProviderError
+
+
+class AccountDisconnectedWebhookData(TypedDict, total=False):
+    reason: Required[AccountDisconnectedWebhookDataReason]
+    object: Required[Account | AccountConnectedWebhookDataObjectOption2]
+    legId: str
+
+
+class AccountDisconnectedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["account.disconnected"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[AccountDisconnectedWebhookData]
+    dataTruncated: Literal[True]
+
+
+class AnalyticsSyncedWebhookDataObjectOption2(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["account_sync"]]
+
+
+class AnalyticsSyncedWebhookData(TypedDict, total=False):
+    object: Required[AccountSync | AnalyticsSyncedWebhookDataObjectOption2]
+    legId: str
+
+
+class AnalyticsSyncedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["analytics.synced"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[AnalyticsSyncedWebhookData]
+    dataTruncated: Literal[True]
+
+
+class AccountSync(TypedDict, total=False):
+    id: Required[str]
+    accountId: Required[str]
+    syncedAt: Required[str]
+    postsUpdated: Required[int]
+
+
+class ExternalPostCreatedWebhookDataObjectOption2(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["external_post"]]
+
+
+class ExternalPostCreatedWebhookData(TypedDict, total=False):
+    accountId: Required[str]
+    upcomingStartAt: str
+    object: Required[ExternalPost | ExternalPostCreatedWebhookDataObjectOption2]
+    legId: str
+
+
+class ExternalPostCreatedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["post.external.created"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[ExternalPostCreatedWebhookData]
+    dataTruncated: Literal[True]
+
+
+class ExternalPostUpdatedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["post.external.updated"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[ExternalPostCreatedWebhookData]
+    dataTruncated: Literal[True]
+
+
+class ExternalPostDeletedWebhookData(TypedDict, total=False):
+    accountId: Required[str]
+    upcomingStartAt: str
+    deletedAt: Required[str | None]
+    object: Required[ExternalPost | ExternalPostCreatedWebhookDataObjectOption2]
+    legId: str
+
+
+class ExternalPostDeletedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["post.external.deleted"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[ExternalPostDeletedWebhookData]
+    dataTruncated: Literal[True]
+
+
 class CustomEndpointTest(TypedDict, total=False):
     delivered: Required[bool]
     statusCode: Required[float | None]
@@ -162,6 +297,14 @@ class ErrorErrorDetailsOption11CandidatesItem(TypedDict, total=False):
     accountId: Required[str]
 
 
+class ErrorErrorDetailsOption11UsesItem(TypedDict, total=False):
+    kind: Required[Literal["campaign", "ad_group", "audience", "combined_list"]]
+    id: Required[str]
+    name: Required[str]
+    mode: Required[Literal["include", "exclude"]]
+    campaign: ErrorErrorDetailsOption11BusinessesItem
+
+
 class ErrorErrorDetailsOption11(TypedDict, total=False):
     creationStatus: Literal["unknown"]
     expectedIdentityKeys: list[str]
@@ -184,6 +327,14 @@ class ErrorErrorDetailsOption11(TypedDict, total=False):
     current: dict[str, JsonValue]
     businesses: list[ErrorErrorDetailsOption11BusinessesItem]
     candidates: list[ErrorErrorDetailsOption11CandidatesItem]
+    uses: list[ErrorErrorDetailsOption11UsesItem]
+    useCount: float
+
+
+class ErrorErrorDetailsOption12EnrollmentsItem(TypedDict, total=False):
+    id: Required[str]
+    legalName: Required[str]
+    status: Required[str]
 
 
 class ErrorErrorDetailsOption12FailedItem(TypedDict, total=False):
@@ -199,10 +350,32 @@ class ErrorErrorDetailsOption12MentionsItem(TypedDict, total=False):
     name: str
 
 
+class ErrorErrorDetailsOption12FilesItem(TypedDict, total=False):
+    url: Required[str]
+    reason: Required[
+        Literal[
+            "empty", "too_small", "blank", "truncated", "no_video_track", "not_an_image"
+        ]
+    ]
+
+
 class ErrorErrorDetailsOption12ErrorsItem(TypedDict, total=False):
     code: Required[str]
     message: Required[str]
     fields: list[str]
+
+
+class ErrorErrorDetailsOption12InstallationsItemError(TypedDict, total=False):
+    code: Required[str]
+    message: Required[str]
+    param: str
+    details: dict[str, JsonValue]
+
+
+class ErrorErrorDetailsOption12InstallationsItem(TypedDict, total=False):
+    target: Required[float]
+    status: Required[Literal["failed"]]
+    error: Required[ErrorErrorDetailsOption12InstallationsItemError]
 
 
 class ErrorErrorDetailsOption12(TypedDict, total=False):
@@ -210,8 +383,20 @@ class ErrorErrorDetailsOption12(TypedDict, total=False):
     platform: str
     username: str
     disconnectReason: str | None
-    lastFailedAt: str
+    disconnectionType: Literal["intentional", "unintentional"] | None
+    unhealthySince: str | None
     reason: str | None
+    requiredGroup: str
+    selectedAdAccountIds: list[str]
+    metaCode: float
+    metaSubcode: float
+    fbtraceId: str
+    enrollmentId: str
+    enrollments: list[ErrorErrorDetailsOption12EnrollmentsItem]
+    fundingUrl: str
+    requiredCents: float
+    planName: str
+    current: float
     requiredScope: str
     rateLimitedUntil: str
     failed: list[ErrorErrorDetailsOption12FailedItem]
@@ -222,6 +407,7 @@ class ErrorErrorDetailsOption12(TypedDict, total=False):
     ownerAppId: str
     authorUrn: str
     mentions: list[ErrorErrorDetailsOption12MentionsItem]
+    files: list[ErrorErrorDetailsOption12FilesItem]
     appId: str
     accountCount: float
     siteId: str
@@ -233,6 +419,7 @@ class ErrorErrorDetailsOption12(TypedDict, total=False):
     scope: str | None
     existingId: str | None
     errors: list[ErrorErrorDetailsOption12ErrorsItem]
+    installations: list[ErrorErrorDetailsOption12InstallationsItem]
 
 
 class ErrorErrorDetailsOption13Suggestion(TypedDict, total=False):
@@ -858,7 +1045,8 @@ class Account(TypedDict, total=False):
     displayName: Required[str | None]
     profilePicture: Required[str | None]
     profileUrl: Required[str | None]
-    status: Required[Literal["connected", "disconnected"]]
+    status: Required[Literal["connected", "disconnected", "parked"]]
+    parkedAt: Required[str | None]
     platformStatus: Required[Literal["active", "restricted"]]
     parentAccountId: Required[str | None]
     createdAt: Required[str]
@@ -1249,6 +1437,34 @@ class VideoTranscript(TypedDict, total=False):
     cues: list[VideoTranscriptCuesItem]
     srt: str
     availableTracks: Required[list[VideoTranscriptAvailableTracksItem]]
+
+
+class ParkAccountsResultResultsItem(TypedDict, total=False):
+    accountId: Required[str]
+    result: Required[Literal["parked", "skipped"]]
+    reason: Literal[
+        "not_found",
+        "already_parked",
+        "owner_not_eligible",
+        "connected_under_30d",
+        "reparked_too_soon",
+        "would_leave_under_100",
+        "parking_unavailable",
+    ]
+
+
+class ParkAccountsResult(TypedDict, total=False):
+    results: Required[list[ParkAccountsResultResultsItem]]
+
+
+class UnparkAccountsResultResultsItem(TypedDict, total=False):
+    accountId: Required[str]
+    result: Required[Literal["unparked", "skipped"]]
+    reason: Literal["not_found", "not_parked"]
+
+
+class UnparkAccountsResult(TypedDict, total=False):
+    results: Required[list[UnparkAccountsResultResultsItem]]
 
 
 class AccountProfileMoveJobResultOption1(TypedDict, total=False):
@@ -3648,6 +3864,33 @@ class AdAudienceRequestOption9(TypedDict, total=False):
     pinIds: list[str]
 
 
+class AdSetCreateRequestPromotedObject(TypedDict, total=False):
+    pixelId: str
+    customEventType: str
+
+
+class AdSetCreateRequest(TypedDict, total=False):
+    name: Required[str]
+    status: Literal["ACTIVE", "PAUSED"]
+    maxCpc: float
+    budgetAmount: float
+    budgetType: Literal["daily", "lifetime"]
+    startDate: str
+    endDate: str
+    targeting: AdAccountAdRequestTargeting
+    promotedObject: AdSetCreateRequestPromotedObject
+    optimizationGoal: str
+    bidStrategy: Literal[
+        "LOWEST_COST_WITHOUT_CAP",
+        "LOWEST_COST_WITH_BID_CAP",
+        "COST_CAP",
+        "LOWEST_COST_WITH_MIN_ROAS",
+    ]
+    bidAmount: float
+    roasAverageFloor: float
+    campaignId: Required[str]
+
+
 class AdChangeStagedWebhookDataObjectOption2(TypedDict, total=False):
     id: Required[str]
     type: Required[Literal["ad_change"]]
@@ -3738,6 +3981,83 @@ class AdChangeFailedWebhook(TypedDict, total=False):
     dataTruncated: Literal[True]
 
 
+class Schema0DimensionOption1ProductBrand(TypedDict, total=False):
+    value: str
+
+
+class Schema0DimensionOption1(TypedDict, total=False):
+    productBrand: Required[Schema0DimensionOption1ProductBrand]
+
+
+class Schema0DimensionOption2ProductCategory(TypedDict, total=False):
+    categoryId: str
+    level: Required[Literal["LEVEL1", "LEVEL2", "LEVEL3", "LEVEL4", "LEVEL5"]]
+
+
+class Schema0DimensionOption2(TypedDict, total=False):
+    productCategory: Required[Schema0DimensionOption2ProductCategory]
+
+
+class Schema0DimensionOption3ProductType(TypedDict, total=False):
+    value: str
+    level: Required[Literal["LEVEL1", "LEVEL2", "LEVEL3", "LEVEL4", "LEVEL5"]]
+
+
+class Schema0DimensionOption3(TypedDict, total=False):
+    productType: Required[Schema0DimensionOption3ProductType]
+
+
+class Schema0DimensionOption4(TypedDict, total=False):
+    productItemId: Required[Schema0DimensionOption1ProductBrand]
+
+
+class Schema0DimensionOption5ProductCondition(TypedDict, total=False):
+    condition: Literal["NEW", "REFURBISHED", "USED"]
+
+
+class Schema0DimensionOption5(TypedDict, total=False):
+    productCondition: Required[Schema0DimensionOption5ProductCondition]
+
+
+class Schema0DimensionOption6ProductChannel(TypedDict, total=False):
+    channel: Literal["ONLINE", "LOCAL"]
+
+
+class Schema0DimensionOption6(TypedDict, total=False):
+    productChannel: Required[Schema0DimensionOption6ProductChannel]
+
+
+class Schema0DimensionOption7ProductCustomAttribute(TypedDict, total=False):
+    value: str
+    index: Required[Literal["INDEX0", "INDEX1", "INDEX2", "INDEX3", "INDEX4"]]
+
+
+class Schema0DimensionOption7(TypedDict, total=False):
+    productCustomAttribute: Required[Schema0DimensionOption7ProductCustomAttribute]
+
+
+class Schema0(TypedDict, total=False):
+    dimension: Required[
+        Schema0DimensionOption1
+        | Schema0DimensionOption2
+        | Schema0DimensionOption3
+        | Schema0DimensionOption4
+        | Schema0DimensionOption5
+        | Schema0DimensionOption6
+        | Schema0DimensionOption7
+    ]
+    excluded: bool
+    children: list[Schema0]
+
+
+class ManagedBusinessInfoRequestOption1(TypedDict, total=False):
+    id: Required[str | None]
+    request: Required[str]
+    requestedAt: Required[str | None]
+    answer: Required[str | None]
+    answeredAt: Required[str | None]
+
+
 class ManagedBusiness(TypedDict, total=False):
     id: Required[str]
     status: Required[
@@ -3762,6 +4082,10 @@ class ManagedBusiness(TypedDict, total=False):
     registeredAddress: Required[str | None]
     registrationDocumentUploaded: Required[bool]
     representativeIdUploaded: Required[bool]
+    brandName: Required[str | None]
+    applyingFor: Required[Literal["own", "client"] | None]
+    clientNote: Required[str | None]
+    infoRequest: Required[ManagedBusinessInfoRequestOption1 | None]
     feeBps: Required[int]
     feeAcceptedAt: Required[str]
     decisionReason: Required[str | None]
@@ -3978,6 +4302,7 @@ class ManagedAdBudgetEnrollmentOption1(TypedDict, total=False):
     legalName: Required[str]
     feeAcceptedAt: Required[str]
     review: Required[Literal["automatic", "person"] | None]
+    refundedCents: int | None
 
 
 class ManagedAdBudgetAccountsItemPauseOption1(TypedDict, total=False):
@@ -4348,6 +4673,10 @@ class ManagedAdAccountPage(TypedDict, total=False):
     suggestedPageId: Required[str | None]
 
 
+class ManagedAdAccountPageConnection(TypedDict, total=False):
+    pageConnection: Required[OpenedManagedAdAccountOption1AccountPageConnection]
+
+
 class ManagedMerchantCenterMerchantCenterOption1Verification(TypedDict, total=False):
     metaTag: Required[str | None]
     dnsTxt: Required[str | None]
@@ -4372,6 +4701,55 @@ class ManagedAppAuthorization(TypedDict, total=False):
     adAccountId: Required[str]
     settingsUrl: Required[str]
     steps: Required[list[str]]
+
+
+class ManagedAdReviewRecheckJobResultOption1(TypedDict, total=False):
+    adId: Required[str]
+    passed: Required[bool]
+
+
+class ManagedAdReviewRecheckJob(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["queued", "running", "succeeded", "failed"]]
+    progress: Required[AccountDisconnectJobProgress]
+    type: Required[Literal["managed_ad_review_recheck"]]
+    result: Required[ManagedAdReviewRecheckJobResultOption1 | None]
+    errors: Required[list[ConnectionErrorOption1]]
+
+
+class DisputedManagedAdReview(TypedDict, total=False):
+    adId: Required[str]
+    name: Required[str | None]
+    platform: Required[str]
+    managedAdAccountId: Required[str]
+    status: Required[Literal["pending", "approved", "rejected", "paused"]]
+    reason: Required[str | None]
+    stage: Required[
+        Literal["checking", "staff_review", "passed", "not_passed", "paused"]
+    ]
+    message: Required[str]
+    expectedBy: Required[str | None]
+    requestedStatus: Required[Literal["active", "paused"] | None]
+    createdAt: Required[str]
+    decidedAt: Required[str | None]
+    pendingChange: Required[ManagedAdReviewPendingChangeOption1 | None]
+    disputedAt: Required[str | None]
+
+
+class ManagedAdAccountStopDeliveryStartedJobResultOption1(TypedDict, total=False):
+    managedAdAccountId: Required[str]
+    stopped: Required[bool]
+    pausedCampaigns: Required[int]
+
+
+class ManagedAdAccountStopDeliveryStartedJob(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["queued", "running", "succeeded", "failed"]]
+    progress: Required[AccountDisconnectJobProgress]
+    type: Required[Literal["managed_ad_account_stop_delivery"]]
+    result: Required[ManagedAdAccountStopDeliveryStartedJobResultOption1 | None]
+    errors: Required[list[ConnectionErrorOption1]]
+    account: Required[ManagedAdAccount]
 
 
 class ManagedAdAccount(TypedDict, total=False):
@@ -4409,6 +4787,126 @@ class ManagedAdAccount(TypedDict, total=False):
     canKeep: Required[bool]
     canPause: Required[bool]
     canResume: Required[bool]
+
+
+class LiveCampaign(TypedDict, total=False):
+    platformCampaignId: Required[str]
+    campaignName: Required[str | None]
+    platformCampaignStatus: Required[str | None]
+    configuredStatus: Required[str | None]
+    status: Required[str]
+    budget: Required[AdAccountBoostRequestBudget | None]
+    dailyBudget: Required[float | None]
+    lifetimeBudget: Required[float | None]
+    budgetRemaining: Required[float | None]
+    bidStrategy: Required[str | None]
+    budgetMode: str | None
+    spendCap: Required[float | None]
+    schedule: AdAccountBoostRequestSchedule | None
+
+
+class LiveAdSet(TypedDict, total=False):
+    platformAdSetId: Required[str]
+    adSetName: Required[str | None]
+    platformCampaignId: Required[str | None]
+    platformAdSetStatus: Required[str | None]
+    configuredStatus: Required[str | None]
+    status: Required[str]
+    budget: Required[AdAccountBoostRequestBudget | None]
+    dailyBudget: Required[float | None]
+    lifetimeBudget: Required[float | None]
+    budgetRemaining: Required[float | None]
+    bidStrategy: Required[str | None]
+    budgetMode: str | None
+    bidAmount: Required[float | None]
+    optimizationGoal: Required[str | None]
+    billingEvent: Required[str | None]
+    promotedObject: Required[JsonValue]
+    targeting: Required[JsonValue]
+    schedule: Required[AdAccountBoostRequestSchedule | None]
+    adSchedule: JsonValue
+
+
+class AdPresetWelcomeMessage(TypedDict, total=False):
+    text: Required[str]
+    prefillText: Required[str]
+
+
+class AdPreset(TypedDict, total=False):
+    preset: Required[Literal["click_to_whatsapp"]]
+    destination: Required[Literal["whatsapp"]]
+    optimizationGoal: Required[Literal["CONVERSATIONS"]]
+    whatsappPhoneNumber: Required[str]
+    linkedBy: Required[Literal["page", "business"]]
+    welcomeMessage: Required[AdPresetWelcomeMessage]
+
+
+class GoogleAdsRecommendationImpactOption1Base(TypedDict, total=False):
+    impressions: Required[float]
+    clicks: Required[float]
+    cost: Required[float]
+    conversions: Required[float]
+    conversionsValue: Required[float]
+    videoViews: Required[float]
+
+
+class GoogleAdsRecommendationImpactOption1(TypedDict, total=False):
+    base: Required[GoogleAdsRecommendationImpactOption1Base]
+    potential: Required[GoogleAdsRecommendationImpactOption1Base]
+
+
+class GoogleAdsRecommendation(TypedDict, total=False):
+    resourceName: Required[str]
+    id: Required[str]
+    type: Required[str]
+    dismissed: Required[bool]
+    campaignId: Required[str | None]
+    campaignIds: Required[list[str]]
+    adGroupId: Required[str | None]
+    campaignBudgetId: Required[str | None]
+    impact: Required[GoogleAdsRecommendationImpactOption1 | None]
+    details: Required[dict[str, JsonValue] | None]
+
+
+class GoogleAdsRecommendationResult(TypedDict, total=False):
+    resourceName: Required[str]
+    status: Required[Literal["applied", "dismissed", "failed"]]
+    error: str
+
+
+class GoogleAdsBidStrategyTargetImpressionShareOption1(TypedDict, total=False):
+    location: Required[str]
+    percent: Required[float]
+    maxCpc: float
+
+
+class GoogleAdsBidStrategy(TypedDict, total=False):
+    id: Required[str]
+    name: Required[str]
+    type: Required[str]
+    status: Required[str]
+    campaignCount: Required[float]
+    clicks: Required[float]
+    cost: Required[float]
+    costPerConversion: Required[float]
+    impressions: Required[float]
+    averageCpc: Required[float]
+    conversions: Required[float]
+    targetCpa: Required[float | None]
+    targetRoas: Required[float | None]
+    targetImpressionShare: Required[
+        GoogleAdsBidStrategyTargetImpressionShareOption1 | None
+    ]
+
+
+class GoogleAdsSharedBudget(TypedDict, total=False):
+    id: Required[str]
+    name: Required[str]
+    amount: Required[float | None]
+    type: Required[Literal["daily", "lifetime"] | None]
+    deliveryMethod: Required[str | None]
+    status: Required[str | None]
+    campaignCount: Required[float]
 
 
 class AdAccountFinanceFundingSourceOption1(TypedDict, total=False):
@@ -4466,6 +4964,61 @@ class AdKeyword(TypedDict, total=False):
     quality: Required[AdKeywordQuality]
     syncedAt: Required[str | None]
     metrics: Required[AdKeywordMetricsOption1 | None]
+
+
+class AdSearchTerm(TypedDict, total=False):
+    searchTerm: Required[str | None]
+    status: Required[str | None]
+    matchType: Required[str | None]
+    matchSource: Required[str | None]
+    platformCampaignId: Required[str | None]
+    campaignName: Required[str | None]
+    platformAdSetId: Required[str | None]
+    adSetName: Required[str | None]
+    impressions: Required[float]
+    clicks: Required[float]
+    costMicros: Required[float]
+    conversions: Required[float]
+    conversionsValue: Required[float]
+
+
+class LocalServicesLeadContactOption1(TypedDict, total=False):
+    consumerName: Required[str | None]
+    email: Required[str | None]
+    phoneNumber: Required[str | None]
+
+
+class LocalServicesLead(TypedDict, total=False):
+    id: Required[str | None]
+    leadType: Required[str | None]
+    categoryId: Required[str | None]
+    serviceId: Required[str | None]
+    contact: Required[LocalServicesLeadContactOption1 | None]
+    status: Required[str | None]
+    createdTime: Required[str | None]
+    locale: Required[str | None]
+    charged: Required[bool]
+    creditState: Required[str | None]
+    creditStateLastUpdate: Required[str | None]
+
+
+class LocalServicesLeadConversationPhoneCallOption1(TypedDict, total=False):
+    callDurationMillis: Required[float | None]
+    callRecordingUrl: Required[str | None]
+
+
+class LocalServicesLeadConversationMessageOption1(TypedDict, total=False):
+    text: Required[str | None]
+    attachmentUrls: Required[list[str]]
+
+
+class LocalServicesLeadConversation(TypedDict, total=False):
+    id: Required[str | None]
+    channel: Required[str | None]
+    participantType: Required[str | None]
+    eventDateTime: Required[str | None]
+    phoneCall: Required[LocalServicesLeadConversationPhoneCallOption1 | None]
+    message: Required[LocalServicesLeadConversationMessageOption1 | None]
 
 
 class GoogleAccountExtensionAssetOption1AdScheduleItem(TypedDict, total=False):
@@ -4581,6 +5134,20 @@ class GoogleNegativeKeywordListDetail(TypedDict, total=False):
     keywords: Required[list[GoogleNegativeKeywordListDetailKeywordsItem]]
 
 
+class NegativeKeywordsChange(TypedDict, total=False):
+    created: Required[float]
+    removed: Required[float]
+
+
+class NegativeKeywordsWriteJob(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["queued", "running", "succeeded", "failed"]]
+    progress: Required[AccountDisconnectJobProgress]
+    type: Required[Literal["negative_keywords_write"]]
+    result: Required[NegativeKeywordsChange | None]
+    errors: Required[list[ConnectionErrorOption1]]
+
+
 class GoogleUserAccessInvitation(TypedDict, total=False):
     invitationId: Required[str]
     emailAddress: Required[str]
@@ -4618,6 +5185,120 @@ class GoogleManagerLink(TypedDict, total=False):
     validateOnly: Required[bool]
 
 
+class GoogleAdsAccountHierarchyRootsItemManagerLinksItem(TypedDict, total=False):
+    managerCustomerId: Required[str]
+    managerLinkId: Required[str]
+    status: Required[str]
+
+
+class GoogleAdsAccountHierarchyRootsItemClientsItem(TypedDict, total=False):
+    customerId: Required[str]
+    name: Required[str | None]
+    currency: Required[str | None]
+    timeZone: Required[str | None]
+    manager: Required[bool]
+    testAccount: Required[bool]
+    status: Required[str | None]
+    hidden: Required[bool]
+    level: Required[float]
+    parentCustomerId: Required[str | None]
+    managerLinkId: Required[str | None]
+    linkStatus: Required[str | None]
+
+
+class GoogleAdsAccountHierarchyRootsItem(TypedDict, total=False):
+    customerId: Required[str]
+    name: Required[str | None]
+    currency: Required[str | None]
+    timeZone: Required[str | None]
+    manager: Required[bool]
+    testAccount: Required[bool]
+    status: Required[str | None]
+    managerLinks: Required[list[GoogleAdsAccountHierarchyRootsItemManagerLinksItem]]
+    clients: Required[list[GoogleAdsAccountHierarchyRootsItemClientsItem]]
+
+
+class GoogleAdsAccountHierarchyDirectCustomersItemPendingInvitationsItem(
+    TypedDict, total=False
+):
+    managerCustomerId: Required[str]
+    managerLinkId: Required[str]
+
+
+class GoogleAdsAccountHierarchyDirectCustomersItem(TypedDict, total=False):
+    customerId: Required[str]
+    manager: Required[bool]
+    pendingInvitations: Required[
+        list[GoogleAdsAccountHierarchyDirectCustomersItemPendingInvitationsItem]
+    ]
+
+
+class GoogleAdsAccountHierarchyUnavailableItem(TypedDict, total=False):
+    customerId: Required[str]
+    reason: Required[str]
+
+
+class GoogleAdsAccountHierarchy(TypedDict, total=False):
+    roots: Required[list[GoogleAdsAccountHierarchyRootsItem]]
+    directCustomers: Required[list[GoogleAdsAccountHierarchyDirectCustomersItem]]
+    unavailable: Required[list[GoogleAdsAccountHierarchyUnavailableItem]]
+    truncated: Required[bool]
+    cachedAt: Required[str | None]
+    stale: Required[bool]
+    accountId: Required[str]
+
+
+class GoogleAdsBillingPaymentsAccountsItem(TypedDict, total=False):
+    paymentsAccountId: Required[str]
+    name: Required[str | None]
+    currency: Required[str | None]
+    paymentsProfileId: Required[str | None]
+    payingManagerCustomerId: Required[str | None]
+
+
+class GoogleAdsBillingBillingSetupsItem(TypedDict, total=False):
+    billingSetupId: Required[str]
+    status: Required[str]
+    paymentsAccountId: Required[str | None]
+    startDateTime: Required[str | None]
+    endDateTime: Required[str | None]
+
+
+class GoogleAdsBillingAccountBudgetsItem(TypedDict, total=False):
+    accountBudgetId: Required[str]
+    status: Required[str]
+    billingSetupId: Required[str | None]
+    approvedSpendingLimitMicros: Required[str | None]
+    approvedSpendingLimitType: Required[str | None]
+    pendingProposalId: Required[str | None]
+
+
+class GoogleAdsBillingPendingBudgetProposalsItem(TypedDict, total=False):
+    accountBudgetProposalId: Required[str]
+    billingSetupId: Required[str | None]
+
+
+class GoogleAdsBilling(TypedDict, total=False):
+    customerId: Required[str]
+    paymentsAccounts: Required[list[GoogleAdsBillingPaymentsAccountsItem]]
+    billingSetups: Required[list[GoogleAdsBillingBillingSetupsItem]]
+    accountBudgets: Required[list[GoogleAdsBillingAccountBudgetsItem]]
+    pendingBudgetProposals: Required[list[GoogleAdsBillingPendingBudgetProposalsItem]]
+    cachedAt: Required[str | None]
+    stale: Required[bool]
+
+
+class GoogleAdsBillingSetup(TypedDict, total=False):
+    customerId: Required[str]
+    paymentsAccountId: Required[str]
+    paymentsAccountName: Required[str | None]
+    validateOnly: Required[bool]
+    billingSetupId: Required[str | None]
+    reusedBillingSetup: Required[bool]
+    accountBudgetProposalId: Required[str | None]
+    nextSteps: str
+
+
 class AdBoostJob(TypedDict, total=False):
     id: Required[str]
     status: Required[Literal["queued", "running", "succeeded", "failed"]]
@@ -4634,6 +5315,133 @@ class AdMessagingJob(TypedDict, total=False):
     type: Required[Literal["ad_messaging"]]
     result: Required[AdCreateJobResultOption1 | None]
     errors: Required[list[AdCreateJobErrorsItem]]
+
+
+class CampaignListItemMetrics(TypedDict, total=False):
+    spend: Required[float]
+    impressions: Required[float]
+    reach: Required[float]
+    clicks: Required[float]
+    engagement: Required[float]
+    ctr: Required[float]
+    cpc: Required[float]
+    cpm: Required[float]
+    conversions: Required[float]
+    allConversions: Required[float]
+    costPerConversion: Required[float]
+    actions: Required[dict[str, float]]
+    actionValues: Required[dict[str, float]]
+    purchaseValue: Required[float]
+    roas: Required[float]
+    costPerAction: Required[dict[str, float]]
+    outboundClicks: Required[float]
+    outboundClicksCtr: Required[float]
+    inlineLinkClicks: Required[float]
+    inlineLinkClickCtr: Required[float]
+    uniqueClicks: Required[float]
+    uniqueCtr: Required[float]
+    funnel: Required[dict[str, float]]
+    engagementBreakdown: Required[dict[str, float]]
+    videoPlayActions: Required[float]
+    video30SecWatchedActions: Required[float]
+    videoThruplayWatchedActions: Required[float]
+    videoP25WatchedActions: Required[float]
+    videoP50WatchedActions: Required[float]
+    videoP75WatchedActions: Required[float]
+    videoP95WatchedActions: Required[float]
+    videoP100WatchedActions: Required[float]
+    videoAvgTimeWatchedActions: Required[float]
+    video2SecWatchedActions: Required[float]
+    video6SecWatchedActions: Required[float]
+    video6SecFocusedViews: Required[float]
+    costPerThruplay: Required[float]
+
+
+class CampaignListItemDailyItem(TypedDict, total=False):
+    spend: Required[float]
+    impressions: Required[float]
+    reach: Required[float]
+    clicks: Required[float]
+    engagement: Required[float]
+    ctr: Required[float]
+    cpc: Required[float]
+    cpm: Required[float]
+    conversions: Required[float]
+    allConversions: Required[float]
+    costPerConversion: Required[float]
+    actions: Required[dict[str, float]]
+    actionValues: Required[dict[str, float]]
+    purchaseValue: Required[float]
+    roas: Required[float]
+    costPerAction: Required[dict[str, float]]
+    outboundClicks: Required[float]
+    outboundClicksCtr: float
+    inlineLinkClicks: Required[float]
+    inlineLinkClickCtr: float
+    uniqueClicks: Required[float]
+    uniqueCtr: float
+    funnel: Required[dict[str, float]]
+    engagementBreakdown: Required[dict[str, float]]
+    videoPlayActions: Required[float]
+    video30SecWatchedActions: Required[float]
+    videoThruplayWatchedActions: Required[float]
+    videoP25WatchedActions: Required[float]
+    videoP50WatchedActions: Required[float]
+    videoP75WatchedActions: Required[float]
+    videoP95WatchedActions: Required[float]
+    videoP100WatchedActions: Required[float]
+    videoAvgTimeWatchedActions: float
+    video2SecWatchedActions: Required[float]
+    video6SecWatchedActions: Required[float]
+    video6SecFocusedViews: Required[float]
+    costPerThruplay: Required[float]
+    date: Required[str]
+    qualityRanking: str
+    engagementRateRanking: str
+    conversionRateRanking: str
+
+
+class CampaignListItemAdSetsItemAdsItem(TypedDict, total=False):
+    id: Required[str]
+    name: Required[str]
+    platform: Required[str]
+    status: Required[str]
+    platformAdId: str | None
+    thumbnailUrl: Required[str | None]
+    creativeType: Required[str | None]
+    platformCreativeType: str
+    creative: dict[str, JsonValue]
+    metrics: Required[CampaignListItemMetrics]
+    previousMetrics: CampaignListItemMetrics
+    daily: list[CampaignListItemDailyItem]
+
+
+class CampaignListItemAdSetsItem(TypedDict, total=False):
+    id: Required[str | None]
+    platformAdSetId: Required[str]
+    adSetName: Required[str]
+    status: Required[str]
+    adCount: Required[float]
+    metrics: Required[CampaignListItemMetrics]
+    previousMetrics: CampaignListItemMetrics
+    daily: list[CampaignListItemDailyItem]
+    ads: list[CampaignListItemAdSetsItemAdsItem]
+
+
+class CampaignListItem(TypedDict, total=False):
+    id: Required[str]
+    platformCampaignId: Required[str]
+    platform: Required[str]
+    campaignName: Required[str]
+    status: Required[str]
+    adCount: Required[float]
+    adSetCount: Required[float]
+    currency: str | None
+    specialAdCategories: list[str]
+    metrics: CampaignListItemMetrics
+    previousMetrics: CampaignListItemMetrics
+    daily: list[CampaignListItemDailyItem]
+    adSets: list[CampaignListItemAdSetsItem]
 
 
 class CreatedAdAccountCampaign(TypedDict, total=False):
@@ -4882,6 +5690,383 @@ class CampaignTargeting(TypedDict, total=False):
     stale: Required[bool]
 
 
+class AssetGroupAssetsItemPolicySummaryPolicyTopicsItem(TypedDict, total=False):
+    topic: Required[str | None]
+    type: Required[str | None]
+    evidences: Required[list[dict[str, JsonValue]]]
+    constraints: Required[list[dict[str, JsonValue]]]
+
+
+class AssetGroupAssetsItemPolicySummary(TypedDict, total=False):
+    approvalStatus: Required[str | None]
+    reviewStatus: Required[str | None]
+    policyTopics: Required[list[AssetGroupAssetsItemPolicySummaryPolicyTopicsItem]]
+
+
+class AssetGroupAssetsItem(TypedDict, total=False):
+    resourceName: Required[str]
+    fieldType: Required[str]
+    status: Required[str]
+    source: Required[str]
+    policySummary: Required[AssetGroupAssetsItemPolicySummary]
+    text: str
+    imageUrl: str
+    youtubeVideoId: str
+
+
+class AssetGroup(TypedDict, total=False):
+    id: Required[str | None]
+    campaignId: Required[str]
+    platformAssetGroupId: Required[str]
+    resourceName: Required[str]
+    name: Required[str]
+    status: Required[str]
+    finalUrls: Required[list[str]]
+    finalMobileUrls: Required[list[str]]
+    path1: Required[str | None]
+    path2: Required[str | None]
+    adStrength: Required[str | None]
+    primaryStatus: Required[str | None]
+    primaryStatusReasons: Required[list[str]]
+    assets: Required[list[AssetGroupAssetsItem]]
+
+
+class AssetGroupCreatedOption1(TypedDict, total=False):
+    id: Required[str | None]
+    platformAssetGroupId: Required[str]
+    resourceName: Required[str]
+    campaignId: Required[str]
+
+
+class AssetGroupCreatedOption2(TypedDict, total=False):
+    validateOnly: Required[Literal[True]]
+    message: Required[str]
+
+
+class AssetGroupDetailListingGroupFiltersItem(TypedDict, total=False):
+    id: Required[str]
+    resourceName: Required[str]
+    parentResourceName: Required[str | None]
+    type: Required[str]
+    listingSource: Required[str]
+    dimension: Required[dict[str, JsonValue] | None]
+
+
+class AssetGroupDetail(TypedDict, total=False):
+    id: Required[str]
+    campaignId: Required[str | None]
+    platformAssetGroupId: Required[str]
+    resourceName: Required[str]
+    name: Required[str]
+    status: Required[str]
+    finalUrls: Required[list[str]]
+    finalMobileUrls: Required[list[str]]
+    path1: Required[str | None]
+    path2: Required[str | None]
+    adStrength: Required[str | None]
+    primaryStatus: Required[str | None]
+    primaryStatusReasons: Required[list[str]]
+    assets: Required[list[AssetGroupAssetsItem]]
+    listingGroupFilters: Required[list[AssetGroupDetailListingGroupFiltersItem]]
+    cachedAt: Required[str | None]
+    stale: Required[bool]
+
+
+class AssetGroupUpdated(TypedDict, total=False):
+    assetGroupId: Required[str]
+    updated: Required[list[str]]
+    validateOnly: Required[bool]
+
+
+class AssetGroupAssetsEdited(TypedDict, total=False):
+    assetGroupId: Required[str]
+    linked: Required[float]
+    unlinked: Required[float]
+    validateOnly: Required[bool]
+
+
+class AssetGroupListingGroupFiltersReplaced(TypedDict, total=False):
+    assetGroupId: Required[str]
+    removed: Required[float]
+    created: Required[float]
+    validateOnly: Required[bool]
+
+
+class CreatedAdSet(TypedDict, total=False):
+    adSetId: Required[str | None]
+    platformAdSetId: Required[str]
+    campaignId: Required[str]
+
+
+class AdSetAssetsSitelinksItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    adGroupAssetResourceName: Required[str]
+    text: Required[str]
+    linkUrl: Required[str]
+    description1: Required[str]
+    description2: Required[str]
+
+
+class AdSetAssetsCalloutsItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    adGroupAssetResourceName: Required[str]
+    calloutText: Required[str]
+
+
+class AdSetAssetsStructuredSnippetsItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    adGroupAssetResourceName: Required[str]
+    header: Required[str]
+    values: Required[list[str]]
+
+
+class AdSetAssetsCallAssetsItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    adGroupAssetResourceName: Required[str]
+    countryCode: Required[str]
+    phoneNumber: Required[str]
+    conversionReportingState: Required[str]
+    conversionAction: Required[str]
+    adSchedule: Required[list[GoogleAccountExtensionAssetOption1AdScheduleItem]]
+
+
+class AdSetAssetsImagesItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    adGroupAssetResourceName: Required[str]
+    imageUrl: Required[str]
+    width: Required[float]
+    height: Required[float]
+
+
+class AdSetAssetsOtherAssetsItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    adGroupAssetResourceName: Required[str]
+    assetId: Required[str]
+    fieldType: Required[str]
+    assetType: Required[str | None]
+    name: Required[str | None]
+    text: Required[str | None]
+    imageUrl: Required[str | None]
+
+
+class AdSetAssets(TypedDict, total=False):
+    adSetId: Required[str]
+    sitelinks: Required[list[AdSetAssetsSitelinksItem]]
+    callouts: Required[list[AdSetAssetsCalloutsItem]]
+    structuredSnippets: Required[list[AdSetAssetsStructuredSnippetsItem]]
+    callAssets: Required[list[AdSetAssetsCallAssetsItem]]
+    images: Required[list[AdSetAssetsImagesItem]]
+    otherAssets: Required[list[AdSetAssetsOtherAssetsItem]]
+    cachedAt: Required[str | None]
+    stale: Required[bool]
+
+
+class AdSetAssetsAttached(TypedDict, total=False):
+    adSetId: Required[str]
+    sitelinkAssetResourceNames: Required[list[str]]
+    calloutAssetResourceNames: Required[list[str]]
+    structuredSnippetAssetResourceNames: Required[list[str]]
+    callAssetResourceNames: Required[list[str]]
+    imageAssetResourceNames: Required[list[str]]
+
+
+class CampaignAdScheduleScheduleItem(TypedDict, total=False):
+    dayOfWeek: Required[str]
+    startHour: Required[float]
+    startMinute: Required[float]
+    endHour: Required[float]
+    endMinute: Required[float]
+    bidModifier: Required[float | None]
+    criterionId: Required[str]
+    resourceName: Required[str]
+
+
+class CampaignAdSchedulePerformanceByDayOfWeekItem(TypedDict, total=False):
+    dayOfWeek: Required[str]
+    impressions: Required[float]
+    clicks: Required[float]
+    cost: Required[float]
+    conversions: Required[float]
+
+
+class CampaignAdSchedulePerformanceByHourItem(TypedDict, total=False):
+    hour: Required[float]
+    impressions: Required[float]
+    clicks: Required[float]
+    cost: Required[float]
+    conversions: Required[float]
+
+
+class CampaignAdSchedulePerformance(TypedDict, total=False):
+    windowDays: Required[float | None]
+    byDayOfWeek: Required[list[CampaignAdSchedulePerformanceByDayOfWeekItem]]
+    byHour: Required[list[CampaignAdSchedulePerformanceByHourItem]]
+
+
+class CampaignAdSchedule(TypedDict, total=False):
+    campaignId: Required[str]
+    schedule: Required[list[CampaignAdScheduleScheduleItem]]
+    servesAroundTheClock: Required[bool]
+    cachedAt: Required[str | None]
+    stale: Required[bool]
+    performance: CampaignAdSchedulePerformance
+
+
+class CampaignAdScheduleWritten(TypedDict, total=False):
+    campaignId: Required[str]
+    schedule: Required[list[CampaignAdScheduleScheduleItem]]
+    servesAroundTheClock: Required[bool]
+
+
+class CampaignBiddingBidSpecOption1(TypedDict, total=False):
+    bidStrategy: str
+    bidAmount: float
+    roasAverageFloor: float
+    portfolioBidStrategyId: str
+    targetImpressionShare: dict[str, JsonValue]
+    manualCpc: dict[str, JsonValue]
+
+
+class CampaignBidding(TypedDict, total=False):
+    campaignId: Required[str]
+    channel: Required[str]
+    biddingStrategyType: Required[str]
+    bidSpec: Required[CampaignBiddingBidSpecOption1 | None]
+    portfolio: Required[ErrorErrorDetailsOption11BusinessesItem | None]
+    cachedAt: Required[str | None]
+    stale: Required[bool]
+
+
+class CampaignConversionGoalsGoalsItem(TypedDict, total=False):
+    category: Required[str]
+    origin: Required[str]
+    biddable: Required[bool]
+    resourceName: Required[str]
+
+
+class CampaignConversionGoals(TypedDict, total=False):
+    campaignId: Required[str]
+    customerId: Required[str]
+    goalConfigLevel: Required[str]
+    customConversionGoalId: Required[str | None]
+    goals: Required[list[CampaignConversionGoalsGoalsItem]]
+    cachedAt: Required[str | None]
+    stale: Required[bool]
+
+
+class CampaignConversionGoalsWritten(TypedDict, total=False):
+    campaignId: Required[str]
+    customerId: Required[str]
+    goalConfigLevel: Required[str]
+    customConversionGoalId: Required[str | None]
+    goals: Required[list[CampaignConversionGoalsGoalsItem]]
+
+
+class CampaignAssetsSitelinksItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    campaignAssetResourceName: Required[str]
+    text: Required[str]
+    linkUrl: Required[str]
+    description1: Required[str]
+    description2: Required[str]
+
+
+class CampaignAssetsCalloutsItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    campaignAssetResourceName: Required[str]
+    calloutText: Required[str]
+
+
+class CampaignAssetsStructuredSnippetsItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    campaignAssetResourceName: Required[str]
+    header: Required[str]
+    values: Required[list[str]]
+
+
+class CampaignAssetsCallAssetsItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    campaignAssetResourceName: Required[str]
+    countryCode: Required[str]
+    phoneNumber: Required[str]
+    conversionReportingState: Required[str]
+    conversionAction: Required[str]
+    adSchedule: Required[list[GoogleAccountExtensionAssetOption1AdScheduleItem]]
+
+
+class CampaignAssetsImagesItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    campaignAssetResourceName: Required[str]
+    imageUrl: Required[str]
+    width: Required[float]
+    height: Required[float]
+
+
+class CampaignAssetsBusinessNamesItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    campaignAssetResourceName: Required[str]
+    text: Required[str]
+    primaryStatus: Required[str | None]
+    primaryStatusReasons: Required[list[str]]
+    approvalStatus: Required[str | None]
+    reviewStatus: Required[str | None]
+
+
+class CampaignAssetsBusinessLogosItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    campaignAssetResourceName: Required[str]
+    imageUrl: Required[str]
+    width: Required[float]
+    height: Required[float]
+    primaryStatus: Required[str | None]
+    primaryStatusReasons: Required[list[str]]
+    approvalStatus: Required[str | None]
+    reviewStatus: Required[str | None]
+
+
+class CampaignAssetsOtherAssetsItem(TypedDict, total=False):
+    assetResourceName: Required[str]
+    campaignAssetResourceName: Required[str]
+    assetId: Required[str]
+    fieldType: Required[str]
+    assetType: Required[str | None]
+    name: Required[str | None]
+    text: Required[str | None]
+    imageUrl: Required[str | None]
+
+
+class CampaignAssets(TypedDict, total=False):
+    campaignId: Required[str]
+    sitelinks: Required[list[CampaignAssetsSitelinksItem]]
+    callouts: Required[list[CampaignAssetsCalloutsItem]]
+    structuredSnippets: Required[list[CampaignAssetsStructuredSnippetsItem]]
+    callAssets: Required[list[CampaignAssetsCallAssetsItem]]
+    images: Required[list[CampaignAssetsImagesItem]]
+    businessNames: Required[list[CampaignAssetsBusinessNamesItem]]
+    businessLogos: Required[list[CampaignAssetsBusinessLogosItem]]
+    otherAssets: Required[list[CampaignAssetsOtherAssetsItem]]
+    cachedAt: Required[str | None]
+    stale: Required[bool]
+
+
+class CampaignAssetsAttached(TypedDict, total=False):
+    campaignId: Required[str]
+    sitelinkAssetResourceNames: Required[list[str]]
+    calloutAssetResourceNames: Required[list[str]]
+    structuredSnippetAssetResourceNames: Required[list[str]]
+    callAssetResourceNames: Required[list[str]]
+    imageAssetResourceNames: Required[list[str]]
+    businessNameAssetResourceName: str
+    businessLogoAssetResourceName: str
+    warnings: list[str]
+
+
+class CampaignNegativeKeywordsChange(TypedDict, total=False):
+    created: Required[float]
+    removed: Required[float]
+    keywords: Required[list[GoogleNegativeKeywordListDetailKeywordsItem]]
+
+
 class AdSetLearningOption1(TypedDict, total=False):
     status: str
     lastSigEditAt: str
@@ -4919,6 +6104,21 @@ class AdSet(TypedDict, total=False):
     createdAt: Required[str]
     updatedAt: Required[str]
     syncedAt: Required[str | None]
+
+
+class AdSetTargetingCreativesItem(TypedDict, total=False):
+    platformAdId: Required[str]
+    status: Required[str | None]
+    creative: Required[dict[str, JsonValue] | None]
+
+
+class AdSetTargeting(TypedDict, total=False):
+    adSetId: Required[str]
+    targeting: Required[dict[str, JsonValue]]
+    startDate: Required[str | None]
+    endDate: Required[str | None]
+    unmappedTargeting: dict[str, JsonValue] | None
+    creatives: list[AdSetTargetingCreativesItem]
 
 
 class AdSetValidationResultsItem(TypedDict, total=False):
@@ -5392,6 +6592,54 @@ class SearchConsoleUrlInspectionData(TypedDict, total=False):
 class SearchConsoleUrlInspection(TypedDict, total=False):
     data: Required[SearchConsoleUrlInspectionData]
     meta: Required[SearchConsoleSitemapsMeta]
+
+
+class CampaignManagerStandardReportOption1DataItem(TypedDict, total=False):
+    date: Required[str]
+    campaignId: Required[str]
+    campaignName: Required[str]
+    impressions: Required[float]
+    clicks: Required[float]
+    mediaCost: Required[float]
+    totalConversions: Required[float]
+
+
+class CampaignManagerStandardReportOption1Meta(TypedDict, total=False):
+    accountId: Required[str]
+    cmProfileId: Required[str]
+    kind: Required[Literal["standard", "floodlight"]]
+    advertiserId: str
+    floodlightConfigurationId: str
+    fromDate: Required[str]
+    toDate: Required[str]
+
+
+class CampaignManagerStandardReportOption1(TypedDict, total=False):
+    status: Required[Literal["ready"]]
+    data: Required[list[CampaignManagerStandardReportOption1DataItem]]
+    meta: Required[CampaignManagerStandardReportOption1Meta]
+
+
+class CampaignManagerStandardReportOption2(TypedDict, total=False):
+    status: Required[Literal["processing"]]
+    retryAfterSeconds: Required[int]
+    meta: Required[CampaignManagerStandardReportOption1Meta]
+
+
+class CampaignManagerFloodlightReportOption1DataItem(TypedDict, total=False):
+    date: Required[str]
+    activityId: Required[str]
+    activityName: Required[str]
+    totalConversions: Required[float]
+    clickThroughConversions: Required[float]
+    viewThroughConversions: Required[float]
+    revenue: Required[float]
+
+
+class CampaignManagerFloodlightReportOption1(TypedDict, total=False):
+    status: Required[Literal["ready"]]
+    data: Required[list[CampaignManagerFloodlightReportOption1DataItem]]
+    meta: Required[CampaignManagerStandardReportOption1Meta]
 
 
 class MetricReportJobResultOption1(TypedDict, total=False):
@@ -6398,6 +7646,42 @@ class ImessageAudienceContact(TypedDict, total=False):
     optIn: Required[ImessageAudienceContactOptInOption1 | None]
 
 
+class CommentReceivedWebhookDataPost(TypedDict, total=False):
+    id: Required[str | None]
+    platformPostId: Required[str]
+    permalink: Required[str | None]
+
+
+class CommentReceivedWebhookDataAd(TypedDict, total=False):
+    id: str
+    title: str
+    originalMediaId: str
+    promotionStatus: str
+    isDarkPost: bool
+
+
+class CommentReceivedWebhookDataObjectOption2(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["comment"]]
+
+
+class CommentReceivedWebhookData(TypedDict, total=False):
+    post: Required[CommentReceivedWebhookDataPost]
+    isLive: Literal[True]
+    ad: CommentReceivedWebhookDataAd
+    object: Required[Comment | CommentReceivedWebhookDataObjectOption2]
+    legId: str
+
+
+class CommentReceivedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["comment.received"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[CommentReceivedWebhookData]
+    dataTruncated: Literal[True]
+
+
 class CommentedPost(TypedDict, total=False):
     id: Required[str]
     accountId: Required[str]
@@ -6501,6 +7785,20 @@ class StoredMention(TypedDict, total=False):
     organizationalEntity: Required[str]
     publishedAt: Required[str]
     createdAt: Required[str]
+
+
+class MentionsSyncJobResultOption1(TypedDict, total=False):
+    accountId: Required[str | None]
+    profileId: Required[str | None]
+
+
+class MentionsSyncJob(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["queued", "running", "succeeded", "failed"]]
+    progress: Required[AccountDisconnectJobProgress]
+    type: Required[Literal["mentions_sync"]]
+    result: Required[MentionsSyncJobResultOption1 | None]
+    errors: Required[list[ConnectionErrorOption1]]
 
 
 class ReviewReviewer(TypedDict, total=False):
@@ -7997,6 +9295,273 @@ class RcsCard(TypedDict, total=False):
     suggestions: list[RcsSuggestion]
 
 
+class MessageReceivedWebhookDataObjectOption2(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["message"]]
+
+
+class MessageReceivedWebhookData(TypedDict, total=False):
+    metadata: dict[str, JsonValue]
+    object: Required[Message | MessageReceivedWebhookDataObjectOption2]
+    legId: str
+
+
+class MessageReceivedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["message.received"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[MessageReceivedWebhookData]
+    dataTruncated: Literal[True]
+
+
+class MessageAttachmentsItem(TypedDict, total=False):
+    id: str
+    type: Required[str]
+    url: str
+    refreshUrl: str
+    name: str
+    mimeType: str
+    previewUrl: str
+    requiresExternalView: bool
+    payload: JsonValue
+
+
+class MessageStoryReply(TypedDict, total=False):
+    storyId: str
+    storyUrl: str
+
+
+class MessageDeliveryError(TypedDict, total=False):
+    code: float
+    title: str
+    message: str
+
+
+class MessageEditHistoryItem(TypedDict, total=False):
+    text: Required[str | None]
+    attachments: Required[list[JsonValue]]
+    editedAt: Required[JsonValue]
+
+
+class Message(TypedDict, total=False):
+    id: Required[str]
+    conversationId: Required[str]
+    accountId: Required[str]
+    platform: Required[str]
+    direction: Required[Literal["incoming", "outgoing"]]
+    message: Required[str | None]
+    senderId: str
+    senderName: str | None
+    contentNotRetained: Literal[True]
+    createdAt: str
+    sentVia: Required[
+        Literal[
+            "human",
+            "api",
+            "broadcast",
+            "sequence",
+            "workflow",
+            "comment_automation",
+            "bulk-api",
+        ]
+        | None
+    ]
+    attachments: list[MessageAttachmentsItem]
+    storyReply: MessageStoryReply
+    isStoryMention: bool
+    noRenderableContent: bool
+    subject: str
+    senderPhoneNumber: str
+    deliveryError: MessageDeliveryError
+    isEdited: bool
+    editedAt: str
+    editCount: float
+    editHistory: list[MessageEditHistoryItem]
+    isDeleted: bool
+    deletedAt: str
+    deliveryStatus: (
+        Literal[
+            "pending",
+            "sent",
+            "queued",
+            "delivered",
+            "read",
+            "played",
+            "failed",
+            "deleted",
+        ]
+        | None
+    )
+    deliveredAt: str
+    readAt: str
+    sentAt: str
+    reactions: list[JsonValue]
+    metadata: dict[str, JsonValue]
+
+
+class MessageSentWebhookData(TypedDict, total=False):
+    metadata: dict[str, JsonValue]
+    pricing: JsonValue
+    billingConversation: JsonValue
+    object: Required[Message | MessageReceivedWebhookDataObjectOption2]
+    legId: str
+
+
+class MessageSentWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["message.sent"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[MessageSentWebhookData]
+    dataTruncated: Literal[True]
+
+
+class MessageDeliveredWebhookData(TypedDict, total=False):
+    pricing: JsonValue
+    billingConversation: JsonValue
+    object: Required[Message | MessageReceivedWebhookDataObjectOption2]
+    legId: str
+
+
+class MessageDeliveredWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["message.delivered"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[MessageDeliveredWebhookData]
+    dataTruncated: Literal[True]
+
+
+class MessageReadWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["message.read"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[MessageDeliveredWebhookData]
+    dataTruncated: Literal[True]
+
+
+class MessageFailedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["message.failed"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[MessageDeliveredWebhookData]
+    dataTruncated: Literal[True]
+
+
+class MessageEditedWebhookData(TypedDict, total=False):
+    object: Required[Message | MessageReceivedWebhookDataObjectOption2]
+    legId: str
+
+
+class MessageEditedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["message.edited"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[MessageEditedWebhookData]
+    dataTruncated: Literal[True]
+
+
+class MessageDeletedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["message.deleted"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[MessageEditedWebhookData]
+    dataTruncated: Literal[True]
+
+
+class ConversationStartedWebhookDataObjectOption2(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["conversation"]]
+
+
+class ConversationStartedWebhookData(TypedDict, total=False):
+    object: Required[Conversation | ConversationStartedWebhookDataObjectOption2]
+    legId: str
+
+
+class ConversationStartedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["conversation.started"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[ConversationStartedWebhookData]
+    dataTruncated: Literal[True]
+
+
+class ConversationControlChangedWebhookDataControl(TypedDict, total=False):
+    owner: Required[Literal["app", "ai_agent", "other"]]
+    previousOwner: Required[Literal["app", "ai_agent", "other"] | None]
+    ownerAppId: str
+    metadata: str
+
+
+class ConversationControlChangedWebhookData(TypedDict, total=False):
+    control: Required[ConversationControlChangedWebhookDataControl]
+    object: Required[Conversation | ConversationStartedWebhookDataObjectOption2]
+    legId: str
+
+
+class ConversationControlChangedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["conversation.control_changed"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[ConversationControlChangedWebhookData]
+    dataTruncated: Literal[True]
+
+
+class ReactionReceivedWebhookDataObjectOption2(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["reaction"]]
+
+
+class ReactionReceivedWebhookData(TypedDict, total=False):
+    object: Required[Reaction | ReactionReceivedWebhookDataObjectOption2]
+    legId: str
+
+
+class ReactionReceivedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["reaction.received"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[ReactionReceivedWebhookData]
+    dataTruncated: Literal[True]
+
+
+class Reaction(TypedDict, total=False):
+    id: Required[str]
+    messageId: Required[str]
+    conversationId: Required[str]
+    accountId: Required[str]
+    platform: Required[str]
+    emoji: Required[str]
+    action: Required[Literal["added", "removed"]]
+    senderId: Required[str]
+    senderName: Required[str | None]
+    reactedAt: Required[str]
+
+
+class ReferralReceivedWebhookData(TypedDict, total=False):
+    referral: Required[dict[str, JsonValue]]
+    object: Required[Conversation | ConversationStartedWebhookDataObjectOption2]
+    legId: str
+
+
+class ReferralReceivedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["referral.received"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[ReferralReceivedWebhookData]
+    dataTruncated: Literal[True]
+
+
 class Conversation(TypedDict, total=False):
     id: Required[str | None]
     platformConversationId: Required[str]
@@ -8143,6 +9708,91 @@ class SentMessage(TypedDict, total=False):
     attachments: list[SentMessageAttachmentsItem]
     partialFailure: JsonValue
     warnings: list[JsonValue]
+
+
+class MessageOutputAttachmentsItem(TypedDict, total=False):
+    id: str
+    type: Required[str]
+    url: str
+    refreshUrl: str
+    name: str
+    mimeType: str
+    previewUrl: str
+    requiresExternalView: bool
+    payload: JsonValue
+
+
+class MessageOutputStoryReply(TypedDict, total=False):
+    storyId: str
+    storyUrl: str
+
+
+class MessageOutputDeliveryError(TypedDict, total=False):
+    code: float
+    title: str
+    message: str
+
+
+class MessageOutputEditHistoryItem(TypedDict, total=False):
+    text: Required[str | None]
+    attachments: Required[list[JsonValue]]
+    editedAt: Required[JsonValue]
+
+
+class MessageOutput(TypedDict, total=False):
+    id: Required[str]
+    conversationId: Required[str]
+    accountId: Required[str]
+    platform: Required[str]
+    direction: Required[Literal["incoming", "outgoing"]]
+    message: Required[str | None]
+    senderId: str
+    senderName: str | None
+    contentNotRetained: Literal[True]
+    createdAt: str
+    sentVia: Required[
+        Literal[
+            "human",
+            "api",
+            "broadcast",
+            "sequence",
+            "workflow",
+            "comment_automation",
+            "bulk-api",
+        ]
+        | None
+    ]
+    attachments: list[MessageOutputAttachmentsItem]
+    storyReply: MessageOutputStoryReply
+    isStoryMention: bool
+    noRenderableContent: bool
+    subject: str
+    senderPhoneNumber: str
+    deliveryError: MessageOutputDeliveryError
+    isEdited: bool
+    editedAt: str
+    editCount: float
+    editHistory: list[MessageOutputEditHistoryItem]
+    isDeleted: bool
+    deletedAt: str
+    deliveryStatus: (
+        Literal[
+            "pending",
+            "sent",
+            "queued",
+            "delivered",
+            "read",
+            "played",
+            "failed",
+            "deleted",
+        ]
+        | None
+    )
+    deliveredAt: str
+    readAt: str
+    sentAt: str
+    reactions: list[JsonValue]
+    metadata: dict[str, JsonValue]
 
 
 class CreatorCampaignPayTerms(TypedDict, total=False):
@@ -8866,18 +10516,108 @@ class CreatedWebhook(TypedDict, total=False):
     secret: Required[str]
 
 
+class WebhookCredentials(TypedDict, total=False):
+    secret: Required[str | None]
+    customHeaders: Required[dict[str, str]]
+
+
 class WebhookTest(TypedDict, total=False):
     webhookId: Required[str]
     event: Required[str]
     delivered: Required[bool]
 
 
-class VerifiedKeyKey(TypedDict, total=False):
+class TeamWebhookDelivery(TypedDict, total=False):
+    id: Required[str]
+    eventId: Required[str]
+    event: Required[str]
+    status: Required[str]
+    statusCode: Required[float | None]
+    url: Required[str]
+    errorMessage: Required[str | None]
+    attemptNumber: Required[float]
+    responseTimeMs: Required[float | None]
+    createdAt: Required[str]
+    payload: JsonValue
+    responseBody: str | None
+    webhookId: Required[str]
+    webhookName: Required[str | None]
+
+
+class WebhookDeliveryStats(TypedDict, total=False):
+    webhookId: Required[str]
+    deliveries: Required[float]
+    failed: Required[float]
+    lastDeliveredAt: Required[str | None]
+
+
+class WebhookDeliveryBucket(TypedDict, total=False):
+    startsAt: Required[str]
+    deliveries: Required[float]
+    failed: Required[float]
+
+
+class WebhookDeliveryBreakdown(TypedDict, total=False):
+    byStatus: Required[dict[str, float]]
+    byEvent: Required[dict[str, float]]
+    latencyAvgMs: Required[float]
+    latencyP95Ms: Required[float]
+
+
+class LogBucket(TypedDict, total=False):
+    startsAt: Required[str]
+    logs: Required[float]
+    failed: Required[float]
+
+
+class LogBreakdownTopRoutesItem(TypedDict, total=False):
+    route: Required[str]
+    logs: Required[float]
+
+
+class LogBreakdownTopAccountsItem(TypedDict, total=False):
+    accountId: Required[str]
+    label: Required[str | None]
+    logs: Required[float]
+
+
+class LogBreakdownTopErrorsItem(TypedDict, total=False):
+    errorMessage: Required[str]
+    logs: Required[float]
+
+
+class LogBreakdownTopApiKeysItem(TypedDict, total=False):
+    apiKeyId: Required[str]
+    label: Required[str | None]
+    logs: Required[float]
+
+
+class LogBreakdown(TypedDict, total=False):
+    byStatus: Required[dict[str, float]]
+    byType: Required[dict[str, float]]
+    byPlatform: Required[dict[str, float]]
+    byStatusCode: Required[dict[str, float]]
+    topRoutes: Required[list[LogBreakdownTopRoutesItem]]
+    distinctRoutes: Required[float]
+    topAccounts: Required[list[LogBreakdownTopAccountsItem]]
+    distinctAccounts: Required[float]
+    topErrors: Required[list[LogBreakdownTopErrorsItem]]
+    distinctErrors: Required[float]
+    topApiKeys: Required[list[LogBreakdownTopApiKeysItem]]
+    distinctApiKeys: Required[float]
+
+
+class VerifiedKeyKeyOption1(TypedDict, total=False):
     id: Required[str]
     permission: Required[Literal["read-write", "read"]]
     scope: Required[Literal["full", "profiles"]]
     profileIds: Required[list[str]]
     disabledResourceGroups: Required[list[str]]
+
+
+class VerifiedKeyOauthTokenOption1(TypedDict, total=False):
+    clientId: Required[str]
+    scopes: Required[list[str]]
 
 
 class VerifiedKeyUser(TypedDict, total=False):
@@ -8898,7 +10638,9 @@ class VerifiedKeyLimits(TypedDict, total=False):
 
 
 class VerifiedKey(TypedDict, total=False):
-    key: Required[VerifiedKeyKey]
+    apiKeyId: Required[str | None]
+    key: Required[VerifiedKeyKeyOption1 | None]
+    oauthToken: Required[VerifiedKeyOauthTokenOption1 | None]
     user: Required[VerifiedKeyUser]
     team: Required[VerifiedKeyTeam]
     workspace: Required[ErrorErrorDetailsOption11BusinessesItem | None]
@@ -8908,6 +10650,7 @@ class VerifiedKey(TypedDict, total=False):
 class TeamMember(TypedDict, total=False):
     id: Required[str]
     name: Required[str | None]
+    email: str
     image: Required[str | None]
     role: Required[
         Literal["owner", "admin", "billing_admin", "member", "viewer", "approver"]
@@ -8947,6 +10690,12 @@ class TeamMemberRemovalJob(TypedDict, total=False):
     errors: Required[list[ConnectionErrorOption1]]
 
 
+class ChangedTeamMemberRole(TypedDict, total=False):
+    id: Required[str]
+    role: Required[Literal["admin", "billing_admin", "member", "viewer", "approver"]]
+    changed: Required[bool]
+
+
 class LinkInvitation(TypedDict, total=False):
     id: Required[str]
     token: Required[str]
@@ -8982,9 +10731,33 @@ class EmailedInvitations(TypedDict, total=False):
     summary: Required[EmailedInvitationsSummary]
 
 
+class ResentInvitation(TypedDict, total=False):
+    id: Required[str]
+    expiresAt: Required[str]
+    inviteUrl: Required[str]
+    inviteeEmail: str
+    emailResent: Required[bool]
+
+
+class TeamAuditEntryActorOption1(TypedDict, total=False):
+    id: Required[str]
+    name: Required[str | None]
+    image: Required[str | None]
+
+
+class TeamAuditEntry(TypedDict, total=False):
+    id: Required[str]
+    action: Required[str]
+    actor: Required[TeamAuditEntryActorOption1 | None]
+    target: Required[TeamAuditEntryActorOption1 | None]
+    payload: Required[dict[str, JsonValue]]
+    createdAt: Required[str]
+
+
 class ApiKey(TypedDict, total=False):
     id: Required[str]
     userId: Required[str]
+    workspaceId: Required[str | None]
     name: Required[str]
     keyPreview: Required[str | None]
     isActive: Required[bool]
@@ -9000,6 +10773,7 @@ class ApiKey(TypedDict, total=False):
 class CreatedApiKey(TypedDict, total=False):
     id: Required[str]
     userId: Required[str]
+    workspaceId: Required[str | None]
     name: Required[str]
     keyPreview: Required[str | None]
     isActive: Required[bool]
@@ -9168,6 +10942,41 @@ class XPricing(TypedDict, total=False):
     lastVerified: Required[str]
     tiers: Required[list[XPricingTiersItem]]
     operations: Required[list[XPricingOperationsItem]]
+
+
+class BillingInvoiceCardOption1(TypedDict, total=False):
+    brand: Required[str]
+    last4: Required[str | None]
+
+
+class BillingInvoice(TypedDict, total=False):
+    id: Required[str]
+    number: Required[str | None]
+    kind: Required[
+        Literal["bill", "usage", "topup", "auto_recharge", "payout", "other"]
+    ]
+    label: Required[str]
+    status: Required[Literal["paid", "open", "uncollectible"]]
+    failed: Required[bool]
+    amountCents: Required[float]
+    accountsCents: Required[float | None]
+    createdAt: Required[str]
+    topupId: Required[str | None]
+    bonusCents: Required[float | None]
+    card: Required[BillingInvoiceCardOption1 | None]
+    pdfUrl: Required[str | None]
+    pageUrl: Required[str | None]
+    hasReceipt: Required[bool]
+
+
+class BillingInvoiceReceipt(TypedDict, total=False):
+    url: Required[str]
+    format: Required[Literal["pdf", "page"]]
+    invoiceUrl: Required[str | None]
+    receiptUrl: Required[str | None]
+    amountCents: Required[float]
+    taxCents: Required[float]
+    chargedCents: Required[float]
 
 
 class Feedback(TypedDict, total=False):
@@ -11097,6 +12906,150 @@ class FinishedJobOption37(TypedDict, total=False):
     resultSummary: Required[dict[str, float | bool] | None]
 
 
+class FinishedJobOption38ResultOption1(TypedDict, total=False):
+    accountId: Required[str | None]
+    profileId: Required[str | None]
+
+
+class FinishedJobOption38(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["succeeded", "failed"]]
+    progress: Required[FinishedJobOption1Progress]
+    type: Required[Literal["mentions_sync"]]
+    result: Required[FinishedJobOption38ResultOption1 | None]
+    errors: Required[list[AdChangeSummaryErrorOption1]]
+    resultTruncated: Required[bool]
+    resultSummary: Required[dict[str, float | bool] | None]
+
+
+class FinishedJobOption39ResultOption1FailuresItem(TypedDict, total=False):
+    eventIndex: Required[int]
+    eventId: Required[str]
+    message: Required[str]
+    code: str | float
+    field: str
+    scope: str
+    transient: bool
+
+
+class FinishedJobOption39ResultOption1QueuedItem(TypedDict, total=False):
+    eventIndex: Required[int]
+    eventId: Required[str]
+    message: Required[str]
+    code: str | float
+
+
+class FinishedJobOption39ResultOption1DropsItem(TypedDict, total=False):
+    eventIndex: Required[int]
+    eventId: Required[str]
+    reason: Required[
+        Literal[
+            "consent_denied", "consent_missing", "click_expired", "braid_one_per_click"
+        ]
+    ]
+
+
+class FinishedJobOption39ResultOption1(TypedDict, total=False):
+    platform: Required[str]
+    eventsReceived: Required[int]
+    eventsFailed: Required[int]
+    failures: Required[list[FinishedJobOption39ResultOption1FailuresItem]]
+    eventsQueued: int
+    queued: list[FinishedJobOption39ResultOption1QueuedItem]
+    eventsDropped: Required[int]
+    drops: Required[list[FinishedJobOption39ResultOption1DropsItem]]
+    traceId: str
+    platformMessages: list[str]
+    retryable: bool
+    warnings: list[AdChangeSummaryErrorOption1]
+    testCode: Required[str | None]
+
+
+class FinishedJobOption39(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["succeeded", "failed"]]
+    progress: Required[FinishedJobOption1Progress]
+    type: Required[Literal["conversions_send"]]
+    result: Required[FinishedJobOption39ResultOption1 | None]
+    errors: Required[list[AdChangeSummaryErrorOption1]]
+    resultTruncated: Required[bool]
+    resultSummary: Required[dict[str, float | bool] | None]
+
+
+class FinishedJobOption40ResultOption1(TypedDict, total=False):
+    created: Required[float]
+    removed: Required[float]
+
+
+class FinishedJobOption40(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["succeeded", "failed"]]
+    progress: Required[FinishedJobOption1Progress]
+    type: Required[Literal["negative_keywords_write"]]
+    result: Required[FinishedJobOption40ResultOption1 | None]
+    errors: Required[list[AdChangeSummaryErrorOption1]]
+    resultTruncated: Required[bool]
+    resultSummary: Required[dict[str, float | bool] | None]
+
+
+class FinishedJobOption41(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["succeeded", "failed"]]
+    progress: Required[FinishedJobOption1Progress]
+    type: Required[Literal["post_bulk_validation"]]
+    result: Required[PostJobValidation | None]
+    errors: Required[list[AdChangeSummaryErrorOption1]]
+    resultTruncated: Required[bool]
+    resultSummary: Required[dict[str, float | bool] | None]
+
+
+class FinishedJobOption42ResultOption1(TypedDict, total=False):
+    managedAdAccountId: Required[str]
+    stopped: Required[bool]
+    pausedCampaigns: Required[int]
+
+
+class FinishedJobOption42(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["succeeded", "failed"]]
+    progress: Required[FinishedJobOption1Progress]
+    type: Required[Literal["managed_ad_account_stop_delivery"]]
+    result: Required[FinishedJobOption42ResultOption1 | None]
+    errors: Required[list[AdChangeSummaryErrorOption1]]
+    resultTruncated: Required[bool]
+    resultSummary: Required[dict[str, float | bool] | None]
+
+
+class FinishedJobOption43ResultOption1(TypedDict, total=False):
+    adId: Required[str]
+    passed: Required[bool]
+
+
+class FinishedJobOption43(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["succeeded", "failed"]]
+    progress: Required[FinishedJobOption1Progress]
+    type: Required[Literal["managed_ad_review_recheck"]]
+    result: Required[FinishedJobOption43ResultOption1 | None]
+    errors: Required[list[AdChangeSummaryErrorOption1]]
+    resultTruncated: Required[bool]
+    resultSummary: Required[dict[str, float | bool] | None]
+
+
+class PostJobValidationResultsItem(TypedDict, total=False):
+    rowIndex: Required[float]
+    ok: Required[bool]
+    errors: list[str]
+
+
+class PostJobValidation(TypedDict, total=False):
+    total: Required[float]
+    valid: Required[float]
+    invalid: Required[float]
+    results: Required[list[PostJobValidationResultsItem]]
+    warnings: Required[list[str]]
+
+
 class JobFailedWebhook(TypedDict, total=False):
     id: Required[str]
     type: Required[Literal["job.failed"]]
@@ -11111,7 +13064,10 @@ class Post(TypedDict, total=False):
     status: Required[str]
     title: Required[str | None]
     content: Required[str | None]
+    contentNotRetained: Required[bool]
     profileId: Required[str | None]
+    createdBy: Required[str]
+    queueId: Required[str | None]
     externalId: Required[str | None]
     scheduledFor: Required[str]
     timezone: Required[str | None]
@@ -11715,18 +13671,74 @@ class ConversionAuditScanJob(TypedDict, total=False):
     errors: Required[list[ConnectionErrorOption1]]
 
 
-class PostJobValidationResultsItem(TypedDict, total=False):
-    rowIndex: Required[float]
-    ok: Required[bool]
-    errors: list[str]
+class ConversionsSendJobResultOption1FailuresItem(TypedDict, total=False):
+    eventIndex: Required[int]
+    eventId: Required[str]
+    message: Required[str]
+    code: str | float
+    field: str
+    scope: str
+    transient: bool
 
 
-class PostJobValidation(TypedDict, total=False):
-    total: Required[float]
-    valid: Required[float]
-    invalid: Required[float]
-    results: Required[list[PostJobValidationResultsItem]]
-    warnings: Required[list[str]]
+class ConversionsSendJobResultOption1QueuedItem(TypedDict, total=False):
+    eventIndex: Required[int]
+    eventId: Required[str]
+    message: Required[str]
+    code: str | float
+
+
+class ConversionsSendJobResultOption1DropsItem(TypedDict, total=False):
+    eventIndex: Required[int]
+    eventId: Required[str]
+    reason: Required[
+        Literal[
+            "consent_denied", "consent_missing", "click_expired", "braid_one_per_click"
+        ]
+    ]
+
+
+class ConversionsSendJobResultOption1(TypedDict, total=False):
+    platform: Required[str]
+    eventsReceived: Required[int]
+    eventsFailed: Required[int]
+    failures: Required[list[ConversionsSendJobResultOption1FailuresItem]]
+    eventsQueued: int
+    queued: list[ConversionsSendJobResultOption1QueuedItem]
+    eventsDropped: Required[int]
+    drops: Required[list[ConversionsSendJobResultOption1DropsItem]]
+    traceId: str
+    platformMessages: list[str]
+    retryable: bool
+    warnings: list[ConnectionErrorOption1]
+    testCode: Required[str | None]
+
+
+class ConversionsSendJob(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["queued", "running", "succeeded", "failed"]]
+    progress: Required[AccountDisconnectJobProgress]
+    type: Required[Literal["conversions_send"]]
+    result: Required[ConversionsSendJobResultOption1 | None]
+    errors: Required[list[ConnectionErrorOption1]]
+
+
+class PostBulkValidationJob(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["queued", "running", "succeeded", "failed"]]
+    progress: Required[AccountDisconnectJobProgress]
+    type: Required[Literal["post_bulk_validation"]]
+    result: Required[PostJobValidationOutput | None]
+    errors: Required[list[ConnectionErrorOption1]]
+
+
+class ManagedAdAccountStopDeliveryJob(TypedDict, total=False):
+    id: Required[str]
+    status: Required[Literal["queued", "running", "succeeded", "failed"]]
+    progress: Required[AccountDisconnectJobProgress]
+    type: Required[Literal["managed_ad_account_stop_delivery"]]
+    result: Required[ManagedAdAccountStopDeliveryStartedJobResultOption1 | None]
+    errors: Required[list[ConnectionErrorOption1]]
 
 
 class MediaValidationOption1PlatformLimitsOption1Value(TypedDict, total=False):
@@ -11802,6 +13814,8 @@ class ListedProfile(TypedDict, total=False):
     createdAt: Required[str]
     updatedAt: Required[str]
     isOverLimit: bool
+    accountUsernames: list[str]
+    accountCount: int
 
 
 class Profile(TypedDict, total=False):
@@ -11848,6 +13862,20 @@ class NextQueueSlot(TypedDict, total=False):
     queueId: Required[str]
     timezone: Required[str]
     slot: Required[str]
+
+
+class PostJobValidationOutputResultsItem(TypedDict, total=False):
+    rowIndex: Required[float]
+    ok: Required[bool]
+    errors: list[str]
+
+
+class PostJobValidationOutput(TypedDict, total=False):
+    total: Required[float]
+    valid: Required[float]
+    invalid: Required[float]
+    results: Required[list[PostJobValidationOutputResultsItem]]
+    warnings: Required[list[str]]
 
 
 class AgenticOrder(TypedDict, total=False):
@@ -11993,6 +14021,13 @@ class TrackingSite(TypedDict, total=False):
     linksOnly: Required[bool]
     checks: Required[list[TrackingSiteChecksItem]]
     setup: Required[TrackingSiteSetup]
+    trackingStatus: Required[
+        Literal[
+            "tag_not_installed", "ready", "choose_ad_account", "no_ad_account_linked"
+        ]
+        | None
+    ]
+    trackingStatusDetail: Required[str | None]
     createdAt: Required[str]
     updatedAt: Required[str]
 
@@ -12407,6 +14442,41 @@ class EventsDaily(TypedDict, total=False):
     breakdown: Required[EventsDailyBreakdown]
     previous: Required[EventsDailyPrevious]
     duplicatesRemoved: Required[EventsDailyDuplicatesRemovedOption1 | None]
+
+
+class EventsConversionPath(TypedDict, total=False):
+    steps: Required[list[str]]
+    conversions: Required[float]
+    sales: Required[float]
+    revenue: Required[float]
+    avgDays: Required[float]
+
+
+class EventsSurveyAnswer(TypedDict, total=False):
+    answer: Required[str]
+    orders: Required[float]
+    revenue: Required[float]
+
+
+class EventsLtvCohortRevenue(TypedDict, total=False):
+    m0: Required[float]
+    m1: Required[float]
+    m3: Required[float]
+    m6: Required[float]
+    m12: Required[float]
+
+
+class EventsLtvCohort(TypedDict, total=False):
+    cohort: Required[str]
+    channel: Required[str]
+    currency: Required[str]
+    customers: Required[float]
+    revenue: Required[EventsLtvCohortRevenue]
+
+
+class EventsStoredName(TypedDict, total=False):
+    name: Required[str]
+    events: Required[float]
 
 
 class ConversionAuditMonitorScoreHistoryItem(TypedDict, total=False):
@@ -13620,7 +15690,7 @@ class ListAccountsQuery(TypedDict, total=False):
     cursor: str
     profileId: str
     platform: str
-    status: Literal["connected", "disconnected"]
+    status: Literal["connected", "disconnected", "parked"]
     includeOverLimit: bool
     include: str
 
@@ -15003,6 +17073,7 @@ class ListAdAccountsQuery(TypedDict, total=False):
         "applovin",
         "snapchat",
         "taboola",
+        "apple",
     ]
     adAccountId: str
     include: str
@@ -15033,6 +17104,47 @@ class ListAdAccountsResponse(TypedDict, total=False):
     meta: Required[ListAdAccountsResponseMeta]
 
 
+class CreateAdAccountBodyOption1(TypedDict, total=False):
+    accountId: Required[str]
+    platform: Literal["meta"]
+    businessId: Required[str]
+    name: Required[str]
+    currency: Required[str]
+    timezoneId: Required[int]
+    endAdvertiser: Literal["NONE"] | str
+    mediaAgency: Literal["NONE"] | str
+    partner: Literal["NONE"] | str
+    invoice: bool
+    invoiceGroupId: str
+    invoicingEmails: list[str]
+    io: bool
+    poNumber: str
+    fundingId: str
+    adAccountCreatedFromBmFlag: bool
+
+
+class CreateAdAccountBodyOption2(TypedDict, total=False):
+    accountId: Required[str]
+    platform: Required[Literal["google"]]
+    managerCustomerId: Required[str]
+    name: Required[str]
+    currency: Required[str]
+    timeZone: Required[str]
+
+
+class CreateAdAccountResponse(TypedDict, total=False):
+    platform: Literal["google"]
+    adAccountId: str
+    businessId: str
+    managerCustomerId: str
+    connectionUpdated: bool
+    warnings: list[str]
+    paymentMethodRequired: bool
+    adsManagerUrl: str
+    nextSteps: str
+    validateOnly: bool
+
+
 class ListAdAccountAdsQuery(TypedDict, total=False):
     limit: int
     cursor: str
@@ -15053,6 +17165,7 @@ class ListAdAccountAdsQuery(TypedDict, total=False):
         "applovin",
         "snapchat",
         "taboola",
+        "apple",
     ]
     campaignId: str
     adSetId: str
@@ -15531,6 +17644,120 @@ class ListCatalogProductsQuery(TypedDict, total=False):
     retailerId: str
 
 
+class CreateCatalogProductBody(TypedDict, total=False):
+    name: str
+    description: str
+    url: str
+    imageUrl: str
+    additionalImageUrls: list[str]
+    price: float
+    currency: str
+    salePrice: float
+    salePriceStartDate: str
+    salePriceEndDate: str
+    availability: Literal[
+        "in stock",
+        "out of stock",
+        "preorder",
+        "available for order",
+        "discontinued",
+        "pending",
+    ]
+    condition: Literal["new", "refurbished", "used"]
+    brand: str
+    category: str
+    googleProductCategory: str
+    productType: str
+    gtin: str
+    mpn: str
+    inventory: int
+    visibility: Literal["published", "staging"]
+    color: str
+    size: str
+    gender: Literal["female", "male", "unisex"]
+    material: str
+    pattern: str
+    customLabel0: str
+    customLabel1: str
+    customLabel2: str
+    customLabel3: str
+    customLabel4: str
+    retailerId: Required[str]
+
+
+class UpdateCatalogProductBody(TypedDict, total=False):
+    name: str
+    description: str
+    url: str
+    imageUrl: str
+    additionalImageUrls: list[str]
+    price: float
+    currency: str
+    salePrice: float
+    salePriceStartDate: str
+    salePriceEndDate: str
+    availability: Literal[
+        "in stock",
+        "out of stock",
+        "preorder",
+        "available for order",
+        "discontinued",
+        "pending",
+    ]
+    condition: Literal["new", "refurbished", "used"]
+    brand: str
+    category: str
+    googleProductCategory: str
+    productType: str
+    gtin: str
+    mpn: str
+    inventory: int
+    visibility: Literal["published", "staging"]
+    color: str
+    size: str
+    gender: Literal["female", "male", "unisex"]
+    material: str
+    pattern: str
+    customLabel0: str
+    customLabel1: str
+    customLabel2: str
+    customLabel3: str
+    customLabel4: str
+
+
+class CreateCatalogFeedBodySchedule(TypedDict, total=False):
+    interval: Required[Literal["HOURLY", "DAILY", "WEEKLY"]]
+    url: Required[str]
+    hour: int
+    dayOfWeek: Literal[
+        "SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"
+    ]
+
+
+class CreateCatalogFeedBody(TypedDict, total=False):
+    name: Required[str]
+    schedule: CreateCatalogFeedBodySchedule
+
+
+class CreateCatalogProductOperationsBodyRequestsItem(TypedDict, total=False):
+    method: Required[Literal["CREATE", "UPDATE", "DELETE"]]
+    product: Required[CreateCatalogProductBody]
+
+
+class CreateCatalogProductOperationsBody(TypedDict, total=False):
+    requests: Required[list[CreateCatalogProductOperationsBodyRequestsItem]]
+
+
+class CreateCatalogProductOperationsResponse(TypedDict, total=False):
+    handles: Required[list[str]]
+    statusUrl: Required[str]
+
+
+class UpdateCatalogProductSetBody(TypedDict, total=False):
+    name: str
+    filter: dict[str, JsonValue]
+
+
 class ListAdAccountImagesQuery(TypedDict, total=False):
     limit: int
     cursor: str
@@ -15589,6 +17816,35 @@ class ListManagedAdReviewsResponse(TypedDict, total=False):
     pagination: Required[PlatformQueryPagePagination]
 
 
+class StartManagedAdAccountPageShareBody(TypedDict, total=False):
+    pageId: str
+
+
+class StartManagedAdAccountMerchantCenterBody(TypedDict, total=False):
+    websiteUrl: Required[str]
+    storeAccountId: str
+    feedUrl: str
+    contentLanguage: str
+    targetCountries: Required[list[str]]
+
+
+class CreateManagedAdReviewDisputeBody(TypedDict, total=False):
+    note: str
+
+
+class CreateManagedAdAccountPagePortfolioBody(TypedDict, total=False):
+    consent: Required[Literal[True]]
+    name: str
+
+
+class CreateManagedAdAccountConversionLinkResponse(TypedDict, total=False):
+    conversions: Required[ManagedAdAccountConversions]
+
+
+class ResumeManagedAdAccountResponse(TypedDict, total=False):
+    account: Required[ManagedAdAccount]
+
+
 class SetAdAccountMonthlyCapBody(TypedDict, total=False):
     monthlyCapCents: Required[int | None]
 
@@ -15615,6 +17871,40 @@ class CreateAdAccountHighDemandPeriodBody(TypedDict, total=False):
 class CreateAdAccountHighDemandPeriodResponseOption1(TypedDict, total=False):
     id: Required[str]
     objectId: Required[str]
+
+
+class ListAdAccountLiveCampaignsQuery(TypedDict, total=False):
+    limit: int
+    cursor: str
+    connectionId: str
+    status: str
+
+
+class ListAdAccountLiveCampaignsResponseMeta(TypedDict, total=False):
+    platform: Required[str]
+    currency: Required[str]
+    readAt: Required[str]
+
+
+class ListAdAccountLiveCampaignsResponse(TypedDict, total=False):
+    data: Required[list[LiveCampaign]]
+    pagination: Required[PlatformQueryPagePagination]
+    meta: Required[ListAdAccountLiveCampaignsResponseMeta]
+
+
+class ListAdAccountLiveAdSetsResponse(TypedDict, total=False):
+    data: Required[list[LiveAdSet]]
+    pagination: Required[PlatformQueryPagePagination]
+    meta: Required[ListAdAccountLiveCampaignsResponseMeta]
+
+
+class ListAdAccountActivityQuery(TypedDict, total=False):
+    limit: int
+    cursor: str
+    connectionId: str
+    since: str
+    until: str
+    objectId: str
 
 
 class ListAdAccountValueRuleSetsQuery(TypedDict, total=False):
@@ -15675,6 +17965,124 @@ class ListAdAccountDsaRecommendationsResponse(TypedDict, total=False):
     data: Required[list[str]]
 
 
+class ListAdAccountPresetsQuery(TypedDict, total=False):
+    connectionId: str
+    pageId: str
+
+
+class ListAdAccountPresetsResponse(TypedDict, total=False):
+    data: Required[list[AdPreset]]
+
+
+class ListAdAccountRecommendationsQuery(TypedDict, total=False):
+    limit: int
+    cursor: str
+    connectionId: str
+    campaignId: str
+    types: str
+
+
+class ListAdAccountRecommendationsResponseMeta(TypedDict, total=False):
+    cachedAt: Required[str | None]
+    platformStale: Required[bool]
+
+
+class ListAdAccountRecommendationsResponse(TypedDict, total=False):
+    data: Required[list[GoogleAdsRecommendation]]
+    pagination: Required[PlatformQueryPagePagination]
+    meta: Required[ListAdAccountRecommendationsResponseMeta]
+
+
+class ApplyAdAccountRecommendationsBodyRecommendationsItem(TypedDict, total=False):
+    resourceName: Required[str]
+    parameters: dict[str, dict[str, JsonValue]]
+
+
+class ApplyAdAccountRecommendationsBody(TypedDict, total=False):
+    recommendations: Required[
+        list[ApplyAdAccountRecommendationsBodyRecommendationsItem]
+    ]
+
+
+class ApplyAdAccountRecommendationsResponseOption1(TypedDict, total=False):
+    data: Required[list[GoogleAdsRecommendationResult]]
+
+
+class DismissAdAccountRecommendationsBody(TypedDict, total=False):
+    resourceNames: Required[list[str]]
+
+
+class ListAdAccountBidStrategiesQuery(TypedDict, total=False):
+    limit: int
+    cursor: str
+    connectionId: str
+    fromDate: str
+    toDate: str
+
+
+class ListAdAccountBidStrategiesResponseMeta(TypedDict, total=False):
+    cachedAt: Required[str | None]
+    platformStale: Required[bool]
+    currency: Required[str]
+
+
+class ListAdAccountBidStrategiesResponse(TypedDict, total=False):
+    data: Required[list[GoogleAdsBidStrategy]]
+    pagination: Required[PlatformQueryPagePagination]
+    meta: Required[ListAdAccountBidStrategiesResponseMeta]
+
+
+class CreateAdAccountBidStrategyBody(TypedDict, total=False):
+    name: Required[str]
+    type: Required[
+        Literal[
+            "TARGET_CPA",
+            "TARGET_ROAS",
+            "MAXIMIZE_CONVERSIONS",
+            "MAXIMIZE_CONVERSION_VALUE",
+            "TARGET_IMPRESSION_SHARE",
+        ]
+    ]
+    targetCpa: float
+    targetRoas: float
+    targetImpressionShare: AdAccountAdRequestTargetImpressionShare
+
+
+class CreateAdAccountBidStrategyResponseOption1(TypedDict, total=False):
+    id: Required[str]
+    resourceName: Required[str]
+
+
+class UpdateAdAccountBidStrategyBody(TypedDict, total=False):
+    name: str
+    type: Literal[
+        "TARGET_CPA",
+        "TARGET_ROAS",
+        "MAXIMIZE_CONVERSIONS",
+        "MAXIMIZE_CONVERSION_VALUE",
+        "TARGET_IMPRESSION_SHARE",
+    ]
+    targetCpa: float
+    targetRoas: float
+    targetImpressionShare: AdAccountAdRequestTargetImpressionShare
+
+
+class ListAdAccountSharedBudgetsResponse(TypedDict, total=False):
+    data: Required[list[GoogleAdsSharedBudget]]
+    pagination: Required[PlatformQueryPagePagination]
+
+
+class CreateAdAccountSharedBudgetBody(TypedDict, total=False):
+    name: Required[str]
+    amount: Required[float]
+    type: Literal["daily", "lifetime"]
+
+
+class ListAdAccountConversionActionsResponse(TypedDict, total=False):
+    data: Required[list[GoogleAdsConversionActionName]]
+    pagination: Required[PlatformQueryPagePagination]
+
+
 class GetAdAccountResponse(TypedDict, total=False):
     id: Required[str]
     platform: Required[str]
@@ -15687,6 +18095,93 @@ class GetAdAccountResponse(TypedDict, total=False):
     lastDiscoveredAt: Required[str | None]
     hourlyMetrics: Required[bool]
     finance: Required[AdAccountFinance | None]
+
+
+class UpdateAdAccountBody(TypedDict, total=False):
+    defaultDsaBeneficiary: str
+    defaultDsaPayor: str
+    name: str
+    spendCap: float | None
+    resetAmountSpent: bool
+    trackingUrlTemplate: str
+    finalUrlSuffix: str
+
+
+class UpdateAdAccountResponseOption1UrlTracking(TypedDict, total=False):
+    trackingUrlTemplate: str
+    finalUrlSuffix: str
+
+
+class UpdateAdAccountResponseOption1(TypedDict, total=False):
+    adAccountId: Required[str]
+    urlTracking: UpdateAdAccountResponseOption1UrlTracking
+    dsaDefaults: JsonValue
+    settings: dict[str, JsonValue]
+
+
+class GetAdAccountHealthResponseBlockersItem(TypedDict, total=False):
+    check: Required[
+        Literal[
+            "account_status",
+            "payment",
+            "spend_cap",
+            "page",
+            "instagram",
+            "lead_terms",
+            "pixel",
+            "whatsapp",
+            "last_refusal",
+        ]
+    ]
+    code: Required[str]
+    message: Required[str]
+    hint: Required[str]
+    fix: ErrorErrorDetailsOption10Fix
+
+
+class GetAdAccountHealthResponseChecksItem(TypedDict, total=False):
+    id: Required[
+        Literal[
+            "account_status",
+            "payment",
+            "spend_cap",
+            "page",
+            "instagram",
+            "lead_terms",
+            "pixel",
+            "whatsapp",
+            "last_refusal",
+        ]
+    ]
+    status: Required[Literal["ok", "warning", "error", "missing", "unknown"]]
+    title: Required[str]
+    message: Required[str]
+    code: str
+    hint: str
+    fix: ErrorErrorDetailsOption10Fix
+
+
+class GetAdAccountHealthResponse(TypedDict, total=False):
+    adAccountId: Required[str]
+    status: Required[Literal["ok", "attention", "blocked"]]
+    ready: Required[bool]
+    blockers: Required[list[GetAdAccountHealthResponseBlockersItem]]
+    checks: Required[list[GetAdAccountHealthResponseChecksItem]]
+    checkedAt: Required[str]
+
+
+class ListAdAccountTikTokIdentitiesResponseDataItem(TypedDict, total=False):
+    identityId: Required[str]
+    identityType: Required[str]
+    displayName: Required[str | None]
+    username: Required[str | None]
+    profileImage: Required[str | None]
+    identityAuthorizedBcId: Required[str | None]
+
+
+class ListAdAccountTikTokIdentitiesResponse(TypedDict, total=False):
+    data: Required[list[ListAdAccountTikTokIdentitiesResponseDataItem]]
+    pagination: Required[PlatformQueryPagePagination]
 
 
 class ListAdAccountKeywordsQuery(TypedDict, total=False):
@@ -15750,6 +18245,41 @@ class ReadKeywordHistoricalMetricsResponse(TypedDict, total=False):
     aggregateMetricResults: Required[JsonValue]
 
 
+class ListAdAccountSearchTermsQuery(TypedDict, total=False):
+    limit: int
+    cursor: str
+    connectionId: str
+    fromDate: str
+    toDate: str
+    campaignId: str
+    adSetId: str
+
+
+class ListAdAccountSearchTermsResponse(TypedDict, total=False):
+    data: Required[list[AdSearchTerm]]
+    pagination: Required[PlatformQueryPagePagination]
+
+
+class ListAdAccountLocalServicesLeadsQuery(TypedDict, total=False):
+    limit: int
+    cursor: str
+    connectionId: str
+    fromDate: str
+    toDate: str
+    leadType: Literal["PHONE_CALL", "MESSAGE", "BOOKING"]
+    leadStatus: str
+    chargedOnly: bool
+
+
+class ListAdAccountLocalServicesLeadsResponse(TypedDict, total=False):
+    data: Required[list[LocalServicesLead]]
+    pagination: Required[PlatformQueryPagePagination]
+
+
+class ListAdAccountLocalServicesLeadConversationsResponse(TypedDict, total=False):
+    data: Required[list[LocalServicesLeadConversation]]
+
+
 class UpdateKeywordBody(TypedDict, total=False):
     status: Literal["active", "paused"]
     cpcBid: float
@@ -15762,15 +18292,10 @@ class ListAdAccountExtensionAssetsQuery(TypedDict, total=False):
     connectionId: str
 
 
-class ListAdAccountExtensionAssetsResponseMeta(TypedDict, total=False):
-    cachedAt: Required[str | None]
-    platformStale: Required[bool]
-
-
 class ListAdAccountExtensionAssetsResponse(TypedDict, total=False):
     data: Required[list[GoogleAccountExtensionAsset]]
     pagination: Required[PlatformQueryPagePagination]
-    meta: Required[ListAdAccountExtensionAssetsResponseMeta]
+    meta: Required[ListAdAccountRecommendationsResponseMeta]
 
 
 class CreateAdAccountExtensionAssetsBodyOption1(TypedDict, total=False):
@@ -15837,18 +18362,13 @@ class DeleteAdAccountExtensionAssetQuery(TypedDict, total=False):
 class ListAdAccountLabelsResponse(TypedDict, total=False):
     data: Required[list[AdLabel]]
     pagination: Required[PlatformQueryPagePagination]
-    meta: Required[ListAdAccountExtensionAssetsResponseMeta]
+    meta: Required[ListAdAccountRecommendationsResponseMeta]
 
 
 class CreateAdAccountLabelBody(TypedDict, total=False):
     name: Required[str]
     backgroundColor: str
     description: str
-
-
-class CreateAdAccountLabelResponseOption1(TypedDict, total=False):
-    id: Required[str]
-    resourceName: Required[str]
 
 
 class UpdateAdAccountLabelBody(TypedDict, total=False):
@@ -15886,7 +18406,7 @@ class DeleteAdAccountLabelAssignmentsResponseOption1(TypedDict, total=False):
 class ListAdAccountNegativeKeywordListsResponse(TypedDict, total=False):
     data: Required[list[GoogleNegativeKeywordList]]
     pagination: Required[PlatformQueryPagePagination]
-    meta: Required[ListAdAccountExtensionAssetsResponseMeta]
+    meta: Required[ListAdAccountRecommendationsResponseMeta]
 
 
 class CreateAdAccountNegativeKeywordListBody(TypedDict, total=False):
@@ -15904,10 +18424,16 @@ class UpdateAdAccountNegativeKeywordListResponseOption1(TypedDict, total=False):
     updated: Required[bool]
 
 
+class UpdateAdAccountNegativeKeywordListKeywordsBody(TypedDict, total=False):
+    keywords: list[str | AdAccountAdRequestKeywordsItemOption2]
+    add: list[str | AdAccountAdRequestKeywordsItemOption2]
+    remove: list[str | AdAccountAdRequestKeywordsItemOption2]
+
+
 class ListAdAccountUserInvitationsResponse(TypedDict, total=False):
     data: Required[list[GoogleUserAccessInvitation]]
     pagination: Required[PlatformQueryPagePagination]
-    meta: Required[ListAdAccountExtensionAssetsResponseMeta]
+    meta: Required[ListAdAccountRecommendationsResponseMeta]
 
 
 class CreateAdAccountUserInvitationBody(TypedDict, total=False):
@@ -15919,7 +18445,7 @@ class CreateAdAccountUserInvitationBody(TypedDict, total=False):
 class ListAdAccountUserInvitationApprovalsResponse(TypedDict, total=False):
     data: Required[list[GoogleUserInvitationApproval]]
     pagination: Required[PlatformQueryPagePagination]
-    meta: Required[ListAdAccountExtensionAssetsResponseMeta]
+    meta: Required[ListAdAccountRecommendationsResponseMeta]
 
 
 class CreateAdAccountManagerLinkBody(TypedDict, total=False):
@@ -15931,6 +18457,18 @@ class UpdateAdAccountManagerLinkBody(TypedDict, total=False):
     managerCustomerId: Required[str]
     validateOnly: bool
     action: Required[Literal["accept", "decline", "cancel", "unlink"]]
+
+
+class GetAdAccountHierarchyQuery(TypedDict, total=False):
+    customerId: str
+
+
+class CreateAdAccountBillingSetupBody(TypedDict, total=False):
+    paymentsAccountId: Required[str]
+    spendingLimit: float
+    budgetName: str
+    purchaseOrderNumber: str
+    validateOnly: bool
 
 
 class ValidateAdAccountAdResponseAppliedDefaults(TypedDict, total=False):
@@ -16077,6 +18615,7 @@ class ListAdAccountCampaignsQuery(TypedDict, total=False):
         "applovin",
         "snapchat",
         "taboola",
+        "apple",
     ]
     campaignId: str
     status: str
@@ -16088,131 +18627,6 @@ class ListAdAccountCampaignsQuery(TypedDict, total=False):
     hasDelivery: bool
     minSpend: float
     includeMetrics: bool
-
-
-class ListAdAccountCampaignsResponseDataItemMetrics(TypedDict, total=False):
-    spend: Required[float]
-    impressions: Required[float]
-    reach: Required[float]
-    clicks: Required[float]
-    engagement: Required[float]
-    ctr: Required[float]
-    cpc: Required[float]
-    cpm: Required[float]
-    conversions: Required[float]
-    allConversions: Required[float]
-    costPerConversion: Required[float]
-    actions: Required[dict[str, float]]
-    actionValues: Required[dict[str, float]]
-    purchaseValue: Required[float]
-    roas: Required[float]
-    costPerAction: Required[dict[str, float]]
-    outboundClicks: Required[float]
-    outboundClicksCtr: Required[float]
-    inlineLinkClicks: Required[float]
-    inlineLinkClickCtr: Required[float]
-    uniqueClicks: Required[float]
-    uniqueCtr: Required[float]
-    funnel: Required[dict[str, float]]
-    engagementBreakdown: Required[dict[str, float]]
-    videoPlayActions: Required[float]
-    video30SecWatchedActions: Required[float]
-    videoThruplayWatchedActions: Required[float]
-    videoP25WatchedActions: Required[float]
-    videoP50WatchedActions: Required[float]
-    videoP75WatchedActions: Required[float]
-    videoP95WatchedActions: Required[float]
-    videoP100WatchedActions: Required[float]
-    videoAvgTimeWatchedActions: Required[float]
-    video2SecWatchedActions: Required[float]
-    video6SecWatchedActions: Required[float]
-    video6SecFocusedViews: Required[float]
-    costPerThruplay: Required[float]
-
-
-class ListAdAccountCampaignsResponseDataItemDailyItem(TypedDict, total=False):
-    spend: Required[float]
-    impressions: Required[float]
-    reach: Required[float]
-    clicks: Required[float]
-    engagement: Required[float]
-    ctr: Required[float]
-    cpc: Required[float]
-    cpm: Required[float]
-    conversions: Required[float]
-    allConversions: Required[float]
-    costPerConversion: Required[float]
-    actions: Required[dict[str, float]]
-    actionValues: Required[dict[str, float]]
-    purchaseValue: Required[float]
-    roas: Required[float]
-    costPerAction: Required[dict[str, float]]
-    outboundClicks: Required[float]
-    outboundClicksCtr: float
-    inlineLinkClicks: Required[float]
-    inlineLinkClickCtr: float
-    uniqueClicks: Required[float]
-    uniqueCtr: float
-    funnel: Required[dict[str, float]]
-    engagementBreakdown: Required[dict[str, float]]
-    videoPlayActions: Required[float]
-    video30SecWatchedActions: Required[float]
-    videoThruplayWatchedActions: Required[float]
-    videoP25WatchedActions: Required[float]
-    videoP50WatchedActions: Required[float]
-    videoP75WatchedActions: Required[float]
-    videoP95WatchedActions: Required[float]
-    videoP100WatchedActions: Required[float]
-    videoAvgTimeWatchedActions: float
-    video2SecWatchedActions: Required[float]
-    video6SecWatchedActions: Required[float]
-    video6SecFocusedViews: Required[float]
-    costPerThruplay: Required[float]
-    date: Required[str]
-    qualityRanking: str
-    engagementRateRanking: str
-    conversionRateRanking: str
-
-
-class ListAdAccountCampaignsResponseDataItemAdSetsItemAdsItem(TypedDict, total=False):
-    id: Required[str]
-    name: Required[str]
-    platform: Required[str]
-    status: Required[str]
-    platformAdId: str | None
-    thumbnailUrl: Required[str | None]
-    creativeType: Required[str | None]
-    platformCreativeType: str
-    creative: dict[str, JsonValue]
-    metrics: Required[ListAdAccountCampaignsResponseDataItemMetrics]
-    previousMetrics: ListAdAccountCampaignsResponseDataItemMetrics
-    daily: list[ListAdAccountCampaignsResponseDataItemDailyItem]
-
-
-class ListAdAccountCampaignsResponseDataItemAdSetsItem(TypedDict, total=False):
-    platformAdSetId: Required[str]
-    adSetName: Required[str]
-    status: Required[str]
-    adCount: Required[float]
-    metrics: Required[ListAdAccountCampaignsResponseDataItemMetrics]
-    previousMetrics: ListAdAccountCampaignsResponseDataItemMetrics
-    daily: list[ListAdAccountCampaignsResponseDataItemDailyItem]
-    ads: list[ListAdAccountCampaignsResponseDataItemAdSetsItemAdsItem]
-
-
-class ListAdAccountCampaignsResponseDataItem(TypedDict, total=False):
-    platformCampaignId: Required[str]
-    platform: Required[str]
-    campaignName: Required[str]
-    status: Required[str]
-    adCount: Required[float]
-    adSetCount: Required[float]
-    currency: str | None
-    specialAdCategories: list[str]
-    metrics: ListAdAccountCampaignsResponseDataItemMetrics
-    previousMetrics: ListAdAccountCampaignsResponseDataItemMetrics
-    daily: list[ListAdAccountCampaignsResponseDataItemDailyItem]
-    adSets: list[ListAdAccountCampaignsResponseDataItemAdSetsItem]
 
 
 class ListAdAccountCampaignsResponseMetaPreviousRange(TypedDict, total=False):
@@ -16241,7 +18655,7 @@ class ListAdAccountCampaignsResponseMeta(TypedDict, total=False):
 
 
 class ListAdAccountCampaignsResponse(TypedDict, total=False):
-    data: Required[list[ListAdAccountCampaignsResponseDataItem]]
+    data: Required[list[CampaignListItem]]
     pagination: Required[ListExternalPostsResponsePagination]
     meta: Required[ListAdAccountCampaignsResponseMeta]
 
@@ -16262,9 +18676,18 @@ class ListLeadsQuery(TypedDict, total=False):
     include: str
 
 
+class ListLeadsResponseDataItemAttributionOption1(TypedDict, total=False):
+    clickIds: dict[str, str]
+    utm: dict[str, str]
+    visitorId: str
+    sourceUrl: str
+    siteId: str
+
+
 class ListLeadsResponseDataItem(TypedDict, total=False):
     id: Required[str | None]
     platform: Required[str | None]
+    publisherPlatform: Required[Literal["facebook", "instagram"] | None]
     leadgenId: Required[str]
     formId: Required[str | None]
     formName: Required[str | None]
@@ -16286,6 +18709,7 @@ class ListLeadsResponseDataItem(TypedDict, total=False):
     firstContactedAt: Required[str | None]
     conversationId: Required[str | None]
     webhookDeliveredAt: Required[str | None]
+    attribution: Required[ListLeadsResponseDataItemAttributionOption1 | None]
 
 
 class ListLeadsResponseMeta(TypedDict, total=False):
@@ -16298,6 +18722,47 @@ class ListLeadsResponse(TypedDict, total=False):
     data: Required[list[ListLeadsResponseDataItem]]
     pagination: Required[ListExternalPostsResponsePagination]
     meta: Required[ListLeadsResponseMeta]
+
+
+class CreateLeadBody(TypedDict, total=False):
+    profileId: Required[str]
+    email: str
+    phone: str
+    fields: dict[str, str]
+    formId: str
+    formName: str
+    leadId: str
+    submittedAt: str
+    sourceUrl: str
+    visitorId: str
+    clickIds: dict[str, str]
+    utm: dict[str, str]
+
+
+class CreateLeadResponseOption1(TypedDict, total=False):
+    lead: Required[ListLeadsResponseDataItem]
+    created: Required[bool]
+
+
+class UpdateLeadBody(TypedDict, total=False):
+    status: Required[
+        Literal[
+            "new", "contacted", "unreachable", "qualified", "converted", "disqualified"
+        ]
+    ]
+    value: float
+    currency: str
+
+
+class DeleteLeadResponseDeleted(TypedDict, total=False):
+    id: Required[str]
+    leadgenId: Required[str]
+
+
+class DeleteLeadResponse(TypedDict, total=False):
+    deleted: Required[DeleteLeadResponseDeleted]
+    metaDeletion: Required[Literal["deleted", "not_found", "kept", "failed"]]
+    metaError: str
 
 
 class ListFormLeadsQuery(TypedDict, total=False):
@@ -16370,7 +18835,7 @@ class GetAdMetricsResponseDataItem(TypedDict, total=False):
     status: Required[str]
     currency: Required[str | None]
     summary: Required[GetAdMetricsResponseDataItemSummary]
-    daily: list[ListAdAccountCampaignsResponseDataItemDailyItem]
+    daily: list[CampaignListItemDailyItem]
     breakdowns: dict[str, JsonValue]
     unsupportedBreakdowns: list[str]
     breakdownHints: dict[str, str]
@@ -16758,6 +19223,7 @@ class UpdateAudienceBody(TypedDict, total=False):
     urlContains: str | list[str] | None
     retentionDays: int
     combinedListRules: list[UpdateAudienceBodyCombinedListRulesItem]
+    membershipStatus: Literal["open", "closed"]
 
 
 class ReplaceAudienceCompaniesBody(TypedDict, total=False):
@@ -16924,6 +19390,156 @@ class UpdateCampaignTargetingBody(TypedDict, total=False):
     audienceInclude: list[str] | None
     audienceExclude: list[str] | None
     audienceMode: Literal["observation", "targeting"]
+
+
+class ListAssetGroupsQuery(TypedDict, total=False):
+    campaignId: Required[str]
+
+
+class ListAssetGroupsResponse(TypedDict, total=False):
+    data: Required[list[AssetGroup]]
+    meta: Required[ListAdAccountRecommendationsResponseMeta]
+
+
+class CreateAssetGroupBodyAssetsItem(TypedDict, total=False):
+    fieldType: Required[str]
+    asset: str
+    text: str
+    imageUrl: str
+    youtubeVideoId: str
+
+
+class CreateAssetGroupBodyListingGroupFilter(TypedDict, total=False):
+    children: list[Schema0]
+
+
+class CreateAssetGroupBody(TypedDict, total=False):
+    campaignId: Required[str]
+    name: Required[str]
+    finalUrls: Required[list[str]]
+    finalMobileUrls: list[str]
+    path1: str
+    path2: str
+    status: Literal["ENABLED", "PAUSED"]
+    assets: list[CreateAssetGroupBodyAssetsItem]
+    listingGroupFilter: CreateAssetGroupBodyListingGroupFilter
+    validateOnly: bool
+
+
+class UpdateAssetGroupBody(TypedDict, total=False):
+    name: str
+    status: Literal["ENABLED", "PAUSED"]
+    finalUrls: list[str]
+    finalMobileUrls: list[str]
+    path1: str | None
+    path2: str | None
+    validateOnly: bool
+
+
+class DeleteAssetGroupQuery(TypedDict, total=False):
+    validateOnly: bool
+    stage: Literal["true", "false"]
+
+
+class CreateAssetGroupAssetsBodyUnlinkItem(TypedDict, total=False):
+    fieldType: Required[str]
+    asset: Required[str]
+
+
+class CreateAssetGroupAssetsBody(TypedDict, total=False):
+    link: list[CreateAssetGroupBodyAssetsItem]
+    unlink: list[CreateAssetGroupAssetsBodyUnlinkItem]
+    validateOnly: bool
+
+
+class UpdateAssetGroupListingGroupFiltersBody(TypedDict, total=False):
+    tree: Required[CreateAssetGroupBodyListingGroupFilter]
+    validateOnly: bool
+
+
+class CreateAdSetAssetsBody(TypedDict, total=False):
+    sitelinks: list[AdAccountAdRequestSitelinksItem]
+    callouts: list[str]
+    structuredSnippets: list[AdAccountAdRequestStructuredSnippetsItem]
+    callAssets: list[AdAccountAdRequestCallAssetsItem]
+    images: list[str]
+
+
+class UpdateAdSetAssetsBody(TypedDict, total=False):
+    updates: Required[list[UpdateAdAccountExtensionAssetsBodyUpdatesItem]]
+
+
+class DeleteAdSetAssetsBody(TypedDict, total=False):
+    assetResourceNames: Required[list[str]]
+    adGroupAssetResourceNames: Required[list[str]]
+
+
+class GetCampaignAdScheduleQuery(TypedDict, total=False):
+    includePerformance: bool
+    fromDate: str
+    toDate: str
+    windowDays: int
+
+
+class UpdateCampaignAdScheduleBodyScheduleItem(TypedDict, total=False):
+    dayOfWeek: Required[
+        Literal[
+            "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"
+        ]
+    ]
+    startHour: Required[int]
+    startMinute: Literal[0] | Literal[15] | Literal[30] | Literal[45]
+    endHour: Required[int]
+    endMinute: Literal[0] | Literal[15] | Literal[30] | Literal[45]
+    bidModifier: float | None
+
+
+class UpdateCampaignAdScheduleBody(TypedDict, total=False):
+    schedule: Required[list[UpdateCampaignAdScheduleBodyScheduleItem]]
+
+
+class ListCampaignNegativeKeywordListsResponse(TypedDict, total=False):
+    data: Required[list[GoogleNegativeKeywordList]]
+    meta: Required[ListAdAccountRecommendationsResponseMeta]
+
+
+class UpdateCampaignNegativeKeywordListsBody(TypedDict, total=False):
+    listIds: list[str]
+    add: list[str]
+    remove: list[str]
+
+
+class UpdateCampaignConversionGoalsBodyGoalsItem(TypedDict, total=False):
+    category: Required[str]
+    origin: Required[str]
+    biddable: Required[bool]
+
+
+class UpdateCampaignConversionGoalsBody(TypedDict, total=False):
+    goals: list[UpdateCampaignConversionGoalsBodyGoalsItem]
+    goalConfigLevel: Literal["CUSTOMER", "CAMPAIGN"]
+    customConversionGoalId: str | None
+
+
+class CreateCampaignAssetsBody(TypedDict, total=False):
+    sitelinks: list[AdAccountAdRequestSitelinksItem]
+    callouts: list[str]
+    structuredSnippets: list[AdAccountAdRequestStructuredSnippetsItem]
+    callAssets: list[AdAccountAdRequestCallAssetsItem]
+    images: list[str]
+    businessName: str
+    businessLogo: str
+
+
+class DeleteCampaignAssetsBody(TypedDict, total=False):
+    assetResourceNames: Required[list[str]]
+    campaignAssetResourceNames: Required[list[str]]
+
+
+class ListCampaignNegativeKeywordsResponse(TypedDict, total=False):
+    data: Required[list[NegativeKeyword]]
+    pagination: Required[PlatformQueryPagePagination]
+    meta: Required[ListAdAccountRecommendationsResponseMeta]
 
 
 class UpdateAdSetBodyTargetingRegionsItem(TypedDict, total=False):
@@ -17253,6 +19869,7 @@ class UpdateAdBodyCreative(TypedDict, total=False):
     videoId: str
     existingCreativeId: str
     leadGenFormId: str
+    placementAssets: AdAccountAdRequestPlacementAssets
     caption: str
     platformPostId: str
     sparkAuthCode: str
@@ -17597,6 +20214,20 @@ class CreateSearchConsoleUrlInspectionBody(TypedDict, total=False):
     accountId: Required[str]
     inspectionUrl: Required[str]
     languageCode: str
+
+
+class GetCampaignManagerStandardReportQuery(TypedDict, total=False):
+    accountId: Required[str]
+    fromDate: str
+    toDate: str
+    advertiserId: Required[str]
+
+
+class GetCampaignManagerFloodlightReportQuery(TypedDict, total=False):
+    accountId: Required[str]
+    fromDate: str
+    toDate: str
+    floodlightConfigurationId: Required[str]
 
 
 class CreateMetricReportBody(TypedDict, total=False):
@@ -18682,9 +21313,45 @@ class ListPhoneNumbersResponseDataItemSmsInboundWhileOffOption1(TypedDict, total
     count: Required[int]
 
 
+class ListPhoneNumbersResponseDataItemSmsRegistration(TypedDict, total=False):
+    pending: Required[bool]
+    sendingAllowed: Required[bool]
+    brandName: Required[str | None]
+
+
 class ListPhoneNumbersResponseDataItemVoice(TypedDict, total=False):
     pstnEnabled: Required[bool]
     whatsAppCallingEnabled: Required[bool]
+    forwardTo: Required[str | None]
+    ringInBrowser: Required[bool]
+    recordingEnabled: Required[bool]
+    transcriptionEnabled: Required[bool]
+    transcriptionLanguage: Required[Literal["auto", "en", "es"] | None]
+
+
+class ListPhoneNumbersResponseDataItemWhatsAppSignupErrorOption1(
+    TypedDict, total=False
+):
+    message: Required[str]
+    step: Required[str | None]
+    at: Required[str | None]
+
+
+class ListPhoneNumbersResponseDataItemWhatsApp(TypedDict, total=False):
+    requested: Required[bool]
+    verificationStatus: Required[
+        Literal["pending", "code_requested", "verified", "expired"] | None
+    ]
+    preverifiedId: Required[str | None]
+    poolAddRejectedAt: Required[str | None]
+    signupError: Required[
+        ListPhoneNumbersResponseDataItemWhatsAppSignupErrorOption1 | None
+    ]
+
+
+class ListPhoneNumbersResponseDataItemRegulatory(TypedDict, total=False):
+    reviewComment: Required[str | None]
+    declineReason: Required[str | None]
 
 
 class ListPhoneNumbersResponseDataItemPaymentHoldOption1(TypedDict, total=False):
@@ -18718,9 +21385,15 @@ class ListPhoneNumbersResponseDataItem(TypedDict, total=False):
     smsInboundWhileOff: Required[
         ListPhoneNumbersResponseDataItemSmsInboundWhileOffOption1 | None
     ]
+    smsRegistration: Required[ListPhoneNumbersResponseDataItemSmsRegistration]
     voice: Required[ListPhoneNumbersResponseDataItemVoice]
+    whatsApp: Required[ListPhoneNumbersResponseDataItemWhatsApp]
+    regulatory: Required[ListPhoneNumbersResponseDataItemRegulatory]
+    phoneAccountId: Required[str | None]
+    hostedByZernio: Required[bool]
     paymentHold: Required[ListPhoneNumbersResponseDataItemPaymentHoldOption1 | None]
     createdAt: Required[str]
+    updatedAt: Required[str]
     provisionedAt: Required[str | None]
     activatedAt: Required[str | None]
 
@@ -20338,10 +23011,6 @@ class SyncMentionsBody(TypedDict, total=False):
     profileId: str
 
 
-class SyncMentionsResponse(TypedDict, total=False):
-    accepted: Required[Literal[True]]
-
-
 class ListReviewsQuery(TypedDict, total=False):
     limit: int
     cursor: str
@@ -21017,6 +23686,25 @@ class ListContactsQuery(TypedDict, total=False):
     search: str
     tags: str
     isSubscribed: bool
+    platform: Literal[
+        "instagram",
+        "facebook",
+        "telegram",
+        "twitter",
+        "bluesky",
+        "reddit",
+        "whatsapp",
+        "slack",
+        "sms",
+        "rcs",
+        "imessage",
+        "line",
+        "wechat",
+        "tiktok",
+        "google",
+        "microsoft",
+        "imap",
+    ]
     include: str
 
 
@@ -21142,11 +23830,12 @@ class ListBroadcastsQuery(TypedDict, total=False):
         "imessage",
         "line",
     ]
+    include: str
 
 
 class ListBroadcastsResponse(TypedDict, total=False):
     data: Required[list[Broadcast]]
-    pagination: Required[PlatformQueryPagePagination]
+    pagination: Required[ListExternalPostsResponsePagination]
 
 
 class CreateBroadcastBodyMessageAttachmentsItem(TypedDict, total=False):
@@ -21490,93 +24179,8 @@ class ListConversationMessagesQuery(TypedDict, total=False):
     include: str
 
 
-class ListConversationMessagesResponseDataItemAttachmentsItem(TypedDict, total=False):
-    id: str
-    type: Required[str]
-    url: str
-    refreshUrl: str
-    name: str
-    mimeType: str
-    previewUrl: str
-    requiresExternalView: bool
-    payload: JsonValue
-
-
-class ListConversationMessagesResponseDataItemStoryReply(TypedDict, total=False):
-    storyId: str
-    storyUrl: str
-
-
-class ListConversationMessagesResponseDataItemDeliveryError(TypedDict, total=False):
-    code: float
-    title: str
-    message: str
-
-
-class ListConversationMessagesResponseDataItemEditHistoryItem(TypedDict, total=False):
-    text: Required[str | None]
-    attachments: Required[list[JsonValue]]
-    editedAt: Required[JsonValue]
-
-
-class ListConversationMessagesResponseDataItem(TypedDict, total=False):
-    id: Required[str]
-    conversationId: Required[str]
-    accountId: Required[str]
-    platform: Required[str]
-    direction: Required[Literal["incoming", "outgoing"]]
-    message: Required[str | None]
-    senderId: str
-    senderName: str | None
-    contentNotRetained: Literal[True]
-    createdAt: str
-    sentVia: Required[
-        Literal[
-            "human",
-            "api",
-            "broadcast",
-            "sequence",
-            "workflow",
-            "comment_automation",
-            "bulk-api",
-        ]
-        | None
-    ]
-    attachments: list[ListConversationMessagesResponseDataItemAttachmentsItem]
-    storyReply: ListConversationMessagesResponseDataItemStoryReply
-    isStoryMention: bool
-    noRenderableContent: bool
-    subject: str
-    senderPhoneNumber: str
-    deliveryError: ListConversationMessagesResponseDataItemDeliveryError
-    isEdited: bool
-    editedAt: str
-    editCount: float
-    editHistory: list[ListConversationMessagesResponseDataItemEditHistoryItem]
-    isDeleted: bool
-    deletedAt: str
-    deliveryStatus: (
-        Literal[
-            "pending",
-            "sent",
-            "queued",
-            "delivered",
-            "read",
-            "played",
-            "failed",
-            "deleted",
-        ]
-        | None
-    )
-    deliveredAt: str
-    readAt: str
-    sentAt: str
-    reactions: list[JsonValue]
-    metadata: dict[str, JsonValue]
-
-
 class ListConversationMessagesResponse(TypedDict, total=False):
-    data: Required[list[ListConversationMessagesResponseDataItem]]
+    data: Required[list[MessageOutput]]
     pagination: Required[ListExternalPostsResponsePagination]
     sortApplied: Required[Literal["sent-asc", "sent-desc"]]
 
@@ -22341,6 +24945,24 @@ class CreateWebhookBody(TypedDict, total=False):
                 "post.platform.failed",
                 "post.platform.deleted",
                 "post.tiktok.url_resolved",
+                "account.connected",
+                "account.disconnected",
+                "message.received",
+                "message.sent",
+                "message.delivered",
+                "message.read",
+                "message.failed",
+                "message.edited",
+                "message.deleted",
+                "conversation.started",
+                "conversation.control_changed",
+                "comment.received",
+                "reaction.received",
+                "referral.received",
+                "analytics.synced",
+                "post.external.created",
+                "post.external.updated",
+                "post.external.deleted",
                 "job.succeeded",
                 "job.failed",
                 "automation.run.completed",
@@ -22392,6 +25014,24 @@ class UpdateWebhookBody(TypedDict, total=False):
             "post.platform.failed",
             "post.platform.deleted",
             "post.tiktok.url_resolved",
+            "account.connected",
+            "account.disconnected",
+            "message.received",
+            "message.sent",
+            "message.delivered",
+            "message.read",
+            "message.failed",
+            "message.edited",
+            "message.deleted",
+            "conversation.started",
+            "conversation.control_changed",
+            "comment.received",
+            "reaction.received",
+            "referral.received",
+            "analytics.synced",
+            "post.external.created",
+            "post.external.updated",
+            "post.external.deleted",
             "job.succeeded",
             "job.failed",
             "automation.run.completed",
@@ -22534,6 +25174,7 @@ class CreateWebhookTestBody(TypedDict, total=False):
         "lead.received",
         "conversion.received",
         "tracking_site.ready",
+        "tracking_site.status_changed",
         "managed_ads.application.submitted",
         "managed_ads.application.needs_info",
         "managed_ads.application.approved",
@@ -22611,6 +25252,23 @@ class CreateWebhookTestBody(TypedDict, total=False):
     ]
 
 
+class ListTeamWebhookDeliveriesQuery(TypedDict, total=False):
+    limit: int
+    cursor: str
+    fromDate: str
+    toDate: str
+    status: Literal["success", "failed"]
+    event: str
+    eventId: str
+    include: str
+    webhookId: str
+
+
+class ListTeamWebhookDeliveriesResponse(TypedDict, total=False):
+    data: Required[list[TeamWebhookDelivery]]
+    pagination: Required[PlatformQueryPagePagination]
+
+
 class ListWebhookDeliveriesQuery(TypedDict, total=False):
     limit: int
     cursor: str
@@ -22647,6 +25305,45 @@ class CreateWebhookRedeliveryResponse(TypedDict, total=False):
     eventId: Required[str]
 
 
+class GetWebhookDeliveryStatsResponseMeta(TypedDict, total=False):
+    entity: Required[Literal["webhook-deliveries"]]
+    days: Required[float]
+
+
+class GetWebhookDeliveryStatsResponse(TypedDict, total=False):
+    data: Required[list[WebhookDeliveryStats]]
+    meta: Required[GetWebhookDeliveryStatsResponseMeta]
+
+
+class GetWebhookDeliveryTimeseriesQuery(TypedDict, total=False):
+    days: int
+    bucketSeconds: int
+    webhookId: str
+    status: Literal["success", "failed"]
+    event: str
+
+
+class GetWebhookDeliveryTimeseriesResponseMeta(TypedDict, total=False):
+    entity: Required[Literal["webhook-deliveries"]]
+    days: Required[float]
+    bucketSeconds: Required[float]
+
+
+class GetWebhookDeliveryTimeseriesResponse(TypedDict, total=False):
+    data: Required[list[WebhookDeliveryBucket]]
+    meta: Required[GetWebhookDeliveryTimeseriesResponseMeta]
+
+
+class GetWebhookDeliveryBreakdownQuery(TypedDict, total=False):
+    days: int
+    webhookId: str
+
+
+class GetWebhookDeliveryBreakdownResponse(TypedDict, total=False):
+    data: Required[WebhookDeliveryBreakdown]
+    meta: Required[GetWebhookDeliveryStatsResponseMeta]
+
+
 class ListLogsQuery(TypedDict, total=False):
     limit: int
     cursor: str
@@ -22654,12 +25351,19 @@ class ListLogsQuery(TypedDict, total=False):
     toDate: str
     type: Required[str]
     status: str
+    excludeStatus: str
     platform: str
+    excludePlatform: str
     accountId: str
     profileId: str
+    apiKeyId: str
+    errorMessage: str
+    statusCode: int
+    route: str
+    includeReadReceipts: bool
     postId: str
     requestId: str
-    includeReadReceipts: bool
+    search: str
     include: str
 
 
@@ -22667,7 +25371,12 @@ class ListLogsResponseDataItem(TypedDict, total=False):
     id: Required[str]
     type: Required[
         Literal[
-            "publishing", "connections", "messaging", "workflow_event", "api_request"
+            "publishing",
+            "connections",
+            "messaging",
+            "workflow_event",
+            "api_request",
+            "automation",
         ]
     ]
     createdAt: Required[str]
@@ -22687,6 +25396,16 @@ class ListLogsResponseDataItem(TypedDict, total=False):
     apiKeyId: Required[str | None]
     method: Required[str | None]
     path: Required[str | None]
+    pathPattern: Required[str | None]
+    operationId: Required[str | None]
+    endpoint: Required[str | None]
+    contentPreview: Required[str | None]
+    mediaCount: Required[float | None]
+    userAgent: Required[str | None]
+    ipAddress: Required[str | None]
+    connectionMethod: Required[str | None]
+    connectedUsername: Required[str | None]
+    username: Required[str | None]
     statusCode: Required[float | None]
     durationMs: Required[float | None]
     errorCode: Required[str | None]
@@ -22701,9 +25420,62 @@ class ListLogsResponse(TypedDict, total=False):
     pagination: Required[PlatformQueryPagePagination]
 
 
+class GetLogTimeseriesQuery(TypedDict, total=False):
+    fromDate: str
+    toDate: str
+    bucketSeconds: int
+    type: Required[str]
+    status: str
+    excludeStatus: str
+    platform: str
+    excludePlatform: str
+    accountId: str
+    profileId: str
+    apiKeyId: str
+    errorMessage: str
+    statusCode: int
+    route: str
+    includeReadReceipts: bool
+
+
+class GetLogTimeseriesResponseMeta(TypedDict, total=False):
+    entity: Required[Literal["logs"]]
+    fromDate: Required[str]
+    toDate: Required[str]
+    bucketSeconds: Required[float]
+
+
+class GetLogTimeseriesResponse(TypedDict, total=False):
+    data: Required[list[LogBucket]]
+    meta: Required[GetLogTimeseriesResponseMeta]
+
+
+class GetLogBreakdownQuery(TypedDict, total=False):
+    fromDate: str
+    toDate: str
+    type: Required[str]
+    search: str
+    includeReadReceipts: bool
+
+
+class GetLogBreakdownResponseMeta(TypedDict, total=False):
+    entity: Required[Literal["logs"]]
+    fromDate: Required[str]
+    toDate: Required[str]
+
+
+class GetLogBreakdownResponse(TypedDict, total=False):
+    data: Required[LogBreakdown]
+    meta: Required[GetLogBreakdownResponseMeta]
+
+
 class ListTeamMembersResponse(TypedDict, total=False):
     data: Required[list[TeamMember]]
     pagination: Required[PlatformQueryPagePagination]
+
+
+class ChangeTeamMemberRoleBody(TypedDict, total=False):
+    role: Required[Literal["admin", "billing_admin", "member", "viewer", "approver"]]
 
 
 class CreateTeamInvitationsBody(TypedDict, total=False):
@@ -22730,6 +25502,17 @@ class CreateTeamInvitationsBody(TypedDict, total=False):
         ]
     ]
     emails: list[str]
+
+
+class ListTeamAuditLogResponse(TypedDict, total=False):
+    data: Required[list[TeamAuditEntry]]
+    pagination: Required[PlatformQueryPagePagination]
+
+
+class ListApiKeysQuery(TypedDict, total=False):
+    limit: int
+    cursor: str
+    userId: str
 
 
 class ListApiKeysResponse(TypedDict, total=False):
@@ -22762,6 +25545,7 @@ class CreateApiKeyBody(TypedDict, total=False):
             "money",
         ]
     ]
+    workspaceId: str
 
 
 class GetCallUsageQuery(TypedDict, total=False):
@@ -22779,6 +25563,11 @@ class GetMessageUsageQuery(TypedDict, total=False):
     number: str
     profileId: str
     groupBy: Literal["day", "number", "profile"]
+
+
+class ListBillingInvoicesResponse(TypedDict, total=False):
+    data: Required[list[BillingInvoice]]
+    pagination: Required[PlatformQueryPagePagination]
 
 
 class CreateFeedbackBodyAgent(TypedDict, total=False):
@@ -22893,6 +25682,7 @@ class ListPostsQuery(TypedDict, total=False):
     fromDate: str
     toDate: str
     externalId: str
+    platform: str
     sort: Literal["scheduled-desc", "scheduled-asc", "created-desc", "created-asc"]
     include: str
 
@@ -23095,6 +25885,7 @@ class ListProfilesQuery(TypedDict, total=False):
     name: str
     externalId: str
     includeOverLimit: bool
+    include: str
 
 
 class ListProfilesResponse(TypedDict, total=False):
@@ -23404,26 +26195,6 @@ class CreateTrackingEventsBody(TypedDict, total=False):
     mode: Literal["sync"]
 
 
-class CreateTrackingEventsResponseDestinationsItemFailuresItem(TypedDict, total=False):
-    eventIndex: Required[int]
-    eventId: Required[str]
-    message: Required[str]
-    code: str | float
-    field: str
-    scope: str
-    transient: bool
-
-
-class CreateTrackingEventsResponseDestinationsItemDropsItem(TypedDict, total=False):
-    eventIndex: Required[int]
-    eventId: Required[str]
-    reason: Required[
-        Literal[
-            "consent_denied", "consent_missing", "click_expired", "braid_one_per_click"
-        ]
-    ]
-
-
 class CreateTrackingEventsResponseDestinationsItemSkippedItem(TypedDict, total=False):
     eventIndex: Required[int]
     eventId: Required[str]
@@ -23444,14 +26215,14 @@ class CreateTrackingEventsResponseDestinationsItem(TypedDict, total=False):
     platform: str
     eventsSent: Required[int]
     eventsFailed: Required[int]
-    failures: Required[list[CreateTrackingEventsResponseDestinationsItemFailuresItem]]
+    failures: Required[list[ConversionsSendJobResultOption1FailuresItem]]
     error: str
     traceId: str
     platformMessages: list[str]
     retrying: bool
     retryingEventIds: list[str]
     eventsDropped: Required[int]
-    drops: Required[list[CreateTrackingEventsResponseDestinationsItemDropsItem]]
+    drops: Required[list[ConversionsSendJobResultOption1DropsItem]]
     eventsSkipped: Required[int]
     skipped: Required[list[CreateTrackingEventsResponseDestinationsItemSkippedItem]]
     processingRequests: list[
@@ -23716,9 +26487,25 @@ class UpdateForwardingRuleBody(TypedDict, total=False):
     agentEventName: str | None
 
 
+class ListTrackingSitesQuery(TypedDict, total=False):
+    limit: int
+    cursor: str
+    profileId: Required[str]
+    trackingStatus: Literal[
+        "tag_not_installed", "ready", "choose_ad_account", "no_ad_account_linked"
+    ]
+
+
 class ListTrackingSitesResponse(TypedDict, total=False):
     data: Required[list[TrackingSite]]
     pagination: Required[PlatformQueryPagePagination]
+
+
+class CreateTrackingSiteBodyOption1AdAccountsItem(TypedDict, total=False):
+    accountId: Required[str]
+    adAccountId: Required[str | None]
+    destinationId: str
+    eventNames: list[str] | None
 
 
 class CreateTrackingSiteBodyOption1(TypedDict, total=False):
@@ -23726,11 +26513,13 @@ class CreateTrackingSiteBodyOption1(TypedDict, total=False):
     storeAccountId: Required[str]
     url: str
     tagManagerContainer: str
+    adAccounts: list[CreateTrackingSiteBodyOption1AdAccountsItem]
 
 
 class CreateTrackingSiteBodyOption2(TypedDict, total=False):
     profileId: Required[str]
     url: Required[str]
+    adAccounts: list[CreateTrackingSiteBodyOption1AdAccountsItem]
 
 
 class UpdateTrackingSiteBody(TypedDict, total=False):
@@ -23944,29 +26733,6 @@ class CreateConversionsBody(TypedDict, total=False):
     ]
     testCode: str
     consent: CreateTrackingEventsBodyEventsItemConsent
-
-
-class CreateConversionsResponseQueuedItem(TypedDict, total=False):
-    eventIndex: Required[int]
-    eventId: Required[str]
-    message: Required[str]
-    code: str | float
-
-
-class CreateConversionsResponse(TypedDict, total=False):
-    platform: Required[str]
-    eventsReceived: Required[int]
-    eventsFailed: Required[int]
-    failures: Required[list[CreateTrackingEventsResponseDestinationsItemFailuresItem]]
-    eventsQueued: int
-    queued: list[CreateConversionsResponseQueuedItem]
-    eventsDropped: Required[int]
-    drops: Required[list[CreateTrackingEventsResponseDestinationsItemDropsItem]]
-    traceId: str
-    platformMessages: list[str]
-    retryable: bool
-    warnings: list[ConnectionErrorOption1]
-    testCode: Required[str | None]
 
 
 class CreateConversionAdjustmentsBodyAdjustmentsItemUser(TypedDict, total=False):
@@ -24272,6 +27038,72 @@ class GetEventsDeliveryAccuracyResponse(TypedDict, total=False):
     meta: Required[GetEventsDailyResponseMeta]
 
 
+class GetEventsConversionPathsQuery(TypedDict, total=False):
+    profileId: str
+    fromDate: Required[str]
+    toDate: Required[str]
+    limit: int
+
+
+class GetEventsConversionPathsResponseMeta(TypedDict, total=False):
+    entity: Required[Literal["events"]]
+    profileId: Required[str | None]
+    fromDate: Required[str]
+    toDate: Required[str]
+
+
+class GetEventsConversionPathsResponse(TypedDict, total=False):
+    data: Required[list[EventsConversionPath]]
+    meta: Required[GetEventsConversionPathsResponseMeta]
+
+
+class GetEventsSurveyAnswersResponseMetaOtherOption1(TypedDict, total=False):
+    answers: Required[float]
+    orders: Required[float]
+    revenue: Required[float]
+
+
+class GetEventsSurveyAnswersResponseMeta(TypedDict, total=False):
+    entity: Required[Literal["events"]]
+    profileId: Required[str | None]
+    fromDate: Required[str]
+    toDate: Required[str]
+    other: Required[GetEventsSurveyAnswersResponseMetaOtherOption1 | None]
+
+
+class GetEventsSurveyAnswersResponse(TypedDict, total=False):
+    data: Required[list[EventsSurveyAnswer]]
+    meta: Required[GetEventsSurveyAnswersResponseMeta]
+
+
+class GetEventsLtvCohortsQuery(TypedDict, total=False):
+    profileId: str
+    fromMonth: Required[str]
+    toMonth: Required[str]
+
+
+class GetEventsLtvCohortsResponseMeta(TypedDict, total=False):
+    entity: Required[Literal["events"]]
+    profileId: Required[str | None]
+    fromMonth: Required[str]
+    toMonth: Required[str]
+
+
+class GetEventsLtvCohortsResponse(TypedDict, total=False):
+    data: Required[list[EventsLtvCohort]]
+    meta: Required[GetEventsLtvCohortsResponseMeta]
+
+
+class ListEventNamesResponseMeta(TypedDict, total=False):
+    entity: Required[Literal["events"]]
+    profileId: Required[str | None]
+
+
+class ListEventNamesResponse(TypedDict, total=False):
+    data: Required[list[EventsStoredName]]
+    meta: Required[ListEventNamesResponseMeta]
+
+
 class ListConversionAuditMonitorsResponse(TypedDict, total=False):
     data: Required[list[ConversionAuditMonitor]]
 
@@ -24420,14 +27252,8 @@ class ListTrackingGoalsResponse(TypedDict, total=False):
     pagination: Required[PlatformQueryPagePagination]
 
 
-class UpdateTrackingGoalsBodyGoalsItem(TypedDict, total=False):
-    category: Required[str]
-    origin: Required[str]
-    biddable: Required[bool]
-
-
 class UpdateTrackingGoalsBody(TypedDict, total=False):
-    goals: Required[list[UpdateTrackingGoalsBodyGoalsItem]]
+    goals: Required[list[UpdateCampaignConversionGoalsBodyGoalsItem]]
 
 
 class UpdateTrackingGoalsResponseOption1(TypedDict, total=False):
@@ -24827,6 +27653,12 @@ AdAudienceRequest: TypeAlias = (
 OpenedManagedAdAccount: TypeAlias = (
     OpenedManagedAdAccountOption1 | OpenedManagedAdAccountOption2
 )
+ManagedAdAccountConversions: TypeAlias = (
+    ManagedAdBudgetAccountsItemConversionsOption1Option1
+    | OpenedManagedAdAccountOption1ConversionsOption2
+    | OpenedManagedAdAccountOption1ConversionsOption3
+)
+GoogleAdsConversionActionName: TypeAlias = ErrorErrorDetailsOption11BusinessesItem
 GoogleAccountExtensionAsset: TypeAlias = (
     GoogleAccountExtensionAssetOption1
     | GoogleAccountExtensionAssetOption2
@@ -24840,8 +27672,17 @@ GoogleAccountExtensionAssetAdded: TypeAlias = (
     | GoogleAccountExtensionAssetAddedOption4
 )
 AdLabel: TypeAlias = AdLabelOption1 | AdLabelOption2
+AssetGroupCreated: TypeAlias = AssetGroupCreatedOption1 | AssetGroupCreatedOption2
+CampaignNegativeKeywordListsChanged: TypeAlias = NegativeKeywordsChange
+NegativeKeyword: TypeAlias = GoogleNegativeKeywordListDetailKeywordsItem
 AdValidation: TypeAlias = AdSetValidation
 PostMetricBreakdown: TypeAlias = dict[str, float]
+CampaignManagerStandardReport: TypeAlias = (
+    CampaignManagerStandardReportOption1 | CampaignManagerStandardReportOption2
+)
+CampaignManagerFloodlightReport: TypeAlias = (
+    CampaignManagerFloodlightReportOption1 | CampaignManagerStandardReportOption2
+)
 AutomationTemplateInstall: TypeAlias = dict[str, JsonValue]
 AutomationAction: TypeAlias = ProfileLookupOption1MediaItem
 AutomationDraftPreview: TypeAlias = dict[str, JsonValue]
@@ -24909,6 +27750,12 @@ FinishedJob: TypeAlias = (
     | FinishedJobOption35
     | FinishedJobOption36
     | FinishedJobOption37
+    | FinishedJobOption38
+    | FinishedJobOption39
+    | FinishedJobOption40
+    | FinishedJobOption41
+    | FinishedJobOption42
+    | FinishedJobOption43
 )
 Job: TypeAlias = (
     PublishJob
@@ -24952,6 +27799,12 @@ Job: TypeAlias = (
     | SupportRunJob
     | ConversionAuditScanJob
     | AutomationApprovalJob
+    | MentionsSyncJob
+    | ConversionsSendJob
+    | NegativeKeywordsWriteJob
+    | PostBulkValidationJob
+    | ManagedAdAccountStopDeliveryJob
+    | ManagedAdReviewRecheckJob
 )
 MediaValidation: TypeAlias = MediaValidationOption1 | MediaValidationOption2
 TrackingSiteDnsSetup: TypeAlias = (
@@ -25110,6 +27963,10 @@ CreateExternalPostsSyncResponse: TypeAlias = ExternalPostsSyncJob
 CreateYouTubeVideoEditBody: TypeAlias = YouTubeVideoEdit
 CreateYouTubeVideoEditResponse: TypeAlias = YouTubeVideoEditJob
 GetYouTubeVideoCaptionsResponse: TypeAlias = VideoTranscript
+ParkAccountsBody: TypeAlias = ParkAccountsRequest
+ParkAccountsResponse: TypeAlias = ParkAccountsResult
+UnparkAccountsBody: TypeAlias = ParkAccountsRequest
+UnparkAccountsResponse: TypeAlias = UnparkAccountsResult
 CreateAccountProfileMoveResponse: TypeAlias = AccountProfileMoveJob
 GetAccountRelationshipResponse: TypeAlias = AccountRelationship
 GetAccountSettingsResponse: TypeAlias = AccountSettings
@@ -25296,6 +28153,7 @@ GetManagedAdBudgetResponse: TypeAlias = ManagedAdBudget
 GetManagedAdSpendStatementResponse: TypeAlias = ManagedAdSpendStatement
 UpdateAdUrlTagsResponse: TypeAlias = GetAdUrlTagsResponse | AdChange
 ListAdAccountsItem: TypeAlias = ListAdAccountsResponseDataItem
+CreateAdAccountBody: TypeAlias = CreateAdAccountBodyOption1 | CreateAdAccountBodyOption2
 ListAdAccountAdsItem: TypeAlias = Ad
 CreateAdAccountAdBody: TypeAlias = AdAccountAdRequest
 CreateAdAccountAdResponse: TypeAlias = AdCreateJob | AdChange
@@ -25336,16 +28194,35 @@ CreateAdAccountPreviewQuery: TypeAlias = ValidateAdAccountCreativeQuery
 ListAccountInstagramPostsItem: TypeAlias = ListAccountInstagramPostsResponseDataItem
 ListAdAccountInstagramIdentitiesQuery: TypeAlias = ValidateAdAccountCreativeQuery
 GetCatalogResponse: TypeAlias = JsonValue
+DeleteCatalogQuery: TypeAlias = GetCatalogQuery
 ListCatalogProductsResponse: TypeAlias = ListAccountLeadFormsResponse
 ListCatalogProductsItem: TypeAlias = JsonValue
+CreateCatalogProductQuery: TypeAlias = GetCatalogQuery
+CreateCatalogProductResponse: TypeAlias = JsonValue
 GetCatalogProductQuery: TypeAlias = GetCatalogQuery
 GetCatalogProductResponse: TypeAlias = JsonValue
+UpdateCatalogProductQuery: TypeAlias = GetCatalogQuery
+UpdateCatalogProductResponse: TypeAlias = JsonValue
+DeleteCatalogProductQuery: TypeAlias = GetCatalogQuery
 ListCatalogProductSetsQuery: TypeAlias = GetCatalogQuery
 ListCatalogProductSetsResponse: TypeAlias = BusinessAgentEvalSummaries
 ListCatalogFeedsQuery: TypeAlias = GetCatalogQuery
 ListCatalogFeedsResponse: TypeAlias = BusinessAgentEvalSummaries
+CreateCatalogFeedQuery: TypeAlias = GetCatalogQuery
+CreateCatalogFeedResponse: TypeAlias = JsonValue
 GetCatalogBatchQuery: TypeAlias = GetCatalogQuery
 GetCatalogBatchResponse: TypeAlias = JsonValue
+CreateCatalogProductOperationsQuery: TypeAlias = GetCatalogQuery
+ListCatalogFeedUploadsQuery: TypeAlias = GetCatalogQuery
+ListCatalogFeedUploadsResponse: TypeAlias = BusinessAgentEvalSummaries
+CreateCatalogFeedUploadQuery: TypeAlias = GetCatalogQuery
+CreateCatalogFeedUploadBody: TypeAlias = (
+    TwitterPlatformOptionsArticleContentStateEntitiesItemValueOption2Data
+)
+CreateCatalogFeedUploadResponse: TypeAlias = AdChangeJobOption1
+UpdateCatalogProductSetQuery: TypeAlias = GetCatalogQuery
+UpdateCatalogProductSetResponse: TypeAlias = JsonValue
+DeleteCatalogProductSetQuery: TypeAlias = GetCatalogQuery
 ListAdAccountImagesResponse: TypeAlias = ListAccountLeadFormsResponse
 ListAdAccountImagesItem: TypeAlias = JsonValue
 CreateAdAccountImageQuery: TypeAlias = ValidateAdAccountCreativeQuery
@@ -25362,9 +28239,25 @@ ListManagedAdReviewsQuery: TypeAlias = ListOAuthAppsQuery
 ListManagedAdReviewsItem: TypeAlias = ManagedAdReview
 GetManagedAdsCapabilitiesResponse: TypeAlias = ManagedAdsCapabilities
 GetManagedAdAccountPageResponse: TypeAlias = ManagedAdAccountPage
+StartManagedAdAccountPageShareResponse: TypeAlias = ManagedAdAccountPageConnection
 GetManagedAdAccountMerchantCenterResponse: TypeAlias = ManagedMerchantCenter
+StartManagedAdAccountMerchantCenterResponse: TypeAlias = ManagedMerchantCenter
 GetAdAccountAppAuthorizationQuery: TypeAlias = ValidateAdAccountCreativeQuery
 GetAdAccountAppAuthorizationResponse: TypeAlias = ManagedAppAuthorization
+CreateManagedAdReviewRecheckResponse: TypeAlias = ManagedAdReviewRecheckJob
+CreateManagedAdReviewDisputeResponse: TypeAlias = DisputedManagedAdReview
+CreateManagedAdAccountPageCheckResponse: TypeAlias = ManagedAdAccountPageConnection
+CreateManagedAdAccountPagePortfolioResponse: TypeAlias = ManagedAdAccountPageConnection
+CreateManagedAdAccountMerchantCenterCheckResponse: TypeAlias = ManagedMerchantCenter
+PauseManagedAdAccountQuery: TypeAlias = ValidateAdAccountCreativeQuery
+PauseManagedAdAccountResponse: TypeAlias = ManagedAdAccountStopDeliveryStartedJob
+ResumeManagedAdAccountQuery: TypeAlias = ValidateAdAccountCreativeQuery
+StopManagedAdAccountSpendQuery: TypeAlias = ValidateAdAccountCreativeQuery
+StopManagedAdAccountSpendResponse: TypeAlias = ManagedAdAccountStopDeliveryStartedJob
+KeepManagedAdAccountQuery: TypeAlias = ValidateAdAccountCreativeQuery
+KeepManagedAdAccountResponse: TypeAlias = ResumeManagedAdAccountResponse
+CloseManagedAdAccountQuery: TypeAlias = ValidateAdAccountCreativeQuery
+CloseManagedAdAccountResponse: TypeAlias = ManagedAdAccountStopDeliveryStartedJob
 SetAdAccountMonthlyCapQuery: TypeAlias = ValidateAdAccountCreativeQuery
 SetAdAccountMonthlyCapResponse: TypeAlias = ManagedAdAccount
 ListAdAccountHighDemandPeriodsResponse: TypeAlias = ListAccountLeadFormsResponse
@@ -25373,6 +28266,11 @@ CreateAdAccountHighDemandPeriodQuery: TypeAlias = CreateAdAccountAdQuery
 CreateAdAccountHighDemandPeriodResponse: TypeAlias = (
     CreateAdAccountHighDemandPeriodResponseOption1 | AdChange
 )
+ListAdAccountLiveCampaignsItem: TypeAlias = LiveCampaign
+ListAdAccountLiveAdSetsQuery: TypeAlias = ListAdAccountLiveCampaignsQuery
+ListAdAccountLiveAdSetsItem: TypeAlias = LiveAdSet
+ListAdAccountActivityResponse: TypeAlias = ListAccountLeadFormsResponse
+ListAdAccountActivityItem: TypeAlias = JsonValue
 ListAdAccountValueRuleSetsItem: TypeAlias = ListAdAccountValueRuleSetsResponseDataItem
 GetAdAccountValueRuleSetQuery: TypeAlias = ValidateAdAccountCreativeQuery
 GetAdAccountValueRuleSetResponse: TypeAlias = ListAdAccountValueRuleSetsResponseDataItem
@@ -25382,8 +28280,41 @@ ListAdAccountStudiesItem: TypeAlias = JsonValue
 ListAdAccountAdvertisableAppsQuery: TypeAlias = ValidateAdAccountCreativeQuery
 GetAdAccountDsaDefaultsQuery: TypeAlias = ValidateAdAccountCreativeQuery
 ListAdAccountDsaRecommendationsQuery: TypeAlias = ValidateAdAccountCreativeQuery
+ListAdAccountRecommendationsItem: TypeAlias = GoogleAdsRecommendation
+ApplyAdAccountRecommendationsQuery: TypeAlias = CreateAdAccountAdQuery
+ApplyAdAccountRecommendationsResponse: TypeAlias = (
+    ApplyAdAccountRecommendationsResponseOption1 | AdChange
+)
+DismissAdAccountRecommendationsQuery: TypeAlias = CreateAdAccountAdQuery
+DismissAdAccountRecommendationsResponse: TypeAlias = (
+    ApplyAdAccountRecommendationsResponseOption1 | AdChange
+)
+ListAdAccountBidStrategiesItem: TypeAlias = GoogleAdsBidStrategy
+CreateAdAccountBidStrategyQuery: TypeAlias = CreateAdAccountAdQuery
+CreateAdAccountBidStrategyResponse: TypeAlias = (
+    CreateAdAccountBidStrategyResponseOption1 | AdChange
+)
+UpdateAdAccountBidStrategyQuery: TypeAlias = CreateAdAccountAdQuery
+UpdateAdAccountBidStrategyResponse: TypeAlias = AdChangeJobOption1 | AdChange
+ListAdAccountSharedBudgetsQuery: TypeAlias = ListAdAccountValueRuleSetsQuery
+ListAdAccountSharedBudgetsItem: TypeAlias = GoogleAdsSharedBudget
+CreateAdAccountSharedBudgetQuery: TypeAlias = CreateAdAccountAdQuery
+CreateAdAccountSharedBudgetResponse: TypeAlias = (
+    CreateAdAccountBidStrategyResponseOption1 | AdChange
+)
+ListAdAccountConversionActionsQuery: TypeAlias = ListAdAccountValueRuleSetsQuery
+ListAdAccountConversionActionsItem: TypeAlias = GoogleAdsConversionActionName
+UpdateAdAccountQuery: TypeAlias = CreateAdAccountAdQuery
+UpdateAdAccountResponse: TypeAlias = UpdateAdAccountResponseOption1 | AdChange
 CreateAdAccountFinanceRefreshQuery: TypeAlias = ValidateAdAccountCreativeQuery
 CreateAdAccountFinanceRefreshResponse: TypeAlias = AdAccountFinance
+GetAdAccountHealthQuery: TypeAlias = ValidateAdAccountCreativeQuery
+CreateAdAccountHealthCheckQuery: TypeAlias = ValidateAdAccountCreativeQuery
+CreateAdAccountHealthCheckResponse: TypeAlias = GetAdAccountHealthResponse
+ListAdAccountTikTokIdentitiesQuery: TypeAlias = ListAdAccountValueRuleSetsQuery
+ListAdAccountTikTokIdentitiesItem: TypeAlias = (
+    ListAdAccountTikTokIdentitiesResponseDataItem
+)
 ListAdAccountKeywordsItem: TypeAlias = AdKeyword
 CreateAdAccountKeywordsQuery: TypeAlias = CreateAdAccountAdQuery
 CreateAdAccountKeywordsResponse: TypeAlias = (
@@ -25391,6 +28322,11 @@ CreateAdAccountKeywordsResponse: TypeAlias = (
 )
 GenerateKeywordIdeasQuery: TypeAlias = ValidateAdAccountCreativeQuery
 ReadKeywordHistoricalMetricsQuery: TypeAlias = ValidateAdAccountCreativeQuery
+ListAdAccountSearchTermsItem: TypeAlias = AdSearchTerm
+ListAdAccountLocalServicesLeadsItem: TypeAlias = LocalServicesLead
+ListAdAccountLocalServicesLeadConversationsQuery: TypeAlias = (
+    ValidateAdAccountCreativeQuery
+)
 UpdateKeywordQuery: TypeAlias = UpdateAdUrlTagsQuery
 UpdateKeywordResponse: TypeAlias = AdKeyword | AdChange
 DeleteKeywordQuery: TypeAlias = UpdateAdUrlTagsQuery
@@ -25414,7 +28350,9 @@ DeleteAdAccountExtensionAssetResponse: TypeAlias = AdChange
 ListAdAccountLabelsQuery: TypeAlias = ListAdAccountValueRuleSetsQuery
 ListAdAccountLabelsItem: TypeAlias = AdLabel
 CreateAdAccountLabelQuery: TypeAlias = CreateAdAccountAdQuery
-CreateAdAccountLabelResponse: TypeAlias = CreateAdAccountLabelResponseOption1 | AdChange
+CreateAdAccountLabelResponse: TypeAlias = (
+    CreateAdAccountBidStrategyResponseOption1 | AdChange
+)
 UpdateAdAccountLabelQuery: TypeAlias = CreateAdAccountAdQuery
 UpdateAdAccountLabelResponse: TypeAlias = AdLabelOption1 | AdChange
 DeleteAdAccountLabelQuery: TypeAlias = CreateAdAccountAdQuery
@@ -25442,6 +28380,10 @@ UpdateAdAccountNegativeKeywordListResponse: TypeAlias = (
 )
 DeleteAdAccountNegativeKeywordListQuery: TypeAlias = CreateAdAccountAdQuery
 DeleteAdAccountNegativeKeywordListResponse: TypeAlias = AdChange
+UpdateAdAccountNegativeKeywordListKeywordsQuery: TypeAlias = CreateAdAccountAdQuery
+UpdateAdAccountNegativeKeywordListKeywordsResponse: TypeAlias = (
+    NegativeKeywordsChange | NegativeKeywordsWriteJob | AdChange
+)
 ListAdAccountUserInvitationsQuery: TypeAlias = ListAdAccountValueRuleSetsQuery
 ListAdAccountUserInvitationsItem: TypeAlias = GoogleUserAccessInvitation
 CreateAdAccountUserInvitationQuery: TypeAlias = CreateAdAccountAdQuery
@@ -25458,6 +28400,11 @@ CreateAdAccountManagerLinkQuery: TypeAlias = CreateAdAccountAdQuery
 CreateAdAccountManagerLinkResponse: TypeAlias = GoogleManagerLink | AdChange
 UpdateAdAccountManagerLinkQuery: TypeAlias = CreateAdAccountAdQuery
 UpdateAdAccountManagerLinkResponse: TypeAlias = GoogleManagerLink | AdChange
+GetAdAccountHierarchyResponse: TypeAlias = GoogleAdsAccountHierarchy
+GetAdAccountBillingQuery: TypeAlias = ValidateAdAccountCreativeQuery
+GetAdAccountBillingResponse: TypeAlias = GoogleAdsBilling
+CreateAdAccountBillingSetupQuery: TypeAlias = CreateAdAccountAdQuery
+CreateAdAccountBillingSetupResponse: TypeAlias = GoogleAdsBillingSetup | AdChange
 ValidateAdAccountAdQuery: TypeAlias = ValidateAdAccountCreativeQuery
 ValidateAdAccountAdBody: TypeAlias = AdAccountAdRequest
 CreateAdAccountBoostQuery: TypeAlias = CreateAdAccountAdQuery
@@ -25472,6 +28419,8 @@ CreateAdAccountMessagingAdResponse: TypeAlias = AdMessagingJob | AdChange
 ValidateAdAccountMessagingAdQuery: TypeAlias = ValidateAdAccountCreativeQuery
 ValidateAdAccountMessagingAdBody: TypeAlias = AdAccountMessagingAdRequest
 ValidateAdAccountMessagingAdResponse: TypeAlias = ValidateAdAccountCreativeResponse
+ValidateAdAccountBody: TypeAlias = CreateAdAccountBodyOption2
+ValidateAdAccountResponse: TypeAlias = CreateAdAccountResponse
 ListBusinessesQuery: TypeAlias = ListOAuthAppsQuery
 ListBusinessesItem: TypeAlias = ListBusinessesResponseDataItem
 AssignPageUserQuery: TypeAlias = UpdateAdUrlTagsQuery
@@ -25483,7 +28432,7 @@ AssignAdAccountUserQuery: TypeAlias = CreateAdAccountAdQuery
 AssignAdAccountUserResponse: TypeAlias = AssignPageUserResponseOption1 | AdChange
 RemoveAdAccountUserQuery: TypeAlias = CreateAdAccountAdQuery
 RemoveAdAccountUserResponse: TypeAlias = AdChange
-ListAdAccountCampaignsItem: TypeAlias = ListAdAccountCampaignsResponseDataItem
+ListAdAccountCampaignsItem: TypeAlias = CampaignListItem
 CreateAdAccountCampaignQuery: TypeAlias = CreateAdAccountAdQuery
 CreateAdAccountCampaignBody: TypeAlias = AdAccountCampaignRequest
 CreateAdAccountCampaignResponse: TypeAlias = CreatedAdAccountCampaign | AdChange
@@ -25491,6 +28440,10 @@ ValidateAdAccountCampaignQuery: TypeAlias = ValidateAdAccountCreativeQuery
 ValidateAdAccountCampaignBody: TypeAlias = AdAccountCampaignRequest
 ValidateAdAccountCampaignResponse: TypeAlias = ValidateAdAccountCreativeResponse
 ListLeadsItem: TypeAlias = ListLeadsResponseDataItem
+CreateLeadResponse: TypeAlias = CreateLeadResponseOption1
+UpdateLeadQuery: TypeAlias = ListEmailSignaturesQuery
+UpdateLeadResponse: TypeAlias = ListLeadsResponseDataItem
+DeleteLeadQuery: TypeAlias = ListEmailSignaturesQuery
 ListFormLeadsResponse: TypeAlias = ListLeadsResponse
 ListFormLeadsItem: TypeAlias = ListLeadsResponseDataItem
 GetCampaignMetricsItem: TypeAlias = GetCampaignMetricsResponseDataItem
@@ -25525,6 +28478,8 @@ ReplaceAudienceCompaniesResponse: TypeAlias = (
 )
 ListAdAccountSavedAudiencesQuery: TypeAlias = ListAdAccountValueRuleSetsQuery
 ListAdAccountSavedAudiencesItem: TypeAlias = MetaSavedAudience
+GetAdAccountSavedAudienceQuery: TypeAlias = ValidateAdAccountCreativeQuery
+GetAdAccountSavedAudienceResponse: TypeAlias = MetaSavedAudience
 ListTargetingPresetsItem: TypeAlias = TargetingPreset
 CreateTargetingPresetResponse: TypeAlias = TargetingPreset
 GetTargetingPresetResponse: TypeAlias = TargetingPreset
@@ -25553,11 +28508,68 @@ DeleteCampaignResponse: TypeAlias = AdChange
 GetCampaignTargetingResponse: TypeAlias = CampaignTargeting
 UpdateCampaignTargetingQuery: TypeAlias = UpdateAdUrlTagsQuery
 UpdateCampaignTargetingResponse: TypeAlias = CampaignTargeting | AdChange
+CreateAssetGroupQuery: TypeAlias = UpdateAdUrlTagsQuery
+CreateAssetGroupResponse: TypeAlias = AssetGroupCreated | AdChange
+GetAssetGroupResponse: TypeAlias = AssetGroupDetail
+UpdateAssetGroupQuery: TypeAlias = UpdateAdUrlTagsQuery
+UpdateAssetGroupResponse: TypeAlias = AssetGroupUpdated | AdChange
+DeleteAssetGroupResponse: TypeAlias = AdChange
+CreateAssetGroupAssetsQuery: TypeAlias = UpdateAdUrlTagsQuery
+CreateAssetGroupAssetsResponse: TypeAlias = AssetGroupAssetsEdited | AdChange
+UpdateAssetGroupListingGroupFiltersQuery: TypeAlias = UpdateAdUrlTagsQuery
+UpdateAssetGroupListingGroupFiltersResponse: TypeAlias = (
+    AssetGroupListingGroupFiltersReplaced | AdChange
+)
+CreateAdSetQuery: TypeAlias = UpdateAdUrlTagsQuery
+CreateAdSetBody: TypeAlias = AdSetCreateRequest
+CreateAdSetResponse: TypeAlias = CreatedAdSet | AdChange
+ListAdSetAssetsResponse: TypeAlias = AdSetAssets
+CreateAdSetAssetsQuery: TypeAlias = UpdateAdUrlTagsQuery
+CreateAdSetAssetsResponse: TypeAlias = AdSetAssetsAttached | AdChange
+UpdateAdSetAssetsQuery: TypeAlias = UpdateAdUrlTagsQuery
+UpdateAdSetAssetsResponse: TypeAlias = (
+    UpdateAdAccountExtensionAssetsResponseOption1 | AdChange
+)
+DeleteAdSetAssetsQuery: TypeAlias = UpdateAdUrlTagsQuery
+DeleteAdSetAssetsResponse: TypeAlias = AdChange
+GetCampaignAdScheduleResponse: TypeAlias = CampaignAdSchedule
+UpdateCampaignAdScheduleQuery: TypeAlias = UpdateAdUrlTagsQuery
+UpdateCampaignAdScheduleResponse: TypeAlias = CampaignAdScheduleWritten | AdChange
+GetCampaignBiddingResponse: TypeAlias = CampaignBidding
+UpdateCampaignNegativeKeywordListsQuery: TypeAlias = UpdateAdUrlTagsQuery
+UpdateCampaignNegativeKeywordListsResponse: TypeAlias = (
+    CampaignNegativeKeywordListsChanged | AdChange
+)
+GetCampaignConversionGoalsResponse: TypeAlias = CampaignConversionGoals
+UpdateCampaignConversionGoalsQuery: TypeAlias = UpdateAdUrlTagsQuery
+UpdateCampaignConversionGoalsResponse: TypeAlias = (
+    CampaignConversionGoalsWritten | AdChange
+)
+ListCampaignAssetsResponse: TypeAlias = CampaignAssets
+CreateCampaignAssetsQuery: TypeAlias = UpdateAdUrlTagsQuery
+CreateCampaignAssetsResponse: TypeAlias = CampaignAssetsAttached | AdChange
+UpdateCampaignAssetsQuery: TypeAlias = UpdateAdUrlTagsQuery
+UpdateCampaignAssetsBody: TypeAlias = UpdateAdSetAssetsBody
+UpdateCampaignAssetsResponse: TypeAlias = (
+    UpdateAdAccountExtensionAssetsResponseOption1 | AdChange
+)
+DeleteCampaignAssetsQuery: TypeAlias = UpdateAdUrlTagsQuery
+DeleteCampaignAssetsResponse: TypeAlias = AdChange
+ListCampaignNegativeKeywordsQuery: TypeAlias = ListOAuthAppsQuery
+ListCampaignNegativeKeywordsItem: TypeAlias = NegativeKeyword
+UpdateCampaignNegativeKeywordsQuery: TypeAlias = UpdateAdUrlTagsQuery
+UpdateCampaignNegativeKeywordsBody: TypeAlias = (
+    UpdateAdAccountNegativeKeywordListKeywordsBody
+)
+UpdateCampaignNegativeKeywordsResponse: TypeAlias = (
+    CampaignNegativeKeywordsChange | NegativeKeywordsWriteJob | AdChange
+)
 GetAdSetResponse: TypeAlias = AdSet
 UpdateAdSetQuery: TypeAlias = UpdateAdUrlTagsQuery
 UpdateAdSetResponse: TypeAlias = AdSet | AdChange
 DeleteAdSetQuery: TypeAlias = UpdateAdUrlTagsQuery
 DeleteAdSetResponse: TypeAlias = AdChange
+GetAdSetTargetingResponse: TypeAlias = AdSetTargeting
 ValidateAdSetUpdateBody: TypeAlias = UpdateAdSetBody
 ValidateAdSetUpdateResponse: TypeAlias = AdSetValidation
 GetAdSetAudiencesResponse: TypeAlias = AdSetAudiences
@@ -25594,6 +28606,8 @@ GetGoogleAnalyticsMetadataResponse: TypeAlias = GoogleAnalyticsMetadata
 ListSearchConsoleSitemapsQuery: TypeAlias = ListEmailSendAsQuery
 ListSearchConsoleSitemapsResponse: TypeAlias = SearchConsoleSitemaps
 CreateSearchConsoleUrlInspectionResponse: TypeAlias = SearchConsoleUrlInspection
+GetCampaignManagerStandardReportResponse: TypeAlias = CampaignManagerStandardReport
+GetCampaignManagerFloodlightReportResponse: TypeAlias = CampaignManagerFloodlightReport
 CreateMetricReportResponse: TypeAlias = MetricReportJob
 GetJobResultQuery: TypeAlias = ListOAuthAppsQuery
 GetJobResultResponse: TypeAlias = PlatformQueryPage
@@ -25654,6 +28668,9 @@ UpdateBlogResponse: TypeAlias = Blog
 DeleteBlogResponse: TypeAlias = DeletedResource
 ListBlogArticlesItem: TypeAlias = BlogArticle
 CreateBlogArticleResponse: TypeAlias = BlogArticle
+ListBlogDraftsQuery: TypeAlias = ListOAuthAppsQuery
+ListBlogDraftsResponse: TypeAlias = ListBlogArticlesResponse
+ListBlogDraftsItem: TypeAlias = BlogArticle
 GetBlogArticleResponse: TypeAlias = BlogArticle
 UpdateBlogArticleResponse: TypeAlias = BlogArticle
 DeleteBlogArticleResponse: TypeAlias = DeletedBlogArticle
@@ -25838,6 +28855,7 @@ DeleteCommentQuery: TypeAlias = CreateCommentReplyQuery
 LikePostResponse: TypeAlias = PostLike
 UnlikePostResponse: TypeAlias = PostLike
 ListMentionsItem: TypeAlias = StoredMention
+SyncMentionsResponse: TypeAlias = MentionsSyncJob
 CreateMentionReplyBody: TypeAlias = DiscordPlatformOptionsPollQuestion
 CreateMentionReplyResponse: TypeAlias = AdChangeJobOption1
 ListReviewsItem: TypeAlias = Review
@@ -25970,7 +28988,7 @@ GetConversationResponse: TypeAlias = ConversationDetail
 UpdateConversationResponse: TypeAlias = UpdatedConversation
 DeleteConversationResponse: TypeAlias = DeletedConversation
 GetMessengerContactResponse: TypeAlias = MessengerContact
-ListConversationMessagesItem: TypeAlias = ListConversationMessagesResponseDataItem
+ListConversationMessagesItem: TypeAlias = MessageOutput
 CreateTypingIndicatorResponse: TypeAlias = TypingIndicator
 CreateThreadControlChangeResponse: TypeAlias = ThreadControlChange
 UpdateMessageResponse: TypeAlias = UpdatedMessage
@@ -26073,8 +29091,11 @@ CreateWebhookResponse: TypeAlias = CreatedWebhook
 GetWebhookResponse: TypeAlias = Webhook
 UpdateWebhookResponse: TypeAlias = Webhook
 DeleteWebhookResponse: TypeAlias = DeletedResource
+GetWebhookCredentialsResponse: TypeAlias = WebhookCredentials
 CreateWebhookTestResponse: TypeAlias = WebhookTest
+ListTeamWebhookDeliveriesItem: TypeAlias = TeamWebhookDelivery
 ListWebhookDeliveriesItem: TypeAlias = ListWebhookDeliveriesResponseDataItem
+GetWebhookDeliveryStatsQuery: TypeAlias = BacktestAutomationDraftQuery
 ListLogsItem: TypeAlias = ListLogsResponseDataItem
 ListPostLogsQuery: TypeAlias = ListExternalPostsQuery
 ListPostLogsResponse: TypeAlias = ListLogsResponse
@@ -26083,16 +29104,23 @@ VerifyAuthResponse: TypeAlias = VerifiedKey
 ListTeamMembersQuery: TypeAlias = ListOAuthAppsQuery
 ListTeamMembersItem: TypeAlias = TeamMember
 RemoveTeamMemberResponse: TypeAlias = RemovedTeamMember | TeamMemberRemovalJob
+ChangeTeamMemberRoleResponse: TypeAlias = ChangedTeamMemberRole
 CreateTeamInvitationsResponse: TypeAlias = LinkInvitation | EmailedInvitations
-ListApiKeysQuery: TypeAlias = ListOAuthAppsQuery
+ResendTeamInvitationResponse: TypeAlias = ResentInvitation
+ListTeamAuditLogQuery: TypeAlias = ListOAuthAppsQuery
+ListTeamAuditLogItem: TypeAlias = TeamAuditEntry
 ListApiKeysItem: TypeAlias = ApiKey
 CreateApiKeyResponse: TypeAlias = CreatedApiKey
+GetApiKeyResponse: TypeAlias = ApiKey
 DeleteApiKeyResponse: TypeAlias = DeletedResource
 GetUsageResponse: TypeAlias = Usage
 GetCallUsageResponse: TypeAlias = CallUsage
 GetMessageUsageResponse: TypeAlias = MessageUsage
 GetBillingResponse: TypeAlias = Billing
 GetXPricingResponse: TypeAlias = XPricing
+ListBillingInvoicesQuery: TypeAlias = ListOAuthAppsQuery
+ListBillingInvoicesItem: TypeAlias = BillingInvoice
+GetBillingInvoiceReceiptResponse: TypeAlias = BillingInvoiceReceipt
 CreateFeedbackResponse: TypeAlias = Feedback
 DeleteConnectedAppResponse: TypeAlias = RevokedConnectedApp
 ListSupportRunsItem: TypeAlias = SupportRun
@@ -26142,7 +29170,7 @@ UpdatePostRecyclingBody: TypeAlias = PostRecyclingUpdate
 UpdatePostRecyclingResponse: TypeAlias = Post
 DeletePostRecyclingResponse: TypeAlias = Post
 GetJobResponse: TypeAlias = Job
-ValidatePostJobResponse: TypeAlias = PostJobValidation
+ValidatePostJobResponse: TypeAlias = PostBulkValidationJob
 CreatePostJobBody: TypeAlias = (
     PostImportJobRequest | PostDeleteJobRequest | QueueReshuffleJobRequest
 )
@@ -26184,7 +29212,6 @@ ListForwardingRulesItem: TypeAlias = ForwardingRule
 CreateForwardingRuleResponse: TypeAlias = ForwardingRule
 GetForwardingRuleResponse: TypeAlias = ForwardingRule
 UpdateForwardingRuleResponse: TypeAlias = ForwardingRule
-ListTrackingSitesQuery: TypeAlias = ListForwardingRulesQuery
 ListTrackingSitesItem: TypeAlias = TrackingSite
 CreateTrackingSiteBody: TypeAlias = (
     CreateTrackingSiteBodyOption1 | CreateTrackingSiteBodyOption2
@@ -26210,6 +29237,9 @@ RotateTrackingLinkPostbackTokenResponse: TypeAlias = TrackingLink
 GetTrackingLinkStatsResponse: TypeAlias = TrackingLinkStats
 ListConversionsQuery: TypeAlias = ListEmailDraftsQuery
 ListConversionsItem: TypeAlias = ListConversionsResponseDataItem
+CreateConversionsResponse: TypeAlias = (
+    ConversionsSendJobResultOption1 | ConversionsSendJob
+)
 ListTrackingDestinationsItem: TypeAlias = ListTrackingDestinationsResponseDataItem
 CreateTrackingDestinationQuery: TypeAlias = UpdateAdUrlTagsQuery
 CreateTrackingDestinationResponse: TypeAlias = (
@@ -26232,6 +29262,8 @@ UnlinkTrackingDestinationCampaignsResponse: TypeAlias = (
     LinkTrackingDestinationCampaignsResponseOption1 | AdChange
 )
 GetEventsOverviewQuery: TypeAlias = GetTrackingEventQuery
+GetEventsSurveyAnswersQuery: TypeAlias = GetEventsConversionPathsQuery
+ListEventNamesQuery: TypeAlias = ListContactTagsQuery
 CreateConversionAuditBody: TypeAlias = (
     TwitterPlatformOptionsArticleContentStateEntitiesItemValueOption2Data
 )
@@ -26334,10 +29366,17 @@ __all__ = [
     "AccountCapabilitiesPostingSchedulingOption1",
     "AccountCapabilitiesPostingTextOption1",
     "AccountCapabilitiesPostingThreadItems",
+    "AccountConnectedWebhook",
+    "AccountConnectedWebhookData",
+    "AccountConnectedWebhookDataObjectOption2",
     "AccountDestination",
     "AccountDisconnectJob",
     "AccountDisconnectJobProgress",
     "AccountDisconnectJobResultOption1",
+    "AccountDisconnectedWebhook",
+    "AccountDisconnectedWebhookData",
+    "AccountDisconnectedWebhookDataReason",
+    "AccountDisconnectedWebhookDataReasonProviderError",
     "AccountGroup",
     "AccountHealth",
     "AccountHealthAnalyticsSyncOption1",
@@ -26391,6 +29430,7 @@ __all__ = [
     "AccountSettingsOption9",
     "AccountSettingsOption9Settings",
     "AccountStory",
+    "AccountSync",
     "ActivateAutomationResponse",
     "ActivateCreatorCampaignResponse",
     "Ad",
@@ -26508,14 +29548,29 @@ __all__ = [
     "AdMessagingJob",
     "AdMetrics",
     "AdPostOption1",
+    "AdPreset",
+    "AdPresetWelcomeMessage",
     "AdReviewCheck",
+    "AdSearchTerm",
     "AdSet",
+    "AdSetAssets",
+    "AdSetAssetsAttached",
+    "AdSetAssetsCallAssetsItem",
+    "AdSetAssetsCalloutsItem",
+    "AdSetAssetsImagesItem",
+    "AdSetAssetsOtherAssetsItem",
+    "AdSetAssetsSitelinksItem",
+    "AdSetAssetsStructuredSnippetsItem",
     "AdSetAttributionSpecItem",
     "AdSetAudiences",
     "AdSetAudiencesAudienceOption1",
     "AdSetCopyJob",
     "AdSetCopyJobResultOption1",
+    "AdSetCreateRequest",
+    "AdSetCreateRequestPromotedObject",
     "AdSetLearningOption1",
+    "AdSetTargeting",
+    "AdSetTargetingCreativesItem",
     "AdSetValidation",
     "AdSetValidationResultsItem",
     "AdValidation",
@@ -26556,11 +29611,19 @@ __all__ = [
     "AdsSyncJobResultOption1",
     "AgenticOrder",
     "AnalyticsOffAccount",
+    "AnalyticsSyncedWebhook",
+    "AnalyticsSyncedWebhookData",
+    "AnalyticsSyncedWebhookDataObjectOption2",
     "AnswerManagedBusinessInfoRequestBody",
     "AnswerManagedBusinessInfoRequestResponse",
     "ApiKey",
     "AppealSmsRegistrationBody",
     "AppealSmsRegistrationResponse",
+    "ApplyAdAccountRecommendationsBody",
+    "ApplyAdAccountRecommendationsBodyRecommendationsItem",
+    "ApplyAdAccountRecommendationsQuery",
+    "ApplyAdAccountRecommendationsResponse",
+    "ApplyAdAccountRecommendationsResponseOption1",
     "ApproveAutomationApprovalBody",
     "ApproveAutomationApprovalResponse",
     "ApproveCreatorCampaignDraftResponse",
@@ -26570,6 +29633,18 @@ __all__ = [
     "ApproveWhatsAppGroupJoinRequestsBody",
     "ApproveWhatsAppGroupJoinRequestsResponse",
     "AskManagedAdsOwnersResponse",
+    "AssetGroup",
+    "AssetGroupAssetsEdited",
+    "AssetGroupAssetsItem",
+    "AssetGroupAssetsItemPolicySummary",
+    "AssetGroupAssetsItemPolicySummaryPolicyTopicsItem",
+    "AssetGroupCreated",
+    "AssetGroupCreatedOption1",
+    "AssetGroupCreatedOption2",
+    "AssetGroupDetail",
+    "AssetGroupDetailListingGroupFiltersItem",
+    "AssetGroupListingGroupFiltersReplaced",
+    "AssetGroupUpdated",
     "AssignAdAccountUserBody",
     "AssignAdAccountUserQuery",
     "AssignAdAccountUserResponse",
@@ -26642,6 +29717,9 @@ __all__ = [
     "Billing",
     "BillingBalanceOption1",
     "BillingCaps",
+    "BillingInvoice",
+    "BillingInvoiceCardOption1",
+    "BillingInvoiceReceipt",
     "BillingPeriod",
     "BillingPlan",
     "BillingPlanLimitsOption1",
@@ -26725,9 +29803,45 @@ __all__ = [
     "CallUsageGroupsItem",
     "CallUsageTotals",
     "Campaign",
+    "CampaignAdSchedule",
+    "CampaignAdSchedulePerformance",
+    "CampaignAdSchedulePerformanceByDayOfWeekItem",
+    "CampaignAdSchedulePerformanceByHourItem",
+    "CampaignAdScheduleScheduleItem",
+    "CampaignAdScheduleWritten",
+    "CampaignAssets",
+    "CampaignAssetsAttached",
+    "CampaignAssetsBusinessLogosItem",
+    "CampaignAssetsBusinessNamesItem",
+    "CampaignAssetsCallAssetsItem",
+    "CampaignAssetsCalloutsItem",
+    "CampaignAssetsImagesItem",
+    "CampaignAssetsOtherAssetsItem",
+    "CampaignAssetsSitelinksItem",
+    "CampaignAssetsStructuredSnippetsItem",
+    "CampaignBidding",
+    "CampaignBiddingBidSpecOption1",
     "CampaignBudgetOption1",
+    "CampaignConversionGoals",
+    "CampaignConversionGoalsGoalsItem",
+    "CampaignConversionGoalsWritten",
     "CampaignCopyJob",
     "CampaignCopyJobResultOption1",
+    "CampaignListItem",
+    "CampaignListItemAdSetsItem",
+    "CampaignListItemAdSetsItemAdsItem",
+    "CampaignListItemDailyItem",
+    "CampaignListItemMetrics",
+    "CampaignManagerFloodlightReport",
+    "CampaignManagerFloodlightReportOption1",
+    "CampaignManagerFloodlightReportOption1DataItem",
+    "CampaignManagerStandardReport",
+    "CampaignManagerStandardReportOption1",
+    "CampaignManagerStandardReportOption1DataItem",
+    "CampaignManagerStandardReportOption1Meta",
+    "CampaignManagerStandardReportOption2",
+    "CampaignNegativeKeywordListsChanged",
+    "CampaignNegativeKeywordsChange",
     "CampaignResultMetric",
     "CampaignResultsUploadJob",
     "CampaignResultsUploadJobResult",
@@ -26763,7 +29877,10 @@ __all__ = [
     "ChangeProductInventoryBody",
     "ChangeProductInventoryBodyChangesItem",
     "ChangeProductInventoryResponse",
+    "ChangeTeamMemberRoleBody",
+    "ChangeTeamMemberRoleResponse",
     "ChangedComment",
+    "ChangedTeamMemberRole",
     "CheckBrandedCallingIdentityBody",
     "CheckBrandedCallingIdentityBodyAuthorizer",
     "CheckBrandedCallingIdentityBodyReferences",
@@ -26781,6 +29898,8 @@ __all__ = [
     "CheckSmsRegistrationResponse",
     "ClearWhatsAppConversationalAutomationResponse",
     "CloseCreatorCampaignResponse",
+    "CloseManagedAdAccountQuery",
+    "CloseManagedAdAccountResponse",
     "CoexistenceHistorySync",
     "Collection",
     "CollectionMetafield",
@@ -26788,6 +29907,11 @@ __all__ = [
     "CollectionProductsChangeJobResultOption1",
     "Comment",
     "CommentFrom",
+    "CommentReceivedWebhook",
+    "CommentReceivedWebhookData",
+    "CommentReceivedWebhookDataAd",
+    "CommentReceivedWebhookDataObjectOption2",
+    "CommentReceivedWebhookDataPost",
     "CommentedPost",
     "CompleteConnectionBody",
     "CompleteConnectionResponse",
@@ -26823,11 +29947,17 @@ __all__ = [
     "ContactOptOut",
     "ContactWithChannels",
     "Conversation",
+    "ConversationControlChangedWebhook",
+    "ConversationControlChangedWebhookData",
+    "ConversationControlChangedWebhookDataControl",
     "ConversationDetail",
     "ConversationDetailParticipantsItem",
     "ConversationLabel",
     "ConversationLabelChange",
     "ConversationParticipantMatch",
+    "ConversationStartedWebhook",
+    "ConversationStartedWebhookData",
+    "ConversationStartedWebhookDataObjectOption2",
     "ConversionAudit",
     "ConversionAuditMonitor",
     "ConversionAuditMonitorScoreHistoryItem",
@@ -26836,6 +29966,11 @@ __all__ = [
     "ConversionAuditScanJobResultOption1NetworksItem",
     "ConversionAuditScanJobResultOption1PublicReportOption1",
     "ConversionAuditScanJobResultOption1TopFixesItem",
+    "ConversionsSendJob",
+    "ConversionsSendJobResultOption1",
+    "ConversionsSendJobResultOption1DropsItem",
+    "ConversionsSendJobResultOption1FailuresItem",
+    "ConversionsSendJobResultOption1QueuedItem",
     "CreateAccountConversationLabelBody",
     "CreateAccountConversationLabelResponse",
     "CreateAccountDestinationBody",
@@ -26863,6 +29998,16 @@ __all__ = [
     "CreateAdAccountAudienceBody",
     "CreateAdAccountAudienceQuery",
     "CreateAdAccountAudienceResponse",
+    "CreateAdAccountBidStrategyBody",
+    "CreateAdAccountBidStrategyQuery",
+    "CreateAdAccountBidStrategyResponse",
+    "CreateAdAccountBidStrategyResponseOption1",
+    "CreateAdAccountBillingSetupBody",
+    "CreateAdAccountBillingSetupQuery",
+    "CreateAdAccountBillingSetupResponse",
+    "CreateAdAccountBody",
+    "CreateAdAccountBodyOption1",
+    "CreateAdAccountBodyOption2",
     "CreateAdAccountBoostBody",
     "CreateAdAccountBoostQuery",
     "CreateAdAccountBoostResponse",
@@ -26882,6 +30027,8 @@ __all__ = [
     "CreateAdAccountExtensionAssetsResponseOption1",
     "CreateAdAccountFinanceRefreshQuery",
     "CreateAdAccountFinanceRefreshResponse",
+    "CreateAdAccountHealthCheckQuery",
+    "CreateAdAccountHealthCheckResponse",
     "CreateAdAccountHighDemandPeriodBody",
     "CreateAdAccountHighDemandPeriodQuery",
     "CreateAdAccountHighDemandPeriodResponse",
@@ -26901,7 +30048,6 @@ __all__ = [
     "CreateAdAccountLabelBody",
     "CreateAdAccountLabelQuery",
     "CreateAdAccountLabelResponse",
-    "CreateAdAccountLabelResponseOption1",
     "CreateAdAccountManagerLinkBody",
     "CreateAdAccountManagerLinkQuery",
     "CreateAdAccountManagerLinkResponse",
@@ -26921,6 +30067,10 @@ __all__ = [
     "CreateAdAccountReachEstimateResponse",
     "CreateAdAccountReachEstimateResponseOption1",
     "CreateAdAccountReachEstimateResponseOption2",
+    "CreateAdAccountResponse",
+    "CreateAdAccountSharedBudgetBody",
+    "CreateAdAccountSharedBudgetQuery",
+    "CreateAdAccountSharedBudgetResponse",
     "CreateAdAccountUserInvitationBody",
     "CreateAdAccountUserInvitationQuery",
     "CreateAdAccountUserInvitationResponse",
@@ -26934,13 +30084,28 @@ __all__ = [
     "CreateAdCopyQuery",
     "CreateAdCopyResponse",
     "CreateAdReviewCheckResponse",
+    "CreateAdSetAssetsBody",
+    "CreateAdSetAssetsQuery",
+    "CreateAdSetAssetsResponse",
+    "CreateAdSetBody",
     "CreateAdSetCopyBody",
     "CreateAdSetCopyQuery",
     "CreateAdSetCopyResponse",
+    "CreateAdSetQuery",
+    "CreateAdSetResponse",
     "CreateAdsSyncBody",
     "CreateAdsSyncResponse",
     "CreateApiKeyBody",
     "CreateApiKeyResponse",
+    "CreateAssetGroupAssetsBody",
+    "CreateAssetGroupAssetsBodyUnlinkItem",
+    "CreateAssetGroupAssetsQuery",
+    "CreateAssetGroupAssetsResponse",
+    "CreateAssetGroupBody",
+    "CreateAssetGroupBodyAssetsItem",
+    "CreateAssetGroupBodyListingGroupFilter",
+    "CreateAssetGroupQuery",
+    "CreateAssetGroupResponse",
     "CreateAutomationBody",
     "CreateAutomationDryRunBody",
     "CreateAutomationDryRunResponse",
@@ -27039,6 +30204,9 @@ __all__ = [
     "CreateCallPermissionRequestBody",
     "CreateCallPermissionRequestResponse",
     "CreateCallResponse",
+    "CreateCampaignAssetsBody",
+    "CreateCampaignAssetsQuery",
+    "CreateCampaignAssetsResponse",
     "CreateCampaignCopyBody",
     "CreateCampaignCopyQuery",
     "CreateCampaignCopyResponse",
@@ -27049,6 +30217,20 @@ __all__ = [
     "CreateCampaignStatusChangeBodyCampaignsItem",
     "CreateCampaignStatusChangeQuery",
     "CreateCampaignStatusChangeResponse",
+    "CreateCatalogFeedBody",
+    "CreateCatalogFeedBodySchedule",
+    "CreateCatalogFeedQuery",
+    "CreateCatalogFeedResponse",
+    "CreateCatalogFeedUploadBody",
+    "CreateCatalogFeedUploadQuery",
+    "CreateCatalogFeedUploadResponse",
+    "CreateCatalogProductBody",
+    "CreateCatalogProductOperationsBody",
+    "CreateCatalogProductOperationsBodyRequestsItem",
+    "CreateCatalogProductOperationsQuery",
+    "CreateCatalogProductOperationsResponse",
+    "CreateCatalogProductQuery",
+    "CreateCatalogProductResponse",
     "CreateCollectionBody",
     "CreateCollectionResponse",
     "CreateCommentBody",
@@ -27141,7 +30323,6 @@ __all__ = [
     "CreateConversionsBody",
     "CreateConversionsBodyEventsItemOption2",
     "CreateConversionsResponse",
-    "CreateConversionsResponseQueuedItem",
     "CreateCreatorCampaignAdjustmentBody",
     "CreateCreatorCampaignAdjustmentResponse",
     "CreateCreatorCampaignBody",
@@ -27216,8 +30397,19 @@ __all__ = [
     "CreateImessageOptInLinkResponse",
     "CreateInboundBrowserSessionBody",
     "CreateInboundBrowserSessionResponse",
+    "CreateLeadBody",
     "CreateLeadFormTestLeadBody",
     "CreateLeadFormTestLeadResponse",
+    "CreateLeadResponse",
+    "CreateLeadResponseOption1",
+    "CreateManagedAdAccountConversionLinkResponse",
+    "CreateManagedAdAccountMerchantCenterCheckResponse",
+    "CreateManagedAdAccountPageCheckResponse",
+    "CreateManagedAdAccountPagePortfolioBody",
+    "CreateManagedAdAccountPagePortfolioResponse",
+    "CreateManagedAdReviewDisputeBody",
+    "CreateManagedAdReviewDisputeResponse",
+    "CreateManagedAdReviewRecheckResponse",
     "CreateManagedAdsDocumentUploadBody",
     "CreateManagedAdsDocumentUploadResponse",
     "CreateManagedBusinessBody",
@@ -27364,8 +30556,6 @@ __all__ = [
     "CreateTrackingEventsBodyEventsItemUserClickIds",
     "CreateTrackingEventsResponse",
     "CreateTrackingEventsResponseDestinationsItem",
-    "CreateTrackingEventsResponseDestinationsItemDropsItem",
-    "CreateTrackingEventsResponseDestinationsItemFailuresItem",
     "CreateTrackingEventsResponseDestinationsItemProcessingRequestsItem",
     "CreateTrackingEventsResponseDestinationsItemSkippedItem",
     "CreateTrackingLinkBody",
@@ -27373,6 +30563,7 @@ __all__ = [
     "CreateTrackingLinkResponse",
     "CreateTrackingSiteBody",
     "CreateTrackingSiteBodyOption1",
+    "CreateTrackingSiteBodyOption1AdAccountsItem",
     "CreateTrackingSiteBodyOption2",
     "CreateTrackingSiteCheckBody",
     "CreateTrackingSiteCheckResponse",
@@ -27434,6 +30625,7 @@ __all__ = [
     "CreateYouTubeVideoEditBody",
     "CreateYouTubeVideoEditResponse",
     "CreatedAdAccountCampaign",
+    "CreatedAdSet",
     "CreatedApiKey",
     "CreatedBroadcast",
     "CreatedBroadcastRecipientsOption1",
@@ -27534,9 +30726,14 @@ __all__ = [
     "DeleteAdAccountVideoResponse",
     "DeleteAdQuery",
     "DeleteAdResponse",
+    "DeleteAdSetAssetsBody",
+    "DeleteAdSetAssetsQuery",
+    "DeleteAdSetAssetsResponse",
     "DeleteAdSetQuery",
     "DeleteAdSetResponse",
     "DeleteApiKeyResponse",
+    "DeleteAssetGroupQuery",
+    "DeleteAssetGroupResponse",
     "DeleteAudienceQuery",
     "DeleteAudienceResponse",
     "DeleteAutomationEnrollmentResponse",
@@ -27558,8 +30755,14 @@ __all__ = [
     "DeleteBusinessAgentWebsiteResponse",
     "DeleteCalendarEventQuery",
     "DeleteCalendarEventResponse",
+    "DeleteCampaignAssetsBody",
+    "DeleteCampaignAssetsQuery",
+    "DeleteCampaignAssetsResponse",
     "DeleteCampaignQuery",
     "DeleteCampaignResponse",
+    "DeleteCatalogProductQuery",
+    "DeleteCatalogProductSetQuery",
+    "DeleteCatalogQuery",
     "DeleteCollectionMetafieldsBody",
     "DeleteCollectionMetafieldsResponse",
     "DeleteCollectionResponse",
@@ -27597,6 +30800,9 @@ __all__ = [
     "DeleteLeadFormTestLeadResponse",
     "DeleteLeadFormTestLeadsQuery",
     "DeleteLeadFormTestLeadsResponse",
+    "DeleteLeadQuery",
+    "DeleteLeadResponse",
+    "DeleteLeadResponseDeleted",
     "DeleteMessageReactionResponse",
     "DeleteMessageResponse",
     "DeleteOAuthAppQuery",
@@ -27693,6 +30899,10 @@ __all__ = [
     "DiscoverImapSettingsResponse",
     "DismissAdAccountAlertQuery",
     "DismissAdAccountAlertResponse",
+    "DismissAdAccountRecommendationsBody",
+    "DismissAdAccountRecommendationsQuery",
+    "DismissAdAccountRecommendationsResponse",
+    "DisputedManagedAdReview",
     "DownloadEmailAttachmentQuery",
     "DownloadFileQuery",
     "DuplicateAutomationBody",
@@ -27737,9 +30947,14 @@ __all__ = [
     "ErrorErrorDetailsOption11BusinessesItem",
     "ErrorErrorDetailsOption11CandidatesItem",
     "ErrorErrorDetailsOption11LeftBehindItem",
+    "ErrorErrorDetailsOption11UsesItem",
     "ErrorErrorDetailsOption12",
+    "ErrorErrorDetailsOption12EnrollmentsItem",
     "ErrorErrorDetailsOption12ErrorsItem",
     "ErrorErrorDetailsOption12FailedItem",
+    "ErrorErrorDetailsOption12FilesItem",
+    "ErrorErrorDetailsOption12InstallationsItem",
+    "ErrorErrorDetailsOption12InstallationsItemError",
     "ErrorErrorDetailsOption12MentionsItem",
     "ErrorErrorDetailsOption13",
     "ErrorErrorDetailsOption13Stages",
@@ -27762,6 +30977,7 @@ __all__ = [
     "EstimateCallResponse",
     "EstimateWhatsAppCallQuery",
     "EstimateWhatsAppCallResponse",
+    "EventsConversionPath",
     "EventsDaily",
     "EventsDailyBreakdown",
     "EventsDailyBreakdownAgentsItem",
@@ -27778,6 +30994,8 @@ __all__ = [
     "EventsDailyPlatformsItemDaysItem",
     "EventsDailyPrevious",
     "EventsDailyTotals",
+    "EventsLtvCohort",
+    "EventsLtvCohortRevenue",
     "EventsOverview",
     "EventsOverviewEventNamesItem",
     "EventsOverviewPlatformsItem",
@@ -27789,8 +31007,16 @@ __all__ = [
     "EventsOverviewToday",
     "EventsOverviewWebsiteOption1",
     "EventsOverviewWebsiteOption1StepsItem",
+    "EventsStoredName",
+    "EventsSurveyAnswer",
     "ExternalPost",
+    "ExternalPostCreatedWebhook",
+    "ExternalPostCreatedWebhookData",
+    "ExternalPostCreatedWebhookDataObjectOption2",
+    "ExternalPostDeletedWebhook",
+    "ExternalPostDeletedWebhookData",
     "ExternalPostMediaItem",
+    "ExternalPostUpdatedWebhook",
     "ExternalPostsSyncJob",
     "ExternalPostsSyncJobResultOption1",
     "ExternalPostsSyncJobResultOption1PostOption1",
@@ -27889,8 +31115,22 @@ __all__ = [
     "FinishedJobOption37",
     "FinishedJobOption37ResultOption1",
     "FinishedJobOption37ResultOption1Changes",
+    "FinishedJobOption38",
+    "FinishedJobOption38ResultOption1",
+    "FinishedJobOption39",
+    "FinishedJobOption39ResultOption1",
+    "FinishedJobOption39ResultOption1DropsItem",
+    "FinishedJobOption39ResultOption1FailuresItem",
+    "FinishedJobOption39ResultOption1QueuedItem",
     "FinishedJobOption3ResultOption1",
     "FinishedJobOption4",
+    "FinishedJobOption40",
+    "FinishedJobOption40ResultOption1",
+    "FinishedJobOption41",
+    "FinishedJobOption42",
+    "FinishedJobOption42ResultOption1",
+    "FinishedJobOption43",
+    "FinishedJobOption43ResultOption1",
     "FinishedJobOption4ResultOption1",
     "FinishedJobOption4ResultOption1FailedItem",
     "FinishedJobOption5",
@@ -27935,8 +31175,16 @@ __all__ = [
     "GetAccountSettingsResponse",
     "GetAdAccountAppAuthorizationQuery",
     "GetAdAccountAppAuthorizationResponse",
+    "GetAdAccountBillingQuery",
+    "GetAdAccountBillingResponse",
     "GetAdAccountDsaDefaultsQuery",
     "GetAdAccountDsaDefaultsResponse",
+    "GetAdAccountHealthQuery",
+    "GetAdAccountHealthResponse",
+    "GetAdAccountHealthResponseBlockersItem",
+    "GetAdAccountHealthResponseChecksItem",
+    "GetAdAccountHierarchyQuery",
+    "GetAdAccountHierarchyResponse",
     "GetAdAccountMetricsQuery",
     "GetAdAccountMetricsResponse",
     "GetAdAccountMetricsResponseDailyItem",
@@ -27944,6 +31192,8 @@ __all__ = [
     "GetAdAccountNegativeKeywordListQuery",
     "GetAdAccountNegativeKeywordListResponse",
     "GetAdAccountResponse",
+    "GetAdAccountSavedAudienceQuery",
+    "GetAdAccountSavedAudienceResponse",
     "GetAdAccountValueRuleSetQuery",
     "GetAdAccountValueRuleSetResponse",
     "GetAdAccountVideoQuery",
@@ -27968,8 +31218,11 @@ __all__ = [
     "GetAdSetMetricsResponse",
     "GetAdSetMetricsResponseDataItem",
     "GetAdSetResponse",
+    "GetAdSetTargetingResponse",
     "GetAdSmartPlusReviewResponse",
     "GetAdUrlTagsResponse",
+    "GetApiKeyResponse",
+    "GetAssetGroupResponse",
     "GetAudienceResponse",
     "GetAutomationApprovalResponse",
     "GetAutomationCatalogResponse",
@@ -27984,6 +31237,7 @@ __all__ = [
     "GetBalanceResponse",
     "GetBalanceTopUpInvoiceResponse",
     "GetBalanceTopUpReceiptResponse",
+    "GetBillingInvoiceReceiptResponse",
     "GetBillingResponse",
     "GetBlogArticleResponse",
     "GetBlogResponse",
@@ -28014,6 +31268,14 @@ __all__ = [
     "GetCallResponse",
     "GetCallUsageQuery",
     "GetCallUsageResponse",
+    "GetCampaignAdScheduleQuery",
+    "GetCampaignAdScheduleResponse",
+    "GetCampaignBiddingResponse",
+    "GetCampaignConversionGoalsResponse",
+    "GetCampaignManagerFloodlightReportQuery",
+    "GetCampaignManagerFloodlightReportResponse",
+    "GetCampaignManagerStandardReportQuery",
+    "GetCampaignManagerStandardReportResponse",
     "GetCampaignMetricsItem",
     "GetCampaignMetricsQuery",
     "GetCampaignMetricsResponse",
@@ -28065,6 +31327,9 @@ __all__ = [
     "GetEmailSignatureResponse",
     "GetEmailThreadQuery",
     "GetEmailThreadResponse",
+    "GetEventsConversionPathsQuery",
+    "GetEventsConversionPathsResponse",
+    "GetEventsConversionPathsResponseMeta",
     "GetEventsDailyQuery",
     "GetEventsDailyResponse",
     "GetEventsDailyResponseMeta",
@@ -28074,9 +31339,16 @@ __all__ = [
     "GetEventsDeliveryAccuracyResponseDataItemDeliveries",
     "GetEventsDeliveryAccuracyResponseDataItemFailureReasonsItem",
     "GetEventsDeliveryAccuracyResponseDataItemMatch",
+    "GetEventsLtvCohortsQuery",
+    "GetEventsLtvCohortsResponse",
+    "GetEventsLtvCohortsResponseMeta",
     "GetEventsOverviewQuery",
     "GetEventsOverviewResponse",
     "GetEventsOverviewResponseMeta",
+    "GetEventsSurveyAnswersQuery",
+    "GetEventsSurveyAnswersResponse",
+    "GetEventsSurveyAnswersResponseMeta",
+    "GetEventsSurveyAnswersResponseMetaOtherOption1",
     "GetFileQuery",
     "GetFileResponse",
     "GetForwardingRuleResponse",
@@ -28111,6 +31383,12 @@ __all__ = [
     "GetJobResultResponse",
     "GetLeadFormQuery",
     "GetLeadFormResponse",
+    "GetLogBreakdownQuery",
+    "GetLogBreakdownResponse",
+    "GetLogBreakdownResponseMeta",
+    "GetLogTimeseriesQuery",
+    "GetLogTimeseriesResponse",
+    "GetLogTimeseriesResponseMeta",
     "GetManagedAdAccountMerchantCenterResponse",
     "GetManagedAdAccountPageResponse",
     "GetManagedAdAccountResponse",
@@ -28234,6 +31512,15 @@ __all__ = [
     "GetUsageResponse",
     "GetVerificationResponse",
     "GetWeChatIpAllowlistResponse",
+    "GetWebhookCredentialsResponse",
+    "GetWebhookDeliveryBreakdownQuery",
+    "GetWebhookDeliveryBreakdownResponse",
+    "GetWebhookDeliveryStatsQuery",
+    "GetWebhookDeliveryStatsResponse",
+    "GetWebhookDeliveryStatsResponseMeta",
+    "GetWebhookDeliveryTimeseriesQuery",
+    "GetWebhookDeliveryTimeseriesResponse",
+    "GetWebhookDeliveryTimeseriesResponseMeta",
     "GetWebhookResponse",
     "GetWebhookSubscriptionResponse",
     "GetWhatsAppAccountResponse",
@@ -28273,6 +31560,27 @@ __all__ = [
     "GoogleAccountExtensionAssetOption2",
     "GoogleAccountExtensionAssetOption3",
     "GoogleAccountExtensionAssetOption4",
+    "GoogleAdsAccountHierarchy",
+    "GoogleAdsAccountHierarchyDirectCustomersItem",
+    "GoogleAdsAccountHierarchyDirectCustomersItemPendingInvitationsItem",
+    "GoogleAdsAccountHierarchyRootsItem",
+    "GoogleAdsAccountHierarchyRootsItemClientsItem",
+    "GoogleAdsAccountHierarchyRootsItemManagerLinksItem",
+    "GoogleAdsAccountHierarchyUnavailableItem",
+    "GoogleAdsBidStrategy",
+    "GoogleAdsBidStrategyTargetImpressionShareOption1",
+    "GoogleAdsBilling",
+    "GoogleAdsBillingAccountBudgetsItem",
+    "GoogleAdsBillingBillingSetupsItem",
+    "GoogleAdsBillingPaymentsAccountsItem",
+    "GoogleAdsBillingPendingBudgetProposalsItem",
+    "GoogleAdsBillingSetup",
+    "GoogleAdsConversionActionName",
+    "GoogleAdsRecommendation",
+    "GoogleAdsRecommendationImpactOption1",
+    "GoogleAdsRecommendationImpactOption1Base",
+    "GoogleAdsRecommendationResult",
+    "GoogleAdsSharedBudget",
     "GoogleAnalyticsMetadata",
     "GoogleBusinessAttribute",
     "GoogleBusinessAttributeMetadata",
@@ -28368,6 +31676,8 @@ __all__ = [
     "JoinCreatorCampaignBody",
     "JoinCreatorCampaignResponse",
     "JsonValue",
+    "KeepManagedAdAccountQuery",
+    "KeepManagedAdAccountResponse",
     "LaunchCreatorCampaignAdsBody",
     "LaunchCreatorCampaignAdsResponse",
     "LeadFormRequest",
@@ -28439,6 +31749,9 @@ __all__ = [
     "ListAccountsItem",
     "ListAccountsQuery",
     "ListAccountsResponse",
+    "ListAdAccountActivityItem",
+    "ListAdAccountActivityQuery",
+    "ListAdAccountActivityResponse",
     "ListAdAccountAdsItem",
     "ListAdAccountAdsQuery",
     "ListAdAccountAdsResponse",
@@ -28453,17 +31766,19 @@ __all__ = [
     "ListAdAccountAudiencesItem",
     "ListAdAccountAudiencesQuery",
     "ListAdAccountAudiencesResponse",
+    "ListAdAccountBidStrategiesItem",
+    "ListAdAccountBidStrategiesQuery",
+    "ListAdAccountBidStrategiesResponse",
+    "ListAdAccountBidStrategiesResponseMeta",
     "ListAdAccountCampaignsItem",
     "ListAdAccountCampaignsQuery",
     "ListAdAccountCampaignsResponse",
-    "ListAdAccountCampaignsResponseDataItem",
-    "ListAdAccountCampaignsResponseDataItemAdSetsItem",
-    "ListAdAccountCampaignsResponseDataItemAdSetsItemAdsItem",
-    "ListAdAccountCampaignsResponseDataItemDailyItem",
-    "ListAdAccountCampaignsResponseDataItemMetrics",
     "ListAdAccountCampaignsResponseMeta",
     "ListAdAccountCampaignsResponseMetaPreviousRange",
     "ListAdAccountCampaignsResponseMetaResultMetricsItem",
+    "ListAdAccountConversionActionsItem",
+    "ListAdAccountConversionActionsQuery",
+    "ListAdAccountConversionActionsResponse",
     "ListAdAccountCreativesItem",
     "ListAdAccountCreativesQuery",
     "ListAdAccountCreativesResponse",
@@ -28472,7 +31787,6 @@ __all__ = [
     "ListAdAccountExtensionAssetsItem",
     "ListAdAccountExtensionAssetsQuery",
     "ListAdAccountExtensionAssetsResponse",
-    "ListAdAccountExtensionAssetsResponseMeta",
     "ListAdAccountHighDemandPeriodsItem",
     "ListAdAccountHighDemandPeriodsQuery",
     "ListAdAccountHighDemandPeriodsResponse",
@@ -28491,12 +31805,36 @@ __all__ = [
     "ListAdAccountLabelsItem",
     "ListAdAccountLabelsQuery",
     "ListAdAccountLabelsResponse",
+    "ListAdAccountLiveAdSetsItem",
+    "ListAdAccountLiveAdSetsQuery",
+    "ListAdAccountLiveAdSetsResponse",
+    "ListAdAccountLiveCampaignsItem",
+    "ListAdAccountLiveCampaignsQuery",
+    "ListAdAccountLiveCampaignsResponse",
+    "ListAdAccountLiveCampaignsResponseMeta",
+    "ListAdAccountLocalServicesLeadConversationsQuery",
+    "ListAdAccountLocalServicesLeadConversationsResponse",
+    "ListAdAccountLocalServicesLeadsItem",
+    "ListAdAccountLocalServicesLeadsQuery",
+    "ListAdAccountLocalServicesLeadsResponse",
     "ListAdAccountNegativeKeywordListsItem",
     "ListAdAccountNegativeKeywordListsQuery",
     "ListAdAccountNegativeKeywordListsResponse",
+    "ListAdAccountPresetsQuery",
+    "ListAdAccountPresetsResponse",
+    "ListAdAccountRecommendationsItem",
+    "ListAdAccountRecommendationsQuery",
+    "ListAdAccountRecommendationsResponse",
+    "ListAdAccountRecommendationsResponseMeta",
     "ListAdAccountSavedAudiencesItem",
     "ListAdAccountSavedAudiencesQuery",
     "ListAdAccountSavedAudiencesResponse",
+    "ListAdAccountSearchTermsItem",
+    "ListAdAccountSearchTermsQuery",
+    "ListAdAccountSearchTermsResponse",
+    "ListAdAccountSharedBudgetsItem",
+    "ListAdAccountSharedBudgetsQuery",
+    "ListAdAccountSharedBudgetsResponse",
     "ListAdAccountSmartPlusMaterialsItem",
     "ListAdAccountSmartPlusMaterialsQuery",
     "ListAdAccountSmartPlusMaterialsResponse",
@@ -28509,6 +31847,10 @@ __all__ = [
     "ListAdAccountStudiesItem",
     "ListAdAccountStudiesQuery",
     "ListAdAccountStudiesResponse",
+    "ListAdAccountTikTokIdentitiesItem",
+    "ListAdAccountTikTokIdentitiesQuery",
+    "ListAdAccountTikTokIdentitiesResponse",
+    "ListAdAccountTikTokIdentitiesResponseDataItem",
     "ListAdAccountUserInvitationApprovalsItem",
     "ListAdAccountUserInvitationApprovalsQuery",
     "ListAdAccountUserInvitationApprovalsResponse",
@@ -28534,11 +31876,14 @@ __all__ = [
     "ListAdChangesItem",
     "ListAdChangesQuery",
     "ListAdChangesResponse",
+    "ListAdSetAssetsResponse",
     "ListAddressBookGroupsQuery",
     "ListAddressBookGroupsResponse",
     "ListApiKeysItem",
     "ListApiKeysQuery",
     "ListApiKeysResponse",
+    "ListAssetGroupsQuery",
+    "ListAssetGroupsResponse",
     "ListAutomationActionsItem",
     "ListAutomationActionsQuery",
     "ListAutomationActionsResponse",
@@ -28564,9 +31909,15 @@ __all__ = [
     "ListBalanceTopUpsItem",
     "ListBalanceTopUpsQuery",
     "ListBalanceTopUpsResponse",
+    "ListBillingInvoicesItem",
+    "ListBillingInvoicesQuery",
+    "ListBillingInvoicesResponse",
     "ListBlogArticlesItem",
     "ListBlogArticlesQuery",
     "ListBlogArticlesResponse",
+    "ListBlogDraftsItem",
+    "ListBlogDraftsQuery",
+    "ListBlogDraftsResponse",
     "ListBlogsItem",
     "ListBlogsQuery",
     "ListBlogsResponse",
@@ -28622,6 +31973,13 @@ __all__ = [
     "ListCallsItem",
     "ListCallsQuery",
     "ListCallsResponse",
+    "ListCampaignAssetsResponse",
+    "ListCampaignNegativeKeywordListsResponse",
+    "ListCampaignNegativeKeywordsItem",
+    "ListCampaignNegativeKeywordsQuery",
+    "ListCampaignNegativeKeywordsResponse",
+    "ListCatalogFeedUploadsQuery",
+    "ListCatalogFeedUploadsResponse",
     "ListCatalogFeedsQuery",
     "ListCatalogFeedsResponse",
     "ListCatalogProductSetsQuery",
@@ -28669,11 +32027,6 @@ __all__ = [
     "ListConversationMessagesItem",
     "ListConversationMessagesQuery",
     "ListConversationMessagesResponse",
-    "ListConversationMessagesResponseDataItem",
-    "ListConversationMessagesResponseDataItemAttachmentsItem",
-    "ListConversationMessagesResponseDataItemDeliveryError",
-    "ListConversationMessagesResponseDataItemEditHistoryItem",
-    "ListConversationMessagesResponseDataItemStoryReply",
     "ListConversationsItem",
     "ListConversationsQuery",
     "ListConversationsResponse",
@@ -28741,6 +32094,9 @@ __all__ = [
     "ListEmailThreadsItem",
     "ListEmailThreadsQuery",
     "ListEmailThreadsResponse",
+    "ListEventNamesQuery",
+    "ListEventNamesResponse",
+    "ListEventNamesResponseMeta",
     "ListExternalPostsItem",
     "ListExternalPostsQuery",
     "ListExternalPostsResponse",
@@ -28781,6 +32137,7 @@ __all__ = [
     "ListLeadsQuery",
     "ListLeadsResponse",
     "ListLeadsResponseDataItem",
+    "ListLeadsResponseDataItemAttributionOption1",
     "ListLeadsResponseMeta",
     "ListLogsItem",
     "ListLogsQuery",
@@ -28828,9 +32185,13 @@ __all__ = [
     "ListPhoneNumbersResponse",
     "ListPhoneNumbersResponseDataItem",
     "ListPhoneNumbersResponseDataItemPaymentHoldOption1",
+    "ListPhoneNumbersResponseDataItemRegulatory",
     "ListPhoneNumbersResponseDataItemSmsInboundWhileOffOption1",
     "ListPhoneNumbersResponseDataItemSmsOption1",
+    "ListPhoneNumbersResponseDataItemSmsRegistration",
     "ListPhoneNumbersResponseDataItemVoice",
+    "ListPhoneNumbersResponseDataItemWhatsApp",
+    "ListPhoneNumbersResponseDataItemWhatsAppSignupErrorOption1",
     "ListPostCollaboratorsResponse",
     "ListPostCommentsItem",
     "ListPostCommentsQuery",
@@ -28917,9 +32278,15 @@ __all__ = [
     "ListTargetingPresetsItem",
     "ListTargetingPresetsQuery",
     "ListTargetingPresetsResponse",
+    "ListTeamAuditLogItem",
+    "ListTeamAuditLogQuery",
+    "ListTeamAuditLogResponse",
     "ListTeamMembersItem",
     "ListTeamMembersQuery",
     "ListTeamMembersResponse",
+    "ListTeamWebhookDeliveriesItem",
+    "ListTeamWebhookDeliveriesQuery",
+    "ListTeamWebhookDeliveriesResponse",
     "ListTotal",
     "ListTrackingAdAccountsQuery",
     "ListTrackingAdAccountsResponse",
@@ -29026,15 +32393,33 @@ __all__ = [
     "ListedContact",
     "ListedContactChannelOption1",
     "ListedProfile",
+    "LiveAdSet",
+    "LiveCampaign",
+    "LocalServicesLead",
+    "LocalServicesLeadContactOption1",
+    "LocalServicesLeadConversation",
+    "LocalServicesLeadConversationMessageOption1",
+    "LocalServicesLeadConversationPhoneCallOption1",
+    "LogBreakdown",
+    "LogBreakdownTopAccountsItem",
+    "LogBreakdownTopApiKeysItem",
+    "LogBreakdownTopErrorsItem",
+    "LogBreakdownTopRoutesItem",
+    "LogBucket",
     "LookupManagedAdsRegistryBody",
     "LookupManagedAdsRegistryResponse",
     "LookupSmsNumberQuery",
     "LookupSmsNumberResponse",
     "MailDiscovery",
     "ManagedAdAccount",
+    "ManagedAdAccountConversions",
     "ManagedAdAccountPage",
     "ManagedAdAccountPageCandidatesItem",
+    "ManagedAdAccountPageConnection",
     "ManagedAdAccountResource",
+    "ManagedAdAccountStopDeliveryJob",
+    "ManagedAdAccountStopDeliveryStartedJob",
+    "ManagedAdAccountStopDeliveryStartedJobResultOption1",
     "ManagedAdBudget",
     "ManagedAdBudgetAccountsItem",
     "ManagedAdBudgetAccountsItemConversionsOption1Option1",
@@ -29044,6 +32429,8 @@ __all__ = [
     "ManagedAdBudgetNegativeBreakdown",
     "ManagedAdReview",
     "ManagedAdReviewPendingChangeOption1",
+    "ManagedAdReviewRecheckJob",
+    "ManagedAdReviewRecheckJobResultOption1",
     "ManagedAdSpendStatement",
     "ManagedAdSpendStatementAccountsItem",
     "ManagedAdSpendStatementAccountsItemDaysItem",
@@ -29053,6 +32440,7 @@ __all__ = [
     "ManagedAdsCapabilitiesUnavailableCountriesItem",
     "ManagedAppAuthorization",
     "ManagedBusiness",
+    "ManagedBusinessInfoRequestOption1",
     "ManagedDocumentUpload",
     "ManagedMerchantCenter",
     "ManagedMerchantCenterMerchantCenterOption1",
@@ -29070,9 +32458,33 @@ __all__ = [
     "MediaValidationOption1",
     "MediaValidationOption1PlatformLimitsOption1Value",
     "MediaValidationOption2",
+    "MentionsSyncJob",
+    "MentionsSyncJobResultOption1",
+    "Message",
     "MessageAttachment",
+    "MessageAttachmentsItem",
+    "MessageDeletedWebhook",
+    "MessageDeliveredWebhook",
+    "MessageDeliveredWebhookData",
+    "MessageDeliveryError",
+    "MessageEditHistoryItem",
+    "MessageEditedWebhook",
+    "MessageEditedWebhookData",
+    "MessageFailedWebhook",
+    "MessageOutput",
+    "MessageOutputAttachmentsItem",
+    "MessageOutputDeliveryError",
+    "MessageOutputEditHistoryItem",
+    "MessageOutputStoryReply",
     "MessageReaction",
+    "MessageReadWebhook",
+    "MessageReceivedWebhook",
+    "MessageReceivedWebhookData",
+    "MessageReceivedWebhookDataObjectOption2",
     "MessageSearchHit",
+    "MessageSentWebhook",
+    "MessageSentWebhookData",
+    "MessageStoryReply",
     "MessageUsage",
     "MessageUsageGroupsItem",
     "MessageUsageTotals",
@@ -29095,6 +32507,9 @@ __all__ = [
     "Money",
     "MoveCreatorCampaignParticipantBody",
     "MoveCreatorCampaignParticipantResponse",
+    "NegativeKeyword",
+    "NegativeKeywordsChange",
+    "NegativeKeywordsWriteJob",
     "NextQueueSlot",
     "OAuthApp",
     "OAuthAppSlackEventsOption1",
@@ -29129,8 +32544,15 @@ __all__ = [
     "OrganizationConnectionSetupOption1DnsRecord",
     "OrganizationConnectionSetupOption2",
     "OrganizationUser",
+    "ParkAccountsBody",
+    "ParkAccountsRequest",
+    "ParkAccountsResponse",
+    "ParkAccountsResult",
+    "ParkAccountsResultResultsItem",
     "PauseAutomationResponse",
     "PauseCreatorCampaignResponse",
+    "PauseManagedAdAccountQuery",
+    "PauseManagedAdAccountResponse",
     "PayoutBatch",
     "PayoutBatchItemsItem",
     "PayoutBatchItemsItemCreator",
@@ -29155,6 +32577,7 @@ __all__ = [
     "PostBulkUploadJobResultOption1",
     "PostBulkUploadJobResultOption1CreatedItem",
     "PostBulkUploadJobResultOption1FailedItem",
+    "PostBulkValidationJob",
     "PostCancelledWebhook",
     "PostCommentSettings",
     "PostDeleteFilters",
@@ -29164,6 +32587,8 @@ __all__ = [
     "PostFailedWebhook",
     "PostImportJobRequest",
     "PostJobValidation",
+    "PostJobValidationOutput",
+    "PostJobValidationOutputResultsItem",
     "PostJobValidationResultsItem",
     "PostLike",
     "PostMediaItem",
@@ -29295,12 +32720,18 @@ __all__ = [
     "RcsSuggestionOption5",
     "RcsSuggestionOption6",
     "RcsTestDevice",
+    "Reaction",
+    "ReactionReceivedWebhook",
+    "ReactionReceivedWebhookData",
+    "ReactionReceivedWebhookDataObjectOption2",
     "ReadKeywordHistoricalMetricsBody",
     "ReadKeywordHistoricalMetricsQuery",
     "ReadKeywordHistoricalMetricsResponse",
     "RedditPlatformOptions",
     "RedditPostEdit",
     "RedditPostLeg",
+    "ReferralReceivedWebhook",
+    "ReferralReceivedWebhookData",
     "RegisterImessageSenderBody",
     "RegisterImessageSenderResponse",
     "RegisterWhatsAppNumberBody",
@@ -29375,6 +32806,8 @@ __all__ = [
     "ResendCreatorCampaignInviteResponse",
     "ResendManagedBusinessEmailCodeResponse",
     "ResendSmsRegistrationCodeResponse",
+    "ResendTeamInvitationResponse",
+    "ResentInvitation",
     "ReserveImessageAvailableNumberResponse",
     "RespondToPhoneNumberRemediationBody",
     "RespondToPhoneNumberRemediationBodyAddress",
@@ -29388,6 +32821,8 @@ __all__ = [
     "RestageAdChangeBody",
     "RestageAdChangeResponse",
     "RestoreAutomationVersionResponse",
+    "ResumeManagedAdAccountQuery",
+    "ResumeManagedAdAccountResponse",
     "RetweetXTweetBody",
     "RetweetXTweetResponse",
     "ReusePhoneNumberSmsRegistrationBody",
@@ -29413,6 +32848,20 @@ __all__ = [
     "ScheduleEmailMessageBody",
     "ScheduleEmailMessageResponse",
     "ScheduledEmail",
+    "Schema0",
+    "Schema0DimensionOption1",
+    "Schema0DimensionOption1ProductBrand",
+    "Schema0DimensionOption2",
+    "Schema0DimensionOption2ProductCategory",
+    "Schema0DimensionOption3",
+    "Schema0DimensionOption3ProductType",
+    "Schema0DimensionOption4",
+    "Schema0DimensionOption5",
+    "Schema0DimensionOption5ProductCondition",
+    "Schema0DimensionOption6",
+    "Schema0DimensionOption6ProductChannel",
+    "Schema0DimensionOption7",
+    "Schema0DimensionOption7ProductCustomAttribute",
     "SearchAdAccountTargetingQuery",
     "SearchAdAccountTargetingResponse",
     "SearchAdLibraryItem",
@@ -29531,6 +32980,10 @@ __all__ = [
     "StartGoogleBusinessVerificationBodyContext",
     "StartGoogleBusinessVerificationBodyToken",
     "StartGoogleBusinessVerificationResponse",
+    "StartManagedAdAccountMerchantCenterBody",
+    "StartManagedAdAccountMerchantCenterResponse",
+    "StartManagedAdAccountPageShareBody",
+    "StartManagedAdAccountPageShareResponse",
     "StartWhatsAppCallerIdVerificationBody",
     "StartWhatsAppCallerIdVerificationResponse",
     "StartWhatsAppSandboxSessionBody",
@@ -29538,6 +32991,8 @@ __all__ = [
     "StartedSupportRunJob",
     "StartedSupportRunJobResultOption1",
     "StartedSupportRunJobRun",
+    "StopManagedAdAccountSpendQuery",
+    "StopManagedAdAccountSpendResponse",
     "Store",
     "StoreAddress",
     "StoreCustomer",
@@ -29601,9 +33056,12 @@ __all__ = [
     "TakeOverAutomationResponse",
     "TargetingPreset",
     "TargetingSpec",
+    "TeamAuditEntry",
+    "TeamAuditEntryActorOption1",
     "TeamMember",
     "TeamMemberRemovalJob",
     "TeamMemberRemovalJobResultOption1",
+    "TeamWebhookDelivery",
     "TelegramDestination",
     "TelegramPlatformOptions",
     "TelegramPostEdit",
@@ -29714,6 +33172,10 @@ __all__ = [
     "UnlinkTrackingDestinationCampaignsResponse",
     "UnlinkWhatsAppCatalogQuery",
     "UnlinkWhatsAppCatalogResponse",
+    "UnparkAccountsBody",
+    "UnparkAccountsResponse",
+    "UnparkAccountsResult",
+    "UnparkAccountsResultResultsItem",
     "UnpinDiscordMessageResponse",
     "UnshareTrackingTagQuery",
     "UpdateAccountBody",
@@ -29737,6 +33199,10 @@ __all__ = [
     "UpdateAccountSettingsResponse",
     "UpdateAdAccountAutomationControlsBody",
     "UpdateAdAccountAutomationControlsResponse",
+    "UpdateAdAccountBidStrategyBody",
+    "UpdateAdAccountBidStrategyQuery",
+    "UpdateAdAccountBidStrategyResponse",
+    "UpdateAdAccountBody",
     "UpdateAdAccountExtensionAssetsBody",
     "UpdateAdAccountExtensionAssetsBodyUpdatesItem",
     "UpdateAdAccountExtensionAssetsBodyUpdatesItemCalloutAsset",
@@ -29751,9 +33217,16 @@ __all__ = [
     "UpdateAdAccountManagerLinkQuery",
     "UpdateAdAccountManagerLinkResponse",
     "UpdateAdAccountNegativeKeywordListBody",
+    "UpdateAdAccountNegativeKeywordListKeywordsBody",
+    "UpdateAdAccountNegativeKeywordListKeywordsQuery",
+    "UpdateAdAccountNegativeKeywordListKeywordsResponse",
     "UpdateAdAccountNegativeKeywordListQuery",
     "UpdateAdAccountNegativeKeywordListResponse",
     "UpdateAdAccountNegativeKeywordListResponseOption1",
+    "UpdateAdAccountQuery",
+    "UpdateAdAccountResponse",
+    "UpdateAdAccountResponseOption1",
+    "UpdateAdAccountResponseOption1UrlTracking",
     "UpdateAdBody",
     "UpdateAdBodyAssetGroup",
     "UpdateAdBodyAssetGroupImages",
@@ -29768,6 +33241,9 @@ __all__ = [
     "UpdateAdIdentityResponse",
     "UpdateAdQuery",
     "UpdateAdResponse",
+    "UpdateAdSetAssetsBody",
+    "UpdateAdSetAssetsQuery",
+    "UpdateAdSetAssetsResponse",
     "UpdateAdSetAudiencesBody",
     "UpdateAdSetAudiencesQuery",
     "UpdateAdSetAudiencesResponse",
@@ -29785,6 +33261,12 @@ __all__ = [
     "UpdateAdUrlTagsBodyCreative",
     "UpdateAdUrlTagsQuery",
     "UpdateAdUrlTagsResponse",
+    "UpdateAssetGroupBody",
+    "UpdateAssetGroupListingGroupFiltersBody",
+    "UpdateAssetGroupListingGroupFiltersQuery",
+    "UpdateAssetGroupListingGroupFiltersResponse",
+    "UpdateAssetGroupQuery",
+    "UpdateAssetGroupResponse",
     "UpdateAudienceBody",
     "UpdateAudienceBodyCombinedListRulesItem",
     "UpdateAudienceQuery",
@@ -29832,7 +33314,24 @@ __all__ = [
     "UpdateBusinessAgentWebsiteResponse",
     "UpdateCalendarEventBody",
     "UpdateCalendarEventResponse",
+    "UpdateCampaignAdScheduleBody",
+    "UpdateCampaignAdScheduleBodyScheduleItem",
+    "UpdateCampaignAdScheduleQuery",
+    "UpdateCampaignAdScheduleResponse",
+    "UpdateCampaignAssetsBody",
+    "UpdateCampaignAssetsQuery",
+    "UpdateCampaignAssetsResponse",
     "UpdateCampaignBody",
+    "UpdateCampaignConversionGoalsBody",
+    "UpdateCampaignConversionGoalsBodyGoalsItem",
+    "UpdateCampaignConversionGoalsQuery",
+    "UpdateCampaignConversionGoalsResponse",
+    "UpdateCampaignNegativeKeywordListsBody",
+    "UpdateCampaignNegativeKeywordListsQuery",
+    "UpdateCampaignNegativeKeywordListsResponse",
+    "UpdateCampaignNegativeKeywordsBody",
+    "UpdateCampaignNegativeKeywordsQuery",
+    "UpdateCampaignNegativeKeywordsResponse",
     "UpdateCampaignQuery",
     "UpdateCampaignResponse",
     "UpdateCampaignTargetingBody",
@@ -29840,6 +33339,12 @@ __all__ = [
     "UpdateCampaignTargetingBodyLocationsOption2",
     "UpdateCampaignTargetingQuery",
     "UpdateCampaignTargetingResponse",
+    "UpdateCatalogProductBody",
+    "UpdateCatalogProductQuery",
+    "UpdateCatalogProductResponse",
+    "UpdateCatalogProductSetBody",
+    "UpdateCatalogProductSetQuery",
+    "UpdateCatalogProductSetResponse",
     "UpdateCollectionBody",
     "UpdateCollectionResponse",
     "UpdateCommentBody",
@@ -29917,6 +33422,9 @@ __all__ = [
     "UpdateKeywordBody",
     "UpdateKeywordQuery",
     "UpdateKeywordResponse",
+    "UpdateLeadBody",
+    "UpdateLeadQuery",
+    "UpdateLeadResponse",
     "UpdateManagedBusinessBody",
     "UpdateManagedBusinessResponse",
     "UpdateMessageBody",
@@ -29979,7 +33487,6 @@ __all__ = [
     "UpdateTrackingEventResponse",
     "UpdateTrackingEventResponseDestinationsItem",
     "UpdateTrackingGoalsBody",
-    "UpdateTrackingGoalsBodyGoalsItem",
     "UpdateTrackingGoalsQuery",
     "UpdateTrackingGoalsResponse",
     "UpdateTrackingGoalsResponseOption1",
@@ -30038,6 +33545,7 @@ __all__ = [
     "ValidateAdAccountAdQuery",
     "ValidateAdAccountAdResponse",
     "ValidateAdAccountAdResponseAppliedDefaults",
+    "ValidateAdAccountBody",
     "ValidateAdAccountBoostBody",
     "ValidateAdAccountBoostQuery",
     "ValidateAdAccountBoostResponse",
@@ -30051,6 +33559,7 @@ __all__ = [
     "ValidateAdAccountMessagingAdBody",
     "ValidateAdAccountMessagingAdQuery",
     "ValidateAdAccountMessagingAdResponse",
+    "ValidateAdAccountResponse",
     "ValidateAdSetUpdateBody",
     "ValidateAdSetUpdateResponse",
     "ValidateAdUpdateBody",
@@ -30072,8 +33581,9 @@ __all__ = [
     "Verification",
     "VerificationCheck",
     "VerifiedKey",
-    "VerifiedKeyKey",
+    "VerifiedKeyKeyOption1",
     "VerifiedKeyLimits",
+    "VerifiedKeyOauthTokenOption1",
     "VerifiedKeyTeam",
     "VerifiedKeyUser",
     "VerifyAuthResponse",
@@ -30090,6 +33600,10 @@ __all__ = [
     "VideoTranscriptCuesItem",
     "WeChatIpAllowlist",
     "Webhook",
+    "WebhookCredentials",
+    "WebhookDeliveryBreakdown",
+    "WebhookDeliveryBucket",
+    "WebhookDeliveryStats",
     "WebhookSubscription",
     "WebhookSubscriptionOption1",
     "WebhookSubscriptionOption2",

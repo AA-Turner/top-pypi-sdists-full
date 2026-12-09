@@ -3,16 +3,22 @@
 import dataclasses
 import operator
 import threading
-from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, NotRequired, cast
+from uuid import uuid4
 
 from deepagents import (
     AsyncSubAgent,
     AsyncSubAgentMiddleware,
     CompiledSubAgent,
+    GeneralPurposeSubagentProfile,
+    HarnessProfile,
     SubAgent,
     SubAgentMiddleware,
+    register_harness_profile,
 )
 from deepagents import create_deep_agent as _create_deep_agent
 from deepagents.backends import BackendProtocol, FilesystemBackend
@@ -25,14 +31,18 @@ from langchain.agents.middleware import (
     ToolCallRequest,
     ToolErrorMiddleware,
 )
-from langchain.agents.middleware.types import PrivateStateAttr
+from langchain.agents.middleware.types import ExtendedModelResponse, PrivateStateAttr
 from langchain.agents.structured_output import ResponseFormat
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
+from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple
 from langgraph.config import get_config
+from langgraph.constants import CONFIG_KEY_CHECKPOINTER
 from langgraph.graph import END, START
 from langgraph.graph.state import CompiledStateGraph, StateGraph
+from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, create_model
 from typing_extensions import TypeIs
@@ -139,62 +149,152 @@ class _RuntimeSystemPromptMiddleware(AgentMiddleware[AgentState[Any], Any]):
 
 
 _SUBAGENT_ITERATIONS_KEY = "uipath__subagent_iterations"
+_ITERATION_BUDGET_MIDDLEWARE_NAME = "UiPathIterationBudgetMiddleware"
+_SUBAGENT_CALLS_KEY = "uipath__subagent_model_calls"
 _TASK_TOOL_NAME = "task"
 
 
 @dataclass
-class _RunningSubagents:
+class _TaskCall:
+    calls: int = 0
+
+
+@dataclass
+class _Step:
     spent: int
-    subagents: int = 0
-    tasks: int = 0
+    tasks: dict[str, _TaskCall] = field(default_factory=dict)
+    open: int = 0
+
+
+@dataclass(frozen=True)
+class _TaskScope:
+    step_key: tuple[Any, str | None]
+    task_key: str
+    saver: BaseCheckpointSaver[Any] | None = None
+    checkpoint_config: RunnableConfig | None = None
+
+
+def _task_scope() -> _TaskScope:
+    """Locate the running task call and the main agent checkpoint it belongs to."""
+    configurable = get_config().get("configurable", {})
+    thread_id = configurable.get("thread_id")
+    namespace = configurable.get("checkpoint_ns")
+    if not namespace:
+        return _TaskScope((thread_id, None), uuid4().hex)
+    parent_ns, _, segment = namespace.rpartition("|")
+    task_key = segment.partition(":")[2] or segment
+    checkpoint_id = (configurable.get("checkpoint_map") or {}).get(parent_ns)
+    saver = configurable.get(CONFIG_KEY_CHECKPOINTER)
+    if saver is None or checkpoint_id is None:
+        return _TaskScope((thread_id, parent_ns), task_key)
+    return _TaskScope(
+        (thread_id, parent_ns),
+        task_key,
+        saver,
+        {
+            "configurable": {
+                "thread_id": str(thread_id),
+                "checkpoint_ns": parent_ns,
+                "checkpoint_id": checkpoint_id,
+            }
+        },
+    )
+
+
+def _finished_siblings(
+    checkpoint: CheckpointTuple | None, task_key: str
+) -> dict[str, int]:
+    """Subagent spend that sibling task calls of this step already wrote."""
+    if checkpoint is None or not checkpoint.pending_writes:
+        return {}
+    return {
+        task_id: value
+        for task_id, channel, value in checkpoint.pending_writes
+        if channel == _SUBAGENT_ITERATIONS_KEY and task_id != task_key
+    }
 
 
 class _IterationBudget:
-    """Model calls of subagents that are still running, per thread.
+    """Subagent model calls of the task calls in a step, shared by siblings.
 
-    A subagent's calls reach the main agent's state only when its task call
-    returns, so while it runs they are counted here, against what the turn had
-    spent when it was delegated. Entries live only while a task call runs.
+    Siblings that already finished are read from the pending writes of the
+    main agent's checkpoint when a task call opens.
     """
 
     def __init__(self, max_iterations: int) -> None:
         self.max_iterations = max_iterations
-        self._running: dict[Any, _RunningSubagents] = {}
+        self._running: dict[tuple[Any, str | None], _Step] = {}
         self._lock = threading.Lock()
-
-    def _thread_id(self) -> Any:
-        return get_config().get("configurable", {}).get("thread_id")
+        self._current: ContextVar[tuple[_Step, _TaskCall] | None] = ContextVar(
+            "uipath_iteration_budget_task", default=None
+        )
 
     def check(self, spent: int) -> None:
         if spent >= self.max_iterations:
             raise max_iterations_error(self.max_iterations)
 
-    def start_task(self, spent: int) -> None:
-        with self._lock:
-            running = self._running.setdefault(
-                self._thread_id(), _RunningSubagents(spent)
-            )
-            running.tasks += 1
+    @contextmanager
+    def task_call(self, spent: int) -> Iterator[_TaskCall]:
+        scope = _task_scope()
+        checkpoint = (
+            scope.saver.get_tuple(scope.checkpoint_config)
+            if scope.saver is not None and scope.checkpoint_config is not None
+            else None
+        )
+        with self._enter(spent, scope, checkpoint) as task:
+            yield task
 
-    def finish_task(self) -> int:
-        """End a task call and hand back the subagent calls not yet in state."""
-        with self._lock:
-            thread_id = self._thread_id()
-            running = self._running[thread_id]
-            drained, running.subagents = running.subagents, 0
-            running.spent += drained
-            running.tasks -= 1
-            if not running.tasks:
-                del self._running[thread_id]
-            return drained
+    @asynccontextmanager
+    async def atask_call(self, spent: int) -> AsyncIterator[_TaskCall]:
+        scope = _task_scope()
+        checkpoint = (
+            await scope.saver.aget_tuple(scope.checkpoint_config)
+            if scope.saver is not None and scope.checkpoint_config is not None
+            else None
+        )
+        with self._enter(spent, scope, checkpoint) as task:
+            yield task
 
-    def spend_subagent(self) -> None:
+    @contextmanager
+    def _enter(
+        self, spent: int, scope: _TaskScope, checkpoint: CheckpointTuple | None
+    ) -> Iterator[_TaskCall]:
+        finished = _finished_siblings(checkpoint, scope.task_key)
         with self._lock:
-            running = self._running.get(self._thread_id())
-            if running is None:
-                return
-            self.check(running.spent + running.subagents)
-            running.subagents += 1
+            step = self._running.setdefault(scope.step_key, _Step(spent))
+            for key, calls in finished.items():
+                sibling = step.tasks.setdefault(key, _TaskCall())
+                sibling.calls = max(sibling.calls, calls)
+            task = step.tasks.setdefault(scope.task_key, _TaskCall())
+            step.open += 1
+        token = self._current.set((step, task))
+        try:
+            yield task
+        finally:
+            self._current.reset(token)
+            with self._lock:
+                step.open -= 1
+                if not step.open:
+                    del self._running[scope.step_key]
+
+    def record_subagent_calls(self, calls: int) -> None:
+        current = self._current.get()
+        if current is None:
+            return
+        with self._lock:
+            current[1].calls = max(current[1].calls, calls)
+
+    def spend_subagent(self, calls: int) -> int:
+        """Charge one subagent model call and return the subagent's new count."""
+        current = self._current.get()
+        if current is None:
+            return calls + 1
+        step, task = current
+        with self._lock:
+            task.calls = max(task.calls, calls)
+            self.check(step.spent + sum(t.calls for t in step.tasks.values()))
+            task.calls += 1
+            return task.calls
 
 
 def _with_subagent_spend(result: ToolMessage | Command[Any], spent: int) -> Any:
@@ -228,7 +328,7 @@ class _MaxIterationsMiddleware(AgentMiddleware[AgentState[Any], Any]):
         self.initial_message_count_key = initial_message_count_key
         annotations: dict[str, Any] = {
             _SUBAGENT_ITERATIONS_KEY: NotRequired[
-                Annotated[int, operator.add, PrivateStateAttr]
+                Annotated[int, PrivateStateAttr, operator.add]
             ]
         }
         if initial_message_count_key is not None:
@@ -236,6 +336,10 @@ class _MaxIterationsMiddleware(AgentMiddleware[AgentState[Any], Any]):
         self.state_schema = type(
             "MaxIterationsState", (AgentState,), {"__annotations__": annotations}
         )
+
+    @property
+    def name(self) -> str:
+        return _ITERATION_BUDGET_MIDDLEWARE_NAME
 
     def _spent(self, state: Any) -> int:
         initial_count = (
@@ -272,12 +376,9 @@ class _MaxIterationsMiddleware(AgentMiddleware[AgentState[Any], Any]):
     ) -> ToolMessage | Command[Any]:
         if request.tool_call["name"] != _TASK_TOOL_NAME:
             return handler(request)
-        self.budget.start_task(self._spent(request.state))
-        try:
+        with self.budget.task_call(self._spent(request.state)) as task:
             result = handler(request)
-        finally:
-            spent = self.budget.finish_task()
-        return _with_subagent_spend(result, spent)
+        return _with_subagent_spend(result, task.calls)
 
     async def awrap_tool_call(
         self,
@@ -286,35 +387,80 @@ class _MaxIterationsMiddleware(AgentMiddleware[AgentState[Any], Any]):
     ) -> ToolMessage | Command[Any]:
         if request.tool_call["name"] != _TASK_TOOL_NAME:
             return await handler(request)
-        self.budget.start_task(self._spent(request.state))
-        try:
+        async with self.budget.atask_call(self._spent(request.state)) as task:
             result = await handler(request)
-        finally:
-            spent = self.budget.finish_task()
-        return _with_subagent_spend(result, spent)
+        return _with_subagent_spend(result, task.calls)
 
 
 class _SubagentIterationsMiddleware(AgentMiddleware[AgentState[Any], Any]):
-    """Charge a subagent's model calls to the turn's iteration budget."""
+    """Charge a subagent's model calls, counted in its own state, to the turn's budget."""
+
+    state_schema = type(
+        "SubagentIterationsState",
+        (AgentState,),
+        {
+            "__annotations__": {
+                _SUBAGENT_CALLS_KEY: NotRequired[Annotated[int, PrivateStateAttr]]
+            }
+        },
+    )
 
     def __init__(self, budget: _IterationBudget) -> None:
         self.budget = budget
+
+    @property
+    def name(self) -> str:
+        return _ITERATION_BUDGET_MIDDLEWARE_NAME
+
+    def _spend(self, state: Any) -> int:
+        return self.budget.spend_subagent(state.get(_SUBAGENT_CALLS_KEY) or 0)
+
+    def _record(self, state: Any) -> None:
+        self.budget.record_subagent_calls(state.get(_SUBAGENT_CALLS_KEY) or 0)
 
     def wrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
-    ) -> ModelResponse[Any]:
-        self.budget.spend_subagent()
-        return handler(request)
+    ) -> ExtendedModelResponse[Any]:
+        calls = self._spend(request.state)
+        return ExtendedModelResponse(
+            model_response=handler(request),
+            command=Command(update={_SUBAGENT_CALLS_KEY: calls}),
+        )
 
     async def awrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
-    ) -> ModelResponse[Any]:
-        self.budget.spend_subagent()
+    ) -> ExtendedModelResponse[Any]:
+        calls = self._spend(request.state)
+        return ExtendedModelResponse(
+            model_response=await handler(request),
+            command=Command(update={_SUBAGENT_CALLS_KEY: calls}),
+        )
+
+    def wrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
+    ) -> ToolMessage | Command[Any]:
+        self._record(request.state)
+        return handler(request)
+
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        self._record(request.state)
         return await handler(request)
+
+    def after_agent(self, state: AgentState[Any], runtime: Runtime[Any]) -> None:
+        self._record(state)
+
+    async def aafter_agent(self, state: AgentState[Any], runtime: Runtime[Any]) -> None:
+        self._record(state)
 
 
 @dataclass(frozen=True)
@@ -557,23 +703,76 @@ def _reject_unfiltered_subagents(
     )
 
 
-def _resolve_subagent_specs(
+def _harness_profile_key(model: BaseChatModel) -> str | None:
+    """Return the key deepagents resolves a pre-built model's profile under.
+
+    A canonical ``provider:model`` identifier is used as-is; a bare identifier is
+    combined with the provider. Returns ``None`` otherwise — never a provider-only
+    key, which would over-apply the override to every model of that provider, and
+    ``None`` when deepagents no longer exposes its model helpers.
+    """
+    try:
+        from deepagents._models import get_model_identifier, get_model_provider
+    except ImportError:
+        return None
+    identifier = get_model_identifier(model)
+    provider = get_model_provider(model)
+    if identifier and ":" in identifier:
+        return identifier
+    if provider and identifier:
+        return f"{provider}:{identifier}"
+    return None
+
+
+def _disable_implicit_general_purpose(
+    model: BaseChatModel,
     subagents: Sequence[SubAgent | CompiledSubAgent | AsyncSubAgent],
+) -> None:
+    if any(spec.get("name") == GENERAL_PURPOSE_SUBAGENT["name"] for spec in subagents):
+        return
+    key = _harness_profile_key(model)
+    if key is None:
+        raise AgentStartupError(
+            code=AgentStartupErrorCode.INVALID_AGENT_CONFIG,
+            title="Configured subagents cannot be applied",
+            detail=(
+                f"No harness profile key for model {type(model).__name__}, so "
+                "deepagents would add its own general-purpose subagent next to "
+                "the configured ones."
+            ),
+            category=UiPathErrorCategory.SYSTEM,
+        )
+    register_harness_profile(
+        key,
+        HarnessProfile(
+            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False)
+        ),
+    )
+
+
+def _resolve_subagent_specs(
+    subagents: Sequence[SubAgent | CompiledSubAgent | AsyncSubAgent] | None,
     shared_tools: Sequence[BaseTool],
     skills: Sequence[str] | None,
     middleware: Sequence[AgentMiddleware[Any, Any]] = (),
     leading_middleware: Sequence[AgentMiddleware[Any, Any]] = (),
+    isolated_middleware: Sequence[AgentMiddleware[Any, Any]] = (),
 ) -> list[SubAgent | CompiledSubAgent | AsyncSubAgent]:
     """Pin the shared tool list and middleware on every subagent spec.
+
+    ``None`` means the caller did not configure subagents, so the implicit
+    ``general-purpose`` subagent is appended. A list, empty included, is used as
+    is: an empty list declares no subagents. ``create_advanced_agent`` stops
+    deepagents from auto-adding its own ``general-purpose`` next to a list
+    through the harness profile (``GeneralPurposeSubagentProfile(enabled=False)``).
 
     deepagents hands a subagent the parent's ``tools`` unless its spec declares its
     own (``graph.py``: ``spec.get("tools") if "tools" in spec else tools``).
 
     The auto-added ``general-purpose`` subagent is replaced with an explicit spec,
     since it would otherwise inherit the parent list too. Supplying a spec under
-    that name suppresses the built-in one. That branch is also the only reader of
-    ``profile.general_purpose_subagent``, so its ``enabled`` / ``description`` /
-    ``system_prompt`` overrides do not apply here. ``skills`` has to be repeated into the
+    that name suppresses the built-in one, so the profile's ``description`` and
+    ``system_prompt`` overrides do not apply to it. ``skills`` has to be repeated into the
     spec: the built-in branch reads the top-level ``skills`` argument, while a
     caller-supplied spec reads ``spec["skills"]``, so omitting it silently drops
     skills from that subagent.
@@ -581,11 +780,13 @@ def _resolve_subagent_specs(
     ``middleware`` rides along for the same reason: ``create_deep_agent`` gives its
     own ``middleware`` argument to the main agent alone. ``leading_middleware``
     goes ahead of a spec's own middleware, so a code interpreter the spec brings
-    sees only what it lets through. A compiled (``runnable``) or remote
-    (``graph_id``) subagent takes neither list.
+    sees only what it lets through. ``isolated_middleware`` follows the spec's own,
+    on every subagent but a fork: a fork already inherits the main agent's
+    middleware. A compiled (``runnable``) or remote (``graph_id``) subagent takes
+    none of these lists.
     """
     resolved: list[SubAgent | CompiledSubAgent | AsyncSubAgent] = []
-    for spec in subagents:
+    for spec in subagents or ():
         # A compiled or remote subagent brings its own graph; nothing to add to it.
         if _is_opaque(spec):
             resolved.append(spec)
@@ -597,18 +798,19 @@ def _resolve_subagent_specs(
                 "middleware": [
                     *leading_middleware,
                     *spec.get("middleware", []),
+                    *(isolated_middleware if spec.get("mode") != "fork" else ()),
                     *middleware,
                 ],
             }
         )
 
-    if not any(
+    if subagents is None and not any(
         spec.get("name") == GENERAL_PURPOSE_SUBAGENT["name"] for spec in resolved
     ):
         gp: dict[str, Any] = {
             **GENERAL_PURPOSE_SUBAGENT,
             "tools": list(shared_tools),
-            "middleware": [*leading_middleware, *middleware],
+            "middleware": [*leading_middleware, *isolated_middleware, *middleware],
         }
         if skills:
             gp["skills"] = list(skills)
@@ -620,7 +822,7 @@ def create_advanced_agent(
     model: BaseChatModel,
     system_prompt: str | SystemMessage | None = "",
     tools: Sequence[BaseTool] = (),
-    subagents: Sequence[SubAgent | CompiledSubAgent | AsyncSubAgent] = (),
+    subagents: Sequence[SubAgent | CompiledSubAgent | AsyncSubAgent] | None = None,
     backend: BackendProtocol | None = None,
     response_format: ResponseFormat[Any] | None = None,
     memory: Sequence[str] = (),
@@ -631,6 +833,7 @@ def create_advanced_agent(
     unforced_tool_choice: bool = False,
     built_in_tools: ResolvedBuiltInTools | None = None,
     subagent_middleware: Sequence[AgentMiddleware[Any, Any]] = (),
+    isolated_subagent_middleware: Sequence[AgentMiddleware[Any, Any]] = (),
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
     """Create a deepagents agent with planning, filesystem, and sub-agent tools.
 
@@ -642,10 +845,10 @@ def create_advanced_agent(
     ``skills`` is a list of skill source paths for deepagents' ``SkillsMiddleware``;
     ``None`` or empty disables it (mirroring ``_create_deep_agent``'s contract).
 
-    ``max_iterations`` caps the model calls of a turn, subagent calls included;
-    ``None`` leaves it uncapped. ``initial_message_count_key`` names the state field
-    holding the message count at the start of the turn, for agents whose input
-    carries earlier turns.
+    ``max_iterations`` caps the model calls of a turn, declarative subagent calls
+    included; ``None`` leaves it uncapped. ``initial_message_count_key`` names the
+    state field holding the message count at the start of the turn, for agents
+    whose input carries earlier turns.
 
     ``unforced_tool_choice`` adds ``ToolChoiceMiddleware``, which sends the main
     agent's structured-output calls unforced on models that reject a forced tool
@@ -666,6 +869,12 @@ def create_advanced_agent(
     tools it offers. A ``StaticArgsMiddleware`` must come before the code
     interpreter's, in ``middleware`` and in every subagent; see
     ``check_static_args_order``.
+
+    ``subagents`` ``None`` keeps the implicit ``general-purpose`` subagent; a list
+    is the exact set of subagents (see ``_resolve_subagent_specs``).
+
+    ``middleware`` runs on the main agent only. ``isolated_subagent_middleware``
+    runs on every declarative subagent except a fork, which inherits ``middleware``.
     """
     check_static_args_order(middleware)
     tools = [
@@ -683,10 +892,12 @@ def create_advanced_agent(
     ]
     tool_filter: list[AgentMiddleware[Any, Any]] = []
     if built_in_tools is not None:
-        _reject_unfiltered_subagents(subagents, middleware)
+        _reject_unfiltered_subagents(subagents or (), middleware)
         tool_filter = [BuiltInToolFilterMiddleware(built_in_tools)]
         if not built_in_tools.supports_memory:
             memory = ()
+    if subagents is not None:
+        _disable_implicit_general_purpose(model, subagents)
     main_budget, subagent_budget = _iteration_budget_middleware(
         max_iterations, initial_message_count_key
     )
@@ -696,6 +907,7 @@ def create_advanced_agent(
         skills,
         shared_middleware,
         leading_middleware=[*subagent_budget, *tool_filter, *subagent_middleware],
+        isolated_middleware=isolated_subagent_middleware,
     )
     for spec in resolved_subagents:
         if not _is_opaque(spec):
@@ -753,6 +965,8 @@ def create_advanced_agent_graph(
     unforced_tool_choice: bool = False,
     built_in_tools: ResolvedBuiltInTools | None = None,
     subagent_middleware: Sequence[AgentMiddleware[Any, Any]] = (),
+    subagents: Sequence[SubAgent | CompiledSubAgent | AsyncSubAgent] | None = None,
+    isolated_subagent_middleware: Sequence[AgentMiddleware[Any, Any]] = (),
 ) -> StateGraph[Any, Any, Any, Any]:
     """Wrap the advanced agent in a parent graph that maps typed I/O to/from messages.
 
@@ -795,6 +1009,7 @@ def create_advanced_agent_graph(
     inner_graph = create_advanced_agent(
         model=model,
         tools=tools,
+        subagents=subagents,
         system_prompt=runtime_prompt.static_prompt,
         backend=backend,
         response_format=response_format,
@@ -805,6 +1020,7 @@ def create_advanced_agent_graph(
         unforced_tool_choice=unforced_tool_choice,
         built_in_tools=built_in_tools,
         subagent_middleware=subagent_middleware,
+        isolated_subagent_middleware=isolated_subagent_middleware,
     )
 
     output_file_retries_key = get_unique_model_field_name(
@@ -927,6 +1143,8 @@ def create_conversational_advanced_agent_graph(
     middleware: Sequence[AgentMiddleware[Any, Any]] = (),
     built_in_tools: ResolvedBuiltInTools | None = None,
     subagent_middleware: Sequence[AgentMiddleware[Any, Any]] = (),
+    subagents: Sequence[SubAgent | CompiledSubAgent | AsyncSubAgent] | None = None,
+    isolated_subagent_middleware: Sequence[AgentMiddleware[Any, Any]] = (),
 ) -> StateGraph[Any, Any, Any, Any]:
     """Wrap the advanced agent in a parent graph that speaks the conversational contract.
 
@@ -970,6 +1188,7 @@ def create_conversational_advanced_agent_graph(
     inner_graph = create_advanced_agent(
         model=model,
         tools=tools,
+        subagents=subagents,
         system_prompt=runtime_prompt.static_prompt,
         backend=backend,
         memory=memory_sources,
@@ -979,6 +1198,7 @@ def create_conversational_advanced_agent_graph(
         initial_message_count_key=initial_message_count_key,
         built_in_tools=built_in_tools,
         subagent_middleware=subagent_middleware,
+        isolated_subagent_middleware=isolated_subagent_middleware,
     )
 
     class ConversationalAdvancedAgentOutput(BaseModel):

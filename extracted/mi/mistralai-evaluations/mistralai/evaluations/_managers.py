@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from pydantic.types import JsonValue
 
 from mistralai.evaluations import _agent_snapshot
+from mistralai.evaluations import _internal_metadata as keys
 from mistralai.evaluations._api import ObservabilityAPIError, _ObservabilityAPI
 from mistralai.evaluations._code_context import CodeContext, GitCapture, capture_code_context, resolve_git_capture
 from mistralai.evaluations._datasets import ResolvedDataset, add_dataset_records, resolve_dataset
@@ -71,6 +72,7 @@ from mistralai.evaluations.api_models import (
     UpdateEvaluationRunRequest,
     UpdateProjectRequest,
 )
+from mistralai.evaluations.callbacks import CallbacksInput, _Callbacks, _RunCallbacks
 from mistralai.evaluations.comparison import (
     MAX_COMPARISON_CANDIDATES,
     ComparedRecords,
@@ -82,6 +84,7 @@ from mistralai.evaluations.comparison import (
 from mistralai.evaluations.display_format import Display
 from mistralai.evaluations.execution import (
     DEFAULT_MAX_CONCURRENCY,
+    OnRecordComplete,
     execute_evaluation_in_place,
     execute_run_evaluators_in_place,
     execute_scoring_in_place,
@@ -115,6 +118,7 @@ from mistralai.evaluations.models import (
     expand_evaluator_groups,
 )
 from mistralai.evaluations.optimization import objective
+from mistralai.evaluations.redaction import Redaction, mask, mask_json
 from mistralai.evaluations.statistic import PassStatisticSpec, resolve_pass_statistic_k
 from mistralai.evaluations.utils import DatasetRecordInput, serialize_for_json
 
@@ -253,6 +257,99 @@ def _wire_metrics(score: Score) -> list[ScoreMetric] | None:
     if not score.metrics:
         return None
     return [ScoreMetric(name=name, value=value) for name, value in score.metrics.items()]
+
+
+def _set_redaction(evaluation_run: EvaluationRun, redaction: Redaction | None) -> None:
+    """Check ``redaction`` against the records before anything runs, and give it to the run."""
+    if redaction is None:
+        return
+    redaction.check_input_fields(evaluation_run.dataset)
+    evaluation_run._redaction = redaction
+
+
+def _retry_redaction(recorded: JsonValue | None, given: Redaction | None) -> Redaction | None:
+    """The redaction a retry applies: the one the run recorded, or ``given`` when it is the same."""
+    run_redaction = Redaction.from_run_info(recorded)
+    custom = Redaction.custom_name(recorded)
+    if given is None:
+        if custom is not None:
+            msg = (
+                f"This run cleaned its text with {custom}.redact_text(): pass the same "
+                f"`redaction={custom}(...)` to retry it, so that nothing is sent without it."
+            )
+            raise ValueError(msg)
+        return run_redaction
+    if run_redaction is None:
+        msg = "`redaction` does not apply: this run kept no field local."
+        raise ValueError(msg)
+    if custom is not None and type(given).__qualname__ != custom:
+        msg = f"This run cleaned its text with {custom}.redact_text(): pass `redaction={custom}(...)`."
+        raise ValueError(msg)
+    recorded_fields = _comparable_fields(run_redaction.run_info())
+    given_fields = _comparable_fields(given.run_info())
+    if given_fields != recorded_fields:
+        msg = f"`redaction` does not match the fields this run kept local: {recorded_fields}."
+        raise ValueError(msg)
+    return given
+
+
+def _comparable_fields(info: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    """A redaction's recorded fields, without its custom class and with names in a fixed order."""
+    return {
+        key: list[JsonValue](sorted(map(str, value))) if isinstance(value, list) else value
+        for key, value in info.items()
+        if key != "custom"
+    }
+
+
+def _run_secrets(redaction: Redaction, records: Sequence[EvaluationRunRecord]) -> list[str]:
+    """The redacted values of every record of a run, longest first."""
+    return sorted(
+        {
+            secret
+            for record in records
+            for secret in redaction.secrets(record.input_record, [gen.output for gen in record.generations])
+        },
+        key=len,
+        reverse=True,
+    )
+
+
+async def _redacted_run_metadata(
+    metadata: dict[str, JsonValue], redaction: Redaction | None, records: Sequence[EvaluationRunRecord]
+) -> dict[str, JsonValue]:
+    """The run metadata a ``metadata`` callback derived from the records, as sent to AI Studio."""
+    if redaction is None:
+        return metadata
+    (cleaned,) = await redaction.clean([mask_json(metadata, _run_secrets(redaction, records))])
+    return cleaned if isinstance(cleaned, dict) else {}
+
+
+async def _run_score_request(
+    evaluator_id: str,
+    score: _Score,
+    redaction: Redaction | None,
+    records: Sequence[EvaluationRunRecord],
+) -> RunScoreRequest:
+    """A run evaluator's score as sent to AI Studio. Run evaluators read every record, so when the run
+    keeps fields local, the values of every record are masked in what is still sent."""
+    rationale, metadata, error = score.rationale, score.metadata, score.error
+    if redaction is not None:
+        secrets = _run_secrets(redaction, records)
+        rationale, metadata = redaction.score_payload(rationale, metadata, secrets)
+        cleaned = await redaction.clean([rationale, metadata, mask(error, secrets)])
+        rationale = cleaned[0] if isinstance(cleaned[0], str) else None
+        metadata = cleaned[1] if isinstance(cleaned[1], dict) else {}
+        error = cleaned[2] if isinstance(cleaned[2], str) else None
+    return RunScoreRequest(
+        evaluator_id=evaluator_id,
+        value=score.value,
+        rationale=rationale[:_MAX_RATIONALE_LENGTH] if rationale else rationale,
+        metadata=metadata,
+        metrics=_wire_metrics(score),
+        status=score.status,
+        error=error,
+    )
 
 
 def _check_metrics_persisted(request: BulkCreateRunScoresRequest, response: EvaluationRunResponse) -> None:
@@ -776,6 +873,7 @@ class _EvaluationManager:
         input_records: Sequence[EvaluationRunRecord],
         record_ids: Sequence[str],
         batch_size: int = 100,
+        redaction: Redaction | None = None,
     ) -> None:
         for i in range(0, len(input_records), batch_size):
             batch_records = input_records[i : i + batch_size]
@@ -785,7 +883,11 @@ class _EvaluationManager:
                 records=[
                     InputRecordRequest(
                         id=record_id,
-                        input=serialize_for_json(dict(record.input_record)),
+                        input=(
+                            await redaction.input_payload(record.input_record)
+                            if redaction is not None
+                            else serialize_for_json(dict(record.input_record))
+                        ),
                         dataset_record_id=record.dataset_record_id,
                     )
                     for record_id, record in zip(batch_ids, batch_records, strict=True)
@@ -845,16 +947,20 @@ class _EvaluationManager:
         self,
         run_id: str,
         dataset: Sequence[Mapping[str, Any]],
+        redaction: Redaction | None = None,
     ) -> list[_RetrySelection]:
         selected_by_source_id: dict[str, _RetrySelection] = {}
+        # The backend matches records by their input as the run stored it, so without the kept fields.
+        inputs: list[JsonValue]
+        if redaction is not None:
+            inputs = list[JsonValue](await redaction.matching_inputs(dataset))
+        else:
+            inputs = [serialize_for_json(dict(input_record)) for input_record in dataset]
 
-        for offset in range(0, len(dataset), RETRYABLE_SELECTION_BATCH_SIZE):
-            batch = dataset[offset : offset + RETRYABLE_SELECTION_BATCH_SIZE]
+        for offset in range(0, len(inputs), RETRYABLE_SELECTION_BATCH_SIZE):
+            batch = inputs[offset : offset + RETRYABLE_SELECTION_BATCH_SIZE]
             request = ListRetryableEvaluationRunRecordsRequest(
-                records=[
-                    RetryableEvaluationRunRecordRequest(input=serialize_for_json(dict(input_record)))
-                    for input_record in batch
-                ]
+                records=[RetryableEvaluationRunRecordRequest(input=input_payload) for input_payload in batch]
             )
             response = await self._endpoints.list_retryable_records(run_id, request)
 
@@ -920,6 +1026,20 @@ class _EvaluationManager:
             if len(records) >= response.records.count or response.records.next is None:
                 return records
             page += 1
+
+    async def _upload_redacted_run_scores(self, run_id: str, run: EvaluationRun, redaction: Redaction) -> None:
+        if not run.run_scores:
+            return
+        run_response = await self.beta.get_run(run_id)
+        run_evaluator_name_to_id = {evaluator.name: evaluator.id for evaluator in run_response.run_evaluators}
+        await self.beta.upload_run_scores(
+            run_id,
+            scores=[
+                await _run_score_request(run_evaluator_name_to_id[name], score, redaction, run.output_records)
+                for name, score in run.run_scores.items()
+                if name in run_evaluator_name_to_id
+            ],
+        )
 
     async def _recompute_run_scores(
         self,
@@ -1102,11 +1222,17 @@ class _EvaluationManager:
         upload_batch_size: int = DEFAULT_UPLOAD_BATCH_SIZE,
         max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
         system: System | AgentSystem | None = None,
+        redaction: Redaction | None = None,
     ) -> RetryFailedRecordsResult:
         """Run the failed records of ``run_id`` again and patch them into that run.
 
         ``dataset`` takes the same values as ``run()``: the inline records, or the Studio
         ``Dataset(id=...)`` / ``Dataset(slug=...)`` the run used, loaded the way ``run()`` loads it.
+
+        A run that kept fields local keeps them local on retry: the fields it recorded are left out
+        again. A run made with a ``Redaction`` subclass needs that subclass back in ``redaction``, since
+        AI Studio does not store its ``redact_text``. Run scores are not recomputed for such a run:
+        AI Studio does not hold the fields its run evaluators read.
         """
         retry_run_evaluators = run_evaluators or []
         check_evaluator_scorers(evaluators)
@@ -1143,8 +1269,9 @@ class _EvaluationManager:
         else:
             source_records = list((await resolve_dataset(self.client, dataset)).records)
         dataset_records = [record.input_record for record in source_records]
+        redaction = _retry_redaction((run_response.run_info or {}).get(keys.REDACTION), redaction)
 
-        selections = await self._select_retryable_records(run_id, dataset_records)
+        selections = await self._select_retryable_records(run_id, dataset_records, redaction)
         if not selections:
             logger.info("No retryable records found", run_id=run_id)
             return RetryFailedRecordsResult(
@@ -1197,6 +1324,7 @@ class _EvaluationManager:
             # unknown outcome, which keeps the second case to a narrow window.
             conflict_error_code=RETRY_CONFLICT_ERROR_CODE,
             log_event="Patched failed output records batch",
+            redaction=redaction,
         )
         await execute_evaluation_in_place(
             retry_run,
@@ -1208,7 +1336,12 @@ class _EvaluationManager:
         await uploader.flush_remaining()
 
         run_scores_recomputed = False
-        if retry_run_evaluators:
+        if retry_run_evaluators and redaction is not None:
+            logger.warning(
+                "Run scores not recomputed: AI Studio does not hold the fields this run kept local",
+                run_id=run_id,
+            )
+        elif retry_run_evaluators:
             run_scores_recomputed = await self._recompute_run_scores(
                 run_id,
                 task=task,
@@ -1226,25 +1359,36 @@ class _EvaluationManager:
             records=dict(zip(selected_source_input_record_ids, retry_run.output_records, strict=True)),
         )
 
+    async def _records_to_retry_in_place(self, run: EvaluationRun) -> tuple[list[int], list[str]]:
+        """The indices in ``run`` of the records to retry, and the backend ID of each (none for a local run)."""
+        if run.run_id is None:
+            return run._failed_record_indices(), []
+        if run._redaction is not None:
+            # Records that differ only by fields kept local look the same to the backend: this run
+            # knows the ID it gave each record, so it selects them itself.
+            indices = run._failed_record_indices()
+            return indices, [run._record_ids[index] for index in indices]
+        selections = await self._select_retryable_records(run.run_id, run.dataset)
+        return (
+            [selection.global_index for selection in selections],
+            [selection.source_input_record_id for selection in selections],
+        )
+
     async def _retry_failed_records_in_place(
         self,
         run: EvaluationRun,
         *,
         max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
         upload_batch_size: int = DEFAULT_UPLOAD_BATCH_SIZE,
+        on_record: OnRecordComplete | None = None,
     ) -> int:
         """Run the failed records of a just-finished ``run`` once more, and put their results in ``run``.
 
         A saved run is patched like ``retry_failed_records()`` does, with the records the backend selects;
         a local run retries the records ``run.failed_record_count`` counts. Returns how many were retried.
+        ``on_record`` is called with each retried record and its index in ``run``.
         """
-        if run.run_id is None:
-            indices = run._failed_record_indices()
-            source_input_record_ids: list[str] = []
-        else:
-            selections = await self._select_retryable_records(run.run_id, run.dataset)
-            indices = [selection.global_index for selection in selections]
-            source_input_record_ids = [selection.source_input_record_id for selection in selections]
+        indices, source_input_record_ids = await self._records_to_retry_in_place(run)
         if not indices:
             return 0
 
@@ -1279,10 +1423,18 @@ class _EvaluationManager:
                 upload_records=self._endpoints.patch_failed_output_records,
                 conflict_error_code=RETRY_CONFLICT_ERROR_CODE,
                 log_event="Patched failed output records batch",
+                redaction=run._redaction,
             )
+        on_retried_record: OnRecordComplete | None = None
+        if on_record is not None:
+            report_record = on_record
+
+            async def on_retried_record(retry_index: int, record: EvaluationRunRecord) -> None:
+                await report_record(indices[retry_index], record)
+
         await execute_evaluation_in_place(
             retry_run,
-            on_record_complete=uploader.callback() if uploader is not None else None,
+            on_record_complete=_then(uploader.callback() if uploader is not None else None, on_retried_record),
             max_concurrency=max_concurrency,
         )
         if uploader is not None:
@@ -1292,7 +1444,11 @@ class _EvaluationManager:
             run.output_records[index] = retried
         refresh_run_statistics(run)
         if run.run_evaluators:
-            if run.run_id is not None:
+            if run.run_id is not None and run._redaction is not None:
+                # AI Studio holds the records without the fields kept local: score the run's own records.
+                await execute_run_evaluators_in_place(run)
+                await self._upload_redacted_run_scores(run.run_id, run, run._redaction)
+            elif run.run_id is not None:
                 await self._recompute_run_scores(
                     run.run_id,
                     task=run.task,
@@ -1669,11 +1825,13 @@ class _EvaluationManager:
         max_concurrency: int,
         record_metadata: RecordMetadataFunction | None,
         metadata_callback: RunMetadataFunction | None,
+        on_record: OnRecordComplete | None = None,
     ) -> None:
         """Upload the dataset, execute the task + scorers (streaming results), finalize backend
         statistics, and upload run-level scores. Raises on any fatal failure so the caller can mark
-        the run failed."""
-        await self._upload_input_records(run_id, evaluation_run.output_records, record_ids)
+        the run failed. ``on_record`` is called with each case once it is queued for upload."""
+        redaction = evaluation_run._redaction
+        await self._upload_input_records(run_id, evaluation_run.output_records, record_ids, redaction=redaction)
 
         uploader = _StreamingUploader(
             endpoints=self._endpoints,
@@ -1681,10 +1839,11 @@ class _EvaluationManager:
             record_ids=record_ids,
             evaluator_name_to_id=evaluator_name_to_id,
             batch_size=upload_batch_size,
+            redaction=redaction,
         )
         await execute_evaluation_in_place(
             evaluation_run,
-            on_record_complete=uploader.callback(),
+            on_record_complete=_then(uploader.callback(), on_record),
             max_concurrency=max_concurrency,
             record_metadata=record_metadata,
         )
@@ -1699,14 +1858,8 @@ class _EvaluationManager:
             await self.beta.upload_run_scores(
                 run_id,
                 scores=[
-                    RunScoreRequest(
-                        evaluator_id=run_evaluator_name_to_id[name],
-                        value=score.value,
-                        rationale=score.rationale[:_MAX_RATIONALE_LENGTH] if score.rationale else score.rationale,
-                        metadata=score.metadata,
-                        metrics=_wire_metrics(score),
-                        status=score.status,
-                        error=score.error,
+                    await _run_score_request(
+                        run_evaluator_name_to_id[name], score, redaction, evaluation_run.output_records
                     )
                     for name, score in evaluation_run.run_scores.items()
                     if name in run_evaluator_name_to_id
@@ -1716,6 +1869,8 @@ class _EvaluationManager:
 
         if metadata_callback is not None:
             resolved = await resolve_run_metadata(evaluation_run, metadata_callback)
+            # The callback reads every record: what it derives is masked like a run score's metadata.
+            resolved = await _redacted_run_metadata(resolved, redaction, evaluation_run.output_records)
             # Best-effort: the run already completed and uploaded successfully, so a failure to
             # patch opt-in derived metadata should warn, not fail the whole run.
             try:
@@ -1852,6 +2007,7 @@ class _EvaluationManager:
         project: Project | None = None,
         evaluation: Evaluation | None = None,
         local: bool = False,
+        redaction: Redaction | None = None,
         tags: list[str] | None = None,
         num_generations: int = 1,
         description: str | None = None,
@@ -1866,9 +2022,17 @@ class _EvaluationManager:
         optimization_metadata: dict[str, JsonValue] | None = None,
         git: GitCapture | None = None,
         host_info: bool | None = None,
+        callbacks: CallbacksInput = None,
         _code_context: CodeContext | None = None,
+        # optimize() hands each candidate run its callbacks, with the trial filled in.
+        _run_callbacks: _RunCallbacks | None = None,
     ) -> EvaluationRun:
         """Run ``task`` over ``dataset``, score it with ``evaluators`` and record the run in AI Studio.
+
+        ``callbacks`` takes an :class:`~mistralai.evaluations.callbacks.EvaluationCallback` or a list of
+        them, called when the run starts (``on_run_start``), as each case is scored (``on_record``),
+        when it ends (``on_run_end``) and when it fails (``on_error``). A callback that raises logs a
+        warning and the run goes on.
 
         ``git`` sets what the run records about the code it ran, in ``run_info["git"]``: ``"commit"``
         (the default) the commit, branch, tag, dirty flag, number of changed files, remote URL
@@ -1879,8 +2043,13 @@ class _EvaluationManager:
         ``run_info["host_info"]``; on by default. ``MISTRAL_EVALUATIONS_CAPTURE=off`` turns both off
         when the arguments are not given. Capture is local (``git`` subprocesses, no network) and
         never fails a run.
+
+        ``redaction`` keeps fields on this machine: ``Redaction(input=["email"])`` records the run
+        without the ``email`` of any record, while the task and the scorers still read it. Score
+        rationales then stay local too, unless ``rationales=True``. See ``Redaction``.
         """
         check_evaluator_scorers(evaluators)
+        run_callbacks = _run_callbacks or _RunCallbacks(_Callbacks.of(callbacks))
         git_mode = resolve_git_capture(git)
         is_local = _resolve_local_mode(local=local, evaluation=evaluation, project=project)
         # An agent becomes the system the run records + the agent the task runs (``ctx.agent``).
@@ -1921,17 +2090,16 @@ class _EvaluationManager:
             output_records=list(resolved_dataset.records),
             agent=agent,
         )
+        _set_redaction(evaluation_run, redaction)
 
         if is_local:
-            await execute_evaluation_in_place(
+            await _run_locally(
                 evaluation_run,
+                run_callbacks,
                 max_concurrency=max_concurrency,
                 record_metadata=record_metadata,
+                metadata_callback=metadata_callback,
             )
-            if metadata_callback is not None:
-                await resolve_run_metadata(evaluation_run, metadata_callback)
-            evaluation_run.status = "completed"
-            raise_if_every_generation_failed_auth(evaluation_run)
             return evaluation_run
 
         assert evaluation is not None
@@ -1946,6 +2114,7 @@ class _EvaluationManager:
             max_concurrency=max_concurrency,
             optimization=optimization,
             code_context=code_context,
+            redaction=redaction,
         )
 
         run_response = await self._create_run(
@@ -1975,6 +2144,7 @@ class _EvaluationManager:
         evaluator_name_to_id = {evaluator.name: evaluator.id for evaluator in run_response.evaluators}
         run_evaluator_name_to_id = {evaluator.name: evaluator.id for evaluator in run_response.run_evaluators}
         record_ids = [str(uuid.uuid4()) for _ in resolved_dataset.records]
+        evaluation_run._record_ids = record_ids
 
         run_url = self._build_run_url(
             project_slug,
@@ -1986,6 +2156,7 @@ class _EvaluationManager:
         evaluation_run.run_url = run_url
         if run_url:
             logger.info("View this run in AI Studio", url=run_url)
+        await run_callbacks.start(evaluation_run)
 
         # Beat the run's liveness while it executes so the server-side reaper can tell a live run from
         # one whose process died (beats stop → reaped after the stale window).
@@ -2001,16 +2172,19 @@ class _EvaluationManager:
                     max_concurrency=max_concurrency,
                     record_metadata=record_metadata,
                     metadata_callback=metadata_callback,
+                    on_record=run_callbacks.on_record(evaluation_run),
                 )
-            except Exception:
+            except Exception as error:
                 # Fatal orchestration failure: persist `failed` so consumers don't see a run stuck
                 # `running`, then propagate (best-effort patch, see _mark_run_status).
                 await self._mark_run_status(run_id, "failed", evaluation_run)
+                await run_callbacks.run_failed(error)
                 raise
-            except BaseException:
+            except BaseException as error:
                 # Interrupted (Ctrl-C / kill / cancellation): mark `cancelled`, then propagate. The
                 # reaper is the backstop when the process dies before this best-effort patch lands.
                 await self._mark_run_status(run_id, "cancelled", evaluation_run)
+                await run_callbacks.run_failed(error)
                 raise
             else:
                 # Settle the run once its results are persisted (best-effort patch).
@@ -2018,6 +2192,7 @@ class _EvaluationManager:
 
         if run_url:
             logger.info("Run completed — view results in AI Studio", url=run_url)
+        await run_callbacks.run_ended(evaluation_run)
 
         return evaluation_run
 
@@ -2039,10 +2214,12 @@ class _EvaluationManager:
         tags: list[str] | None = None,
         metadata: Mapping[str, JsonValue] | None = None,
         local: bool = False,
+        redaction: Redaction | None = None,
         max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
         seed: int = 0,
         git: GitCapture | None = None,
         host_info: bool | None = None,
+        callbacks: CallbacksInput = None,
     ) -> OptimizeResult:
         """Hill-climb the ``Tunable`` slots in ``system.params`` to maximize the objective.
 
@@ -2078,6 +2255,12 @@ class _EvaluationManager:
         starts: every candidate run records the same commit and host info, and the uncommitted diff
         (``git="diff"``) goes on the baseline's runs only. A candidate's own code change is the trial
         diff its optimizer sends (``ctx.evaluate(..., diff=...)``).
+
+        ``callbacks`` takes the same :class:`~mistralai.evaluations.callbacks.EvaluationCallback` as
+        ``evaluation.run``. Each run of each candidate fires the run moments, with ``trial`` saying which
+        candidate it scores (every evaluation the optimizer makes, local or saved, recorded or not), and
+        the search fires ``on_optimization_start``, ``on_trial`` for each new candidate,
+        ``on_optimization_end`` and ``on_error``.
         """
         from mistralai.evaluations.optimization.runtime import optimize as _optimize
 
@@ -2098,11 +2281,53 @@ class _EvaluationManager:
             tags=tags,
             metadata=metadata,
             local=local,
+            redaction=redaction,
             max_concurrency=max_concurrency,
             seed=seed,
             git=git,
             host_info=host_info,
+            callbacks=_Callbacks.of(callbacks),
         )
+
+
+async def _run_locally(
+    evaluation_run: EvaluationRun,
+    run_callbacks: _RunCallbacks,
+    *,
+    max_concurrency: int,
+    record_metadata: RecordMetadataFunction | None,
+    metadata_callback: RunMetadataFunction | None,
+) -> None:
+    """Execute and score a run that is not saved in AI Studio, telling its callbacks as it goes."""
+    await run_callbacks.start(evaluation_run)
+    try:
+        await execute_evaluation_in_place(
+            evaluation_run,
+            on_record_complete=run_callbacks.on_record(evaluation_run),
+            max_concurrency=max_concurrency,
+            record_metadata=record_metadata,
+        )
+        if metadata_callback is not None:
+            await resolve_run_metadata(evaluation_run, metadata_callback)
+        evaluation_run.status = "completed"
+        raise_if_every_generation_failed_auth(evaluation_run)
+    except BaseException as error:
+        await run_callbacks.run_failed(error)
+        raise
+    await run_callbacks.run_ended(evaluation_run)
+
+
+def _then(first: OnRecordComplete | None, second: OnRecordComplete | None) -> OnRecordComplete | None:
+    """Call ``first`` then ``second`` with each completed record; ``None`` when both are."""
+    if first is None or second is None:
+        return first or second
+    first_call, second_call = first, second
+
+    async def _both(index: int, record: EvaluationRunRecord) -> None:
+        await first_call(index, record)
+        await second_call(index, record)
+
+    return _both
 
 
 def _resolve_local_mode(

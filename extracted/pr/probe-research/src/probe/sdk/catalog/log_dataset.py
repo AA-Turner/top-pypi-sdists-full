@@ -14,10 +14,10 @@ if TYPE_CHECKING:  # pragma: no cover
     from ..client.client import Client
     from ..run.run import Run
 from probe.sdk.artifact.record_formats.lines import _LINE_SUFFIXES, preview_sample
-from probe.sdk.catalog.hosting import MANIFEST_SECONDS, host
+from probe.sdk.catalog.hosting import MANIFEST_SECONDS, host, queue_host
 from probe.sdk.catalog.identity import Prepared, get_dataset_display_meta, registration_body, run_file_spec, to_display_path
 from probe.sdk.catalog.catalog import _send
-from probe.sdk.catalog.refs import DatasetRef, check_name, composition_parts, is_moving_ref
+from probe.sdk.catalog.refs import DatasetRef, can_queue_ref, check_name, composition_parts
 from probe.sdk.catalog.server import (
     _say,
     _warn_failure,
@@ -148,9 +148,11 @@ def _log_dataset(
     check_name(name)
     label = display_name if display_name is not None else name
     parts = composition_parts(composition) if composition else None
-    # A registration naming a moving ref is never queued: a replay would resolve it later (D17).
+    # A registration naming a moving ref is never queued: a replay would resolve it later (D17). A moving
+    # dataset part queues: the body's `event_at` has the server read it as of now (T9.22).
     sources = list(sources or ())
-    queue = not any(is_moving_ref(ref) for ref in [*(p["target"] for p in parts or ()), *sources])
+    refs = [*(p["target"] for p in parts or ()), *sources]
+    queue = all(can_queue_ref(ref) for ref in refs)
     if catalog_available(client) is False:
         raise errors.NotFoundError("Not Found", status=404, detail="Not Found")
     from ..capture import lineage as inputs
@@ -168,14 +170,15 @@ def _log_dataset(
     common = dict(note=note, stats=stats, sources=sources, publish=publish, description=description,
                   composition=parts, display_name=display_name)
     if upload:
-        host(client, name, prepared, say=lambda line: _say(f"probe: {what}: {line}"))
         # The run produced this version: the server records it as the step.
         body = registration_body(
             name, hosted={"manifest_hash": prepared.content_hash, "run_id": run.id}, **common
         )
+        if not _send_or_queue_bytes(client, name, prepared, body, out, what=what, should_queue=queue, run_ref=run.id):
+            return
         _register_bounded(client, body, out, wait=wait, what=what, after=None, queue=queue)
         return
-    queued = prepared.manifest is not None and not _ship_manifest(client, prepared)
+    manifest_op = _ship_manifest(client, name, prepared) if prepared.manifest is not None else None
     if not register:
         row = _record_run_file(run, name, prepared, display_name=label)
         if row and row.get("id"):
@@ -188,14 +191,16 @@ def _log_dataset(
     body = registration_body(
         name, run_file=run_file_spec(run.id, name, prepared, display_name=label), **common
     )
-    if queued:
+    if manifest_op is not None:
         if not queue:
             out.pending = False
             out._done.set()
             warn_not_queued(client, what)
             return
-        # The manifest waits in the outbox; the registration waits right behind it.
-        _queue_registration(client, body, out, what=what)
+        # The manifest waits in the outbox, on the dataset's lane; the registration waits right behind it.
+        from ..delivery.ops.awaited import get_op_ref
+
+        _queue_registration(client, body, out, what=what, after={get_op_ref(manifest_op): None})
         return
 
     def after() -> None:
@@ -209,10 +214,11 @@ def _log_dataset(
     _register_bounded(client, body, out, wait=wait, what=what, after=after, queue=queue)
 
 
-def _ship_manifest(client: "Client", prepared: Prepared) -> bool:
-    """PUT the manifest within `MANIFEST_SECONDS`. True if it landed; False if it was queued in the
-    outbox (the caller queues the registration behind it). A refusal raises."""
+def _ship_manifest(client: "Client", name: str, prepared: Prepared) -> str | None:
+    """PUT the manifest within `MANIFEST_SECONDS`. None if it landed; else the op id it was queued in the outbox
+    under, on dataset ``name``'s lane (the caller queues the registration behind it). A refusal raises."""
     from ..delivery.ops.classify import classify
+    from ..delivery.ops.ops import get_dataset_lane
     from ..delivery.transport.deadlines import deadline_scope
 
     manifest = prepared.manifest
@@ -221,24 +227,74 @@ def _ship_manifest(client: "Client", prepared: Prepared) -> bool:
     try:
         with deadline_scope(time.monotonic() + MANIFEST_SECONDS):
             client.put_manifest(prepared.content_hash, gz)
+        return None
+    except errors.RosError as exc:
+        if old_server(exc) or classify(exc) in ("permanent", "idempotent"):
+            raise
+    return client.journal.append_catalog_manifest(prepared.content_hash, gz, lane=get_dataset_lane(name))
+
+
+def _send_or_queue_bytes(
+    client: "Client", name: str, prepared: Prepared, body: dict, out: DatasetRef, *, what: str, should_queue: bool,
+    run_ref: str,
+) -> bool:
+    """Host the bytes now: True when they landed. When Probe did not answer, the manifest, the bytes (copied
+    into the outbox) and the registration are queued in that order (outbox T9.22) and ``out`` returns pending:
+    False. A refusal raises. ``run_ref``: the run that made the bytes, whose `local:` id (an offline run, or one
+    opened while Probe was down) the drain swaps for the server's in the queued registration. All three ride the
+    dataset's lane, so the run's later writes never wait behind the bytes (review of #6884 R1-1), and its versions
+    land in the order they were made (R23-1)."""
+    from ..delivery.journal.headroom import OutboxFull
+    from ..delivery.ops.classify import classify
+    from ..delivery.ops.ops import get_dataset_lane
+
+    try:
+        host(client, name, prepared, say=lambda line: _say(f"probe: {what}: {line}"))
         return True
     except errors.RosError as exc:
         if old_server(exc) or classify(exc) in ("permanent", "idempotent"):
             raise
-    client.journal.append_catalog_manifest(prepared.content_hash, gz)
+        if not should_queue:
+            out.pending = False
+            out._done.set()
+            warn_not_queued(client, what, exc)
+            return False
+    local = run_ref if str(run_ref or "").startswith("local:") else None
+    try:
+        lead = queue_host(client, name, prepared, lane=get_dataset_lane(name), run_ref=local)
+    except (OutboxFull, OSError, ValueError) as exc:
+        out.pending = False
+        out._done.set()
+        _warn_once("log_dataset:host-unqueued", f"probe: {what}: Probe could not take the dataset's bytes now, "
+                   f"and the outbox could not keep a copy of them ({exc}), so it was not recorded.")
+        return False
+    _queue_registration(client, body, out, what=what, after={lead: None}, label="bytes", run_ref=local)
     return False
 
 
-def _queue_registration(client: "Client", body: dict, out: DatasetRef, *, what: str) -> None:
-    """Queue the registration behind its queued manifest; ``out`` stays pending."""
-    landed = client._enqueue("POST", "/v1/catalog/datasets", body)
+def _queue_registration(
+    client: "Client", body: dict, out: DatasetRef, *, what: str, after: dict, label: str = "manifest",
+    run_ref: str | None = None,
+) -> None:
+    """Queue the registration behind its queued manifest (or hosted bytes, ``after``); ``out`` stays pending.
+    ``run_ref`` (a `local:` run's) is the op's own, so the drain binds it once the run's create lands
+    (`bind_local_refs`): the body's `hosted.run_id` then names the server's run, never `local:<key>` (review of
+    #6884 F3). It rides the dataset's lane (`awaited.stamp_read_after`), behind its manifest or bytes, never the
+    run's (R1-1)."""
+    if client._redact is not None:
+        body = client._redact(body)  # as a live write is (`delivery.py`): its note and description
+    try:
+        landed = client.journal.append_http("POST", "/v1/catalog/datasets", body, run_ref=run_ref,
+                                            should_wait_for_lock=True, after=after)
+    except Exception:  # noqa: BLE001 - said below, never into the job
+        landed = None
     if landed:
         client._after_enqueue()
     out.pending = bool(landed)
     out._done.set()
     _warn_once(
-        "log_dataset:queued",
-        f"probe: {what}: Probe could not take the dataset's manifest now"
+        f"log_dataset:queued:{label}",
+        f"probe: {what}: Probe could not take the dataset's {label} now"
         + (", so it and the registration are queued in the outbox and go when Probe answers."
            if landed else "; the outbox could not hold the registration either, so it was not recorded."),
     )
@@ -276,7 +332,7 @@ def _register_bounded(
                 if queue:
                     answer = client.send("POST", "/v1/catalog/datasets", body, raise_permanent=True)
                 else:
-                    answer = client.send("POST", "/v1/catalog/datasets", body, strict=True)
+                    answer = _send_strict(client, body)
                 if isinstance(answer, dict):
                     out._fill(answer)
                     if callable(after):
@@ -301,3 +357,45 @@ def _register_bounded(
             f"probe: {what}: Probe has not answered within {wait:g}s; the registration goes on in "
             "the background (the returned ref fills in when it lands; DatasetRef.wait() waits for it).",
         )
+
+
+def _send_strict(client: "Client", body: dict) -> dict | None:
+    """A registration naming a moving source ref is sent now, never queued as it is: queued, Probe would resolve the
+    ref when it lands, maybe to a newer revision (D17). But when Probe answers and a version of this dataset is
+    queued here (`errors.WaitsInOutbox`, R4-1), it must wait behind that one: each moving source ref is pinned to the
+    source it names now, read live (`_pin_moving_sources`), and the pinned body queues. None when queued; the wait
+    is raised (and said, `_warn_failure`) only when a ref cannot be pinned (review of #6884 round 5)."""
+    try:
+        return client.send("POST", "/v1/catalog/datasets", body, strict=True)
+    except errors.WaitsInOutbox:
+        pinned = _pin_moving_sources(client, body)
+        if pinned is None:
+            raise
+        return client.send("POST", "/v1/catalog/datasets", pinned, raise_permanent=True)
+
+
+def _pin_moving_sources(client: "Client", body: dict) -> dict | None:
+    """``body`` with each moving `source:<key>` ref (no revision) in its `sources` and `composition` swapped for the
+    `source:<id>` Probe resolves it to now (`GET /v1/sources/{ref}`, the same newest-revision rule as the
+    registration's own), so a queued copy names what this one read. Only a source can be moving there: Probe takes
+    nothing else in either list. None when a ref cannot be read or is no source."""
+    pinned: dict[str, str] = {}
+
+    def pin(ref: Any) -> str:
+        if can_queue_ref(ref):
+            return ref
+        if not str(ref).strip().lower().startswith("source:"):
+            raise ValueError(ref)
+        if ref not in pinned:
+            pinned[ref] = f"source:{client.get_source(ref)['id']}"
+        return pinned[ref]
+
+    try:
+        out = dict(body)
+        if body.get("sources"):
+            out["sources"] = [pin(ref) for ref in body["sources"]]
+        if body.get("composition"):
+            out["composition"] = [{**part, "target": pin(part.get("target"))} for part in body["composition"]]
+    except (errors.RosError, KeyError, TypeError, ValueError):
+        return None
+    return out

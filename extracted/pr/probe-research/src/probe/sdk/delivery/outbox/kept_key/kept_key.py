@@ -1,0 +1,317 @@
+"""KeptKey: the key a credential queue was written under, kept 0600 in its own folder until the queue is empty, so a
+drainer no live process hands that key still sends the queue as its author (plan D6.2, Richard's T2 = C)."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import stat
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+from probe.foundation.durable.durable import file_lock, write_text_atomic
+
+#: In the credential queue's folder (`<outbox>/credential-v1/<fingerprint>/`), beside its `ops/`.
+KEY_FILE = "kept-key.json"
+#: The variables a kept key may hold: the one token the queue is named by (`PROBE_TOKEN`, or an ingest-only job's
+#: `PROBE_INGEST_TOKEN`) and its server, never both tokens (`pick_own_variables`).
+KEY_VARIABLES = ("PROBE_TOKEN", "PROBE_INGEST_TOKEN", "PROBE_BASE_URL")
+#: A kept key file is a few hundred bytes; anything past this is not one.
+_MAX_BYTES = 64 * 1024
+#: How long `clear_if_empty` waits for the receipt namespace's append lock before it keeps the key for the next pass.
+_RECEIPT_LOCK_WAIT_S = 1.0
+#: At most this many queued writes are read to tell whether a refused key is dead (`_is_proven_dead`).
+_DEAD_LOOK_LIMIT = 64
+
+
+class KeptKey:
+    """One credential queue's kept key. Never raises: a key that cannot be kept, read or removed leaves the queue's
+    writes waiting for a process that holds the key, as before."""
+
+    def __init__(self, folder: str | Path) -> None:
+        self.folder = Path(folder)
+        self.path = self.folder / KEY_FILE
+
+    @classmethod
+    def find(cls, queue_dir: str | Path) -> "KeptKey | None":
+        """The kept key of the credential queue ``queue_dir`` is, or holds as its receipt namespace; else None."""
+        from probe.sdk.delivery.ops.ops import CREDENTIAL_NAMESPACE
+
+        path = Path(queue_dir)
+        for folder in (path, path.parent):
+            if folder.parent.name == CREDENTIAL_NAMESPACE:
+                return cls(folder)
+        return None
+
+    def save(self, env: dict) -> bool:
+        """Keep ``env``'s key when it is this queue's (`pick_own_variables`): written under a temp name created 0600 and
+        renamed (`write_text_atomic`), so it is never readable by anyone else, not even for a moment; the folder
+        made 0700. Whether it is kept."""
+        kept = pick_own_variables(self.folder.name, env)
+        if kept is None:
+            return False
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.chmod(self.folder, 0o700)
+            write_text_atomic(self.path, json.dumps({"fingerprint": self.folder.name, "env": kept}) + "\n", mode=0o600)
+        except OSError:
+            return False
+        return True
+
+    def save_if_missing(self, env: dict) -> None:
+        """`save` unless a key is kept already: what a queued write calls, under the queue's append lock."""
+        if not os.path.lexists(self.path):
+            self.save(env)
+
+    def load(self) -> dict | None:
+        """The kept variables, or None. Only a regular file (never a link) of this user's with no group or other
+        bits, whose key is this queue's (`pick_own_variables`): any other file is never used."""
+        try:
+            descriptor = os.open(self.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        except OSError:
+            return None
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or not _is_own(info):
+                return None
+            record = json.loads(os.read(descriptor, _MAX_BYTES).decode("utf-8"))
+        except (OSError, ValueError):
+            return None
+        finally:
+            os.close(descriptor)
+        if not isinstance(record, dict) or record.get("fingerprint") != self.folder.name:
+            return None
+        env = record.get("env")
+        return pick_own_variables(self.folder.name, env) if isinstance(env, dict) else None
+
+    def load_usable(self) -> dict | None:
+        """`load`'s variables when a drainer may still send with them, else None: never once the key's writes were
+        adopted (they go with the login now, D6.1) or the key is proven dead (`_is_proven_dead`: the rescuer's,
+        which adopts it for the same account)."""
+        from probe.sdk.delivery.outbox.drain.adoption import adopted_account
+
+        env = self.load()
+        if env is None or adopted_account(self.folder.name) is not None or _is_proven_dead(self.folder):
+            return None
+        return env
+
+    def clear(self) -> bool:
+        """Delete the kept key, and any temp copy a crash left mid-save, whatever the queue holds (an uninstall, an
+        adoption). Whether none is left."""
+        try:
+            self.path.unlink(missing_ok=True)
+            for leftover in self.folder.glob(f".{KEY_FILE}.*.tmp"):
+                leftover.unlink(missing_ok=True)
+        except OSError:
+            return False
+        return True
+
+    def clear_if_empty(self) -> bool:
+        """Delete the kept key once nothing in its queue is left to send (`holds_nothing_unsent`: no write queued,
+        failed, held, waiting, staged or spilled), its receipt namespace included (its delivered receipts are kept
+        for good, so its existence says nothing). Under the queue's append lock and, when there is one, the receipt
+        namespace's (every receipt write saves the key under it): a write queued meanwhile keeps the key or saves
+        it again. One stat when none is kept. Whether one was deleted."""
+        from probe.sdk.delivery.journal.paths import holds_nothing_unsent
+        from probe.sdk.delivery.ops.ops import DELIVERY_NAMESPACE
+
+        if not os.path.lexists(self.path):
+            return False
+        receipts = self.folder / DELIVERY_NAMESPACE
+        try:
+            with contextlib.ExitStack() as locks:
+                locks.enter_context(file_lock(self.folder / ".append.lock"))
+                has_receipts = receipts.is_dir()
+                if has_receipts:
+                    # A receipt write holds only this lock while it saves the key and queues its op.
+                    locks.enter_context(file_lock(receipts / ".append.lock", timeout=_RECEIPT_LOCK_WAIT_S))
+                if not holds_nothing_unsent(self.folder) or (has_receipts and not _holds_no_receipt_work(receipts)):
+                    return False
+                text = self.path.read_text()
+                self.path.unlink(missing_ok=True)
+                if not has_receipts and receipts.exists():
+                    # Made since the look above, its lock not held: a receipt write there may have found the key
+                    # still kept before this delete. Put back; the next pass decides under both locks.
+                    write_text_atomic(self.path, text, mode=0o600)
+                    return False
+        except Exception:  # noqa: BLE001 -- AppendLockBusy or OSError: kept for the next pass
+            return False
+        return True
+
+
+def pick_own_variables(fingerprint: str, env: dict) -> dict | None:
+    """What a kept key of the queue ``fingerprint`` holds of ``env``: the one token the queue is named by
+    (`PROBE_TOKEN`, else an ingest-only job's `PROBE_INGEST_TOKEN`) and `PROBE_BASE_URL`, never the other token (a
+    `PROBE_TOKEN` job's settings carry the stored login's ingest token). None when neither token names the queue."""
+    from probe.sdk.delivery.outbox.drain.credentials import credential_fingerprint
+
+    def get_text(name: str) -> str | None:
+        value = env.get(name)
+        return value if isinstance(value, str) and value else None
+
+    token, ingest, base_url = get_text("PROBE_TOKEN"), get_text("PROBE_INGEST_TOKEN"), get_text("PROBE_BASE_URL")
+    if not fingerprint:
+        return None
+    if token and credential_fingerprint(token, None) == fingerprint:
+        kept = {"PROBE_TOKEN": token}
+    elif ingest and credential_fingerprint(None, ingest) == fingerprint:
+        kept = {"PROBE_INGEST_TOKEN": ingest}
+    else:
+        return None
+    if base_url:
+        kept["PROBE_BASE_URL"] = base_url
+    return kept
+
+
+def _holds_no_receipt_work(receipts: Path) -> bool:
+    """Whether the receipt namespace ``receipts`` holds nothing unsent: no write queued (`holds_nothing_unsent`) and
+    no intent a crashed append left for `recover_intents` to queue again."""
+    from probe.sdk.delivery.journal.paths import holds_nothing_unsent
+
+    if not holds_nothing_unsent(receipts):
+        return False
+    try:
+        return not any(name.endswith(".json") for name in os.listdir(receipts / "intents"))
+    except FileNotFoundError:
+        return True
+
+
+def _is_proven_dead(folder: Path) -> bool:
+    """Whether the credential queue ``folder``'s key was refused itself (a 401, or a 403 saying it was revoked or
+    expired: `op_shows_dead_credential`), as a pass recorded (`refused_fingerprints`) and a queued write of it shows,
+    in the queue or its receipt namespace (a queue of receipts alone records its refusal there). One read of
+    status.json per namespace for a queue never refused."""
+    from probe.sdk.delivery.ops.ops import DELIVERY_NAMESPACE
+
+    return any(_has_dead_key(namespace) for namespace in (folder, folder / DELIVERY_NAMESPACE))
+
+
+def _has_dead_key(namespace: Path) -> bool:
+    """`_is_proven_dead` for one namespace of a credential queue: its status.json and its first queued writes."""
+    from probe.sdk.delivery.outbox.drain.adoption import op_shows_dead_credential
+    from probe.sdk.delivery.status_fields import StatusField
+
+    try:
+        status = json.loads((namespace / "status.json").read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(status, dict) or not (
+        status.get(StatusField.REFUSED_FINGERPRINTS) or status.get(StatusField.AUTH_BLOCKED_SINCE)
+    ):
+        return False
+    try:
+        names = sorted(name for name in os.listdir(namespace / "ops") if name.endswith(".json"))
+    except OSError:
+        return False
+    for name in names[:_DEAD_LOOK_LIMIT]:
+        try:
+            if op_shows_dead_credential(json.loads((namespace / "ops" / name).read_text())):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def _get_stored_tokens() -> set | None:
+    """Every token a login stored on this computer holds (each context's): a kept key never copies one, so none
+    outlives its `probe logout`. None when the config cannot be read."""
+    from probe.sdk.settings.settings import (
+        CONTEXTS_KEY, INGEST_TOKEN_KEY, MCP_TOKEN_KEY, SERVICE_TOKEN_KEY, TOKEN_KEY, load_file,
+    )
+
+    try:
+        contexts = load_file().get(CONTEXTS_KEY)
+    except Exception:  # noqa: BLE001 -- an unreadable config: `keep_key_while_queued` keeps no key
+        return None
+    keys = (TOKEN_KEY, INGEST_TOKEN_KEY, SERVICE_TOKEN_KEY, MCP_TOKEN_KEY, "companion_token")
+    return {
+        context.get(key)
+        for context in (contexts.values() if isinstance(contexts, dict) else [])
+        if isinstance(context, dict)
+        for key in keys
+        if isinstance(context.get(key), str)
+    }
+
+
+def _is_daemon_child() -> bool:
+    """Whether this process is a command the Probe daemon runs (`PROBE_DAEMON_SESSION`, or settings read from the
+    jail's stripped copy): its key is the daemon's companion key, never kept, and the daemon hands its queued writes
+    over to its own queue (`probe_cli.handoff`)."""
+    from probe.sdk.agent_session import DAEMON_SESSION_ENV
+    from probe.sdk.settings.settings import CONFIG_COPY_PREFIX, config_path
+
+    return bool(os.environ.get(DAEMON_SESSION_ENV)) or config_path().parent.name.startswith(CONFIG_COPY_PREFIX)
+
+
+def _is_own(info: os.stat_result) -> bool:
+    getuid = getattr(os, "getuid", None)
+    return getuid is None or info.st_uid == getuid()
+
+
+def keep_key_while_queued(journal: Any, settings: Any) -> None:
+    """Have every write ``journal`` (a credential queue) queues keep the key it is written under (``settings``'s),
+    from inside the queue's append lock (`Journal.key_keeper`), so the key is on disk while any write waits. Only the
+    queue's own token (`pick_own_variables`), and never one a stored login holds (`_get_stored_tokens`): the login sends
+    its own token's writes, and its token leaves the disk with `probe logout`. Never in a daemon's command
+    (`_is_daemon_child`): its config copy holds no token to exclude, so the companion key would be kept."""
+    if _is_daemon_child():
+        return
+    kept = KeptKey.find(journal.dir)
+    env = None if kept is None else pick_own_variables(kept.folder.name, {
+        "PROBE_TOKEN": getattr(settings, "token", None),
+        "PROBE_INGEST_TOKEN": getattr(settings, "ingest_token", None),
+        "PROBE_BASE_URL": getattr(settings, "base_url", None),
+    })
+    if env is None:
+        return
+    stored = _get_stored_tokens()
+    if stored is None or any(env.get(name) in stored for name in ("PROBE_TOKEN", "PROBE_INGEST_TOKEN")):
+        return
+    journal.key_keeper = lambda: kept.save_if_missing(env)
+
+
+@contextlib.contextmanager
+def use_kept_key(journal: Any) -> Iterator[bool]:
+    """Inside: a credential queue's drainer whose environment holds none of its keys has the kept one in its
+    environment, so its writes go out with the key they were written under, by `_settings_for_op`'s fingerprint
+    match as with any env key. Yields whether it took one; the environment is put back as it was after."""
+    from probe.sdk.delivery.outbox.drainers.detached import _env_fingerprints
+
+    kept = KeptKey.find(journal.dir)
+    env = None if kept is None or kept.folder.name in _env_fingerprints() else kept.load_usable()
+    if env is None:
+        yield False
+        return
+    before = {name: os.environ.get(name) for name in KEY_VARIABLES}
+    try:
+        for name in KEY_VARIABLES:
+            os.environ.pop(name, None)
+        os.environ.update(env)
+        yield True
+    finally:
+        for name, value in before.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def list_kept_key_queues(root: str | Path) -> list[Path]:
+    """The credential queues under the outbox ``root`` holding a kept key file: one listing and a stat each."""
+    from probe.sdk.delivery.journal.paths import credential_queue_dirs
+
+    return [folder for folder in credential_queue_dirs(Path(root)) if os.path.lexists(folder / KEY_FILE)]
+
+
+def clear_kept_keys(roots: list) -> int:
+    """Delete every kept key under the outbox ``roots`` (an uninstall: its accounts' keys go too). How many went."""
+    cleared = 0
+    for root in roots:
+        try:
+            for folder in list_kept_key_queues(root):
+                cleared += KeptKey(folder).clear()
+        except OSError:
+            continue
+    return cleared

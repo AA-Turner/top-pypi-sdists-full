@@ -12,7 +12,7 @@ imports of the package are absolute.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Literal, TypeAlias
+from typing import TYPE_CHECKING, Literal, NamedTuple, TypeAlias
 
 import numpy as np
 import numpy.typing as npt
@@ -30,20 +30,29 @@ AResult: TypeAlias = npt.NDArray[np.generic]
 # a bool is an int, a np.bool_ is neither an int nor an np.number
 AScalar: TypeAlias = float | int | complex | np.number | np.bool_
 
-# a number, the default-fill marker, None, or a sequence for object results
-AFillValue: TypeAlias = "AScalar | None | Sequence[AScalar] | DefaultFillMarker"
+# what a group without a value is filled with: a number, or a string for a
+# result of strings
+AFillScalar: TypeAlias = AScalar | str
+
+# a scalar fill, the default-fill marker, None, or a sequence for object results
+AFillValue: TypeAlias = "AFillScalar | None | Sequence[AScalar] | DefaultFillMarker"
 
 # the memory layout of the output, as every signature spells it
 RavelOrder: TypeAlias = Literal["C", "F"]
 
-# (raveled integer indices, the values - possibly a python scalar -, the
-# flat output size, the index dimensionality, the (possibly shaped) output
-# size, and the shape an arg reduction unravels positions with)
-ValidatedInput: TypeAlias = tuple[
-    npt.NDArray[np.integer],
-    AValue,
-    int,
-    int,
-    int | tuple[int, ...] | npt.NDArray[np.integer],
-    tuple[int, ...] | None,
-]
+
+class ValidatedInput(NamedTuple):
+    """The input of a call, validated and flattened for an operation."""
+
+    # the raveled integer indices
+    group_idx: npt.NDArray[np.integer]
+    # the values - possibly the one python scalar that stands for all of them
+    a: AValue
+    # the number of the groups of the flat answer
+    flat_size: int
+    # the dimensions of the answer
+    ndim_idx: int
+    # the size of the answer, shaped where the answer is
+    size: int | tuple[int, ...] | npt.NDArray[np.integer]
+    # the shape an arg reduction along an axis unravels its positions with
+    unravel_shape: tuple[int, ...] | None

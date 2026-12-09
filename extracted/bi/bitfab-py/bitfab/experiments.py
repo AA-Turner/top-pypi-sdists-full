@@ -147,7 +147,7 @@ class ExperimentSummaryChange(TypedDict):
 
 
 class ExperimentSummaryBaseline(TypedDict):
-    """What the run was compared against: the experiment set as its baseline (``chosen_experiment``), else the first finished run in the same experiment group for the same traced function (``group_experiment``), else the run's original traces (``original_traces``)."""
+    """What the run was compared against: the experiment set as its baseline (``chosen_experiment``), else the run's original traces (``original_traces``). ``group_experiment`` appears only in older summaries, from when the first finished run in the same experiment group stood in."""
 
     kind: Literal["chosen_experiment", "group_experiment", "original_traces"]
     experimentId: str | None
@@ -320,9 +320,8 @@ class ExperimentsClient:
         verdicts are still arriving; the summary is written once every verdict
         is in. ``"unavailable"`` means the run ended failed or interrupted and
         no summary will be written. ``"ready"`` carries the summary, compared
-        against the first finished run in the same experiment group for the
-        same traced function, or against the run's original traces when there
-        is none.
+        against the experiment set as the run's baseline, or against the run's
+        original traces when there is none.
         """
         return cast(
             ExperimentSummaryResult,

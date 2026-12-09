@@ -27,6 +27,8 @@ class MailboxTest(MailboxTestCase):
 
     def test_action(self):
         for mailbox in self.mailbox_set.values():
+            print(mailbox.mailbox_name)
+
             mailbox.folder.set(mailbox.folder_test_base)
 
             # SORT
@@ -51,6 +53,11 @@ class MailboxTest(MailboxTestCase):
             self.assertEqual(len(nonexistent_msgs1), 0)
             nonexistent_msgs2 = tuple(mailbox.fetch(nonexistent_criteria, bulk=True))
             self.assertEqual(len(nonexistent_msgs2), 0)
+
+            # FETCH UID ranges in uid_list require bulk=True
+            with self.assertRaises(ValueError) as ctx:
+                list(mailbox.fetch(uid_list=["1:3"], bulk=False))
+            self.assertIn("require bulk=True", str(ctx.exception))
 
             # NUMBERS
             found_numbers = mailbox.numbers()
@@ -118,6 +125,30 @@ class MailboxTest(MailboxTestCase):
             mailbox.delete(mailbox.uids())
             self.assertEqual(len(list(mailbox.numbers())), 0)
 
+            # DELETE with uid_expunge=True
+            if mailbox.mailbox_name == 'ZIMBRA':  # UIDPLUS may not work silently
+                mailbox.folder.set(mailbox.folder_test_base)
+                base_uids = mailbox.uids()[:3]
+                self.assertEqual(len(base_uids), 3)
+                mailbox.copy(base_uids, mailbox.folder_test_temp2)
+                mailbox.folder.set(mailbox.folder_test_temp2)
+                temp_uids = mailbox.uids()
+                t_target, t_pre_deleted, t_untouched = temp_uids[0], temp_uids[1], temp_uids[2]
+                # mark as \Deleted, not del
+                mailbox.client.uid('STORE', t_pre_deleted, '+FLAGS', r'(\Deleted)')
+                # del 1 msg
+                mailbox.delete(t_target, uid_expunge=True)
+                # check
+                remaining_uids = mailbox.uids()
+                # target must be del
+                self.assertNotIn(t_target, remaining_uids)
+                # pre_deleted must remain
+                self.assertIn(t_pre_deleted, remaining_uids)
+                # untouched must remain
+                self.assertIn(t_untouched, remaining_uids)
+                # cleanup
+                mailbox.delete(remaining_uids, uid_expunge=False)
+
             # COPY chunks
             mailbox.folder.set(mailbox.folder_test_base)
             mailbox.copy(mailbox.uids(), mailbox.folder_test_temp1, self.test_chunks_size)
@@ -176,6 +207,63 @@ class LoginQuotingTest(unittest.TestCase):
                 (('LOGIN', '"user"', '"pass"'),
                  ('LOGIN', b'"user"', b'"pass"'))  # [*1]
             )
+
+
+class FetchUidListTest(unittest.TestCase):
+    def setUp(self):
+        self.client = MagicMock(spec=imaplib.IMAP4)
+        self.client.capabilities = ()
+        self.client.uid.side_effect = self._uid_response
+        with patch.object(MailBox, '_get_mailbox_client', return_value=self.client):
+            self.mailbox = MailBox('localhost')
+
+    def _uid_response(self, command, *args):
+        if command == 'SEARCH':
+            return 'OK', [b'1 2']
+        self.assertEqual(command, 'fetch')
+        data = []
+        for uid in args[0].split(','):
+            data.extend([(f'1 (UID {uid} BODY[] {{{len(TEST_MESSAGE_DATA)}}}'.encode(), TEST_MESSAGE_DATA), b')'])
+        return 'OK', data
+
+    def test_empty_uid_collections_do_not_search_or_fetch(self):
+        for bulk in (False, True, 2):
+            for kind in (list, tuple, iter):
+                with self.subTest(bulk=bulk, kind=kind.__name__):
+                    self.client.reset_mock()
+                    self.assertEqual(list(self.mailbox.fetch(uid_list=kind([]), bulk=bulk)), [])
+                    self.client.uid.assert_not_called()
+
+    def test_empty_uid_generator_does_not_search_or_fetch(self):
+        for bulk in (False, True, 2):
+            with self.subTest(bulk=bulk):
+                self.client.reset_mock()
+                self.assertEqual(list(self.mailbox.fetch(uid_list=(uid for uid in []), bulk=bulk)), [])
+                self.client.uid.assert_not_called()
+
+    def test_omitted_or_none_uid_list_uses_search(self):
+        for bulk in (False, True, 2):
+            for kwargs in ({}, {'uid_list': None}):
+                with self.subTest(bulk=bulk, kwargs=kwargs):
+                    self.client.reset_mock()
+                    messages = list(self.mailbox.fetch(bulk=bulk, **kwargs))
+                    self.assertEqual([message.uid for message in messages], ['1', '2'])
+                    self.assertEqual(self.client.uid.call_args_list[0], call('SEARCH', 'CHARSET', 'US-ASCII', b'ALL'))
+
+    def test_nonempty_uid_lists_skip_search(self):
+        for bulk in (False, True, 2):
+            for uid_list in ('2', ['2'], ('2',), (uid for uid in ['2'])):
+                with self.subTest(bulk=bulk, kind=type(uid_list).__name__):
+                    self.client.reset_mock()
+                    messages = list(self.mailbox.fetch(uid_list=uid_list, bulk=bulk))
+                    self.assertEqual([message.uid for message in messages], ['2'])
+                    self.assertEqual(len(self.client.uid.call_args_list), 1)
+                    self.assertEqual(self.client.uid.call_args.args[0], 'fetch')
+
+    def test_invalid_empty_uid_string_does_not_search(self):
+        with self.assertRaises(TypeError):
+            list(self.mailbox.fetch(uid_list=''))
+        self.client.uid.assert_not_called()
 
 
 class IterableArgumentsTest(unittest.TestCase):

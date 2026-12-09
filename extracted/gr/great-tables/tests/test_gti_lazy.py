@@ -19,11 +19,16 @@ import polars as pl
 import pytest
 
 from great_tables import GTI, loc, style
+from great_tables._gti import _render
 from great_tables._gti._kernel import KernelEngine, render_table
 from great_tables._gti._lazy import LazyEngine, collected, lazy_of
 from great_tables._gti._query import query_code, view_rows
 from great_tables._gti._render import GTIEngineWarning, GTISizeWarning
 from great_tables._gti._state import check_query_value
+from tests.utils import older_than
+
+# (A GTI table of a Polars LazyFrame needs Polars 1.20, for `str.normalize()`)
+pytestmark = pytest.mark.skipif(older_than("polars", "1.20.0"), reason="needs Polars 1.20")
 
 DATA = {
     "char": ["apricot", "Banana", "coconut", "durian", "fig", "grape", "kiwi", "Éclair"],
@@ -263,6 +268,23 @@ def test_pages_are_the_eager_tables(backend, rowname_col):
     }
 
 
+def test_callable_mask_is_run_on_each_page():
+    def has_long_char(data):
+        return (data["char"].str.len_chars() > 4).to_list()
+
+    def make(data, order):
+        return (
+            GTI(data, id="t", **order)
+            .tab_style(style.fill("red"), loc.body("char", rows=has_long_char))
+            .i_pagination(page_size=3)
+        )
+
+    eager, lazy = engines(*pair("polars", make))
+    pages = [lazy.page(page_query(start=start)) for start in (0, 3, 6)]
+    assert pages == [eager.page(page_query(start=start)) for start in (0, 3, 6)]
+    assert sum(page["html"].count("background-color: red") for page in pages) == 6
+
+
 def test_page_is_made_from_its_rows_only():
     calls = []
 
@@ -330,6 +352,18 @@ def test_text_that_looks_like_numbers_is_aligned_by_every_row():
         (lambda t: t.tab_footnote("A note", loc.body("num", rows=pl.col("num") > 1)), "footnote"),
         (lambda t: t.tab_footnote("A note", [loc.title(), loc.stub()]), "footnote"),
         (lambda t: t.tab_style(style.fill("red"), loc.body("num", rows=[1])), "positions"),
+        (lambda t: t.tab_style(style.fill("red"), loc.body("num", rows=[True] * 8)), "a mask"),
+        # A lazy table first runs the callable on 0 rows, so a fixed-length mask fails
+        (
+            lambda t: t.tab_style(style.fill("red"), loc.body("num", rows=lambda d: [True] * 8)),
+            r"compute its mask from the rows it's given \(it was given 0 rows, and returned 8",
+        ),
+        (
+            lambda t: t.tab_style(
+                style.fill("red"), loc.body("num", rows=lambda d: pl.Series([True] * 8))
+            ),
+            "compute its mask from the rows it's given",
+        ),
     ],
 )
 def test_methods_needing_every_row_raise(make, message):
@@ -364,7 +398,11 @@ def test_relations_rows_are_numbered_by_their_columns():
 def test_lazyframes_rows_are_in_its_order_or_order_by():
     lf = pl.LazyFrame({"n": [3, 1, 2], "t": ["c", "a", "b"]})
     assert collected(GTI(lf))._tbl_data["n"].to_list() == [3, 1, 2]
-    assert collected(GTI(lf, order_by="t"))._tbl_data["n"].to_list() == [1, 2, 3]
+    if older_than("polars", "1.30.0"):
+        with pytest.raises(ImportError, match="needs Polars 1.30"):
+            GTI(lf, order_by="t")
+    else:
+        assert collected(GTI(lf, order_by="t"))._tbl_data["n"].to_list() == [1, 2, 3]
 
 
 def test_ibis_table_of_another_backend_is_queried_there():
@@ -408,7 +446,9 @@ def test_browser_table_of_a_relation_is_collected_in_order(backend):
     assert type(collected(lazy)._tbl_data).__name__ == "Table"
 
 
-def test_large_browser_table_warns_it_was_collected():
+def test_large_browser_table_warns_it_was_collected(monkeypatch: pytest.MonkeyPatch):
+    # (Warned about at fewer rows than a table with its rows past its first page as data is)
+    monkeypatch.setattr(_render, "MAX_DATA_ROWS", 3_000)
     big = pl.LazyFrame({"n": range(4000)})
     with pytest.warns(GTISizeWarning, match="collected from its lazy frame"):
         GTI(big).as_raw_html()

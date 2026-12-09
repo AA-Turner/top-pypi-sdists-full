@@ -1,9 +1,10 @@
 import asyncio
-from typing import Iterable
+from typing import Any, Iterable
 
 from mistralai.extra.workflows import WorkflowEncodingConfig
 from mistralai.extra.workflows.encoding.payload_compressor import build_compressor
 from mistralai.extra.workflows.encoding.payload_encoder import PayloadEncoder
+from pydantic_core import from_json, to_json
 from temporalio.api.common.v1 import Payload
 from temporalio.converter import PayloadCodec
 
@@ -56,6 +57,8 @@ class MistralWorkflowsPayloadCodec(PayloadCodec):
             self.payload_encoder.compressor = build_compressor(payload_compression_config)
 
     async def _encode(self, payload: Payload) -> Payload:
+        if payload.metadata.get(PayloadMetadataKeys.IS_UNENCODED_MEMO):
+            return payload
         encoding_bytes = payload.metadata.get(PayloadMetadataKeys.ENCODING, b"")
         is_custom_encoded = is_custom_encoding_format(encoding_bytes)
 
@@ -71,6 +74,10 @@ class MistralWorkflowsPayloadCodec(PayloadCodec):
             payload_with_context = PayloadWithContext.model_validate_json(payload.data)
             data = payload_with_context.payload
             context = payload_with_context.context
+            if payload_with_context.carried_state:
+                # The context travels in plain metadata, so the carried state goes with the payload, encoded. Both
+                # stay JSON objects so that partial encryption still finds their encrypted fields.
+                data = to_json({"payload": from_json(data), "carried_state": payload_with_context.carried_state})
         else:
             data = payload.data
 
@@ -78,6 +85,8 @@ class MistralWorkflowsPayloadCodec(PayloadCodec):
         if is_custom_encoded:
             assert context, "[TemporalCodec] context is required for custom encoding format"  # Just to please mypy
             metadata = build_temporal_payload_metadata(context, encoding_options, payload_with_context.empty)
+            if payload_with_context.carried_state:
+                metadata[PayloadMetadataKeys.HAS_CARRIED_STATE] = b"true"
         elif encoding_options:
             # The encoder may compress or partially encrypt these payloads too, so the applied
             # transforms must be recorded for decode. The binary/encrypted marker is kept as-is
@@ -105,7 +114,11 @@ class MistralWorkflowsPayloadCodec(PayloadCodec):
                 logger.error("[TemporalCodec] Incomplete context for custom encoded payload", context=workflow_context)
                 raise ValueError("Incomplete context for custom encoded payload")
 
-            decoded_data = await self.payload_encoder.decode_payload_content(payload.data, encoding_options)
+            decoded_data: Any = await self.payload_encoder.decode_payload_content(payload.data, encoding_options)
+            carried_state: dict[str, Any] = {}
+            if payload.metadata.get(PayloadMetadataKeys.HAS_CARRIED_STATE):
+                carried = from_json(decoded_data)
+                decoded_data, carried_state = to_json(carried["payload"]), carried["carried_state"]
 
             payload = Payload(
                 metadata={PayloadMetadataKeys.ENCODING: CUSTOM_ENCODING_FORMAT.encode()},
@@ -113,6 +126,7 @@ class MistralWorkflowsPayloadCodec(PayloadCodec):
                     context=workflow_context,
                     payload=decoded_data,
                     empty=empty,
+                    carried_state=carried_state,
                 )
                 .model_dump_json()
                 .encode(),

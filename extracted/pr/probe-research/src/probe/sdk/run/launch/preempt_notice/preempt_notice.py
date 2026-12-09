@@ -42,6 +42,10 @@ class SendOutcome(StrEnum):
     #: The server answered ``{"recorded": false}``.
     NOT_RECORDED = "not_recorded"
     SERVER_TOO_OLD = "server_too_old"
+    #: Probe did not answer: kept in the run's outbox, sent once Probe is back (outbox T9.19).
+    QUEUED = "queued"
+    #: Probe did not answer and the outbox could not keep it (full or broken): not noted, never sent.
+    DROPPED = "dropped"
     FAILED = "failed"
     #: No answer yet when the line is printed.
     STILL_SENDING = "still_sending"
@@ -255,7 +259,12 @@ class PreemptNoticeWatcher:
                 return SendOutcome.FAILED  # this run is gone, not the route: the next run still sends
             self._refuse_further_sends()
             return SendOutcome.SERVER_TOO_OLD
-        except Exception:  # noqa: BLE001 -- a 409 (a newer epoch owns the run), 403, 422 or a dead network
+        except errors.RosError as exc:
+            from probe.sdk.delivery.sender.resend_rule import is_queueable
+
+            # A dead network or a 5xx is queued; a 409 (a newer epoch owns the run), 403 or 422 is not.
+            return _queue_notice(run, body) if is_queueable(exc) else SendOutcome.FAILED
+        except Exception:  # noqa: BLE001 -- never reaches the run
             return SendOutcome.FAILED
         is_recorded = isinstance(answer, dict) and answer.get("recorded") is True
         return SendOutcome.RECORDED if is_recorded else SendOutcome.NOT_RECORDED
@@ -271,6 +280,23 @@ class PreemptNoticeWatcher:
             "probe: this Probe server does not record cloud preemption notices yet (404); "
             "the notice is not on the run, and this process sends no more"
         )
+
+
+def _queue_notice(run: Any, body: dict) -> SendOutcome:
+    """The notice into the run's outbox, never sent again from here: the machine may be gone in seconds, and the
+    delivery `_start_delivery` kicked sends it once Probe answers. Not blocking: it never holds the run's close. A
+    full or broken outbox drops it without raising (`QueuedSink.enqueue`): read off the client's drop count."""
+    from probe.sdk.delivery.sender import queue_only
+
+    client = run._client
+    try:
+        drops_before = client.dropped_writes
+        with queue_only():
+            client.write("POST", f"/v1/runs/{run.id}/interruptions", body, blocking=False)
+        is_dropped = client.dropped_writes > drops_before
+    except Exception:  # noqa: BLE001 -- the outbox raised: said as not noted
+        return SendOutcome.FAILED
+    return SendOutcome.DROPPED if is_dropped else SendOutcome.QUEUED
 
 
 def _run_on_thread(target: Callable, args: tuple, name: str) -> threading.Thread | None:
@@ -299,6 +325,8 @@ _OUTCOME_WORDS = {
     SendOutcome.RECORDED: "noted on",
     SendOutcome.NOT_RECORDED: "not recorded on",
     SendOutcome.SERVER_TOO_OLD: "the Probe server is too old to note it on",
+    SendOutcome.QUEUED: "Probe did not answer; queued to note it on",
+    SendOutcome.DROPPED: "Probe did not answer and the outbox could not keep it (full or broken); not noted on",
     SendOutcome.FAILED: "could not note it on",
     SendOutcome.STILL_SENDING: "still sending to",
 }

@@ -40,6 +40,7 @@ from .literals import (
     DevOpsAgentInvestigationStatusType,
     DevOpsAgentVerdictType,
     EksLabelSelectorOperatorType,
+    EnablementStatusType,
     FailureCategoryType,
     FindingSeverityType,
     FindingStatusType,
@@ -58,13 +59,20 @@ from .literals import (
     ReportTypeType,
     ResourceDiscoveryErrorCodeType,
     ResourceDiscoveryRunStatusType,
+    ScoreBandType,
+    ScoreSignalNameType,
+    ScoreSignalStatusType,
+    ScoringConfigurationScopeType,
+    ScoringConfigurationSourceType,
     ServiceEventTypeType,
     ServiceFunctionCriticalityType,
     ServiceFunctionSourceType,
+    ServiceScoreEventTypeType,
     SortOrderType,
     StopConditionSourceType,
     SystemEventTypeType,
     TestRunDependencySourceType,
+    TestRunReasonCodeType,
     TestRunSourceEventErrorCodeType,
     TestRunSourceTypeType,
     TestRunStatusType,
@@ -153,6 +161,12 @@ __all__ = (
     "EventActorTypeDef",
     "ExperimentDetailsTypeDef",
     "FailedReportOutputTypeDef",
+    "FailureModeAssessmentRecencySignalTypeDef",
+    "FailureModeAssessmentSignalsTypeDef",
+    "FailureModeFindingResolutionRateDetailsTypeDef",
+    "FailureModeFindingResolutionRateSignalTypeDef",
+    "FailureModeFindingSeverityDetailsTypeDef",
+    "FailureModeFindingSeveritySignalTypeDef",
     "FindingSummaryTypeDef",
     "FindingTypeDef",
     "GetDependencyInsightsRequestTypeDef",
@@ -161,6 +175,9 @@ __all__ = (
     "GetFailureModeFindingResponseTypeDef",
     "GetPolicyRequestTypeDef",
     "GetPolicyResponseTypeDef",
+    "GetResilienceScoreRequestTypeDef",
+    "GetResilienceScoreResponseTypeDef",
+    "GetScoringConfigurationResponseTypeDef",
     "GetServiceRequestTypeDef",
     "GetServiceRequestWaitExtraTypeDef",
     "GetServiceRequestWaitTypeDef",
@@ -220,6 +237,9 @@ __all__ = (
     "ListServiceFunctionsRequestPaginateTypeDef",
     "ListServiceFunctionsRequestTypeDef",
     "ListServiceFunctionsResponseTypeDef",
+    "ListServiceScoreEventsRequestPaginateTypeDef",
+    "ListServiceScoreEventsRequestTypeDef",
+    "ListServiceScoreEventsResponseTypeDef",
     "ListServiceTopologyEdgesRequestPaginateTypeDef",
     "ListServiceTopologyEdgesRequestTypeDef",
     "ListServiceTopologyEdgesResponseTypeDef",
@@ -271,6 +291,7 @@ __all__ = (
     "PermissionModelOutputTypeDef",
     "PermissionModelTypeDef",
     "PermissionModelUnionTypeDef",
+    "PolicyAchievabilitySignalTypeDef",
     "PolicyAttachedToServiceMetadataTypeDef",
     "PolicyDeletedMetadataTypeDef",
     "PolicyDetachedFromServiceMetadataTypeDef",
@@ -280,12 +301,17 @@ __all__ = (
     "PolicySharingRevokedMetadataTypeDef",
     "PolicySummaryTypeDef",
     "PolicyTypeDef",
+    "PutScoringConfigurationRequestTypeDef",
+    "PutScoringConfigurationResponseTypeDef",
     "PutTestSourcesRequestTypeDef",
     "QueryDataPointTypeDef",
     "QueryRangeTypeDef",
     "ReportGenerationResultTypeDef",
     "ReportOutputConfigurationTypeDef",
     "ReportOutputTypeDef",
+    "ResilienceScoreSummaryTypeDef",
+    "ResilienceScoreTypeDef",
+    "ResilienceTestingSignalsTypeDef",
     "ResolvedTargetResourceTypeDef",
     "ResourceConfigurationTypeDef",
     "ResourceDiscoveryStatusTypeDef",
@@ -296,6 +322,11 @@ __all__ = (
     "ResponseMetadataTypeDef",
     "S3ReportOutputConfigurationTypeDef",
     "S3ReportOutputTypeDef",
+    "ScoreSignalDetailsTypeDef",
+    "ScoreSignalTypeDef",
+    "ScoreThresholdsTypeDef",
+    "ScoringConfigurationTypeDef",
+    "ScoringSignalsTypeDef",
     "ServiceAchievabilityUpdatedMetadataTypeDef",
     "ServiceEventDetailsTypeDef",
     "ServiceEventMetadataTypeDef",
@@ -316,6 +347,8 @@ __all__ = (
     "ServiceResourceTypeDef",
     "ServiceResourcesAssociatedMetadataTypeDef",
     "ServiceResourcesDisassociatedMetadataTypeDef",
+    "ServiceScoreEventDetailsTypeDef",
+    "ServiceScoreEventTypeDef",
     "ServiceSummaryTypeDef",
     "ServiceSystemAssociatedMetadataTypeDef",
     "ServiceSystemDisassociatedMetadataTypeDef",
@@ -361,6 +394,8 @@ __all__ = (
     "TestRunSourceEventTypeDef",
     "TestRunSourceSummaryTypeDef",
     "TestRunSuccessCriteriaAlarmSummaryTypeDef",
+    "TestRunSuccessRateDetailsTypeDef",
+    "TestRunSuccessRateSignalTypeDef",
     "TestRunSummaryTypeDef",
     "TestRunTypeDef",
     "TestSourceInputTypeDef",
@@ -663,6 +698,35 @@ class FailedReportOutputTypeDef(TypedDict):
     errorCode: ReportGenerationErrorCodeType
     errorMessage: NotRequired[str]
 
+class FailureModeAssessmentRecencySignalTypeDef(TypedDict):
+    status: NotRequired[EnablementStatusType]
+    weight: NotRequired[int]
+    stalenessThresholdDays: NotRequired[int]
+
+class FailureModeFindingResolutionRateSignalTypeDef(TypedDict):
+    status: NotRequired[EnablementStatusType]
+    weight: NotRequired[int]
+    resolutionTargetDays: NotRequired[int]
+
+class FailureModeFindingSeveritySignalTypeDef(TypedDict):
+    status: NotRequired[EnablementStatusType]
+    weight: NotRequired[int]
+
+class PolicyAchievabilitySignalTypeDef(TypedDict):
+    status: NotRequired[EnablementStatusType]
+    weight: NotRequired[int]
+
+class FailureModeFindingResolutionRateDetailsTypeDef(TypedDict):
+    resolvedFindingCount: NotRequired[int]
+    totalResolutionDays: NotRequired[int]
+    openFindingCount: NotRequired[int]
+    totalOpenDays: NotRequired[int]
+
+class FailureModeFindingSeverityDetailsTypeDef(TypedDict):
+    openHighFindingCount: NotRequired[int]
+    openMediumFindingCount: NotRequired[int]
+    openLowFindingCount: NotRequired[int]
+
 class FindingSummaryTypeDef(TypedDict):
     serviceArn: NotRequired[str]
     findingId: NotRequired[str]
@@ -693,6 +757,10 @@ class GetFailureModeFindingRequestTypeDef(TypedDict):
 
 class GetPolicyRequestTypeDef(TypedDict):
     policyArn: str
+
+class ScoreThresholdsTypeDef(TypedDict):
+    good: NotRequired[int]
+    fair: NotRequired[int]
 
 class GetServiceRequestTypeDef(TypedDict):
     serviceArn: str
@@ -888,6 +956,7 @@ class TestRunSummaryTypeDef(TypedDict):
     endedAt: NotRequired[datetime]
     serviceArn: NotRequired[str]
     errorMessage: NotRequired[str]
+    reasonCode: NotRequired[TestRunReasonCodeType]
     accountTargeting: NotRequired[AccountTargetingType]
 
 ListTestSourcesRequestTypeDef = TypedDict(
@@ -969,6 +1038,14 @@ class S3ReportOutputConfigurationTypeDef(TypedDict):
 class S3ReportOutputTypeDef(TypedDict):
     s3ObjectKey: str
 
+class ResilienceScoreSummaryTypeDef(TypedDict):
+    score: NotRequired[float]
+    band: NotRequired[ScoreBandType]
+
+class TestRunSuccessRateSignalTypeDef(TypedDict):
+    status: NotRequired[EnablementStatusType]
+    weight: NotRequired[int]
+
 class ResourceDiscoveryStatusTypeDef(TypedDict):
     status: NotRequired[ResourceDiscoveryRunStatusType]
     lastRunAt: NotRequired[datetime]
@@ -989,11 +1066,16 @@ class ResourceTypeDef(TypedDict):
     containmentParentId: NotRequired[str]
     logicalResourceGroupId: NotRequired[str]
 
+class TestRunSuccessRateDetailsTypeDef(TypedDict):
+    totalTestRunCount: NotRequired[int]
+    passedTestRunCount: NotRequired[int]
+
 class ServiceAchievabilityUpdatedMetadataTypeDef(TypedDict):
     assessmentId: NotRequired[str]
     availabilitySlo: NotRequired[str]
     multiAzRtoRpo: NotRequired[str]
     multiRegionRtoRpo: NotRequired[str]
+    dataRecoveryTimeBetweenBackups: NotRequired[str]
 
 class ServiceFunctionCreatedMetadataTypeDef(TypedDict):
     serviceFunctionId: NotRequired[str]
@@ -1056,6 +1138,10 @@ class ServiceWorkflowUpdatedMetadataTypeDef(TypedDict):
 class ServiceReferenceTypeDef(TypedDict):
     serviceId: NotRequired[str]
     serviceName: NotRequired[str]
+
+class ServiceScoreEventDetailsTypeDef(TypedDict):
+    title: str
+    description: NotRequired[str]
 
 class StartDependencyInsightsRequestTypeDef(TypedDict):
     serviceArn: str
@@ -1428,25 +1514,6 @@ class PermissionModelTypeDef(TypedDict):
     invokerRoleName: str
     crossAccountRoles: NotRequired[Sequence[CrossAccountRoleTypeDef]]
 
-class ServiceSummaryTypeDef(TypedDict):
-    serviceArn: str
-    name: str
-    associatedSystems: NotRequired[list[AssociatedSystemOutputTypeDef]]
-    regions: NotRequired[list[str]]
-    policyArn: NotRequired[str]
-    assessmentStatus: NotRequired[AssessmentStatusType]
-    devOpsAgentStatus: NotRequired[DevOpsAgentConnectionStatusType]
-    devOpsAgentSpaceArn: NotRequired[str]
-    openFindingsCount: NotRequired[int]
-    resolvedFindingsCount: NotRequired[int]
-    dependencyDiscovery: NotRequired[DependencyDiscoveryConfigTypeDef]
-    achievability: NotRequired[AchievabilityTypeDef]
-    organizationId: NotRequired[str]
-    ouId: NotRequired[str]
-    accountId: NotRequired[str]
-    createdAt: NotRequired[datetime]
-    updatedAt: NotRequired[datetime]
-
 class GetDependencyInsightsResponseTypeDef(TypedDict):
     overview: str
     insights: list[DependencyInsightTypeDef]
@@ -1492,6 +1559,12 @@ class EksLabelSelectorOutputTypeDef(TypedDict):
 EksLabelSelectorRequirementUnionTypeDef = Union[
     EksLabelSelectorRequirementTypeDef, EksLabelSelectorRequirementOutputTypeDef
 ]
+
+class FailureModeAssessmentSignalsTypeDef(TypedDict):
+    failureModeFindingSeverity: NotRequired[FailureModeFindingSeveritySignalTypeDef]
+    failureModeFindingResolutionRate: NotRequired[FailureModeFindingResolutionRateSignalTypeDef]
+    policyAchievability: NotRequired[PolicyAchievabilitySignalTypeDef]
+    failureModeAssessmentRecency: NotRequired[FailureModeAssessmentRecencySignalTypeDef]
 
 class ListFailureModeFindingsResponseTypeDef(TypedDict):
     findingsSummary: list[FindingSummaryTypeDef]
@@ -1720,6 +1793,19 @@ class ListServiceEventsRequestTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
 
+class ListServiceScoreEventsRequestPaginateTypeDef(TypedDict):
+    serviceArn: str
+    startTime: NotRequired[TimestampTypeDef]
+    endTime: NotRequired[TimestampTypeDef]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListServiceScoreEventsRequestTypeDef(TypedDict):
+    serviceArn: str
+    startTime: NotRequired[TimestampTypeDef]
+    endTime: NotRequired[TimestampTypeDef]
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
 class ListSystemEventsRequestPaginateTypeDef(TypedDict):
     systemArn: str
     eventTypes: NotRequired[Sequence[SystemEventTypeType]]
@@ -1809,12 +1895,40 @@ class ReportOutputTypeDef(TypedDict):
     s3ReportOutput: NotRequired[S3ReportOutputTypeDef]
     failedReportOutput: NotRequired[FailedReportOutputTypeDef]
 
+class ServiceSummaryTypeDef(TypedDict):
+    serviceArn: str
+    name: str
+    associatedSystems: NotRequired[list[AssociatedSystemOutputTypeDef]]
+    regions: NotRequired[list[str]]
+    policyArn: NotRequired[str]
+    assessmentStatus: NotRequired[AssessmentStatusType]
+    devOpsAgentStatus: NotRequired[DevOpsAgentConnectionStatusType]
+    devOpsAgentSpaceArn: NotRequired[str]
+    openFindingsCount: NotRequired[int]
+    resolvedFindingsCount: NotRequired[int]
+    dependencyDiscovery: NotRequired[DependencyDiscoveryConfigTypeDef]
+    achievability: NotRequired[AchievabilityTypeDef]
+    organizationId: NotRequired[str]
+    ouId: NotRequired[str]
+    accountId: NotRequired[str]
+    resilienceScore: NotRequired[ResilienceScoreSummaryTypeDef]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+
+class ResilienceTestingSignalsTypeDef(TypedDict):
+    testRunSuccessRate: NotRequired[TestRunSuccessRateSignalTypeDef]
+
 ResourceTagUnionTypeDef = Union[ResourceTagTypeDef, ResourceTagOutputTypeDef]
 
 class ServiceResourceTypeDef(TypedDict):
     resourceIdentifier: str
     resource: ResourceTypeDef
     inputSource: NotRequired[InputSourceTypeDef]
+
+class ScoreSignalDetailsTypeDef(TypedDict):
+    failureModeFindingSeverity: NotRequired[FailureModeFindingSeverityDetailsTypeDef]
+    failureModeFindingResolutionRate: NotRequired[FailureModeFindingResolutionRateDetailsTypeDef]
+    testRunSuccessRate: NotRequired[TestRunSuccessRateDetailsTypeDef]
 
 class ServiceEventMetadataTypeDef(TypedDict):
     serviceCreated: NotRequired[dict[str, Any]]
@@ -1848,6 +1962,16 @@ class SystemUserJourneyCreatedMetadataTypeDef(TypedDict):
 class SystemUserJourneyDeletedMetadataTypeDef(TypedDict):
     userJourneyName: NotRequired[str]
     associatedServicesAtDeletion: NotRequired[list[ServiceReferenceTypeDef]]
+
+class ServiceScoreEventTypeDef(TypedDict):
+    eventId: str
+    timestamp: datetime
+    serviceArn: str
+    eventType: ServiceScoreEventTypeType
+    oldScore: NotRequired[float]
+    newScore: NotRequired[float]
+    band: NotRequired[ScoreBandType]
+    eventDetails: NotRequired[ServiceScoreEventDetailsTypeDef]
 
 class TestSourceInputTypeDef(TypedDict):
     successCriteriaAlarm: NotRequired[SuccessCriteriaAlarmInputTypeDef]
@@ -1923,11 +2047,6 @@ class UpdatePolicyResponseTypeDef(TypedDict):
 
 PermissionModelUnionTypeDef = Union[PermissionModelTypeDef, PermissionModelOutputTypeDef]
 
-class ListServicesResponseTypeDef(TypedDict):
-    serviceSummaries: list[ServiceSummaryTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
-
 class ListServiceTopologyEdgesResponseTypeDef(TypedDict):
     serviceTopologyEdgeSummaries: list[ServiceTopologyEdgeSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1987,11 +2106,27 @@ class ReportGenerationResultTypeDef(TypedDict):
     createdAt: NotRequired[datetime]
     reportOutput: NotRequired[ReportOutputTypeDef]
 
+class ListServicesResponseTypeDef(TypedDict):
+    serviceSummaries: list[ServiceSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+class ScoringSignalsTypeDef(TypedDict):
+    failureModeAssessment: NotRequired[FailureModeAssessmentSignalsTypeDef]
+    resilienceTesting: NotRequired[ResilienceTestingSignalsTypeDef]
+
 class ListResourcesResponseTypeDef(TypedDict):
     serviceFunctionId: str
     serviceResources: list[ServiceResourceTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+class ScoreSignalTypeDef(TypedDict):
+    name: ScoreSignalNameType
+    weight: int
+    status: ScoreSignalStatusType
+    subScore: NotRequired[float]
+    details: NotRequired[ScoreSignalDetailsTypeDef]
 
 class ServiceEventDetailsTypeDef(TypedDict):
     title: str
@@ -2001,6 +2136,11 @@ class ServiceEventDetailsTypeDef(TypedDict):
 class UserJourneyChangesTypeDef(TypedDict):
     journeyDescription: NotRequired[StringChangeTypeDef]
     associatedServices: NotRequired[ServiceReferenceChangesTypeDef]
+
+class ListServiceScoreEventsResponseTypeDef(TypedDict):
+    events: list[ServiceScoreEventTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
 
 class DeleteTestSourcesRequestTypeDef(TypedDict):
     testId: str
@@ -2072,33 +2212,6 @@ class ListDependenciesResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
 
-class ServiceTypeDef(TypedDict):
-    serviceArn: str
-    name: str
-    description: NotRequired[str]
-    associatedSystems: NotRequired[list[AssociatedSystemOutputTypeDef]]
-    policyArn: NotRequired[str]
-    regions: NotRequired[list[str]]
-    permissionModel: NotRequired[PermissionModelOutputTypeDef]
-    dependencyDiscovery: NotRequired[DependencyDiscoveryConfigTypeDef]
-    effectivePolicyValues: NotRequired[EffectivePolicyValuesTypeDef]
-    achievability: NotRequired[AchievabilityTypeDef]
-    reportConfiguration: NotRequired[ServiceReportConfigurationOutputTypeDef]
-    kmsKeyId: NotRequired[str]
-    tags: NotRequired[dict[str, str]]
-    estimatedAssessmentCost: NotRequired[AssessmentCostTypeDef]
-    resourceDiscovery: NotRequired[ResourceDiscoveryStatusTypeDef]
-    assessmentStatus: NotRequired[AssessmentStatusType]
-    rerunAssessment: NotRequired[bool]
-    openFindingsCount: NotRequired[int]
-    resolvedFindingsCount: NotRequired[int]
-    organizationId: NotRequired[str]
-    ouId: NotRequired[str]
-    accountId: NotRequired[str]
-    devOpsAgentConfiguration: NotRequired[DevOpsAgentConfigurationViewTypeDef]
-    createdAt: NotRequired[datetime]
-    updatedAt: NotRequired[datetime]
-
 ServiceReportConfigurationUnionTypeDef = Union[
     ServiceReportConfigurationTypeDef, ServiceReportConfigurationOutputTypeDef
 ]
@@ -2124,6 +2237,7 @@ class TestRunTypeDef(TypedDict):
     eventCount: NotRequired[int]
     parameters: NotRequired[dict[str, list[str]]]
     errorMessage: NotRequired[str]
+    reasonCode: NotRequired[TestRunReasonCodeType]
     stopConditions: NotRequired[list[StopConditionTypeDef]]
     loggingConfiguration: NotRequired[LoggingConfigurationTypeDef]
     roleName: NotRequired[str]
@@ -2137,6 +2251,30 @@ class TestRunTypeDef(TypedDict):
     regions: NotRequired[list[str]]
     accountTargeting: NotRequired[AccountTargetingType]
     devOpsAgentInvestigation: NotRequired[DevOpsAgentInvestigationTypeDef]
+
+class GetResilienceScoreRequestTypeDef(TypedDict):
+    serviceArn: str
+    signals: NotRequired[ScoringSignalsTypeDef]
+    scoreThresholds: NotRequired[ScoreThresholdsTypeDef]
+
+class PutScoringConfigurationRequestTypeDef(TypedDict):
+    status: EnablementStatusType
+    scope: ScoringConfigurationScopeType
+    signals: NotRequired[ScoringSignalsTypeDef]
+    scoreThresholds: NotRequired[ScoreThresholdsTypeDef]
+
+class ScoringConfigurationTypeDef(TypedDict):
+    status: EnablementStatusType
+    scope: NotRequired[ScoringConfigurationScopeType]
+    source: NotRequired[ScoringConfigurationSourceType]
+    signals: NotRequired[ScoringSignalsTypeDef]
+    scoreThresholds: NotRequired[ScoreThresholdsTypeDef]
+    updatedAt: NotRequired[datetime]
+
+class ResilienceScoreTypeDef(TypedDict):
+    score: NotRequired[float]
+    band: NotRequired[ScoreBandType]
+    signals: NotRequired[list[ScoreSignalTypeDef]]
 
 class ServiceEventTypeDef(TypedDict):
     eventId: str
@@ -2170,22 +2308,6 @@ class ListPolicyEventsResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
 
-class CreateServiceResponseTypeDef(TypedDict):
-    service: ServiceTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class GetServiceResponseTypeDef(TypedDict):
-    service: ServiceTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class ImportAppResponseTypeDef(TypedDict):
-    service: ServiceTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class UpdateServiceResponseTypeDef(TypedDict):
-    service: ServiceTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
 class CreateServiceRequestTypeDef(TypedDict):
     name: str
     regions: Sequence[str]
@@ -2215,6 +2337,47 @@ class GetTestRunResponseTypeDef(TypedDict):
     testRun: TestRunTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
+class GetScoringConfigurationResponseTypeDef(TypedDict):
+    scoringConfiguration: ScoringConfigurationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class PutScoringConfigurationResponseTypeDef(TypedDict):
+    scoringConfiguration: ScoringConfigurationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetResilienceScoreResponseTypeDef(TypedDict):
+    serviceArn: str
+    resilienceScore: ResilienceScoreTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class ServiceTypeDef(TypedDict):
+    serviceArn: str
+    name: str
+    description: NotRequired[str]
+    associatedSystems: NotRequired[list[AssociatedSystemOutputTypeDef]]
+    policyArn: NotRequired[str]
+    regions: NotRequired[list[str]]
+    permissionModel: NotRequired[PermissionModelOutputTypeDef]
+    dependencyDiscovery: NotRequired[DependencyDiscoveryConfigTypeDef]
+    effectivePolicyValues: NotRequired[EffectivePolicyValuesTypeDef]
+    achievability: NotRequired[AchievabilityTypeDef]
+    reportConfiguration: NotRequired[ServiceReportConfigurationOutputTypeDef]
+    kmsKeyId: NotRequired[str]
+    tags: NotRequired[dict[str, str]]
+    estimatedAssessmentCost: NotRequired[AssessmentCostTypeDef]
+    resourceDiscovery: NotRequired[ResourceDiscoveryStatusTypeDef]
+    assessmentStatus: NotRequired[AssessmentStatusType]
+    rerunAssessment: NotRequired[bool]
+    openFindingsCount: NotRequired[int]
+    resolvedFindingsCount: NotRequired[int]
+    organizationId: NotRequired[str]
+    ouId: NotRequired[str]
+    accountId: NotRequired[str]
+    devOpsAgentConfiguration: NotRequired[DevOpsAgentConfigurationViewTypeDef]
+    resilienceScore: NotRequired[ResilienceScoreTypeDef]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+
 class ListServiceEventsResponseTypeDef(TypedDict):
     events: list[ServiceEventTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -2232,6 +2395,22 @@ class SystemEventMetadataTypeDef(TypedDict):
     systemPolicyDisassociated: NotRequired[SystemPolicyDisassociatedMetadataTypeDef]
 
 EksSourceUnionTypeDef = Union[EksSourceTypeDef, EksSourceOutputTypeDef]
+
+class CreateServiceResponseTypeDef(TypedDict):
+    service: ServiceTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetServiceResponseTypeDef(TypedDict):
+    service: ServiceTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class ImportAppResponseTypeDef(TypedDict):
+    service: ServiceTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateServiceResponseTypeDef(TypedDict):
+    service: ServiceTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class SystemEventDetailsTypeDef(TypedDict):
     title: str

@@ -1,5 +1,5 @@
 import base64
-from typing import TYPE_CHECKING, Any, Collection, Optional, Union, cast
+from typing import TYPE_CHECKING, Any, Collection, NamedTuple, Optional, Union, cast
 
 from pydantic.plugin._schema_validator import (
     PluggableSchemaValidator,
@@ -15,7 +15,28 @@ from ormar.models.mixins import AliasMixin
 from ormar.models.mixins.relation_mixin import RelationMixin
 
 if TYPE_CHECKING:  # pragma: no cover
-    from ormar import ForeignKeyField, Model
+    from ormar import BaseField, ForeignKeyField, Model
+
+
+class SaveLayout(NamedTuple):
+    """
+    Fields of a model the preparation of each saved row looks at, computed
+    once per class (``SavePrepareMixin.save_layout``).
+
+    :ivar default_fields: ``(name, field)`` of the fields with a python default
+    :ivar server_default_fields: names of the fields with a server default
+    :ivar base64_fields: names of the bytes fields represented as base64 str
+    :ivar column_relations: names of the relations stored in columns of the
+        model (foreign keys)
+    :ivar columnless_relations: names of the relations without a column of
+        the model (reverse and many to many relations)
+    """
+
+    default_fields: tuple[tuple[str, "BaseField"], ...]
+    server_default_fields: tuple[str, ...]
+    base64_fields: frozenset[str]
+    column_relations: tuple[str, ...]
+    columnless_relations: tuple[str, ...]
 
 
 class SavePrepareMixin(RelationMixin, AliasMixin):
@@ -27,10 +48,12 @@ class SavePrepareMixin(RelationMixin, AliasMixin):
         _json_fields: set[str]
         _bytes_fields: set[str]
         _onupdate_fields: set[str]
+        _save_layout: Optional[SaveLayout]
         __pydantic_core_schema__: CoreSchema
         __ormar_fields_validators__: Optional[
             dict[str, Union[SchemaValidator, PluggableSchemaValidator]]
         ]
+        __ormar_dict_row_fields__: Optional[tuple[frozenset[str], tuple[str, ...]]]
 
     @classmethod
     def prepare_model_to_save(cls, new_kwargs: dict) -> dict:
@@ -50,10 +73,91 @@ class SavePrepareMixin(RelationMixin, AliasMixin):
         new_kwargs = cls._remove_pk_from_kwargs(new_kwargs)
         new_kwargs = cls._remove_not_ormar_fields(new_kwargs)
         new_kwargs = cls.substitute_models_with_pks(new_kwargs)
+        return cls._prepare_column_values(new_kwargs=new_kwargs)
+
+    @classmethod
+    def prepare_dict_to_save(cls, values: dict) -> dict:
+        """
+        Validates a row passed to ``bulk_create`` as a dictionary of field names
+        and returns it by column name, like ``prepare_model_to_save`` returns
+        the row of a model, without building the model.
+
+        The values are validated by their field validators and stored as they
+        convert them (``update()`` keeps the passed values), foreign keys take
+        the related model, a
+        dictionary with its pk or the pk itself, and missing fields get their
+        defaults. Model validators are not run::
+
+            Book.prepare_dict_to_save(values={"title": "t", "author": 1})
+            # -> {"title": "t", "author": 1, "year": None}
+
+        :raises QueryDefinitionError: for a field the model does not store in
+            its table (unknown, reverse or many to many relation)
+        :raises ModelPersistenceError: for a missing required field or primary
+            key part
+        :raises ValidationError: for a value its field rejects
+        :param values: values of the row by field name
+        :type values: dict
+        :return: values of the row by column name
+        :rtype: dict
+        """
+        stored_fields, required_fields = cls._dict_row_fields()
+        unknown = [name for name in values if name not in stored_fields]
+        if unknown:
+            raise QueryDefinitionError(
+                f"bulk_create rows name fields {cls.__name__} does not store in "
+                f"its table: {unknown}"
+            )
+        missing = [name for name in required_fields if name not in values]
+        if missing:
+            raise ModelPersistenceError(
+                f"bulk_create rows miss required fields of {cls.__name__}: {missing}"
+            )
+        new_kwargs = cls.validate_update_values(values, use_validated=True)
+        new_kwargs = cls._remove_pk_from_kwargs(new_kwargs)
+        row = cls._prepare_column_values(new_kwargs=new_kwargs)
+        cls._verify_key_parts_set(row=row)
+        return row
+
+    @classmethod
+    def _dict_row_fields(cls) -> tuple[frozenset[str], tuple[str, ...]]:
+        """
+        Returns the names of the fields a ``bulk_create`` dictionary row may
+        set (fields stored in the model's own table) and of the required ones
+        among them, computed once per class.
+
+        :return: names of the stored fields and of the required fields
+        :rtype: tuple[frozenset[str], tuple[str, ...]]
+        """
+        if cls.__ormar_dict_row_fields__ is not None:
+            return cls.__ormar_dict_row_fields__
+        stored_fields = frozenset(
+            (cls.extract_db_own_fields() - cls.extract_through_names())
+            | cls._extract_db_related_names()
+        )
+        required_fields = tuple(
+            name
+            for name, info in cls.model_fields.items()  # type: ignore[attr-defined]
+            if name in stored_fields and info.is_required()
+        )
+        cls.__ormar_dict_row_fields__ = (stored_fields, required_fields)
+        return cls.__ormar_dict_row_fields__
+
+    @classmethod
+    def _prepare_column_values(cls, new_kwargs: dict) -> dict:
+        """
+        Populates the default values of a row about to be inserted, converts
+        bytes represented as strings back and translates field names into
+        column names.
+
+        :param new_kwargs: values of the row by field name
+        :type new_kwargs: dict
+        :return: values of the row by column name
+        :rtype: dict
+        """
         new_kwargs = cls.populate_default_values(new_kwargs)
         new_kwargs = cls.reconvert_str_to_bytes(new_kwargs)
-        new_kwargs = cls.translate_columns_to_aliases(new_kwargs)
-        return new_kwargs
+        return cls.translate_columns_to_aliases(new_kwargs)
 
     @classmethod
     def prepare_model_to_update(cls, new_kwargs: dict) -> dict:
@@ -68,6 +172,36 @@ class SavePrepareMixin(RelationMixin, AliasMixin):
         new_kwargs = cls.reconvert_str_to_bytes(new_kwargs)
         new_kwargs = cls.translate_columns_to_aliases(new_kwargs)
         return new_kwargs
+
+    @classmethod
+    def _verify_key_parts_set(cls, row: dict[str, Any]) -> None:
+        """
+        Checks that every primary key column the database does not generate
+        is set before an insert.
+
+        :raises ModelPersistenceError: if a key part is missing
+        :param row: values about to be inserted, by column name
+        :type row: dict[str, Any]
+        """
+        key = cls.ormar_config.pk
+        if key.autoincrement:
+            return
+        model_fields = cls.ormar_config.model_fields
+        missing: list[str] = []
+        for column in key.column_aliases():
+            owners = [
+                name
+                for name in cls.get_field_names_of_column(column=column)
+                if name in key.fields
+            ]
+            if row.get(column) is None and all(
+                model_fields[name].server_default is None for name in owners
+            ):
+                missing.extend(name for name in owners if name not in missing)
+        if missing:
+            raise ModelPersistenceError(
+                f"{cls.__name__} primary key parts must be set before saving: {missing}"
+            )
 
     @classmethod
     def _remove_not_ormar_fields(cls, new_kwargs: dict) -> dict:
@@ -122,20 +256,22 @@ class SavePrepareMixin(RelationMixin, AliasMixin):
         :return: dictionary of model that is about to be saved
         :rtype: dict
         """
+        if not cls.extract_related_names():
+            return model_dict
+        layout = cls.save_layout()
+        # reverse and many to many relations have no column, like in save()
+        for field in layout.columnless_relations:
+            model_dict.pop(field, None)
+        model_fields = cls.ormar_config.model_fields
         relation_values: dict[str, dict[str, Any]] = {}
-        for field in cls.extract_related_names():
+        for field in layout.column_relations:
+            target_field = cast("ForeignKeyField", model_fields[field])
             field_value = model_dict.get(field, None)
             if field_value is None and field in model_dict:
-                cls._expand_missing_relation(
-                    model_dict=model_dict,
-                    field_name=field,
-                    relation_values=relation_values,
-                )
+                # a missing foreign key sets all its columns to None (a column
+                # it shares with other fields keeps their value)
+                relation_values[field] = target_field.link.values_for(related=None)
             elif field_value is not None:
-                target_field = cast(
-                    "ForeignKeyField", cls.ormar_config.model_fields[field]
-                )
-                target_key = target_field.to.ormar_config.pk
                 if isinstance(field_value, ormar.Model):  # pragma: no cover
                     values = target_field.link.values_for(related=field_value)
                     if None in values.values():
@@ -144,10 +280,6 @@ class SavePrepareMixin(RelationMixin, AliasMixin):
                             f"model without pk set!"
                         )
                     relation_values[field] = values
-                elif isinstance(field_value, list) and field_value:
-                    model_dict[field] = [
-                        target_key.value_from(data=target) for target in field_value
-                    ]
                 elif isinstance(field_value, dict) and field_value:
                     relation_values[field] = target_field.link.values_for(
                         related=field_value
@@ -156,33 +288,6 @@ class SavePrepareMixin(RelationMixin, AliasMixin):
                     model_dict.pop(field, None)
         cls.merge_relation_values(target=model_dict, relation_values=relation_values)
         return model_dict
-
-    @classmethod
-    def _expand_missing_relation(
-        cls,
-        model_dict: dict,
-        field_name: str,
-        relation_values: dict[str, dict[str, Any]],
-    ) -> None:
-        """
-        A missing foreign key sets all its columns to ``None`` (a column it
-        shares with other fields keeps their value), a missing reverse
-        relation (one-to-one) is dropped, as it has no column.
-
-        :param model_dict: dictionary of the model that is about to be saved
-        :type model_dict: dict
-        :param field_name: name of the relation field holding ``None``
-        :type field_name: str
-        :param relation_values: values of the foreign keys by name, filled in
-        :type relation_values: dict[str, dict[str, Any]]
-        """
-        field = cls.ormar_config.model_fields[field_name]
-        if not field.kind.holds_columns:
-            model_dict.pop(field_name)
-            return
-        relation_values[field_name] = cast("ForeignKeyField", field).link.values_for(
-            related=None
-        )
 
     @classmethod
     def reconvert_str_to_bytes(cls, model_dict: dict) -> dict:
@@ -195,17 +300,16 @@ class SavePrepareMixin(RelationMixin, AliasMixin):
         :return: dictionary of model that is about to be saved
         :rtype: dict
         """
-        bytes_base64_fields = {
-            name
-            for name, field in cls.ormar_config.model_fields.items()
-            if field.represent_as_base64_str
-        }
-        for key, value in model_dict.items():
-            if key in cls._bytes_fields and isinstance(value, str):
+        if not cls._bytes_fields:
+            return model_dict
+        base64_fields = cls.save_layout().base64_fields
+        for key in cls._bytes_fields:
+            value = model_dict.get(key)
+            if isinstance(value, str):
                 model_dict[key] = (
-                    value.encode("utf-8")
-                    if key not in bytes_base64_fields
-                    else base64.b64decode(value)
+                    base64.b64decode(value)
+                    if key in base64_fields
+                    else value.encode("utf-8")
                 )
         return model_dict
 
@@ -273,6 +377,53 @@ class SavePrepareMixin(RelationMixin, AliasMixin):
             model.__dict__.update(values)
 
     @classmethod
+    def save_layout(cls) -> SaveLayout:
+        """
+        Returns the fields the preparation of each saved row looks at,
+        computed once per class and kept in the class' own ``__dict__``, so a
+        model inheriting the fields builds its own layout. Dropped with the
+        column caches (``reset_column_caches``) and the relation caches
+        (``reset_relation_caches``), when the fields of the model change::
+
+            Book.save_layout().server_default_fields  # -> ("created",)
+
+        :return: fields with defaults and bytes fields stored as base64
+        :rtype: SaveLayout
+        """
+        layout = cls.__dict__.get("_save_layout")
+        if layout is None:
+            model_fields = cls.ormar_config.model_fields
+            layout = SaveLayout(
+                default_fields=tuple(
+                    (field_name, field)
+                    for field_name, field in model_fields.items()
+                    if field.has_default(use_server=False)
+                ),
+                server_default_fields=tuple(
+                    field_name
+                    for field_name, field in model_fields.items()
+                    if field.server_default is not None
+                ),
+                base64_fields=frozenset(
+                    field_name
+                    for field_name, field in model_fields.items()
+                    if field.represent_as_base64_str
+                ),
+                column_relations=tuple(
+                    field_name
+                    for field_name in cls.extract_ordered_related_names()
+                    if model_fields[field_name].kind.holds_columns
+                ),
+                columnless_relations=tuple(
+                    field_name
+                    for field_name in cls.extract_ordered_related_names()
+                    if not model_fields[field_name].kind.holds_columns
+                ),
+            )
+            type.__setattr__(cls, "_save_layout", layout)
+        return cast(SaveLayout, layout)
+
+    @classmethod
     def populate_default_values(cls, new_kwargs: dict) -> dict:
         """
         Receives dictionary of model that is about to be saved and populates the default
@@ -284,14 +435,13 @@ class SavePrepareMixin(RelationMixin, AliasMixin):
         :return: dictionary of model that is about to be saved
         :rtype: dict
         """
-        for field_name, field in cls.ormar_config.model_fields.items():
-            if field_name not in new_kwargs and field.has_default(use_server=False):
+        layout = cls.save_layout()
+        for field_name, field in layout.default_fields:
+            if field_name not in new_kwargs:
                 new_kwargs[field_name] = field.get_default()
-            # clear fields with server_default set as None
-            if (
-                field.server_default is not None
-                and new_kwargs.get(field_name, None) is None
-            ):
+        # clear fields with server_default set as None
+        for field_name in layout.server_default_fields:
+            if new_kwargs.get(field_name) is None:
                 new_kwargs.pop(field_name, None)
         return new_kwargs
 
@@ -324,7 +474,9 @@ class SavePrepareMixin(RelationMixin, AliasMixin):
         return new_kwargs
 
     @classmethod
-    def validate_update_values(cls, new_kwargs: dict) -> dict:
+    def validate_update_values(
+        cls, new_kwargs: dict, use_validated: bool = False
+    ) -> dict:
         """
         Receives dictionary of values about to be set by a queryset update,
         validates them and converts them into column values, the same way
@@ -334,10 +486,15 @@ class SavePrepareMixin(RelationMixin, AliasMixin):
           pk itself and are replaced with the validated pk value
         * json fields accept a json string or a value to be dumped and are
           replaced with the parsed value
-        * other fields are validated with their own validators
+        * other fields are validated with their own validators, and keep the
+          passed value unless ``use_validated`` is set (bytes fields always keep
+          it, ``reconvert_str_to_bytes`` converts them)
 
         :param new_kwargs: dictionary of values about to be used for the update
         :type new_kwargs: dict
+        :param use_validated: replace other values with the validated ones,
+            as a model holds them (``bulk_create`` dictionary rows)
+        :type use_validated: bool
         :return: dictionary of column values about to be used for the update
         :rtype: dict
         """
@@ -353,9 +510,18 @@ class SavePrepareMixin(RelationMixin, AliasMixin):
             elif key in cls._json_fields:
                 validated[key] = validators[key].validate_python(encode_json(value))
             else:
-                if key in validators:
+                converted = (
                     validators[key].validate_python(value)
-                validated[key] = value
+                    if key in validators
+                    else value
+                )
+                # bytes are converted by ``reconvert_str_to_bytes``, the validator
+                # of a base64 field does not decode it
+                validated[key] = (
+                    converted
+                    if use_validated and key not in cls._bytes_fields
+                    else value
+                )
         cls.merge_relation_values(target=validated, relation_values=related_values)
         return validated
 

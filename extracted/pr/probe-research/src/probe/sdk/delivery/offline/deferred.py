@@ -3,8 +3,6 @@ follow as `local:<key>`, and the outbox's own drain creates it and sends them on
 
 from __future__ import annotations
 
-import contextlib
-import contextvars
 import json
 import os
 import re
@@ -12,13 +10,16 @@ import sys
 import threading
 import weakref
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from ... import errors
 from ....foundation.durable.durable import now_iso, write_text_atomic
 from ...client import FROM_ENV, RunHome, print_notice, resolve_run_home
+from ...artifact.storage_handlers.multipart import FEATURE as MULTIPART_FEATURE
+from ...run.run import Run
 from ..journal.journal import Journal
 from ..journal.paths import default_root
+from ..ops.awaited import say_home_notes
 from ..ops.ops import CHILD_CREATE_KIND
 from ..outbox.drainer import Drainer
 from .client import OfflineClient
@@ -54,6 +55,10 @@ class DeferredClient(OfflineClient):
     """An `OfflineClient` over the outbox queue the online client would have written to: no request leaves
     this process (a `local:` path the server cannot read never goes out live); the outbox's drain sends it."""
 
+    #: An offline run's, and a big file's parts: the outbox's drain asks the server it sends to before the first part
+    #: (`multipart_upload._check_server_takes_parts`), so the file is staged and queued, never a pointer (T9.10).
+    DEFERRED_FEATURES = OfflineClient.DEFERRED_FEATURES | {MULTIPART_FEATURE}
+
     def __init__(self, settings: Any, journal: Journal, *, drainer: Drainer) -> None:
         super().__init__(settings, journal)
         self.deferred_drainer = drainer
@@ -85,6 +90,10 @@ class DeferredRun(OfflineRun):
         from ...reads.links import entity_url
 
         return entity_url("run", landed, api_base_url=self._client.settings.base_url)
+
+    #: `Run.snapshot`, unlike an offline run's: its execution record, code bytes and row queue in the outbox
+    #: like every write of this run (T9.11), and land, env_ref included, once its create does.
+    snapshot = Run.snapshot
 
     def _get_close_notice(self, status: str) -> str:
         return (
@@ -129,36 +138,20 @@ class DeferredRun(OfflineRun):
 CREATION_REPLAY_FEATURE = "run_creation_key"
 
 
-#: Set while a caller opens a run that must not be deferred (`refuse_deferred_create`).
-_IS_DEFERRAL_REFUSED: contextvars.ContextVar[bool] = contextvars.ContextVar("probe_deferral_refused", default=False)
-
-
-@contextlib.contextmanager
-def refuse_deferred_create() -> Iterator[None]:
-    """Inside it, a run create Probe does not answer raises, as before T9.8, instead of opening deferred. For an
-    adapter whose workers cannot join a `local:` run yet (Ray workers need a run token Probe mints: PR5); it then
-    switches itself off rather than open a run its workers record nothing to."""
-    token = _IS_DEFERRAL_REFUSED.set(True)
-    try:
-        yield
-    finally:
-        _IS_DEFERRAL_REFUSED.reset(token)
-
-
 def is_deferrable(exc: BaseException, client: Any) -> bool:
     """Whether a failed run create may open the run deferred (D1): Probe did not answer (unreachable, a 5xx, 408 or
     429), and the create did not come back (a second run would be wrong). A create that may have landed is resent
     only to a server this client already knows replays it by its 0268 key: an older one would make a second run.
-    Never inside `refuse_deferred_create`."""
+    Never after Probe refused the create (a 409 whose resume or rewind then failed: that reopen may have landed)."""
     from ..sender.resend_rule import is_queueable
     from ..transport.failures import outcome_unknown
 
-    if _IS_DEFERRAL_REFUSED.get() or not is_queueable(exc):
+    if not is_queueable(exc):
         return False
     sent = getattr(client, "_last_run_create", None)
     if not isinstance(sent, dict):
         return True  # no create went out: nothing of it can have landed
-    if sent.get("landed"):
+    if sent.get("landed") or sent.get("refused"):
         return False
     known = getattr(client, "_server_features_cache", None)
     return not outcome_unknown(exc) or (known is not None and CREATION_REPLAY_FEATURE in known)
@@ -181,7 +174,8 @@ def get_known_run_id(ref: str, queue: str | os.PathLike) -> str | None:
 
 
 def open_deferred_run(
-    kw: dict, *, client: Any, sent: dict | None, base: str | os.PathLike | None = None, parent: str | None = None
+    kw: dict, *, client: Any, sent: dict | None, base: str | os.PathLike | None = None, parent: str | None = None,
+    waits_for: str | None = None,
 ) -> DeferredRun:
     """Open the run ``probe.init()``, `probe exec`, `run child` or `run fork` could not create: Probe did not answer
     (D1) and nothing came back. ``client``: the online client that tried; ``sent``: the create it sent and got no
@@ -193,6 +187,7 @@ def open_deferred_run(
     liveness = {k: kw.pop(k, None) for k in _LIVENESS_FIELDS}
     if liveness["awaiting_attach"] or ((sent or {}).get("body") or {}).get("awaiting_attach"):
         raise errors.ValidationError("a hand-off's job joins with a token only Probe can mint")
+    _settle_as_retry(kw, sent)
     on_conflict, sent_body = _check_offline_conflict(kw, sent, fallback=True)
     settings = client.settings
     started_at = now_iso()
@@ -240,12 +235,31 @@ def open_deferred_run(
     from probe.sdk.diagnostics import mark_run_opened_during
 
     mark_run_opened_during(run)  # opened inside init's `except`: that error is not its death
+    # `waits_for`: Probe answers, but the run's project or experiment create waits in this outbox (#6849 R3-2).
     _say(
-        f"probe: Probe could not be reached; run {ref} records into the outbox at {journal.dir} and is created, "
-        "with everything it logs, once Probe answers"
+        f"probe: {waits_for or 'Probe could not be reached'}; run {ref} records into the outbox at {journal.dir} and "
+        f"is created, with everything it logs, once {'that create lands' if waits_for else 'Probe answers'}"
     )
     print_notice(run_home, None)
     return run
+
+
+def _settle_as_retry(kw: dict, sent: dict | None) -> None:
+    """E7: a deferred create never reopens a run. ``auto`` (the default), ``resume`` and ``Rewind(step)`` become
+    ``supersede``: a run of the same ``external_id`` opens as a retry of it (``<id>-rN``, linked) once Probe answers.
+    A reopen landing hours later could fence a newer attempt's live writer, and a Rewind deletes points (D9)."""
+    from ...client import Rewind
+
+    on_conflict = kw.get("on_conflict")
+    if on_conflict not in (None, "auto", "resume") and not isinstance(on_conflict, Rewind):
+        return
+    external_id = kw.get("external_id") or ((sent or {}).get("body") or {}).get("external_id")
+    kw["on_conflict"] = "supersede" if external_id is not None else None
+    if external_id is not None:
+        _say(
+            f"probe: Probe could not be reached, so a run of {external_id!r} is not resumed or rewound: this attempt "
+            f"opens as a retry of it ({external_id}-rN, linked to it) once Probe answers"
+        )
 
 
 def read_deferred_manifest(ref: str, base: str | os.PathLike | None = None) -> dict | None:
@@ -350,6 +364,7 @@ def _watch_for_landing(run_ref: weakref.ref, stop: threading.Event, client: Defe
                 wait = LANDING_POLL_SECONDS
                 continue
             landed = str(entry["id"])
+            say_home_notes(entry)  # where it went, when its home was taken meanwhile (review of #6849 R6-1)
             run = run_ref()
             if run is None:
                 return

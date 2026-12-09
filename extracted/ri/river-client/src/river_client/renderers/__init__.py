@@ -57,6 +57,7 @@ from river_client.renderers.deepseek import (
     parse_deepseek_content_blocks,
     strip_deepseek_thinking_from_text,
 )
+from river_client.renderers.ergo import ErgoRenderer, parse_ergo_content_blocks
 from river_client.renderers.glm52 import Glm52Renderer
 from river_client.renderers.glm53_text import Glm53Renderer
 from river_client.renderers.nemotron import Nemotron35Renderer, NemotronSuperVLRenderer
@@ -74,6 +75,13 @@ from river_client.renderers.qwen3 import (
     Qwen35Renderer,
 )
 from river_client.renderers.qwen3_vl import Qwen35VLRenderer
+from river_client.renderers.qwen4 import (
+    QWEN4_REASONING_EFFORT_INSTRUCTIONS,
+    Qwen4Renderer,
+    Qwen4VLRenderer,
+    parse_qwen4_content_blocks,
+    parse_qwen4_response_ids,
+)
 from river_client.renderers.ripple import RippleRenderer, parse_ripple_content_blocks
 
 
@@ -111,6 +119,11 @@ def _is_qwen38_template(name_lower: str) -> bool:
     return "qwen3.8" in name_lower or "qwen3_8" in name_lower
 
 
+def _is_qwen4(name_lower: str) -> bool:
+    """Detect Qwen4 checkpoints (``Qwen/Qwen4-35B-A3B`` and aliases)."""
+    return _has_joined_segments(name_lower, "qwen4")
+
+
 def _is_kimi(name_lower: str) -> bool:
     """Detect Kimi K2.x checkpoints by segment-anchored name matching.
 
@@ -132,10 +145,8 @@ def _is_kimi(name_lower: str) -> bool:
 
 
 def _is_kimi_k3(name_lower: str) -> bool:
-    segments = re.split(r"[^a-z0-9]+", name_lower)
-    return "kimik3" in segments or any(
-        segments[index : index + 2] == ["kimi", "k3"]
-        for index in range(len(segments) - 1)
+    return _has_joined_segments(name_lower, "kimik3") or _has_joined_segments(
+        name_lower, "kimik31"
     )
 
 
@@ -198,6 +209,16 @@ def _is_muse_spark(name_lower: str) -> bool:
         segments[index : index + 2] == ["muse", "spark"]
         for index in range(len(segments) - 1)
     )
+
+
+def _is_ergo(name_lower: str) -> bool:
+    """Detect Amazon Ergo checkpoints (``Amazon-FMR/Ergo`` and its aliases).
+
+    Anchored to alphanumeric segments so unrelated words such as
+    ``org/ergonomic-model`` never match.
+    """
+    segments = [segment for segment in re.split(r"[^a-z0-9]+", name_lower) if segment]
+    return "ergo" in segments
 
 
 def get_renderer(
@@ -306,6 +327,18 @@ def get_renderer(
             strip_thinking_from_history=bool(strip_thinking_from_history),
         )
 
+    if _is_qwen4(name_lower):
+        return Qwen4VLRenderer(
+            tokenizer,
+            thinking=thinking,
+            reasoning_effort=reasoning_effort,
+            strip_thinking_from_history=(
+                False
+                if strip_thinking_from_history is None
+                else strip_thinking_from_history
+            ),
+        )
+
     if reasoning_effort is not None and not (
         is_qwen38 or is_k3 or is_glm53 or is_dsv41
     ):
@@ -314,6 +347,17 @@ def get_renderer(
             f"Qwen3.8, GLM-5.2, GLM-5.3 Flash, Kimi K3 and DeepSeek V4.1 chat "
             f"templates define it; Qwen3.5/3.6, Kimi K2 and DeepSeek V4 have no "
             f"equivalent control, so setting it here would be silently dropped."
+        )
+
+    if _is_ergo(name_lower):
+        return ErgoRenderer(
+            tokenizer,
+            thinking=True if thinking is None else thinking,
+            strip_thinking_from_history=(
+                False
+                if strip_thinking_from_history is None
+                else strip_thinking_from_history
+            ),
         )
 
     if "nemotron-3.5-lightning" in name_lower or "nemotron-3.5-super-vl" in name_lower:
@@ -430,6 +474,7 @@ __all__ = [
     "UnparsedToolCall",
     # Concrete renderers
     "DeepSeekV4Renderer",
+    "ErgoRenderer",
     "Glm53FlashRenderer",
     "Glm52Renderer",
     "Glm53Renderer",
@@ -439,14 +484,20 @@ __all__ = [
     "KimiK3Renderer",
     "MuseSparkRenderer",
     "QWEN38_REASONING_EFFORT_INSTRUCTIONS",
+    "QWEN4_REASONING_EFFORT_INSTRUCTIONS",
     "Qwen35DisableThinkingRenderer",
     "Qwen35Renderer",
     "Qwen35VLRenderer",
+    "Qwen4Renderer",
+    "Qwen4VLRenderer",
     "RippleRenderer",
     "dsml_tools_block",
     "parse_deepseek_content_blocks",
+    "parse_ergo_content_blocks",
     "parse_glm53_content_blocks",
     "parse_kimi_k2_content_blocks",
+    "parse_qwen4_content_blocks",
+    "parse_qwen4_response_ids",
     "parse_ripple_content_blocks",
     "strip_deepseek_thinking_from_text",
     # Factory

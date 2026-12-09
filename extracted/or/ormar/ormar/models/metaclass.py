@@ -3,6 +3,7 @@ import sys
 import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union, cast
+from weakref import ProxyTypes
 
 import pydantic
 import sqlalchemy
@@ -28,6 +29,7 @@ from ormar.models.descriptors import (
 )
 from ormar.models.descriptors.descriptors import BytesDescriptor
 from ormar.models.helpers import (
+    apply_not_null_defaults,
     building_schemas,
     check_required_config_parameters,
     config_field_not_set,
@@ -46,6 +48,7 @@ from ormar.models.ormar_config import OrmarConfig
 from ormar.models.quick_access_views import quick_access_set
 from ormar.queryset import FieldAccessor, QuerySet
 from ormar.queryset.field_accessor import key_accessor
+from ormar.relations.utils import referent
 from ormar.signals import Signal
 
 if TYPE_CHECKING:  # pragma no cover
@@ -72,9 +75,11 @@ def add_cached_properties(new_model: type["Model"]) -> None:
     """
     new_model._quick_access_fields = quick_access_set
     new_model._related_names = None
+    new_model._ordered_related_names = None
     new_model._through_names = None
     new_model._related_fields = None
     new_model._related_field_map = None
+    new_model._referenced_fields = None
     new_model._json_fields = set()
     new_model._loaded_json_fields = set()
     new_model._bytes_fields = set()
@@ -85,6 +90,8 @@ def add_cached_properties(new_model: type["Model"]) -> None:
     new_model._pydantic_field_names = None
     new_model._extra_is_ignore = None
     new_model._allowed_kwarg_names = None
+    new_model._relation_field_names = None
+    new_model._deferred_relation_names = None
 
 
 def add_property_fields(new_model: type["Model"], attrs: dict) -> None:  # noqa: CCR001
@@ -252,7 +259,6 @@ def copy_and_replace_m2m_through_model(  # noqa: CFQ002
     table_name: str,
     parent_fields: dict,
     attrs: dict,
-    ormar_config: OrmarConfig,
     base_class: type["Model"],
 ) -> None:
     """
@@ -279,8 +285,6 @@ def copy_and_replace_m2m_through_model(  # noqa: CFQ002
     :type parent_fields: dict
     :param attrs: new namespace for class being constructed
     :type attrs: dict
-    :param ormar_config: metaclass of currently created model
-    :type ormar_config: OrmarConfig
     """
     if field.through and any(
         through_field.is_relation and not through_field.virtual
@@ -315,6 +319,7 @@ def copy_and_replace_m2m_through_model(  # noqa: CFQ002
         order_by=through_class.ormar_config.orders_by,
         view=through_class.ormar_config.view,
         partial_updates=through_class.ormar_config.partial_updates,
+        tablename_factory=through_class.ormar_config.tablename_factory,
     )
     # a set table keeps the copy from registering one in metadata on creation
     new_config.table = through_class.ormar_config.table
@@ -331,7 +336,7 @@ def copy_and_replace_m2m_through_model(  # noqa: CFQ002
     # create new table with copied columns but remove foreign keys
     # they will be populated later in expanding reverse relation
     # if hasattr(new_config, "table"):
-    new_config.tablename += "_" + ormar_config.tablename
+    new_config.tablename += "_" + table_name
     new_config.table = None  # type: ignore
     new_config.model_fields = {
         name: field
@@ -421,10 +426,8 @@ def copy_data_from_parent_model(  # noqa: CCR001
             raise ModelDefinitionError(
                 f"Model {curr_class.__name__} declared without ormar_config"
             )
-        table_name = (
-            ormar_config.tablename
-            if hasattr(ormar_config, "tablename") and ormar_config.tablename
-            else attrs.get("__name__", "").lower() + "s"
+        table_name = ormar_config.resolve_tablename(
+            class_name=attrs.get("__name__", "")
         )
         for field_name, field in base_class.ormar_config.model_fields.items():
             if field.is_multi:
@@ -435,7 +438,6 @@ def copy_data_from_parent_model(  # noqa: CCR001
                     table_name=table_name,
                     parent_fields=parent_fields,
                     attrs=attrs,
-                    ormar_config=ormar_config,
                     base_class=base_class,  # type: ignore
                 )
 
@@ -638,15 +640,31 @@ def add_field_descriptor(
         setattr(new_model, name, PydanticDescriptor(name=name))
 
 
-def get_serializer() -> Callable:
+def get_serializer(field_name: str) -> Callable:
+    """
+    Build the serializer of a relation field, used by pydantic-core
+    (``TypeAdapter``, a FastAPI ``response_model``), which reads the value
+    from the model's ``__dict__``.
+
+    :param field_name: name of the relation field
+    :type field_name: str
+    :return: wrap serializer of the field
+    :rtype: Callable
+    """
+
     def serialize(
         self: "Model",
         value: Optional["Model"],
         handler: SerializerFunctionWrapHandler,
     ) -> Any:
         """
-        Serialize a value if it's not expired weak reference.
+        Serialize a value if it's not expired weak reference. A weak reference
+        to a dropped parent is read through the relation, which gives the
+        key-only parent it restores (see ``Relation.get``).
         """
+        # ``is_dead_proxy`` inlined for this hot path
+        if type(value) in ProxyTypes and referent(value=value) is None:
+            value = cast(Optional["Model"], self._orm.get(field_name))
         try:
             try:
                 with warnings.catch_warnings():
@@ -724,13 +742,16 @@ class ModelMetaclass(pydantic._internal._model_construction.ModelMetaclass):
                 base_class=base, curr_class=mcs, attrs=attrs, model_fields=model_fields
             )
         if "ormar_config" in attrs:
+            model_fields = apply_not_null_defaults(
+                attrs=attrs, model_fields=model_fields, model_name=name
+            )
             attrs["model_config"]["ignored_types"] = (OrmarConfig,)
             attrs["model_config"]["from_attributes"] = True
             for field_name, field in model_fields.items():
                 if field.is_relation:
                     decorator = field_serializer(
                         field_name, mode="wrap", check_fields=False
-                    )(get_serializer())
+                    )(get_serializer(field_name=field_name))
                     attrs[f"serialize_{field_name}"] = decorator
 
         with building_schemas():

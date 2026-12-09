@@ -52,6 +52,7 @@ import stat
 import textwrap
 import time
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 
 #: Mirrors probe.version_policy.STATE_DIRNAME. Duplicated rather than imported

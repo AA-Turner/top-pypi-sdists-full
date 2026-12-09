@@ -29,8 +29,9 @@ async def open_partial_results(
     the final result: the partial results reach clients before the final result is redacted.
 
     ``None`` without a target, on a retried attempt, which would show the result again, and
-    when the publisher does not open. Once the block returns, the updates not yet sent go out;
-    when it raises, as on a cancellation, they are dropped.
+    when the publisher does not open. When the block ends, the updates not yet sent are dropped:
+    the command's result replaces them one Workflow step later, so sending them would only delay
+    the result.
     """
 
     if target is None or not is_first_activity_attempt():
@@ -45,10 +46,8 @@ async def open_partial_results(
     partial_results = SandboxPartialResults(reporter, redact)
     try:
         yield partial_results
-    except BaseException:
+    finally:
         await reporter.aclose(send_unsent=False)
-        raise
-    await reporter.aclose(send_unsent=True)
 
 
 __all__ = ["command_tool_result_target", "open_partial_results"]

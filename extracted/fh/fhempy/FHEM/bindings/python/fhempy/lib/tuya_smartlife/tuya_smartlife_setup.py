@@ -14,6 +14,7 @@ from tuya_sharing.exceptions import ApiRequestException
 
 import fhempy.lib.fhem as fhem
 import fhempy.lib.utils as utils
+from fhempy.lib.core import notify
 
 from .const import APP_QR_CODE_HEADER, CONF_CLIENT_ID, CONF_SCHEMA
 
@@ -37,6 +38,8 @@ class tuya_smartlife_setup:
         self.hash = fhemdevice.hash
         self._t_devicelist = []
         self._ready = False
+        self.device_manager = None
+        self._closed = False
 
         # init login control
         self.login_control = LoginControl()
@@ -202,6 +205,8 @@ class tuya_smartlife_setup:
         )
 
     async def connect_to_smartlife(self):
+        # set relogin connects again, the old cloud MQTT must not stay open
+        self._stop_mq()
         token_listener = TokenListener(self.logger, self)
         self.device_manager = Manager(
             CONF_CLIENT_ID,
@@ -269,6 +274,18 @@ class tuya_smartlife_setup:
                     await fhem.readingsSingleUpdate(
                         self.hash, "state", "login expired, please use set relogin", 1
                     )
+                    await notify.login_failed(
+                        self.hash,
+                        "Smart Life",
+                        message={
+                            "DE": "Die Geräte werden nicht mehr aktualisiert. "
+                            "Auf der Geräteseite set relogin ausführen und den "
+                            "QR-Code mit der Smart Life App scannen.",
+                            "EN": "Devices are not updated anymore. Run set "
+                            "relogin on the device page and scan the QR code "
+                            "with the Smart Life app.",
+                        },
+                    )
                     return
                 self.logger.error(
                     f"Failed to connect to Smart Life: {exc}, retry in {retry}s"
@@ -290,8 +307,9 @@ class tuya_smartlife_setup:
 
         await self._init_devices()
 
-        await utils.run_blocking(functools.partial(self.device_manager.refresh_mq))
+        await utils.run_blocking(functools.partial(self._start_mq))
         await fhem.readingsSingleUpdateIfChanged(self.hash, "state", "connected", 1)
+        await notify.login_ok(self.hash)
 
     def _generate_qr_code(self, data: str) -> str:
         """Generate a base64 PNG string represent QR Code image of data."""
@@ -315,7 +333,29 @@ class tuya_smartlife_setup:
             )
 
     async def Undefine(self, hash):
-        return
+        # delete, defmod and attr disable: close the cloud MQTT connection,
+        # otherwise its thread keeps running and a new define gets every
+        # event twice
+        self._closed = True
+        self._ready = False
+        self._stop_mq()
+
+    def _start_mq(self):
+        self.device_manager.refresh_mq()
+        if self._closed:
+            # deleted while the MQTT connection was started in this thread
+            self._stop_mq()
+
+    def _stop_mq(self):
+        manager = self.device_manager
+        mq = getattr(manager, "mq", None) if manager is not None else None
+        if mq is None:
+            return
+        manager.mq = None
+        try:
+            mq.stop()
+        except Exception:
+            self.logger.debug("Failed to stop Smart Life MQTT", exc_info=True)
 
     @property
     def ready(self):

@@ -256,6 +256,7 @@ class SuperDocClient:
         watchdog_timeout_ms: int = DEFAULT_WATCHDOG_TIMEOUT_MS,
         default_change_mode: Literal['direct', 'tracked'] | None = None,
         user: UserIdentity | None = None,
+        host_heap_size_mb: int | None = None,
     ) -> None:
         self._runtime = SuperDocSyncRuntime(
             env=env,
@@ -265,6 +266,7 @@ class SuperDocClient:
             watchdog_timeout_ms=watchdog_timeout_ms,
             default_change_mode=default_change_mode,
             user=user,
+            host_heap_size_mb=host_heap_size_mb,
         )
         self._raw_api = _SyncDocApi(self._runtime)
         self._handles: Dict[str, SuperDocDocument] = {}
@@ -397,6 +399,7 @@ class AsyncSuperDocClient:
         stdout_buffer_limit_bytes: int = DEFAULT_STDOUT_BUFFER_LIMIT_BYTES,
         default_change_mode: Literal['direct', 'tracked'] | None = None,
         user: UserIdentity | None = None,
+        host_heap_size_mb: int | None = None,
     ) -> None:
         self._runtime = SuperDocAsyncRuntime(
             env=env,
@@ -408,6 +411,7 @@ class AsyncSuperDocClient:
             stdout_buffer_limit_bytes=stdout_buffer_limit_bytes,
             default_change_mode=default_change_mode,
             user=user,
+            host_heap_size_mb=host_heap_size_mb,
         )
         self._raw_api = _AsyncDocApi(self._runtime)
         self._handles: Dict[str, AsyncSuperDocDocument] = {}

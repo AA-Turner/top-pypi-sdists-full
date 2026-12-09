@@ -69,7 +69,11 @@ typedef struct AMPL_Environment AMPL_ENVIRONMENT;
  * \param env Pointer to the pointer of the AMPL_ENVIRONMENT struct.
  * \param binaryDirectory The directory in which to look for the AMPL binary.
  * \param binaryName The name of the AMPL executable if other than “ampl”.
- * \return 0 on success, non-zero on failure.
+ * \return 0 on success, non-zero on failure. If the environment itself
+ *         could not be allocated, *env is set to NULL. If only the process
+ *         environment could not be read completely, *env is still created,
+ *         holds the variables that could be read, and must be freed with
+ *         AMPL_EnvironmentFree.
  */
 AMPLAPI int AMPL_EnvironmentCreate(AMPL_ENVIRONMENT **env, const char *binaryDirectory, const char *binaryName);
 

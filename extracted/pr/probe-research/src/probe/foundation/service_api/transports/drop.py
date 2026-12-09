@@ -23,7 +23,7 @@ import time
 import uuid
 from collections.abc import Sequence
 
-from .. import paths
+from .. import paths, procid
 from ..service_api import AnswerTimeout, ServiceError
 from ..wire import API_VERSION, MAX_LINE_BYTES, Method, request
 from .folder_watch import FolderWatch
@@ -47,17 +47,9 @@ TAKE_TIMEOUT_S = 60.0
 FALLBACK_LOOK_S = 0.005
 
 
-def get_pid_namespace() -> str:
-    """This process's pid namespace (`pid:[<inode>]`, Linux), so the service finds it from
-    outside a sandbox that has its own; "" elsewhere."""
-    try:
-        return os.readlink("/proc/self/ns/pid")
-    except OSError:
-        return ""
-
-
 def make_request_body(messages: list, answer: str) -> bytes:
-    return json.dumps({"v": DROP_V, "pid": os.getpid(), "pid_ns": get_pid_namespace(), "answer": answer,
+    # Its pid namespace, so the service finds it from outside a sandbox that has its own; "" elsewhere.
+    return json.dumps({"v": DROP_V, "pid": os.getpid(), "pid_ns": procid.get_pid_namespace() or "", "answer": answer,
                        "messages": messages}, separators=(",", ":")).encode("utf-8")
 
 

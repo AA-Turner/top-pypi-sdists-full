@@ -7,6 +7,7 @@ from typing import Any, Callable, Iterator, Mapping, NoReturn, Sequence, Tuple, 
 
 import temporalio.api.common.v1
 import temporalio.client
+import temporalio.common
 import temporalio.worker
 import temporalio.workflow
 from pydantic import TypeAdapter
@@ -25,6 +26,7 @@ from mistralai.workflows.core.execution.child_start_budget import ChildStartBudg
 from mistralai.workflows.core.temporal.utils import TEMPORAL_SCHEDULE_ID_SEARCH_KEY
 from mistralai.workflows.core.utils.contextvars import reset_contextvar
 from mistralai.workflows.core.utils.type_hints import get_type_hints
+from mistralai.workflows.core.workflow_hooks import CARRIED_STATE_HOOK, RESTORE_CARRIED_STATE_HOOK
 from mistralai.workflows.models import PayloadWithContext, WorkflowContext
 from mistralai.workflows.protocol.v1.workflow import CallContextMapping
 
@@ -189,6 +191,14 @@ def _create_workflow_context_with_token() -> WorkflowContext:
 
 
 class WorkflowContextWorkflowOutboundInterceptor(temporalio.worker.WorkflowOutboundInterceptor):
+    def __init__(
+        self,
+        next: temporalio.worker.WorkflowOutboundInterceptor,
+        start_memo: Mapping[str, temporalio.api.common.v1.Payload],
+    ) -> None:
+        super().__init__(next)
+        self._start_memo = start_memo
+
     def _contextualize_args(self, args: Sequence[Any], *, include_token: bool = False) -> Sequence[Any]:
         workflow_context = retrieve_context()
         if workflow_context:
@@ -231,6 +241,15 @@ class WorkflowContextWorkflowOutboundInterceptor(temporalio.worker.WorkflowOutbo
 
     def continue_as_new(self, input: temporalio.worker.ContinueAsNewInput) -> NoReturn:
         input.args = self._contextualize_args(input.args)
+        carried_state = getattr(workflow.instance(), CARRIED_STATE_HOOK, None)
+        if carried_state is not None and input.args and isinstance(input.args[0], PayloadWithContext):
+            # In the input rather than the memo: the memo is copied to visibility and kept by later plain CANs.
+            input.args = [input.args[0].model_copy(update={"carried_state": carried_state()}), *input.args[1:]]
+        if input.memo is not None:
+            # A passed memo replaces the start memo. Entries go back raw, so the codec keeps the
+            # ones abraxas wrote unencoded readable without the encryption key.
+            start_memo = {key: temporalio.common.RawValue(payload) for key, payload in self._start_memo.items()}
+            input.memo = {**start_memo, **input.memo}
         self.next.continue_as_new(input)
 
 
@@ -244,7 +263,9 @@ class WorkflowContextWorkflowInboundInterceptor(temporalio.worker.WorkflowInboun
     """
 
     def init(self, outbound: temporalio.worker.WorkflowOutboundInterceptor) -> None:
-        self.next.init(WorkflowContextWorkflowOutboundInterceptor(outbound))
+        # Snapshot before the run can upsert: upsert_memo mutates info().raw_memo in place.
+        start_memo = dict(outbound.info().raw_memo)
+        self.next.init(WorkflowContextWorkflowOutboundInterceptor(outbound, start_memo))
 
     def _get_child_start_budget(self) -> ChildStartBudget:
         # One budget per workflow run, shared across the entrypoint and signal/update
@@ -262,6 +283,7 @@ class WorkflowContextWorkflowInboundInterceptor(temporalio.worker.WorkflowInboun
         # Create fresh context from workflow.info() - single source of truth for identity
         workflow_context = create_workflow_context()
 
+        carried_state = next((arg.carried_state for arg in input.args if isinstance(arg, PayloadWithContext)), {})
         # Unwrap args — preserve execution_token and extensions from incoming context (set by server)
         incoming_context, input.args = unwrap_contextual_args(input.args)
         if incoming_context:
@@ -289,6 +311,10 @@ class WorkflowContextWorkflowInboundInterceptor(temporalio.worker.WorkflowInboun
             is_child_workflow=workflow_context.parent_workflow_exec_id is not None,
             has_execution_token=workflow_context.execution_token is not None,
         )
+
+        restore_carried_state = getattr(workflow.instance(), RESTORE_CARRIED_STATE_HOOK, None)
+        if restore_carried_state is not None:
+            restore_carried_state(carried_state)
 
         # Execute with context set for activities and streaming
         with define_context(workflow_context), _define_call_context(input.headers):

@@ -285,7 +285,7 @@ mod tests {
 
     fn spawn_schema() -> Value {
         crate::core::features::subagents::tools(
-            true,
+            &crate::core::features::subagents::Mode::enabled().with_conversation_forking(true),
             &crate::core::prompt::PromptSettings::default().agent_tools,
         )
         .into_iter()

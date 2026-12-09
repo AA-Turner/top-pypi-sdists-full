@@ -1,8 +1,8 @@
 Metadata-Version: 2.5
 Name: cmpnd
-Version: 0.141.0
+Version: 0.143.0
 Summary: DSPy observability and deployment SDK for cmpnd
-Project-URL: Source Commit, https://github.com/cmpnd-ai/cmpnd-platform/commit/164e52892cfe1902c9454e52960d02b503721a49
+Project-URL: Source Commit, https://github.com/cmpnd-ai/cmpnd-platform/commit/74f67541be23a6e9e56bfffceef3b5c6f1deeaeb
 Project-URL: Homepage, https://cmpnd.ai
 Author-email: cmpnd <hello@cmpnd.ai>
 License: MIT

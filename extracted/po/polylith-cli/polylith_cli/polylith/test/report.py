@@ -1,10 +1,9 @@
-from typing import List, Set
-from polylith_cli.polylith import info
-from polylith_cli.polylith.reporting import theme
 from rich.console import Console
 from rich.padding import Padding
+from polylith_cli.polylith import info
+from polylith_cli.polylith.reporting import theme
 
-def print_report_summary(projects_data: List[dict], bases: Set[str], components: Set[str], tag: str) -> None:
+def print_report_summary(projects_data: list[dict], bases: set[str], components: set[str], tag: str) -> None:
     console = Console(theme=theme.poly_theme)
     number_of_projects = len(projects_data)
     number_of_components = len(components)
@@ -15,7 +14,7 @@ def print_report_summary(projects_data: List[dict], bases: Set[str], components:
     console.print(f'[comp]Affected components[/]: [data]{number_of_components}[/]')
     console.print(f'[base]Affected bases[/]: [data]{number_of_bases}[/]')
 
-def print_detected_changes(changes: List[str], options: dict):
+def print_detected_changes(changes: list[str], options: dict):
     short = options.get('short', False)
     if not changes:
         return
@@ -26,16 +25,16 @@ def print_detected_changes(changes: List[str], options: dict):
     for item in changes:
         console.print(f'[data]:gear: Changes affecting [/][data]{item}[/]')
 
-def print_projects_affected_by_changes(projects_data: List[dict], options: dict) -> None:
+def print_projects_affected_by_changes(projects_data: list[dict], options: dict) -> None:
     sorted_projects = [p['path'].name for p in projects_data]
     print_detected_changes(sorted_projects, options)
 
-def print_detected_changes_affecting_bricks(bases: Set[str], components: Set[str], options: dict) -> None:
+def print_detected_changes_affecting_bricks(bases: set[str], components: set[str], options: dict) -> None:
     bricks = bases.union(components)
     changes = sorted(bricks)
     print_detected_changes(changes, options)
 
-def print_test_report(projects_data: List[dict], bases: Set[str], components: Set[str], options: dict) -> None:
+def print_test_report(projects_data: list[dict], bases: set[str], components: set[str], options: dict) -> None:
     b = sorted(bases)
     c = sorted(components)
     if not b and (not c):

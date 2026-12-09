@@ -8,7 +8,7 @@ from ..resource import Resource
 import os
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from ....models import (
     ScopedUploadRequest,
     UploadRequest)
@@ -23,7 +23,7 @@ from ...secret_gate import InspectionResult, PreparedUpload, freeze_upload
 
 #: What an artifact hangs off (`anchors.py`, where the lower layers can import
 #: it without this module). Re-exported: `client.Anchor` is the one class.
-from ...artifact.anchors import Anchor  # noqa: E402
+from ...artifact.anchors import Anchor, refuse_team_file_write  # noqa: E402
 
 
 #: Anchors whose upload body is a ``ScopedUploadRequest``. That model is declared
@@ -112,9 +112,9 @@ class ArtifactsMixin:
         """Record a metadata-only (reference) artifact — no bytes uploaded.
 
         Only the three *artifact* anchors have this door. Workspace and shared are
-        file anchors: a file is its bytes, so there is no reference-without-bytes form
-        of one, and the backend declares no such route.
+        file anchors, refused here (the files freeze; a file is its bytes anyway).
         """
+        refuse_team_file_write(anchor)
         if anchor is Anchor.RUN:
             return self.transport.post(f"/v1/runs/{anchor_id}/artifacts", body)
         if anchor is Anchor.EXPERIMENT:
@@ -124,12 +124,7 @@ class ArtifactsMixin:
                 ),
                 anchor_id,
             )
-        if anchor is Anchor.PROJECT:
-            return self.transport.post(f"/v1/projects/{anchor_id}/artifacts", body)
-        raise ValueError(
-            f"{anchor.value} is a file anchor — a file has no metadata-only form; "
-            "upload bytes with upload_file() instead"
-        )
+        return self.transport.post(f"/v1/projects/{anchor_id}/artifacts", body)  # PROJECT: the file anchors refused
 
     def upload_file(
         self,
@@ -162,6 +157,7 @@ class ArtifactsMixin:
         upload; an operator running ``probe artifact add`` wants to be told it failed.
         """
         anchor = Anchor(anchor)
+        refuse_team_file_write(anchor)  # the files freeze: no new workspace or Shared file
         # The caller's `name` is the artifact's relative posix path, and the preview
         # route reads its extension. A caller naming the upload for what it IS
         # ("ckpt") rather than where it came from loses that, so it is restored from
@@ -392,34 +388,17 @@ class ArtifactsMixin:
             }
 
     # -- shared folder ------------------------------------------------------
-    def share_workspace_file(self, artifact_id: str, *, replace: bool = False) -> dict:
-        """Move a workspace file into the team's Shared folder.
+    def share_workspace_file(self, artifact_id: str, *, replace: bool = False) -> NoReturn:
+        """Retired: Shared takes no file moved in (the files freeze). Raises `errors.TeamFilesReadOnly`, sending
+        nothing; kept so a caller gets that answer, not an AttributeError."""
+        refuse_team_file_write(Anchor.SHARED)
+        raise AssertionError("unreachable: Shared is a file anchor")
 
-        A MOVE, not a copy: ownership transfers and the search index is re-keyed in the
-        same transaction, so the file leaves your workspace listing when it lands in
-        Shared.
-
-        A name collision in the destination is a 409 by default — the server never
-        auto-supersedes someone else's file. ``replace=True`` atomically supersedes
-        the prior one, which has to be asked for explicitly.
-        """
-        return self.transport.request(
-            "POST",
-            f"/v1/workspace-files/{artifact_id}/share",
-            params={"replace": replace} if replace else None,
-        ).json()
-
-    def unshare_file(self, artifact_id: str, *, replace: bool = False) -> dict:
-        """Move a Shared file into the server default workspace.
-
-        Uses the oldest existing workspace, creating a Default workspace if needed.
-        Same collision rule as :meth:`share_workspace_file`, in the other direction.
-        """
-        return self.transport.request(
-            "POST",
-            f"/v1/shared/files/{artifact_id}/unshare",
-            params={"replace": replace} if replace else None,
-        ).json()
+    def unshare_file(self, artifact_id: str, *, replace: bool = False) -> NoReturn:
+        """Retired: a workspace takes no file moved in (the files freeze). Raises `errors.TeamFilesReadOnly`,
+        sending nothing."""
+        refuse_team_file_write(Anchor.WORKSPACE)
+        raise AssertionError("unreachable: a workspace is a file anchor")
 
     def download_shared_file(self, artifact_id: str) -> dict:
         """Presigned download URL for a Shared file."""

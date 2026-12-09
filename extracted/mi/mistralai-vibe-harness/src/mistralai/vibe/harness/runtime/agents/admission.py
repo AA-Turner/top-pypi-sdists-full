@@ -114,6 +114,7 @@ async def admit_agent_command(
             result,
             failed_child_turn_id=None if failed_child is None else failed_child.turn_id,
             child_hold=child_hold,
+            agent_paths_logged=binding is None or not binding.seals_content,
         )
     return result, transitions
 

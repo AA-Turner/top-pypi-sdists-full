@@ -34,6 +34,9 @@ class User:
         groups (Union[Unset, List[str]]):
         added_via (Union[Unset, None, UserAddedVia]):
         is_service_account (Union[Unset, bool]):
+        has_instance_account (Union[Unset, bool]): Set by the workspace user list and get: false when the member's email
+            has no account on the instance, so they cannot log in until one is created (or until they first sign in through
+            SSO). Service accounts never have one.
         non_member (Union[Unset, bool]): True when this is a superadmin viewing a workspace they are not a member of
             (is_admin/role reflect the superadmin fallback, not an actual membership).
     """
@@ -53,6 +56,7 @@ class User:
     groups: Union[Unset, List[str]] = UNSET
     added_via: Union[Unset, None, "UserAddedVia"] = UNSET
     is_service_account: Union[Unset, bool] = UNSET
+    has_instance_account: Union[Unset, bool] = UNSET
     non_member: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -82,6 +86,7 @@ class User:
             added_via = self.added_via.to_dict() if self.added_via else None
 
         is_service_account = self.is_service_account
+        has_instance_account = self.has_instance_account
         non_member = self.non_member
 
         field_dict: Dict[str, Any] = {}
@@ -110,6 +115,8 @@ class User:
             field_dict["added_via"] = added_via
         if is_service_account is not UNSET:
             field_dict["is_service_account"] = is_service_account
+        if has_instance_account is not UNSET:
+            field_dict["has_instance_account"] = has_instance_account
         if non_member is not UNSET:
             field_dict["non_member"] = non_member
 
@@ -157,6 +164,8 @@ class User:
 
         is_service_account = d.pop("is_service_account", UNSET)
 
+        has_instance_account = d.pop("has_instance_account", UNSET)
+
         non_member = d.pop("non_member", UNSET)
 
         user = cls(
@@ -175,6 +184,7 @@ class User:
             groups=groups,
             added_via=added_via,
             is_service_account=is_service_account,
+            has_instance_account=has_instance_account,
             non_member=non_member,
         )
 

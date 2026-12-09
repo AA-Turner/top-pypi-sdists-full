@@ -352,6 +352,15 @@ params = [
 ]
 
 [[async_dsss_receiver.methods]]
+name = "configure_reference"
+arg_type = "void"
+return_type = "int"
+status_return = true
+params = [
+    { name = "window_len", type = "size_t" },
+]
+
+[[async_dsss_receiver.methods]]
 name = "configure_lock_raw"
 arg_type = "void"
 return_type = "void"
@@ -417,6 +426,21 @@ type = "int"
 [[async_dsss_receiver.properties]]
 name = "consumed"
 type = "size_t"
+
+# The code-only reference's readback (configure_reference, v25): a mutator's
+# value is seen through what it lands in, so these three are what make
+# window_len, the window's polarity and its found-flag state.
+[[async_dsss_receiver.properties]]
+name = "window_len"
+type = "size_t"
+
+[[async_dsss_receiver.properties]]
+name = "polarity_known"
+type = "int"
+
+[[async_dsss_receiver.properties]]
+name = "polarity"
+type = "int"
 
 # The controller's two levers (docs/design/async-dsss-receiver.md §7.2): which
 # surviving peak of a dwell this receiver takes, and the code phases other

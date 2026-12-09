@@ -109,11 +109,21 @@ def make_dead_letter(
         # The server's own "run not found", told apart from every other 404 (a run token's
         # refusal, a swept upload, R2): those lose writes for our reasons.
         "no_such_run": exc is not None and errors.names_no_such_run(exc),
-        # ...and the server's refusal of the values the caller sent (a malformed name).
-        "invalid_request": exc is not None and errors.names_invalid_request(exc),
+        # ...and the server's refusal of what the caller sent: a malformed name, or a page the page
+        # rules refused for its text (judged on this answer, never an older CLI's stamp).
+        "invalid_request": exc is not None and (errors.names_invalid_request(exc) or _is_page_text_refusal(op, exc)),
         # ...and the server's trash notice: the caller trashed what the write was for.
         "in_trash": exc is not None and errors.is_trash_refusal(exc),
     }
+
+
+def _is_page_text_refusal(op: dict, exc: BaseException) -> bool:
+    """`op_handler.get_page_text_refusal`, imported only for a 422: a training process's other refusals never load it."""
+    if not isinstance(exc, errors.ValidationError) or getattr(exc, "status", None) != 422:
+        return False
+    from probe.sdk.delivery.ops.op_handler import get_page_text_refusal
+
+    return get_page_text_refusal(op, exc) is not None
 
 
 def get_cause_key(record: dict) -> str:

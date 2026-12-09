@@ -235,3 +235,19 @@ fn positions_missing_path_does_not_mint() {
     assert!(!st.success());
     assert!(!corpus.exists());
 }
+
+#[test]
+fn shard_init_refuses_dcache_and_pnfs_paths() {
+    for bad in [
+        "/dcache/readcon_test_should_never_exist",
+        "/pnfs/readcon_test_should_never_exist",
+    ] {
+        let out = bin().args(["shard-init", bad, "--shards", "4"]).output().unwrap();
+        assert!(!out.status.success(), "expected failure for {bad}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("refusing live LMDB ingest"),
+            "unexpected stderr for {bad}: {stderr}"
+        );
+    }
+}

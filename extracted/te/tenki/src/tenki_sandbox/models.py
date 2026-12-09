@@ -525,6 +525,7 @@ class Snapshot:
     name: str | None = None
     workspace_id: str | None = None
     size_bytes: int = 0
+    # May be 0 until durability_state is DURABLE.
     compressed_bytes: int = 0
     memory_bytes: int = 0
     base_image_id: str = ""
@@ -539,6 +540,8 @@ class Snapshot:
     disk_size_gb: int = 0
     raw_image_available: bool = False
     has_runtime_secrets: bool = False
+    # Last upload error; it can be set while durability_state is still DURABLE_CEPH.
+    propagation_error: str = ""
 
 
 @dataclass(frozen=True)

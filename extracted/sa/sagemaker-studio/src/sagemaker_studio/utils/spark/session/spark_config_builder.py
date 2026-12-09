@@ -12,6 +12,7 @@ import logging
 
 from sagemaker_studio.utils._internal import InternalUtils
 from sagemaker_studio.utils.spark.connection_resolver import _ensure_project
+from sagemaker_studio.utils.spark.session.spark_session_manager import region_from_arn
 
 CATALOG_LIMIT = 7
 
@@ -121,11 +122,16 @@ def _get_account_id_from_arn(arn):
     return arn.split(":")[4]
 
 
-def _generate_spark_catalog_spark_configs(account_id):
+def _get_region_from_arn(arn):
+    """Return the Region in ``arn``, or the domain Region if the ARN has none."""
+    return region_from_arn(arn) or _region
+
+
+def _generate_spark_catalog_spark_configs(account_id, region=None):
     return {
         "spark.sql.catalog.spark_catalog": "org.apache.iceberg.spark.SparkSessionCatalog",
         "spark.sql.catalog.spark_catalog.catalog-impl": "org.apache.iceberg.aws.glue.GlueCatalog",
-        "spark.sql.catalog.spark_catalog.client.region": _region,
+        "spark.sql.catalog.spark_catalog.client.region": region or _region,
         "spark.sql.catalog.spark_catalog.glue.account-id": account_id,
         "spark.sql.catalog.spark_catalog.glue.id": account_id,
         "spark.sql.catalog.spark_catalog.glue.lakeformation-enabled": "true",
@@ -155,7 +161,9 @@ def _generate_s3tables_spark_configs(proj):
                     f"{_get_account_id_from_arn(catalog.resource_arn)}"
                 )
                 conf[f"spark.sql.catalog.{catalog_name}.glue.catalog-arn"] = catalog.resource_arn
-                conf[f"spark.sql.catalog.{catalog_name}.client.region"] = _region
+                conf[f"spark.sql.catalog.{catalog_name}.client.region"] = _get_region_from_arn(
+                    catalog.resource_arn
+                )
                 conf[f"spark.sql.catalog.{catalog_name}.glue.lakeformation-enabled"] = "true"
 
                 catalog_count += 1
@@ -183,7 +191,9 @@ def _generate_glue_catalog_spark_configs(proj):
             catalog.resource_arn
         )
         conf[f"spark.sql.catalog.{catalog_name}.glue.catalog-arn"] = catalog.resource_arn
-        conf[f"spark.sql.catalog.{catalog_name}.client.region"] = _region
+        conf[f"spark.sql.catalog.{catalog_name}.client.region"] = _get_region_from_arn(
+            catalog.resource_arn
+        )
         conf[f"spark.sql.catalog.{catalog_name}.glue.lakeformation-enabled"] = "true"
         catalog_count += 1
     return conf
@@ -283,11 +293,11 @@ def _generate_irc_spark_configs(proj):
     return conf
 
 
-def generate_spark_configs(account_id):
+def generate_spark_configs(account_id, region=None):
     """Generate base Spark properties shared across all backends."""
     spark_props = DEFAULT_SPARK_PROPS.copy()
     proj = _ensure_project()
-    spark_props.update(_generate_spark_catalog_spark_configs(account_id))
+    spark_props.update(_generate_spark_catalog_spark_configs(account_id, region))
     spark_props.update(_generate_s3tables_spark_configs(proj))
     spark_props.update(_generate_glue_catalog_spark_configs(proj))
     spark_props.update(_generate_irc_spark_configs(proj))
@@ -299,6 +309,7 @@ def build_spark_configs(
     service_configs: dict = None,
     connection_configs: dict = None,
     user_configs: dict = None,
+    region: str = None,
 ) -> dict:
     """Assemble final Spark properties by merging configuration layers.
 
@@ -307,12 +318,13 @@ def build_spark_configs(
         service_configs: Service-specific overrides (Athena, EMR Serverless, etc.).
         connection_configs: Connection-level SparkConfiguration properties.
         user_configs: User-provided spark_conf (highest priority).
+        region: Compute Region for the default catalog; defaults to the domain Region.
 
     Returns:
         Merged Spark properties dict ready to pass to the session start API.
     """
     # Layer 1: Base configs (shared across all backends)
-    configs = generate_spark_configs(account_id)
+    configs = generate_spark_configs(account_id, region)
 
     # Layer 2: Service-specific configs
     if service_configs:

@@ -1,17 +1,14 @@
+"""Fixtures shared by every test."""
+
+from __future__ import annotations
+
 import pytest
 
-from tinfoil.user_cache_secret import USER_CACHE_SECRET_ENV
+from tinfoil import _cachesecret
 
 
 @pytest.fixture(autouse=True)
-def _pinned_user_cache_secret(monkeypatch):
-    """
-    Pin TINFOIL_USER_CACHE_SECRET for every test.
-
-    Constructing a client resolves the user cache secret; without the variable
-    the resolution would fall through to generating and persisting a secret in
-    the real ~/.tinfoil, making tests non-hermetic and the transport stack
-    shape environment-dependent. Tests that exercise resolution itself
-    override or remove the variable (and point HOME at a tmp dir) explicitly.
-    """
-    monkeypatch.setenv(USER_CACHE_SECRET_ENV, "test-secret")
+def _pinned_user_cache_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pins the per-process secret for every test, so that a router or gateway client built without the option
+    sends a known value. Tests of the generation itself reset it to None explicitly."""
+    monkeypatch.setattr(_cachesecret, "_process_secret", "test-secret")

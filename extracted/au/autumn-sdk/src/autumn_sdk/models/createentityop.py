@@ -1126,6 +1126,8 @@ class CreateEntityFeatureTypedDict(TypedDict):
     r"""Whether the feature is archived and hidden from the dashboard."""
     combine: NotRequired[CreateEntityCombine]
     r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
+    monetary_credits: NotRequired[bool]
+    r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
     event_names: NotRequired[List[str]]
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
     credit_schema: NotRequired[List[CreateEntityCreditSchemaUnionTypedDict]]
@@ -1165,6 +1167,9 @@ class CreateEntityFeature(BaseModel):
     combine: Optional[CreateEntityCombine] = None
     r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
 
+    monetary_credits: Optional[bool] = None
+    r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
+
     event_names: Optional[List[str]] = None
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
 
@@ -1191,6 +1196,7 @@ class CreateEntityFeature(BaseModel):
         optional_fields = set(
             [
                 "combine",
+                "monetary_credits",
                 "event_names",
                 "credit_schema",
                 "model_markups",

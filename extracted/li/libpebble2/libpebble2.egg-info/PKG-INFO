@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: libpebble2
-Version: 0.0.36
+Version: 0.0.38
 Summary: Library for communicating with pebbles over pebble protocol
 Home-page: https://github.com/pebble-dev/libpebble2
 Author: Pebble Technology Corporation

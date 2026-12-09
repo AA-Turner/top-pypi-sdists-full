@@ -63,7 +63,7 @@ class AwaitableGetSlosResult(GetSlosResult):
             slos=self.slos)
 
 
-def get_slos(slos: Optional[Sequence[Union['GetSlosSloArgs', 'GetSlosSloArgsDict']]] = None,
+def get_slos(slos: Optional[Sequence[Union['GetSlosSloArgs', 'GetSlosSloArgsDict', 'outputs.GetSlosSloResult']]] = None,
              opts: Optional[pulumi.InvokeOptions] = None) -> AwaitableGetSlosResult:
     """
     Data source for retrieving all SLOs.
@@ -80,25 +80,9 @@ def get_slos(slos: Optional[Sequence[Union['GetSlosSloArgs', 'GetSlosSloArgsDict
     import pulumiverse_grafana as grafana
 
     test = grafana.slo.SLO("test",
-        name="Terraform Testing",
-        description="Terraform Description",
-        queries=[{
-            "freeform": {
-                "query": "sum(rate(apiserver_request_total{code!=\\"500\\"}[$__rate_interval])) / sum(rate(apiserver_request_total[$__rate_interval]))",
-            },
-            "type": "freeform",
-        }],
-        objectives=[{
-            "value": 0.995,
-            "window": "30d",
-        }],
         destination_datasource={
             "uid": "grafanacloud-prom",
         },
-        labels=[{
-            "key": "custom",
-            "value": "value",
-        }],
         alerting={
             "fastburn": {
                 "annotations": [{
@@ -120,12 +104,28 @@ def get_slos(slos: Optional[Sequence[Union['GetSlosSloArgs', 'GetSlosSloArgsDict
                     "value": "slo",
                 }],
             },
-        })
+        },
+        labels=[{
+            "key": "custom",
+            "value": "value",
+        }],
+        objectives=[{
+            "value": 0.995,
+            "window": "30d",
+        }],
+        queries=[{
+            "freeform": {
+                "query": "sum(rate(apiserver_request_total{code!=\\"500\\"}[$__rate_interval])) / sum(rate(apiserver_request_total[$__rate_interval]))",
+            },
+            "type": "freeform",
+        }],
+        name="Terraform Testing",
+        description="Terraform Description")
     slos = grafana.slo.get_slos()
     ```
 
 
-    :param Sequence[Union['GetSlosSloArgs', 'GetSlosSloArgsDict']] slos: List of all SLOs.
+    :param Sequence[Union['GetSlosSloArgs', 'GetSlosSloArgsDict', 'outputs.GetSlosSloResult']] slos: List of all SLOs.
     """
     __args__ = dict()
     __args__['slos'] = slos
@@ -135,7 +135,7 @@ def get_slos(slos: Optional[Sequence[Union['GetSlosSloArgs', 'GetSlosSloArgsDict
     return AwaitableGetSlosResult(
         id=pulumi.get(__ret__, 'id'),
         slos=pulumi.get(__ret__, 'slos'))
-def get_slos_output(slos: Optional[pulumi.Input[Optional[Sequence[Union['GetSlosSloArgs', 'GetSlosSloArgsDict']]]]] = None,
+def get_slos_output(slos: pulumi.Input[Optional[Optional[Sequence[Union['GetSlosSloArgs', 'GetSlosSloArgsDict', 'outputs.GetSlosSloResult']]]]] = None,
                     opts: Optional[Union[pulumi.InvokeOptions, pulumi.InvokeOutputOptions]] = None) -> pulumi.Output[GetSlosResult]:
     """
     Data source for retrieving all SLOs.
@@ -152,25 +152,9 @@ def get_slos_output(slos: Optional[pulumi.Input[Optional[Sequence[Union['GetSlos
     import pulumiverse_grafana as grafana
 
     test = grafana.slo.SLO("test",
-        name="Terraform Testing",
-        description="Terraform Description",
-        queries=[{
-            "freeform": {
-                "query": "sum(rate(apiserver_request_total{code!=\\"500\\"}[$__rate_interval])) / sum(rate(apiserver_request_total[$__rate_interval]))",
-            },
-            "type": "freeform",
-        }],
-        objectives=[{
-            "value": 0.995,
-            "window": "30d",
-        }],
         destination_datasource={
             "uid": "grafanacloud-prom",
         },
-        labels=[{
-            "key": "custom",
-            "value": "value",
-        }],
         alerting={
             "fastburn": {
                 "annotations": [{
@@ -192,12 +176,28 @@ def get_slos_output(slos: Optional[pulumi.Input[Optional[Sequence[Union['GetSlos
                     "value": "slo",
                 }],
             },
-        })
+        },
+        labels=[{
+            "key": "custom",
+            "value": "value",
+        }],
+        objectives=[{
+            "value": 0.995,
+            "window": "30d",
+        }],
+        queries=[{
+            "freeform": {
+                "query": "sum(rate(apiserver_request_total{code!=\\"500\\"}[$__rate_interval])) / sum(rate(apiserver_request_total[$__rate_interval]))",
+            },
+            "type": "freeform",
+        }],
+        name="Terraform Testing",
+        description="Terraform Description")
     slos = grafana.slo.get_slos()
     ```
 
 
-    :param Sequence[Union['GetSlosSloArgs', 'GetSlosSloArgsDict']] slos: List of all SLOs.
+    :param Sequence[Union['GetSlosSloArgs', 'GetSlosSloArgsDict', 'outputs.GetSlosSloResult']] slos: List of all SLOs.
     """
     __args__ = dict()
     __args__['slos'] = slos

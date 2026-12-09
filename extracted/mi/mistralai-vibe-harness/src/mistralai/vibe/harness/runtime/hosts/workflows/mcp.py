@@ -152,7 +152,11 @@ def non_retryable_mcp_list_error(error: McpSourceUnavailableError) -> Applicatio
     """
     if error.reason not in _NOT_RETRIED_REASONS:
         return None
-    return ApplicationError(str(error), type=type(error).__name__, non_retryable=True)
+    # A host's own subclass travels as the registered class it extends: only those are rebuilt.
+    registered = next(
+        cls for cls in type(error).__mro__ if MCP_SOURCE_UNAVAILABLE_ERRORS.get(cls.__name__) is cls
+    )
+    return ApplicationError(str(error), type=registered.__name__, non_retryable=True)
 
 
 def _source_unavailable_error(error: ActivityError) -> McpSourceUnavailableError | None:

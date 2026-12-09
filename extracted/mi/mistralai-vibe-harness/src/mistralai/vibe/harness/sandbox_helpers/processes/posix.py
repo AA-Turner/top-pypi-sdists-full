@@ -16,7 +16,7 @@ import time
 from _thread import LockType
 from dataclasses import dataclass, field
 
-from ..shell import resolve_command_shell
+from ..shell import COMMAND_MARKER_ENV, resolve_command_shell
 from .backend import ProcessBackend, ProcessHandle, helper_python_command
 from .protocol import (
     CLEAN_ENV_LANG,
@@ -318,6 +318,7 @@ class PosixProcessBackend(ProcessBackend):
             )
         child_env = clean_environment() if env_base == "clean" else os.environ.copy()
         child_env.update(env)
+        child_env[COMMAND_MARKER_ENV] = "1"
         if stdio == "pipes":
             return self._start_with_pipes(command, cwd=cwd, env=child_env)
         master_fd, slave_fd = pty.openpty()

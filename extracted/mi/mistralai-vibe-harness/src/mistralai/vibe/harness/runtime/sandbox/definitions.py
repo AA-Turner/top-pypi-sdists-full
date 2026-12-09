@@ -246,6 +246,35 @@ class SandboxPartialResultsReader(Protocol):
     reads_partial_results: Literal[True]
 
 
+@runtime_checkable
+class SandboxProcessReset(Protocol):
+    """A sandbox alone on its host: one machine or container, one user, one Session tree.
+
+    When such a sandbox can no longer start processes, as when its file table is full, the
+    sandbox tools stop the processes the tools' commands started there, and run the failed call
+    again. Those processes carry ``COMMAND_MARKER_ENV`` in their environment; the sandbox's own,
+    such as its daemons, and the helper's never do. The reset stops every process with the marker
+    that it can see, so implement this only for a driver whose sandbox runs alone on its host as
+    one user, for the Sessions of one tree: never for one on the worker's machine, nor one whose
+    host or user other sandboxes share. Only the resource that owns the sandbox resets it, and its
+    reset also stops the commands of the Sessions that borrow the sandbox: none of them can run
+    either.
+    """
+
+    resets_processes: Literal[True]
+
+
+@runtime_checkable
+class SandboxUnnamedSignalExit(Protocol):
+    """A sandbox whose executor reports a command killed by a signal as exit code -1, without
+    naming the signal, as Go's ``ExitCode()`` does.
+
+    On other sandboxes, -1 is SIGHUP, as a local process reports it.
+    """
+
+    reports_unnamed_signals: Literal[True]
+
+
 type SandboxReplacementReason = Literal["lease_expired", "lost", "idle_release"]
 """``lease_expired``: the Session replaced a sandbox whose lease ran out before new work.
 ``lost``: a sandbox operation confirmed the provider lost it. ``idle_release``: the Session
@@ -367,6 +396,7 @@ __all__ = [
     "SandboxExecution",
     "SandboxPausing",
     "SandboxPartialResultsReader",
+    "SandboxProcessReset",
     "SandboxReplacementReason",
     "SandboxHookDefinition",
     "SandboxProvisioningError",

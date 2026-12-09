@@ -7,111 +7,180 @@ static QUOTED_PUNCT_END_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r##"[.!?]["')\]}”’»›]+\s*$"##).expect("valid quoted-punct regex"));
 
 use crate::abbreviations;
+use crate::format::Format;
 use crate::sentence::SentenceSplitter;
+
+const ORG_ITALIC_PATTERN: &str = r"/[^/\s\n](?:[^/\n]*[^/\s\n])?/";
+const ORG_UNDERLINE_PATTERN: &str = r"_[^_\s\n](?:[^_\n]*[^_\s\n])?_";
+const ORG_STRIKE_PATTERN: &str = r"\+[^\+\s\n](?:[^\+\n]*[^\+\s\n])?\+";
+// Unicode word boundaries exclude intraword underscores without consuming
+// surrounding punctuation or whitespace. Keep whole delimiter runs so
+// Markdown strong emphasis is protected along with single-underscore emphasis.
+const MARKDOWN_UNDERSCORE_PATTERN: &str = r"\b_+[^_\s\n](?:[^_\n]*[^_\s\n])?_+\b";
 
 /// Patterns for inline tokens that should not be split across sentences.
 /// These get replaced with safe placeholders before sentence detection.
-static INLINE_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
+static INLINE_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| build_inline_token_regex(None));
+static NON_ORG_INLINE_TOKEN_RE: LazyLock<Regex> =
+    LazyLock::new(|| build_inline_token_regex(Some(Format::Plaintext)));
+static MARKDOWN_INLINE_TOKEN_RE: LazyLock<Regex> =
+    LazyLock::new(|| build_inline_token_regex(Some(Format::Markdown)));
+static ASCIIDOC_INLINE_TOKEN_RE: LazyLock<Regex> =
+    LazyLock::new(|| build_inline_token_regex(Some(Format::AsciiDoc)));
+static TYPST_INLINE_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        &[
-            r"\[\[[^\]]*\]\]",           // Org links: [[url]] or [[url][desc]]
-            r"\[\[[^\]]*\]\[[^\]]*\]\]", // Org links with desc
-            // org-element 5.5 citation: [cite/style:prefix;@key p. 7;suffix]
-            // Must be atomic so a page locator is not a sentence boundary.
-            r"\[cite(?:/[-a-zA-Z0-9_/]*)?:[^\]]*\]",
-            // org-element-footnote-reference-parser / org-footnote-re
-            // inline arm: [fn::def] / [fn:LABEL:def]. First ] closes.
-            // Standard [fn:LABEL] is not a token (GitHub #231).
-            r"\[fn:(?:[-_\w]+)?:[^\]]*\]",
-            // org-element-radio-target-parser / org-radio-target-regexp:
-            // <<<contents>>> with no <, >, or newline. Must precede <<...>>
-            // so the triple-angle form stays one token (GitHub #211).
-            r"<<<[^<>\n]+>>>",
-            // org-element-target-parser / org-target-regexp: <<contents>>
-            r"<<[^<>\n]+>>",
-            // org-element-macro-parser / org-macro.el:
-            // {{{name}}} or {{{name(args)}}}. Name is
-            // [a-zA-Z][-a-zA-Z0-9_]*; args are non-greedy and may
-            // span lines. Two-brace {{...}} is not a macro (GitHub #212).
-            r"\{\{\{[a-zA-Z][-a-zA-Z0-9_]*(?:\((?:.|\n)*?\))?\}\}\}",
-            // org-element-timestamp-parser (org-ts-regexp / org-tsr-regexp).
-            // Diary <%%(...)> first (unique prefix). Ranges before singles
-            // so <ts>--<ts> stays one token. YYYY-MM-DD after [ or < so
-            // radio/macro/fn/cite/autolink are not stolen (GitHub #248).
-            r"<%%\([^>\n]+\)[^\n>]*>",
-            r"[<\[][0-9]{4}-[0-9]{2}-[0-9]{2} ?[^\]>\r\n]*?[>\]]--[<\[][0-9]{4}-[0-9]{2}-[0-9]{2} ?[^\]>\r\n]*?[>\]]",
-            r"<[0-9]{4}-[0-9]{2}-[0-9]{2} ?[^>\r\n]*?>",
-            r"\[[0-9]{4}-[0-9]{2}-[0-9]{2} ?[^\]\r\n]*?\]",
-            r"\[[^\]]+\]\([^)]+\)",  // Markdown links: [text](url)
-            r"!\[[^\]]*\]\([^)]+\)", // Markdown images: ![alt](url)
-            // CommonMark 0.31.2 §6.3 full / collapsed reference links.
-            // The label must follow the text immediately. A bare `[text]`
-            // with no interior sentence punctuation is not a token: that
-            // would swallow `[fn:1]` and every other bracket group.
-            // A shortcut whose label contains `.` `!` or `?` is one span.
-            r"!\[[^\]]*\]\[[^\]]*\]", // Markdown reference images: ![alt][ref]
-            r"\[[^\]]+\]\[[^\]]*\]",  // Markdown reference links: [text][ref]
-            // Pandoc citation: `[@doe2020]` / `[see @doe2020, pp. 33]`.
-            // `@` is the key, not an email glued to the previous word.
-            // Org `[cite:…]` is already a token above.
-            r"\[(?:[^\[\]\n]*[;\s])?-?@[A-Za-z][^\[\]\n]*\]",
-            // Shortcut reference whose label holds a sentence boundary.
-            // No look-around: the regex crate rejects it. `[fn:1]` has no
-            // `.` `!` or `?`, and `[cite:…]` / `[fn::…]` match earlier.
-            r"\[[^\[\]\n]*[.!?][^\[\]\n]*\]",
-            r"\$\$[^$\n]+\$\$", // Display math: $$...$$
-            // org-element-latex-fragment-parser: after `$` the next char
-            // is not space/tab/newline/`,`/`.`/`;`; the char before the
-            // closer is not space/tab/newline/`,`. A `.` may sit against
-            // the closer (`$See this. Then that.$`, pandoc tex_math_dollars).
-            // `$ x. Next $` is leftover prose. `$a. b$` and `$x = 3.14$`
-            // stay fragments.
-            r"\$[^\s,.;$\n](?:[^$\n]*[^\s,$\n])?\$",
-            // org-element-latex-fragment-parser: \(...\) / \[...\] search
-            // to the closer. `[^\\\n]` dropped interior `\alpha` / `\beta`.
-            r"\\\([^\n]+?\\\)", // LaTeX inline math: \(...\)
-            r"\\\[[^\n]+?\\\]", // Org / LaTeX display math fragment: \[...\]
-            // org-element-latex-fragment-parser macro:
-            // \\[a-zA-Z]+\*? then ([arg]|{arg})* (zero braces is a fragment).
-            r"\\[a-zA-Z]+\*?(?:\[[^\]\[\n{}]*\]|\{[^{}\n]*\})+",
-            // Org emphasis must be protected before sentence splits so a line
-            // cannot begin with `*rest` (false headline) or leave markers open.
-            // Org requires a non-space immediately after the opener and before
-            // the closer; content may include spaces and sentence punctuation.
-            // (Rust `regex` has no lookbehind; encode the border as char classes.)
-            r"\*[^*\s\n](?:[^*\n]*[^*\s\n])?\*", // Org bold: *text*
-            r"/[^/\s\n](?:[^/\n]*[^/\s\n])?/",   // Org italic: /text/
-            r"_[^_\s\n](?:[^_\n]*[^_\s\n])?_",   // Org underline: _text_
-            r"\+[^\+\s\n](?:[^\+\n]*[^\+\s\n])?\+", // Org strike-through: +text+
-            // Org `=verbatim=` / `~code~` and Markdown backtick spans are
-            // paired below: a regex that forbids the delimiter inside the
-            // span closes on the first inner copy and leaves the real closer
-            // (and any period before it) unprotected.
-            // Org angular links (ol.el org-link-angle-re / GitHub #335):
-            // `<%s:\([^>\n]*\(?:\n[ \t]*[^> \t\n][^>\n]*\)*\)>` where %s
-            // is org-link-types. Path may contain spaces; folded
-            // continuation is the Emacs `\n[ \t]*[^> \t\n][^>\n]*` arm.
-            // Type is lowercase so `Vec<T: Bound>` is not stolen.
-            // Must precede the bare `file:` token. CommonMark autolinks
-            // stay the no-space alternative below.
-            r"<[a-z][a-z0-9+.\-]*:[^<>\n]*(?:\n[ \t]*[^<> \t\n][^<>\n]*)*>",
-            r"<[A-Za-z][A-Za-z0-9+.\-]*:[^\s<>]*>", // Autolink: <http://...>
-            r"<[^\s<>@]+@[^\s<>]+>",                // Autolink: <user@host>
-            r#"https?://\S+[^.\s!?,;:)\]'""]"#,     // URLs (don't swallow trailing punctuation)
-            r#"file:\S+[^.\s!?,;:)\]'""]"#, // Org file: links (don't swallow trailing punctuation)
-            // org-element-export-snippet-parser. Backend is [-A-Za-z0-9]+
-            // so html5 and hyphen names stay one token (GitHub #354).
-            r"@@[-A-Za-z0-9]+:.*?@@",
+        [
+            // Typst math, including display `$ x $` (spaces inside the dollars).
+            r"\$[^$\n]+\$",
+            // Strong and emphasis. A non-space must sit against each marker.
+            r"\*[^*\s\n](?:[^*\n]*[^*\s\n])?\*",
+            r"_[^_\s\n](?:[^_\n]*[^_\s\n])?_",
+            // Labels `<intro>` and references `@fig.1`.
+            r"<[A-Za-z_][-A-Za-z0-9_.:]*>",
+            r"@[A-Za-z_][-A-Za-z0-9_.:]*",
+            r#"https?://\S+[^.\s!?,;:)\]'""]"#,
         ]
-        .join("|"),
+        .join("|")
+        .as_str(),
+    )
+    .expect("valid typst inline token regex")
+});
+
+fn build_inline_token_regex(format: Option<Format>) -> Regex {
+    let mut patterns: Vec<&str> = vec![
+        r"\[\[[^\]]*\]\]",           // Org links: [[url]] or [[url][desc]]
+        r"\[\[[^\]]*\]\[[^\]]*\]\]", // Org links with desc
+        // org-element 5.5 citation: [cite/style:prefix;@key p. 7;suffix]
+        // Must be atomic so a page locator is not a sentence boundary.
+        r"\[cite(?:/[-a-zA-Z0-9_/]*)?:[^\]]*\]",
+        // org-element-footnote-reference-parser / org-footnote-re
+        // inline arm: [fn::def] / [fn:LABEL:def]. First ] closes.
+        // Standard [fn:LABEL] is not a token (GitHub #231).
+        r"\[fn:(?:[-_\w]+)?:[^\]]*\]",
+        // org-element-radio-target-parser / org-radio-target-regexp:
+        // <<<contents>>> with no <, >, or newline. Must precede <<...>>
+        // so the triple-angle form stays one token (GitHub #211).
+        r"<<<[^<>\n]+>>>",
+        // org-element-target-parser / org-target-regexp: <<contents>>
+        r"<<[^<>\n]+>>",
+        // org-element-macro-parser / org-macro.el:
+        // {{{name}}} or {{{name(args)}}}. Name is
+        // [a-zA-Z][-a-zA-Z0-9_]*; args are non-greedy and may
+        // span lines. Two-brace {{...}} is not a macro (GitHub #212).
+        r"\{\{\{[a-zA-Z][-a-zA-Z0-9_]*(?:\((?:.|\n)*?\))?\}\}\}",
+        // org-element-timestamp-parser (org-ts-regexp / org-tsr-regexp).
+        // Diary <%%(...)> first (unique prefix). Ranges before singles
+        // so <ts>--<ts> stays one token. YYYY-MM-DD after [ or < so
+        // radio/macro/fn/cite/autolink are not stolen (GitHub #248).
+        r"<%%\([^>\n]+\)[^\n>]*>",
+        r"[<\[][0-9]{4}-[0-9]{2}-[0-9]{2} ?[^\]>\r\n]*?[>\]]--[<\[][0-9]{4}-[0-9]{2}-[0-9]{2} ?[^\]>\r\n]*?[>\]]",
+        r"<[0-9]{4}-[0-9]{2}-[0-9]{2} ?[^>\r\n]*?>",
+        r"\[[0-9]{4}-[0-9]{2}-[0-9]{2} ?[^\]\r\n]*?\]",
+        r"\[[^\]]+\]\([^)]+\)",  // Markdown links: [text](url)
+        r"!\[[^\]]*\]\([^)]+\)", // Markdown images: ![alt](url)
+        // CommonMark 0.31.2 §6.3 full / collapsed reference links.
+        // The label must follow the text immediately. A bare `[text]`
+        // with no interior sentence punctuation is not a token: that
+        // would swallow `[fn:1]` and every other bracket group.
+        // A shortcut whose label contains `.` `!` or `?` is one span.
+        r"!\[[^\]]*\]\[[^\]]*\]", // Markdown reference images: ![alt][ref]
+        r"\[[^\]]+\]\[[^\]]*\]",  // Markdown reference links: [text][ref]
+        // Pandoc citation: `[@doe2020]` / `[see @doe2020, pp. 33]`.
+        // `@` is the key, not an email glued to the previous word.
+        // Org `[cite:…]` is already a token above.
+        r"\[(?:[^\[\]\n]*[;\s])?-?@[A-Za-z][^\[\]\n]*\]",
+        // Shortcut reference whose label holds a sentence boundary.
+        // No look-around: the regex crate rejects it. `[fn:1]` has no
+        // `.` `!` or `?`, and `[cite:…]` / `[fn::…]` match earlier.
+        r"\[[^\[\]\n]*[.!?][^\[\]\n]*\]",
+        r"\$\$[^$\n]+\$\$", // Display math: $$...$$
+        // org-element-latex-fragment-parser: after `$` the next char
+        // is not space/tab/newline/`,`/`.`/`;`; the char before the
+        // closer is not space/tab/newline/`,`. A `.` may sit against
+        // the closer (`$See this. Then that.$`, pandoc tex_math_dollars).
+        // `$ x. Next $` is leftover prose. `$a. b$` and `$x = 3.14$`
+        // stay fragments.
+        r"\$[^\s,.;$\n](?:[^$\n]*[^\s,$\n])?\$",
+        // org-element-latex-fragment-parser: \(...\) / \[...\] search
+        // to the closer. `[^\\\n]` dropped interior `\alpha` / `\beta`.
+        r"\\\([^\n]+?\\\)", // LaTeX inline math: \(...\)
+        r"\\\[[^\n]+?\\\]", // Org / LaTeX display math fragment: \[...\]
+        // org-element-latex-fragment-parser macro:
+        // \\[a-zA-Z]+\*? then ([arg]|{arg})* (zero braces is a fragment).
+        r"\\[a-zA-Z]+\*?(?:\[[^\]\[\n{}]*\]|\{[^{}\n]*\})+",
+        // Org emphasis must be protected before sentence splits so a line
+        // cannot begin with `*rest` (false headline) or leave markers open.
+        // Org requires a non-space immediately after the opener and before
+        // the closer; content may include spaces and sentence punctuation.
+        // (Rust `regex` has no lookbehind; encode the border as char classes.)
+        r"\*[^*\s\n](?:[^*\n]*[^*\s\n])?\*", // Org bold: *text*
+        ORG_ITALIC_PATTERN,                  // Org italic: /text/
+        ORG_UNDERLINE_PATTERN,               // Org underline: _text_
+        ORG_STRIKE_PATTERN,                  // Org strike-through: +text+
+        // Org `=verbatim=` / `~code~` and Markdown backtick spans are
+        // paired below: a regex that forbids the delimiter inside the
+        // span closes on the first inner copy and leaves the real closer
+        // (and any period before it) unprotected.
+        // Org angular links (ol.el org-link-angle-re / GitHub #335):
+        // `<%s:\([^>\n]*\(?:\n[ \t]*[^> \t\n][^>\n]*\)*\)>` where %s
+        // is org-link-types. Path may contain spaces; folded
+        // continuation is the Emacs `\n[ \t]*[^> \t\n][^>\n]*` arm.
+        // Type is lowercase so `Vec<T: Bound>` is not stolen.
+        // Must precede the bare `file:` token. CommonMark autolinks
+        // stay the no-space alternative below.
+        r"<[a-z][a-z0-9+.\-]*:[^<>\n]*(?:\n[ \t]*[^<> \t\n][^<>\n]*)*>",
+        r"<[A-Za-z][A-Za-z0-9+.\-]*:[^\s<>]*>", // Autolink: <http://...>
+        r"<[^\s<>@]+@[^\s<>]+>",                // Autolink: <user@host>
+        r#"https?://\S+[^.\s!?,;:)\]'""]"#,     // URLs (don't swallow trailing punctuation)
+        r#"file:\S+[^.\s!?,;:)\]'""]"#, // Org file: links (don't swallow trailing punctuation)
+        // org-element-export-snippet-parser. Backend is [-A-Za-z0-9]+
+        // so html5 and hyphen names stay one token (GitHub #354).
+        r"@@[-A-Za-z0-9]+:.*?@@",
+    ];
+    if format == Some(Format::AsciiDoc) {
+        // Before the bare URL token, which would stop inside `[a. b]`.
+        patterns.insert(
+            0,
+            r"(?:link|xref|mailto|image|video|audio|icon):[^\s\[\n]+\[[^\]\n]*\]",
+        );
+        patterns.insert(1, r"https?://[^\s\[\n]+\[[^\]\n]*\]");
+    }
+    Regex::new(
+        &patterns
+            .into_iter()
+            .filter_map(|pattern| match pattern {
+                ORG_ITALIC_PATTERN | ORG_STRIKE_PATTERN
+                    if format.is_some_and(|format| format != Format::Org) =>
+                {
+                    None
+                }
+                ORG_UNDERLINE_PATTERN if format == Some(Format::Markdown) => {
+                    Some(MARKDOWN_UNDERSCORE_PATTERN)
+                }
+                _ => Some(pattern),
+            })
+            .collect::<Vec<_>>()
+            .join("|"),
     )
     .expect("valid inline token regex")
-});
+}
+
+fn inline_token_regex(format: Option<Format>) -> &'static Regex {
+    match format {
+        None | Some(Format::Org) => &INLINE_TOKEN_RE,
+        Some(Format::Markdown) => &MARKDOWN_INLINE_TOKEN_RE,
+        Some(Format::Typst) => &TYPST_INLINE_TOKEN_RE,
+        Some(Format::AsciiDoc) => &ASCIIDOC_INLINE_TOKEN_RE,
+        Some(_) => &NON_ORG_INLINE_TOKEN_RE,
+    }
+}
 
 // Static patterns removed -- now compiled per-instance in UnicodeSentenceSplitter::for_lang().
 
 /// Sentence splitter using Unicode UAX #29 with abbreviation-aware merging.
 pub struct UnicodeSentenceSplitter {
+    /// None preserves mixed-syntax behavior for existing direct splitter users.
+    format: Option<Format>,
     /// Compiled regex for extra user-provided abbreviations, if any.
     extra_pattern: Option<Regex>,
     /// Compiled abbreviation pattern for the selected language.
@@ -164,6 +233,7 @@ impl UnicodeSentenceSplitter {
         };
 
         Self {
+            format: None,
             extra_pattern,
             lang_abbrev_pattern,
             lang_multi_pattern,
@@ -187,8 +257,14 @@ impl UnicodeSentenceSplitter {
         self
     }
 
-    pub(crate) fn verbatim_commands(&self) -> &[String] {
-        &self.extra_verbatim_commands
+    /// Select the document format for format-specific inline token protection.
+    pub fn with_format(mut self, format: Format) -> Self {
+        self.format = Some(format);
+        self
+    }
+
+    pub(crate) fn protect_inline_tokens(&self, text: &str) -> (String, Vec<String>) {
+        protect_inline_tokens_in_format(text, &self.extra_verbatim_commands, self.format)
     }
 
     /// Split after a markup closer when the next sentence is a capital, a
@@ -200,6 +276,7 @@ impl UnicodeSentenceSplitter {
             &self.lang_abbrev_pattern,
             &self.lang_multi_pattern,
             self.extra_pattern.as_ref(),
+            self.format,
         )
     }
 }
@@ -222,6 +299,14 @@ pub fn protect_inline_tokens_with(
     text: &str,
     extra_verbatim_commands: &[String],
 ) -> (String, Vec<String>) {
+    protect_inline_tokens_in_format(text, extra_verbatim_commands, None)
+}
+
+fn protect_inline_tokens_in_format(
+    text: &str,
+    extra_verbatim_commands: &[String],
+    format: Option<Format>,
+) -> (String, Vec<String>) {
     let mut placeholders: Vec<String> = Vec::new();
     let after_verb = protect_latex_verbatim(text, &mut placeholders, extra_verbatim_commands);
     // After `\verb|` / `\Verb|` so a configured delimiter is gone.
@@ -233,8 +318,14 @@ pub fn protect_inline_tokens_with(
     // Footnote references run in the same walk so a nested `[[link]]`
     // closer does not end `[fn:: …]` early (GitHub #231).
     let after_org = protect_org_inline_src_and_call(&after_rst, &mut placeholders);
-    let after_spans = protect_paired_spans(&after_org, &mut placeholders);
-    let protected = INLINE_TOKEN_RE.replace_all(&after_spans, |caps: &regex::Captures| {
+    let after_typst = if format == Some(Format::Typst) {
+        protect_typst_inline(&after_org, &mut placeholders)
+    } else {
+        after_org
+    };
+    let after_spans = protect_paired_spans(&after_typst, &mut placeholders);
+    let token_regex = inline_token_regex(format);
+    let protected = token_regex.replace_all(&after_spans, |caps: &regex::Captures| {
         let m = caps.get(0).expect("regex match");
         let token = m.as_str();
         // org-element leftover: `$…$` closer must be followed by
@@ -272,18 +363,17 @@ fn protect_escaped_terminators(text: &str, placeholders: &mut Vec<String>) -> St
             while i + n < bytes.len() && bytes[i + n] == b'\\' {
                 n += 1;
             }
-            if n % 2 == 1 {
-                if let Some(&punct) = bytes.get(i + n) {
-                    if matches!(punct, b'.' | b'!' | b'?') {
-                        let pairs = n - 1;
-                        out.push_str(&text[i..i + pairs]);
-                        let start = i + pairs;
-                        let end = i + n + 1;
-                        push_placeholder(&mut out, placeholders, &text[start..end]);
-                        i = end;
-                        continue;
-                    }
-                }
+            if n % 2 == 1
+                && let Some(&punct) = bytes.get(i + n)
+                && matches!(punct, b'.' | b'!' | b'?')
+            {
+                let pairs = n - 1;
+                out.push_str(&text[i..i + pairs]);
+                let start = i + pairs;
+                let end = i + n + 1;
+                push_placeholder(&mut out, placeholders, &text[start..end]);
+                i = end;
+                continue;
             }
             out.push_str(&text[i..i + n]);
             i += n;
@@ -359,12 +449,12 @@ fn protect_latex_verbatim(
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < text.len() {
-        if bytes[i] == b'\\' {
-            if let Some(end) = latex_verb_span_end_with(text, i, extra_verbatim_commands) {
-                push_placeholder(&mut out, placeholders, &text[i..end]);
-                i = end;
-                continue;
-            }
+        if bytes[i] == b'\\'
+            && let Some(end) = latex_verb_span_end_with(text, i, extra_verbatim_commands)
+        {
+            push_placeholder(&mut out, placeholders, &text[i..end]);
+            i = end;
+            continue;
         }
         let ch = text[i..].chars().next().expect("i is in range");
         out.push(ch);
@@ -1373,10 +1463,10 @@ fn line_end(text: &str, from: usize) -> usize {
 /// `\Verb` so `\VerbatimInput` is not `\Verb` plus leftover letters.
 fn verbatiminput_cs_name(tail: &str) -> Option<&'static str> {
     for name in ["BVerbatimInput", "LVerbatimInput", "VerbatimInput"] {
-        if let Some(after) = tail.strip_prefix(name) {
-            if !after.starts_with(|c: char| c.is_ascii_alphabetic()) {
-                return Some(name);
-            }
+        if let Some(after) = tail.strip_prefix(name)
+            && !after.starts_with(|c: char| c.is_ascii_alphabetic())
+        {
+            return Some(name);
         }
     }
     None
@@ -2107,10 +2197,10 @@ pub(crate) fn fvextra_buffer_leftover_cs_name(tail: &str) -> Option<&'static str
 /// separate leftover. No `*` form.
 pub(crate) fn sagetex_inline_cs_name(tail: &str) -> Option<&'static str> {
     for name in ["sageplot", "sagestr"] {
-        if let Some(after) = tail.strip_prefix(name) {
-            if !after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '*') {
-                return Some(name);
-            }
+        if let Some(after) = tail.strip_prefix(name)
+            && !after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '*')
+        {
+            return Some(name);
         }
     }
     None
@@ -2247,10 +2337,10 @@ pub(crate) fn pytx_inline_cs_name(tail: &str) -> Option<&'static str> {
         "rs",
         "R",
     ] {
-        if let Some(after) = tail.strip_prefix(name) {
-            if !after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '*') {
-                return Some(name);
-            }
+        if let Some(after) = tail.strip_prefix(name)
+            && !after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '*')
+        {
+            return Some(name);
         }
     }
     None
@@ -2269,10 +2359,10 @@ fn inputpy_cs_name(tail: &str) -> Option<&'static str> {
         "inputsympy",
         "inputpy",
     ] {
-        if let Some(after) = tail.strip_prefix(name) {
-            if !after.starts_with(|c: char| c.is_ascii_alphabetic()) {
-                return Some(name);
-            }
+        if let Some(after) = tail.strip_prefix(name)
+            && !after.starts_with(|c: char| c.is_ascii_alphabetic())
+        {
+            return Some(name);
         }
     }
     None
@@ -2288,10 +2378,10 @@ fn pitoninputfile_cs_name(tail: &str) -> Option<(&'static str, VerbKind)> {
         ("PitonInputFileF", VerbKind::PitonInputFileT),
         ("PitonInputFile", VerbKind::PitonInputFile),
     ] {
-        if let Some(after) = tail.strip_prefix(name) {
-            if !after.starts_with(|c: char| c.is_ascii_alphabetic()) {
-                return Some((name, kind));
-            }
+        if let Some(after) = tail.strip_prefix(name)
+            && !after.starts_with(|c: char| c.is_ascii_alphabetic())
+        {
+            return Some((name, kind));
         }
     }
     None
@@ -2656,12 +2746,11 @@ fn org_inline_object_start(text: &str, at: usize) -> bool {
     if prev.is_alphanumeric() {
         return false;
     }
-    if prev == '_' {
-        if let Some(before) = prevs.next() {
-            if before.is_alphanumeric() {
-                return false;
-            }
-        }
+    if prev == '_'
+        && let Some(before) = prevs.next()
+        && before.is_alphanumeric()
+    {
+        return false;
     }
     true
 }
@@ -2739,10 +2828,11 @@ fn org_inline_call_span_end(text: &str, at: usize) -> Option<usize> {
         return None;
     }
     i = org_scan_lists(text, i, b'(', b')')?;
-    if i < bytes.len() && bytes[i] == b'[' {
-        if let Some(end) = org_scan_lists(text, i, b'[', b']') {
-            i = end;
-        }
+    if i < bytes.len()
+        && bytes[i] == b'['
+        && let Some(end) = org_scan_lists(text, i, b'[', b']')
+    {
+        i = end;
     }
     Some(i)
 }
@@ -2793,7 +2883,9 @@ fn org_brace_script_predecessor_ok(text: &str, at: usize) -> bool {
 /// character (start of text, whitespace, or `('"{`), the first and last
 /// interior characters are not whitespace, and the closer is the first
 /// matching marker whose next character is a post character (end of text,
-/// whitespace, or `-.,:!?;'")}[`). Inner copies of the marker are content.
+/// whitespace, or `-.,:!?;'")}[`). A backslash is not a post character
+/// here. The Org display-math opener skip uses its own post class.
+/// Inner copies of the marker are content.
 /// `pandoc -f org` reports those spans as `Code` inlines with class
 /// `verbatim` or bare `Code`.
 ///
@@ -2833,12 +2925,31 @@ fn protect_paired_spans(text: &str, placeholders: &mut Vec<String>) -> String {
                 i = end;
                 continue;
             }
-        } else if bytes[i] == b'*' {
-            if let Some(end) = find_md_emphasis_span(text, i) {
-                push_placeholder(&mut out, placeholders, &text[i..end]);
-                i = end;
-                continue;
-            }
+        } else if bytes[i] == b'*'
+            && let Some(end) = find_md_emphasis_span(text, i)
+        {
+            push_placeholder(&mut out, placeholders, &text[i..end]);
+            i = end;
+            continue;
+        }
+        let ch = text[i..].chars().next().expect("i is in range");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Keep a Typst `#` call, `//` line comment, or `/* */` block atomic.
+fn protect_typst_inline(text: &str, placeholders: &mut Vec<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        if let Some(end) = crate::parser::typst::typst_protected_span_end(text, i)
+            && end > i
+        {
+            push_placeholder(&mut out, placeholders, &text[i..end]);
+            i = end;
+            continue;
         }
         let ch = text[i..].chars().next().expect("i is in range");
         out.push(ch);
@@ -2853,11 +2964,37 @@ fn push_placeholder(out: &mut String, placeholders: &mut Vec<String>, span: &str
     out.push_str(&format!("\x00PH{idx}\x00"));
 }
 
-fn find_org_paired_span(text: &str, open_at: usize, marker: char) -> Option<usize> {
+pub(crate) fn find_org_paired_span(text: &str, open_at: usize, marker: char) -> Option<usize> {
+    // Sentence splitting and width wrap. No backslash in the post class:
+    // `=a=\` stays open so the following words stay inside the span.
+    find_org_paired_span_post(text, open_at, marker, false)
+}
+
+/// Verbatim span for the Org display-math opener search only.
+///
+/// Emacs Org's post class includes `\`, so `=cmd=\[` ends before `\[`.
+/// The shared sentence and wrap matcher does not use this post class.
+pub(crate) fn find_org_display_paired_span(
+    text: &str,
+    open_at: usize,
+    marker: char,
+) -> Option<usize> {
+    find_org_paired_span_post(text, open_at, marker, true)
+}
+
+fn find_org_paired_span_post(
+    text: &str,
+    open_at: usize,
+    marker: char,
+    display_post: bool,
+) -> Option<usize> {
     // pandoc org reader / org-emphasis-regexp-components defaults.
     // Border (forbidden at the inner edges) is whitespace.
     const PRE: &str = " \t\n('\"{";
     const POST: &str = " \t\n-.,:!?;'\")}[";
+    // Display-math opener skip only. `\` lets `=cmd=\[` close.
+    const DISPLAY_POST: &str = " \t\n-.,:!?;'\")}\\[";
+    let post = if display_post { DISPLAY_POST } else { POST };
 
     if open_at > 0 {
         let prev = text[..open_at].chars().next_back()?;
@@ -2881,18 +3018,18 @@ fn find_org_paired_span(text: &str, open_at: usize, marker: char) -> Option<usiz
             return None;
         }
         // Markdown code can hold `=` / `~`; those are not Org closers.
-        if ch == '`' {
-            if let Some(end) = find_md_code_span(text, j) {
-                j = end;
-                continue;
-            }
+        if ch == '`'
+            && let Some(end) = find_md_code_span(text, j)
+        {
+            j = end;
+            continue;
         }
         if ch == marker && j > after_open {
             let prev = text[..j].chars().next_back()?;
             if !prev.is_whitespace() {
                 let after_close = j + marker.len_utf8();
                 let post_ok =
-                    after_close == text.len() || POST.contains(text[after_close..].chars().next()?);
+                    after_close == text.len() || post.contains(text[after_close..].chars().next()?);
                 if post_ok {
                     return Some(after_close);
                 }
@@ -2935,7 +3072,7 @@ fn find_md_emphasis_span(text: &str, open_at: usize) -> Option<usize> {
             let c_after = md_edge_char(text, j + m, true);
             let (c_left, c_right) = md_flanking(c_before, c_after);
             let can_close = c_right && (!c_left || is_md_punctuation(c_after));
-            let three_ok = ((n + m) % 3 != 0) || (n % 3 == 0);
+            let three_ok = !(n + m).is_multiple_of(3) || n.is_multiple_of(3);
             if can_close && three_ok && j > open_at + n {
                 return Some(j + m);
             }
@@ -3069,11 +3206,26 @@ fn find_md_code_span(text: &str, open_at: usize) -> Option<usize> {
 /// Ranges are half-open `[start, end)`, sorted, non-overlapping, and merged
 /// when a regex match wraps a paired span.
 pub fn atomic_inline_spans(text: &str) -> Vec<(usize, usize)> {
+    atomic_inline_spans_in_format(text, None)
+}
+
+pub(crate) fn atomic_inline_spans_in_format(
+    text: &str,
+    format: Option<Format>,
+) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut org_src_call_spans = Vec::new();
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < text.len() {
+        if format == Some(Format::Typst)
+            && let Some(end) = crate::parser::typst::typst_protected_span_end(text, i)
+            && end > i
+        {
+            spans.push((i, end));
+            i = end;
+            continue;
+        }
         if let Some(end) = rst_substitution_ref_span_end(text, i) {
             spans.push((i, end));
             i = end;
@@ -3122,7 +3274,7 @@ pub fn atomic_inline_spans(text: &str) -> Vec<(usize, usize)> {
         let ch = text[i..].chars().next().expect("i is in range");
         i += ch.len_utf8();
     }
-    for m in INLINE_TOKEN_RE.find_iter(text) {
+    for m in inline_token_regex(format).find_iter(text) {
         let (ms, me) = (m.start(), m.end());
         // Org `\<src_` / `\<call_` wins over the underline regex `_src_` /
         // `_call_` when `_src_python{...}` is an object (BOL / after
@@ -3186,8 +3338,7 @@ impl SentenceSplitter for UnicodeSentenceSplitter {
             return vec![];
         }
 
-        let (protected, placeholders) =
-            protect_inline_tokens_with(text, &self.extra_verbatim_commands);
+        let (protected, placeholders) = self.protect_inline_tokens(text);
 
         // UAX #29 sentence bounds. `unicode_sentences()` filters
         // whitespace-only segments but also drops trailing closing
@@ -3196,6 +3347,10 @@ impl SentenceSplitter for UnicodeSentenceSplitter {
         // We re-collect from the unfiltered iterator and merge any
         // non-sentence tail back onto the preceding sentence.
         let raw_segments: Vec<&str> = merge_tail_punctuation(&protected);
+        // `\x00PHn\x00` starts with `P` (UAX Upper). An attached token such
+        // as `^{}` therefore looks like a sentence start (`".["]^{}a`).
+        // A token after whitespace still starts a sentence (`End. *Bold*`).
+        let raw_segments = merge_attached_placeholder_breaks(&protected, raw_segments);
 
         if raw_segments.is_empty() {
             return vec![text.to_string()];
@@ -3290,6 +3445,83 @@ fn merge_tail_punctuation(text: &str) -> Vec<&str> {
     }
 
     merged.into_iter().map(|(s, e)| &text[s..e]).collect()
+}
+
+/// Drop a UAX break that exists only because a placeholder's `P` is Upper.
+///
+/// The break must sit on an attached `\x00PHn\x00` (no whitespace before
+/// it). `".["]^{}a` is one sentence: after the token the letter is
+/// lowercase. `End. *Bold* after` keeps its break: the token follows a
+/// space, so it starts the next sentence. When the attached token is
+/// followed by a real sentence start (`Hello.^{} World`), the break stays
+/// in front of the token, which is where UAX put it.
+fn merge_attached_placeholder_breaks<'a>(text: &'a str, segments: Vec<&'a str>) -> Vec<&'a str> {
+    if segments.len() < 2 {
+        return segments;
+    }
+    let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(segments.len());
+    for seg in segments {
+        let start = byte_offset(text, seg);
+        let end = start + seg.len();
+        if let Some(prev) = ranges.last_mut()
+            && prev.1 == start
+            && attached_placeholder_break_is_false(&text[prev.0..prev.1], &text[start..end])
+        {
+            prev.1 = end;
+            continue;
+        }
+        ranges.push((start, end));
+    }
+    ranges.into_iter().map(|(s, e)| &text[s..e]).collect()
+}
+
+fn byte_offset(outer: &str, inner: &str) -> usize {
+    let outer_start = outer.as_ptr().addr();
+    let inner_start = inner.as_ptr().addr();
+    debug_assert!(inner_start >= outer_start);
+    debug_assert!(inner_start + inner.len() <= outer_start + outer.len());
+    inner_start - outer_start
+}
+
+fn attached_placeholder_break_is_false(prev: &str, next: &str) -> bool {
+    if prev.ends_with(char::is_whitespace) {
+        return false;
+    }
+    let Some(after) = strip_leading_placeholders(next) else {
+        return false;
+    };
+    !continuation_opens_sentence(after)
+}
+
+/// Text after a run of `\x00PHn\x00` marks, when `seg` starts with one.
+fn strip_leading_placeholders(seg: &str) -> Option<&str> {
+    let bytes = seg.as_bytes();
+    let mut i = 0;
+    if bytes.first() != Some(&0) {
+        return None;
+    }
+    while i < bytes.len() && bytes[i] == 0 {
+        let rest = seg.get(i + 1..)?;
+        if !rest.starts_with("PH") {
+            return None;
+        }
+        let after_ph = &rest[2..];
+        let nul = after_ph.find('\x00')?;
+        if nul == 0 || !after_ph[..nul].bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        i += 1 + 2 + nul + 1;
+    }
+    seg.get(i..)
+}
+
+fn continuation_opens_sentence(after_placeholder: &str) -> bool {
+    let trimmed = after_placeholder.trim_start();
+    let spaced = trimmed.len() < after_placeholder.len();
+    if spaced && trimmed.starts_with(|c: char| c.is_ascii_digit()) {
+        return true;
+    }
+    starts_sentence_after_closers(trimmed)
 }
 
 /// UAX SB8 refuses a break after ATerm when the next letter is lowercase.
@@ -3456,16 +3688,15 @@ pub(crate) fn reattach_leading_closer_runs(segments: Vec<String>) -> Vec<String>
         if trimmed.is_empty() {
             continue;
         }
-        if !line_before {
-            if let Some((run, rest)) = leading_closer_run(trimmed) {
-                if let Some(prev) = out.last_mut() {
-                    prev.push_str(run);
-                    if !rest.is_empty() {
-                        out.push(rest.to_string());
-                    }
-                    continue;
-                }
+        if !line_before
+            && let Some((run, rest)) = leading_closer_run(trimmed)
+            && let Some(prev) = out.last_mut()
+        {
+            prev.push_str(run);
+            if !rest.is_empty() {
+                out.push(rest.to_string());
             }
+            continue;
         }
         out.push(trimmed.to_string());
     }
@@ -3507,10 +3738,19 @@ fn split_after_markup_sentence_end(
     abbrev_re: &Regex,
     multi_re: &Regex,
     extra: Option<&Regex>,
+    format: Option<Format>,
 ) -> Vec<String> {
     let mut out = Vec::new();
     for seg in segments {
-        push_markup_sentence_splits(&mut out, seg.trim(), lowercase, abbrev_re, multi_re, extra);
+        push_markup_sentence_splits(
+            &mut out,
+            seg.trim(),
+            lowercase,
+            abbrev_re,
+            multi_re,
+            extra,
+            format,
+        );
     }
     out.into_iter().filter(|s| !s.is_empty()).collect()
 }
@@ -3522,12 +3762,13 @@ fn push_markup_sentence_splits(
     abbrev_re: &Regex,
     multi_re: &Regex,
     extra: Option<&Regex>,
+    format: Option<Format>,
 ) {
     if let Some((head, rest)) =
-        take_markup_terminal_sentence(seg, lowercase, abbrev_re, multi_re, extra)
+        take_markup_terminal_sentence(seg, lowercase, abbrev_re, multi_re, extra, format)
     {
         out.push(head);
-        push_markup_sentence_splits(out, &rest, lowercase, abbrev_re, multi_re, extra);
+        push_markup_sentence_splits(out, &rest, lowercase, abbrev_re, multi_re, extra, format);
     } else if !seg.is_empty() {
         out.push(seg.to_string());
     }
@@ -3539,6 +3780,7 @@ fn take_markup_terminal_sentence(
     abbrev_re: &Regex,
     multi_re: &Regex,
     extra: Option<&Regex>,
+    format: Option<Format>,
 ) -> Option<(String, String)> {
     // Terminal `.!?` immediately before `**` / `*` / `_` / backticks /
     // `~~` / Org `/` `=` `+` / `](url)`, or an RST interpreted-text
@@ -3577,7 +3819,9 @@ fn take_markup_terminal_sentence(
             // the closer's period still ends a sentence before a capital.
             // A lowercase word does not, and neither does an escaped period.
             let false_end = escaped_punct(seg, at)
-                || (punct_inside_code_span(seg, at) && starts_lowercase_word(rest));
+                || (punct_inside_code_span(seg, at) && starts_lowercase_word(rest))
+                || (format == Some(Format::Typst)
+                    && crate::parser::typst::typst_byte_in_raw(seg, at));
             if false_end {
                 let step = seg[at..].chars().next().map_or(1, char::len_utf8);
                 let next = at + step;
@@ -3598,7 +3842,7 @@ fn take_markup_terminal_sentence(
         // GitHub #374: `.` plus a capital looks like a markup sentence end,
         // but the backticks may sit inside a still-open quote/paren span.
         // Same protect + DelimState feed as newlines_respect_delimiter_spans.
-        if markup_head_leaves_delim_span_open(head) {
+        if markup_head_leaves_delim_span_open(head, format) {
             return None;
         }
         return Some((head.to_string(), rest.to_string()));
@@ -3615,13 +3859,13 @@ fn markup_terminator_at(head: &str) -> Option<usize> {
         if end == 0 {
             return None;
         }
-        if bytes[end - 1] == b')' {
-            if let Some(open) = head[..end].rfind("](") {
-                let dest = &head[open + 2..end];
-                if dest.ends_with(')') && !dest[..dest.len() - 1].contains(')') {
-                    end = open;
-                    continue;
-                }
+        if bytes[end - 1] == b')'
+            && let Some(open) = head[..end].rfind("](")
+        {
+            let dest = &head[open + 2..end];
+            if dest.ends_with(')') && !dest[..dest.len() - 1].contains(')') {
+                end = open;
+                continue;
             }
         }
         let ch = head[..end].chars().next_back()?;
@@ -3666,15 +3910,15 @@ fn punct_inside_code_span(text: &str, at: usize) -> bool {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < text.len() && i <= at {
-        if bytes[i] == b'`' {
-            if let Some(end) = find_md_code_span(text, i) {
-                if i < at && at < end {
-                    return true;
-                }
-                if end > i {
-                    i = end;
-                    continue;
-                }
+        if bytes[i] == b'`'
+            && let Some(end) = find_md_code_span(text, i)
+        {
+            if i < at && at < end {
+                return true;
+            }
+            if end > i {
+                i = end;
+                continue;
             }
         }
         let ch = text[i..].chars().next().expect("i is in range");
@@ -3727,8 +3971,8 @@ fn strip_md_link_suffix(s: &str) -> &str {
 /// True when `head` still has an open DelimState span after inline tokens
 /// are protected. Used so markup closer-split cannot invent a newline
 /// inside a balanced quote (GitHub #374).
-fn markup_head_leaves_delim_span_open(head: &str) -> bool {
-    let (protected, _) = protect_inline_tokens(head);
+fn markup_head_leaves_delim_span_open(head: &str, format: Option<Format>) -> bool {
+    let (protected, _) = protect_inline_tokens_in_format(head, &[], format);
     let mut state = DelimState::default();
     state.feed(&protected);
     state.is_inside()
@@ -3774,9 +4018,9 @@ fn merge_quoted_punct_splits(segments: Vec<String>) -> Vec<String> {
 /// `!!a` is one UAX fragment. Split so first and second format_text
 /// passes agree (`!!` ends the sentence; the letter starts the next).
 /// Do not split when `!!` sits inside a wrapper this piece closes
-/// (`"!!a"`, `'!!A'A`). DelimState's apostrophe heuristic treats the
-/// closer in `'!!A'A` as `A'A`, so this walk toggles `'` without it.
-/// An unclosed opener (`[=!!a`) still splits.
+/// (`"!!a"`, `'x!!A'A`, `(!!A'"""")`). The closer test is [`DelimState`],
+/// the same machine as the span invariant. An unclosed opener (`[=!!a`)
+/// still splits.
 fn split_double_bang_then_letter(segments: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     for seg in segments {
@@ -3784,21 +4028,25 @@ fn split_double_bang_then_letter(segments: Vec<String>) -> Vec<String> {
         let mut start = 0;
         let mut idx = 0;
         while idx + 1 < chars.len() {
-            if chars[idx].1 == '!' && chars[idx + 1].1 == '!' {
-                if let Some(&(off, ch)) = chars.get(idx + 2) {
-                    if ch.is_alphabetic() {
-                        let prev = idx.checked_sub(1).map(|i| chars[i].1);
-                        let quote_before = matches!(
-                            prev,
-                            Some('"' | '\'' | '\u{201C}' | '\u{2018}' | '\u{00AB}')
-                        );
-                        if !quote_before && !wrap_closes_after_bang(&seg[start..], off - start) {
-                            out.push(seg[start..off].to_string());
-                            start = off;
-                            idx += 2;
-                            continue;
-                        }
-                    }
+            if chars[idx].1 == '!'
+                && chars[idx + 1].1 == '!'
+                && let Some(&(off, ch)) = chars.get(idx + 2)
+                && ch.is_alphabetic()
+            {
+                let prev = idx.checked_sub(1).map(|i| chars[i].1);
+                let quote_before = matches!(
+                    prev,
+                    Some('"' | '\'' | '\u{201C}' | '\u{2018}' | '\u{00AB}')
+                );
+                // Probe the whole segment. A suffix after an earlier
+                // `!!` split would drop openers that are still open
+                // (`"""(!!a(')!!a'`), so the next pass would split
+                // a bang this pass kept.
+                if !quote_before && !wrap_closes_after_bang(&seg, off) {
+                    out.push(seg[start..off].to_string());
+                    start = off;
+                    idx += 2;
+                    continue;
                 }
             }
             idx += 1;
@@ -3810,49 +4058,24 @@ fn split_double_bang_then_letter(segments: Vec<String>) -> Vec<String> {
     out
 }
 
-/// True when `!!` at `bang_at` is inside `"…"` / `'…'` / ` ``…'' ` /
-/// `(…)` / `[…]` / `{…}` and that wrapper closes later in `piece`.
+/// True when `!!` at `bang_at` is inside a [`DelimState`] span and that
+/// span closes later in `piece`.
+///
+/// `bang_at` is the byte offset of the letter after `!!`, so the probe
+/// sees every opener before that letter and every closer after it.
+/// Feeding the two halves on one state keeps apostrophe `prev`/`next`
+/// intact: the boundary char is `!`, never `'`.
 fn wrap_closes_after_bang(piece: &str, bang_at: usize) -> bool {
-    let chars: Vec<(usize, char)> = piece.char_indices().collect();
-    let mut dq = false;
-    let mut sq = false;
-    let mut latex = 0i32;
-    let mut paren = 0i32;
-    let mut bracket = 0i32;
-    let mut brace = 0i32;
-    let mut i = 0;
-    while i < chars.len() {
-        let ch = chars[i].1;
-        let next = chars.get(i + 1).map(|c| c.1);
-        if ch == '`' && next == Some('`') {
-            latex += 1;
-            i += 2;
-        } else if ch == '\'' && next == Some('\'') {
-            latex = (latex - 1).max(0);
-            i += 2;
-        } else {
-            match ch {
-                '"' => dq = !dq,
-                '\'' => sq = !sq,
-                '(' => paren += 1,
-                ')' => paren -= 1,
-                '[' => bracket += 1,
-                ']' => bracket -= 1,
-                '{' => brace += 1,
-                '}' => brace -= 1,
-                _ => {}
-            }
-            i += 1;
-        }
-        let consumed_to = chars.get(i).map_or(piece.len(), |c| c.0);
-        if consumed_to == bang_at {
-            let inside = dq || sq || latex > 0 || paren > 0 || bracket > 0 || brace > 0;
-            if !inside {
-                return false;
-            }
-        }
+    if bang_at > piece.len() || !piece.is_char_boundary(bang_at) {
+        return false;
     }
-    !dq && !sq && latex <= 0 && paren <= 0 && bracket <= 0 && brace <= 0
+    let mut state = DelimState::for_text(piece);
+    state.feed(&piece[..bang_at]);
+    if !state.is_inside() {
+        return false;
+    }
+    state.feed(&piece[bang_at..]);
+    !state.is_inside()
 }
 
 /// Append `` `Capital `` onto a segment that already ends in `.!?`.
@@ -3873,7 +4096,7 @@ fn glue_tick_capital_after_punct(result: &mut Vec<String>, segment: &str) -> boo
 
 fn merge_splits_inside_delimiters(segments: Vec<String>) -> Vec<String> {
     let mut result: Vec<String> = Vec::with_capacity(segments.len());
-    let mut state = DelimState::default();
+    let mut state = DelimState::for_text(&segments.concat());
 
     for segment in segments {
         if state.is_inside() {
@@ -3977,11 +4200,36 @@ pub struct DelimState {
     brace_depth: i32,
     /// Last character fed (survives chunk boundaries for apostrophe heuristics).
     last_char: Option<char>,
+    /// Character before [`Self::last_char`]. Name-prefix apostrophes
+    /// (`O'Brien`) need the boundary before the letter that precedes `'`.
+    penultimate_char: Option<char>,
     /// When the previous chunk ended in `\`, the next `"` / `'` is escaped.
     pending_escape: bool,
+    /// LaTeX `''` closers still ahead in the text, when known.
+    /// A ```` with no `''` left to close it is literal, as an unmatched
+    /// backtick run is in CommonMark, so it opens no span.
+    latex_closers_ahead: Option<i32>,
+    /// A balance probe is running. Ambiguous apostrophes keep the
+    /// historical rule so the probe does not look ahead again.
+    resolving: bool,
 }
 
 impl DelimState {
+    /// A state that knows how many `''` closers `text` holds, so a
+    /// ```` with none left after it stays literal.
+    pub fn for_text(text: &str) -> Self {
+        let mut probe = DelimState {
+            latex_closers_ahead: Some(0),
+            ..DelimState::default()
+        };
+        probe.feed(text);
+        let closers = -probe.latex_closers_ahead.unwrap_or(0);
+        DelimState {
+            latex_closers_ahead: Some(closers),
+            ..DelimState::default()
+        }
+    }
+
     pub fn is_inside(&self) -> bool {
         self.ascii_double_open
             || self.ascii_single_open
@@ -4007,7 +4255,7 @@ impl DelimState {
 
             if self.pending_escape {
                 self.pending_escape = false;
-                self.last_char = Some(ch);
+                self.note_char(ch);
                 continue;
             }
 
@@ -4020,34 +4268,42 @@ impl DelimState {
                     while iter.peek() == Some(&'`') {
                         let _ = iter.next();
                     }
-                    self.last_char = Some('`');
+                    self.note_char('`');
                     continue;
                 }
-                self.latex_quote_depth += 1;
-                self.last_char = Some('`');
+                if self
+                    .latex_closers_ahead
+                    .is_none_or(|ahead| ahead > self.latex_quote_depth)
+                {
+                    self.latex_quote_depth += 1;
+                }
+                self.note_char('`');
                 continue;
             }
             if ch == '\'' && next == Some('\'') {
                 let _ = iter.next();
+                if let Some(ahead) = self.latex_closers_ahead.as_mut() {
+                    *ahead -= 1;
+                }
                 self.latex_quote_depth = (self.latex_quote_depth - 1).max(0);
-                self.last_char = Some('\'');
+                self.note_char('\'');
                 continue;
             }
 
             // Escaped ASCII quotes do not toggle (may span chunk boundary).
             if ch == '\\' && matches!(next, Some('"') | Some('\'')) {
-                self.last_char = iter.next();
+                self.note_char(iter.next().expect("peeked quote"));
                 continue;
             }
             if ch == '\\' && next.is_none() {
                 self.pending_escape = true;
-                self.last_char = Some('\\');
+                self.note_char('\\');
                 continue;
             }
 
             match ch {
                 '"' => self.ascii_double_open = !self.ascii_double_open,
-                '\'' => self.feed_ascii_single(prev, next),
+                '\'' => self.feed_ascii_single(prev, next, &iter),
                 // Curly doubles “ ”
                 '\u{201C}' => self.curly_double_depth += 1,
                 '\u{201D}' => self.curly_double_depth = (self.curly_double_depth - 1).max(0),
@@ -4072,17 +4328,42 @@ impl DelimState {
                 }
                 _ => {}
             }
-            self.last_char = Some(ch);
+            self.note_char(ch);
         }
+    }
+
+    fn note_char(&mut self, ch: char) {
+        self.penultimate_char = self.last_char;
+        self.last_char = Some(ch);
     }
 
     /// ASCII `'` is ambiguous (dialogue vs apostrophe). Open only in opener
     /// context; never toggle on in-word apostrophes (`don't`, `it's`).
-    fn feed_ascii_single(&mut self, prev: Option<char>, next: Option<char>) {
+    ///
+    /// A closer glued to the next letter (`'x!!A'A`, `'?!!a'a`) is not an
+    /// apostrophe. Uppercase is always a closer. A lowercase letter is a
+    /// closer only when that reading finishes outside and keeping the
+    /// apostrophe does not (`'?!!a'a`). Contractions stay open (`'don't'`),
+    /// because both readings finish outside. A leading `O'` / `D'` / `L'`
+    /// (`'O'Brien'`) stays an apostrophe too.
+    fn feed_ascii_single(
+        &mut self,
+        prev: Option<char>,
+        next: Option<char>,
+        rest: &std::iter::Peekable<std::str::Chars<'_>>,
+    ) {
         let prev_alnum = prev.is_some_and(|c| c.is_alphanumeric());
         let next_alnum = next.is_some_and(|c| c.is_alphanumeric());
         // Classic apostrophe: letter/digit on both sides.
         if prev_alnum && next_alnum {
+            let name_apostrophe = is_leading_name_apostrophe(prev, self.penultimate_char);
+            let uppercase = next.is_some_and(|c| c.is_uppercase());
+            let lowercase_closer = !uppercase
+                && !self.resolving
+                && self.lowercase_closer_balances(&rest.clone().collect::<String>());
+            if self.ascii_single_open && !name_apostrophe && (uppercase || lowercase_closer) {
+                self.ascii_single_open = false;
+            }
             return;
         }
         if self.ascii_single_open {
@@ -4103,6 +4384,39 @@ impl DelimState {
             self.ascii_single_open = true;
         }
     }
+
+    /// True when closing this quote is the reading that finishes outside.
+    ///
+    /// The probe uses the historical apostrophe rule (`resolving`) so it
+    /// cannot call itself. `'?!!a'a` closes; `'don't'` does not.
+    fn lowercase_closer_balances(&self, rest: &str) -> bool {
+        if !self.ascii_single_open {
+            return false;
+        }
+        let mut closed = self.clone();
+        closed.resolving = true;
+        closed.ascii_single_open = false;
+        closed.note_char('\'');
+        closed.feed(rest);
+        if closed.is_inside() {
+            return false;
+        }
+        let mut kept = self.clone();
+        kept.resolving = true;
+        kept.note_char('\'');
+        kept.feed(rest);
+        kept.is_inside()
+    }
+}
+
+/// `O'Brien`, `D'Artagnan`, `L'Homme`: the letter before `'` is a one-letter
+/// name prefix at a word boundary, not the end of a quoted span.
+fn is_leading_name_apostrophe(prev: Option<char>, before: Option<char>) -> bool {
+    let Some(prev) = prev else {
+        return false;
+    };
+    matches!(prev, 'O' | 'D' | 'L' | 'o' | 'd' | 'l')
+        && !before.is_some_and(|c| c.is_alphanumeric())
 }
 
 /// Return `true` if `formatted` never inserts a **mid-document** line break
@@ -4124,7 +4438,7 @@ pub fn newlines_respect_delimiter_spans(formatted: &str) -> bool {
         return true;
     }
     let (protected, _) = protect_inline_tokens(trimmed_end);
-    let mut state = DelimState::default();
+    let mut state = DelimState::for_text(&protected);
     for line in protected.split('\n') {
         if state.is_inside() {
             return false;
@@ -4174,10 +4488,10 @@ fn is_abbreviation_ending(
         return true;
     }
 
-    if let Some(re) = extra {
-        if re.is_match(before_dot) {
-            return true;
-        }
+    if let Some(re) = extra
+        && re.is_match(before_dot)
+    {
+        return true;
     }
 
     false
@@ -4186,6 +4500,64 @@ fn is_abbreviation_ending(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_token_regex_selects_format_specific_emphasis() {
+        for text in ["A/B works. C/D works.", "a+b works. C+d works."] {
+            assert!(inline_token_regex(None).is_match(text));
+            assert!(inline_token_regex(Some(Format::Org)).is_match(text));
+            for format in [
+                Format::Markdown,
+                Format::Plaintext,
+                Format::Latex,
+                Format::Rst,
+            ] {
+                assert!(
+                    !inline_token_regex(Some(format)).is_match(text),
+                    "{format:?}: {text}"
+                );
+            }
+        }
+        for text in [
+            "foo_bar works. Baz_qux works.",
+            "été_bar works. Baz_qux works.",
+            "2_bar works. Baz_3 works.",
+            "foo_bar works. Baz_ works.",
+            "_bar works. Baz_qux works.",
+        ] {
+            assert!(inline_token_regex(None).is_match(text));
+            assert!(inline_token_regex(Some(Format::Org)).is_match(text));
+            assert!(
+                !inline_token_regex(Some(Format::Markdown)).is_match(text),
+                "{text}"
+            );
+        }
+        for text in [
+            "_First. Second_",
+            "__First. Second__",
+            "___First. Second___",
+            "(_First. Second_)",
+        ] {
+            assert!(
+                inline_token_regex(Some(Format::Markdown)).is_match(text),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn markdown_markup_guard_sees_delimiters_between_slashes() {
+        let text = "A/B (\"Quoted C/D `code.` Still quoted\") ends. Next sentence.";
+        assert_eq!(
+            UnicodeSentenceSplitter::new()
+                .with_format(Format::Markdown)
+                .split(text),
+            vec![
+                "A/B (\"Quoted C/D `code.` Still quoted\") ends.",
+                "Next sentence."
+            ]
+        );
+    }
 
     fn split(text: &str) -> Vec<String> {
         UnicodeSentenceSplitter::new().split(text)
@@ -4206,6 +4578,20 @@ mod tests {
             split("'!!A'A"),
             vec!["'!!A'A".to_string()],
             "UAX/refine must keep balanced '!!A' as one sentence"
+        );
+        // The closer is `A'A`, not an apostrophe, even with a letter before `!!`.
+        assert_eq!(split("'x!!A'A"), vec!["'x!!A'A".to_string()]);
+    }
+
+    #[test]
+    fn name_apostrophe_inside_quotes_is_not_a_closer() {
+        assert_eq!(
+            split("'O'Brien left early.' Then."),
+            vec!["'O'Brien left early.'".to_string(), "Then.".to_string()]
+        );
+        assert_eq!(
+            split("He said 'don't stop.' Next."),
+            vec!["He said 'don't stop.'".to_string(), "Next.".to_string()]
         );
     }
 
@@ -9277,6 +9663,54 @@ mod tests {
             "keep-break newline must not let Org `=` steal the inner equals, got {placeholders:?}"
         );
         assert_eq!(split(text), vec!["?".to_string(), "=\"`=!a`".to_string()]);
+    }
+
+    #[test]
+    fn backslash_after_verbatim_keeps_parent_sentence_bytes() {
+        use crate::format::Format;
+        use crate::{FormatConfig, format_text};
+
+        // Parent 29950b87. A shared post class that treats `\` as closing
+        // `=` would split the first sentence of each of these.
+        let shared = [
+            (
+                "Set =a=\\ now. Then =b=. Done.\n",
+                "Set =a=\\ now. Then =b=.\nDone.\n",
+            ),
+            (
+                "See =cmd=\\ note. And =ok=. Next.\n",
+                "See =cmd=\\ note. And =ok=.\nNext.\n",
+            ),
+        ];
+        let formats = [
+            Format::Org,
+            Format::Latex,
+            Format::Markdown,
+            Format::Rst,
+            Format::Typst,
+            Format::Plaintext,
+        ];
+        for format in formats {
+            let cfg = FormatConfig {
+                format,
+                ..Default::default()
+            }
+            .without_safety_backstops();
+            for (input, expected) in shared {
+                let out = format_text(input, &cfg).unwrap();
+                assert_eq!(out, expected, "{format:?} got:\n{out}");
+                assert_eq!(format_text(&out, &cfg).unwrap(), out, "{format:?}");
+            }
+            let keep = "Keep =foo=\\[bar= baz. Next.\n";
+            let keep_expected = if format == Format::Latex {
+                "Keep =foo=\n\\[bar= baz. Next.\n"
+            } else {
+                "Keep =foo=\\[bar= baz.\nNext.\n"
+            };
+            let out = format_text(keep, &cfg).unwrap();
+            assert_eq!(out, keep_expected, "{format:?} got:\n{out}");
+            assert_eq!(format_text(&out, &cfg).unwrap(), out, "{format:?}");
+        }
     }
 
     #[test]

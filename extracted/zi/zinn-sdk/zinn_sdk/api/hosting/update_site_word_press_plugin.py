@@ -8,7 +8,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
-from ...models.site_word_press_plugin_list import SiteWordPressPluginList
+from ...models.site_word_press_core_update_job import SiteWordPressCoreUpdateJob
 from ...types import Response
 
 
@@ -30,11 +30,11 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Error | SiteWordPressPluginList | None:
-    if response.status_code == 200:
-        response_200 = SiteWordPressPluginList.from_dict(response.json())
+) -> Error | SiteWordPressCoreUpdateJob | None:
+    if response.status_code == 202:
+        response_202 = SiteWordPressCoreUpdateJob.from_dict(response.json())
 
-        return response_200
+        return response_202
 
     if response.status_code == 401:
         response_401 = Error.from_dict(response.json())
@@ -74,7 +74,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[Error | SiteWordPressPluginList]:
+) -> Response[Error | SiteWordPressCoreUpdateJob]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -88,12 +88,14 @@ def sync_detailed(
     plugin_name: str,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Error | SiteWordPressPluginList]:
+) -> Response[Error | SiteWordPressCoreUpdateJob]:
     """Update one plugin to its latest release.
 
-     Updates a single plugin and returns the whole plugin list. The listing is re-read rather than
-    patched: an update can deactivate a plugin whose new version declares a requirement the site does
-    not meet, and a client shown an optimistic guess would render it as active.
+     Starts a background job (restore point, then the update of this one plugin) and answers `202` with
+    the job state (`running`); poll `getSiteWordPressPluginUpdate` until `done` or a `422` carrying the
+    failure, then re-read `listSiteWordPressPlugins`. The listing is re-read rather than patched: an
+    update can deactivate a plugin whose new version declares a requirement the site does not meet.
+    Never work inside the request: a backup plus an update outran the request budget on a cloud server.
 
     Idempotent, and its own path segment, for the same reasons as the theme twin above. ⛔ **Fleet only**
     — refused where `wp_component_updates` is `false`. Requires `sites.view` and `sites.panel_access`.
@@ -108,7 +110,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | SiteWordPressPluginList]
+        Response[Error | SiteWordPressCoreUpdateJob]
     """
 
     kwargs = _get_kwargs(
@@ -128,12 +130,14 @@ def sync(
     plugin_name: str,
     *,
     client: AuthenticatedClient | Client,
-) -> Error | SiteWordPressPluginList | None:
+) -> Error | SiteWordPressCoreUpdateJob | None:
     """Update one plugin to its latest release.
 
-     Updates a single plugin and returns the whole plugin list. The listing is re-read rather than
-    patched: an update can deactivate a plugin whose new version declares a requirement the site does
-    not meet, and a client shown an optimistic guess would render it as active.
+     Starts a background job (restore point, then the update of this one plugin) and answers `202` with
+    the job state (`running`); poll `getSiteWordPressPluginUpdate` until `done` or a `422` carrying the
+    failure, then re-read `listSiteWordPressPlugins`. The listing is re-read rather than patched: an
+    update can deactivate a plugin whose new version declares a requirement the site does not meet.
+    Never work inside the request: a backup plus an update outran the request budget on a cloud server.
 
     Idempotent, and its own path segment, for the same reasons as the theme twin above. ⛔ **Fleet only**
     — refused where `wp_component_updates` is `false`. Requires `sites.view` and `sites.panel_access`.
@@ -148,7 +152,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | SiteWordPressPluginList
+        Error | SiteWordPressCoreUpdateJob
     """
 
     return sync_detailed(
@@ -163,12 +167,14 @@ async def asyncio_detailed(
     plugin_name: str,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Error | SiteWordPressPluginList]:
+) -> Response[Error | SiteWordPressCoreUpdateJob]:
     """Update one plugin to its latest release.
 
-     Updates a single plugin and returns the whole plugin list. The listing is re-read rather than
-    patched: an update can deactivate a plugin whose new version declares a requirement the site does
-    not meet, and a client shown an optimistic guess would render it as active.
+     Starts a background job (restore point, then the update of this one plugin) and answers `202` with
+    the job state (`running`); poll `getSiteWordPressPluginUpdate` until `done` or a `422` carrying the
+    failure, then re-read `listSiteWordPressPlugins`. The listing is re-read rather than patched: an
+    update can deactivate a plugin whose new version declares a requirement the site does not meet.
+    Never work inside the request: a backup plus an update outran the request budget on a cloud server.
 
     Idempotent, and its own path segment, for the same reasons as the theme twin above. ⛔ **Fleet only**
     — refused where `wp_component_updates` is `false`. Requires `sites.view` and `sites.panel_access`.
@@ -183,7 +189,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | SiteWordPressPluginList]
+        Response[Error | SiteWordPressCoreUpdateJob]
     """
 
     kwargs = _get_kwargs(
@@ -201,12 +207,14 @@ async def asyncio(
     plugin_name: str,
     *,
     client: AuthenticatedClient | Client,
-) -> Error | SiteWordPressPluginList | None:
+) -> Error | SiteWordPressCoreUpdateJob | None:
     """Update one plugin to its latest release.
 
-     Updates a single plugin and returns the whole plugin list. The listing is re-read rather than
-    patched: an update can deactivate a plugin whose new version declares a requirement the site does
-    not meet, and a client shown an optimistic guess would render it as active.
+     Starts a background job (restore point, then the update of this one plugin) and answers `202` with
+    the job state (`running`); poll `getSiteWordPressPluginUpdate` until `done` or a `422` carrying the
+    failure, then re-read `listSiteWordPressPlugins`. The listing is re-read rather than patched: an
+    update can deactivate a plugin whose new version declares a requirement the site does not meet.
+    Never work inside the request: a backup plus an update outran the request budget on a cloud server.
 
     Idempotent, and its own path segment, for the same reasons as the theme twin above. ⛔ **Fleet only**
     — refused where `wp_component_updates` is `false`. Requires `sites.view` and `sites.panel_access`.
@@ -221,7 +229,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | SiteWordPressPluginList
+        Error | SiteWordPressCoreUpdateJob
     """
 
     return (

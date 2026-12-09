@@ -274,7 +274,10 @@ def _is_this_runs_home(client: Client, run: dict, kind: str, ref: str) -> bool |
         return None
     else:
         slug = ref.removeprefix("slug:")
-        row = client.resolve_project(slug) if kind == "project" else client.resolve_experiment(slug)
+        try:
+            row = client.resolve_project(slug) if kind == "project" else client.resolve_experiment(slug)
+        except (errors.WaitsInOutbox, errors.HeldInDaemonOutbox, errors.CreateRefused):
+            return None  # its create is held here (or in the daemon's queue): by the slug Probe would answer with another row (#6849 R4-3)
         if row is None:
             return False
         wanted = str(row["id"]).lower()

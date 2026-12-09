@@ -37,6 +37,7 @@ from typing_extensions import ParamSpec
 from bitfab import (
     baml_auto_trace,
     jev,
+    patch_points,
     provider_calls,
     service_calls,
     service_hooks,
@@ -84,6 +85,7 @@ from bitfab.mock_override import (
 )
 from bitfab.organization_members import OrganizationMembersClient
 from bitfab.payload_budget import MAX_COMPRESSIBLE_SPAN_CARRIER_BYTES
+from bitfab.properties import PropertiesClient
 from bitfab.recorded_states import recorded_state_versions, trace_finished
 from bitfab.replay import (  # noqa: F401 - re-export
     _CONCURRENCY_UNSET,
@@ -1639,13 +1641,15 @@ class Bitfab:
                 name; ``True`` for the mode the service runs in when left out
                 (Gmail ``"recorded"``, GitHub and Slack
                 ``"read-real-write-fake"``, Linear ``"test-read-whole-object"``,
-                Postgres ``"neon-branch"``); ``False`` to turn its sandbox off
-                and record nothing for it; a built sandbox such as
+                Postgres ``"neon-branch"``); ``False`` to record nothing for
+                it (a replay still runs its sandbox; only the replay's own
+                ``False`` turns it off); a built sandbox such as
                 ``slack_sandbox(token=...)``; or ``{"mode": ..., "record":
                 "every-mode"}`` to record what every mode of the service
-                needs, so a replay can pick any of them. Every replay runs
-                each service in this mode unless its own ``sandboxes`` names
-                the service. Each trace notes the modes its recording
+                needs, so a replay can pick any of them. A replay runs each
+                service in the mode its own ``sandboxes`` names, else the
+                mode the trace recorded, else this mode, else the service's
+                default. Each trace notes the modes its recording
                 supports, and a replay item asking for another mode fails
                 before it runs. None (default) or a service left out: read
                 ``BITFAB_SANDBOXES`` (``gmail=recorded,slack=read-real-write-fake``)
@@ -1711,6 +1715,7 @@ class Bitfab:
         self.categories = CategoriesClient(self.http_client)
         self.organization_members = OrganizationMembersClient(self.http_client)
         self.traces = TracesClient(self.http_client)
+        self.properties = PropertiesClient(self.http_client)
         self.spans = SpansClient(self.http_client)
         self.verdicts = VerdictsClient(self.http_client)
         self.graders = GradersClient(self.http_client)
@@ -2562,6 +2567,11 @@ class Bitfab:
         )
         if is_async and _event_loop_is_running():
             raise RuntimeError(_SEED_INSIDE_RUNNING_LOOP.format(key=trace_function_key))
+        if chosen:
+            service_hooks.install_for_sandboxes(chosen)
+            patch_points.check_sandboxes(
+                (sandbox.name for sandbox in chosen), run="seed"
+            )
 
         trace_id = str(uuid.uuid4())
         trace_state: TraceState = {
@@ -2582,7 +2592,6 @@ class Bitfab:
         seed_ctx: dict[str, Any] = {"trace_id": trace_id}
         sandbox_session = None
         if chosen:
-            service_hooks.install_for_sandboxes(chosen)
             sandbox_session = _seed_sandbox_session(
                 self, chosen, trace_state["startedAt"]
             )
@@ -2879,9 +2888,8 @@ class Bitfab:
                 ``experiment_group_id``.
             baseline_experiment_id: Optional UUID of an earlier experiment to
                 compare this run against. When set, the run's summary measures
-                against that experiment instead of the first finished
-                experiment in its group or the original traces. The server
-                refuses an experiment outside your organization.
+                against that experiment instead of the original traces. The
+                server refuses an experiment outside your organization.
             skip_experiment_group: Runs without an experiment group, for
                 scripts and schedules whose runs should not be grouped. Cannot
                 be combined with ``experiment_group_id`` or

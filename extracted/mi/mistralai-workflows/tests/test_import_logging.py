@@ -22,7 +22,9 @@ def snapshot():
         "root_level": root.level,
         "logger_class": id(logging.getLoggerClass()),
         "structlog_configured": structlog.is_configured(),
-        "noisy_levels": {name: logging.getLogger(name).level for name in ("httpx", "httpcore", "asyncio", "urllib3")},
+        "noisy_levels": {
+            name: logging.getLogger(name).level for name in ("httpx", "httpx2", "httpcore", "asyncio", "urllib3")
+        },
     }
 """
 
@@ -188,7 +190,7 @@ print(json.dumps(snapshot()))
         assert len(state["handlers"]) == 1
         assert state["structlog_configured"] is True
         assert state["root_level"] == 20
-        assert state["noisy_levels"] == {"httpx": 30, "httpcore": 30, "asyncio": 30, "urllib3": 30}
+        assert state["noisy_levels"] == {"httpx": 30, "httpx2": 30, "httpcore": 30, "asyncio": 30, "urllib3": 30}
         events = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
         by_event = {event["event"]: event for event in events}
         assert by_event["Configuration loaded"]["logger"] == "mistralai.workflows.core.config.config"

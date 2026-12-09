@@ -16,6 +16,7 @@ class QueryableTableSchema(UniversalBaseModel):
     name: str
     description: typing.Optional[str] = None
     semantic_category: typing.Optional[str] = None
+    is_parser: typing.Optional[bool] = None
     columns: typing.List[QueryableColumnSchema]
 
     if IS_PYDANTIC_V2:

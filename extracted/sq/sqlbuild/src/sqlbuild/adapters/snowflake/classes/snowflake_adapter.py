@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, ClassVar, cast
 
 from sqlbuild._native import (
+    DELETE_INSERT_RELATION_SUFFIX,
     SeedCsvSettings,
     SourceFreshnessRecord,
     SqlLexicalSyntax,
@@ -79,6 +80,7 @@ from sqlbuild.adapter.contract.models import (
     RelationRowCountEstimate,
     RelationUsageReport,
     RenderedRetentionChange,
+    ReplacementKey,
     RetentionRequest,
     RetentionState,
     RowDiffColumnResult,
@@ -1228,7 +1230,7 @@ class SnowflakeAdapter(
         unique_key: tuple[str, ...],
         columns: tuple[str, ...] | None = None,
     ) -> tuple[str, ...]:
-        staged: str = f"{destination}__delete_insert"
+        staged: str = f"{destination}{DELETE_INSERT_RELATION_SUFFIX}"
         key_condition: str = " AND ".join(
             f"{destination}.{self.render_identifier(k)} = {staged}.{self.render_identifier(k)}"
             for k in unique_key
@@ -1657,11 +1659,11 @@ class SnowflakeAdapter(
         connection: Any,
         destination: str,
         sql: str,
-        unique_key: str | tuple[str, ...],
+        key: ReplacementKey,
         columns: tuple[str, ...] | None = None,
         statement_recorder: StatementRecorder,
     ) -> int | None:
-        keys: tuple[str, ...] = (unique_key,) if isinstance(unique_key, str) else unique_key
+        keys: tuple[str, ...] = key.columns
         statements: tuple[str, ...] = self.render_delete_insert(
             destination=destination, sql=sql, unique_key=keys, columns=columns
         )
@@ -1679,8 +1681,8 @@ class SnowflakeAdapter(
         cursor_end: str,
         columns: tuple[str, ...] | None = None,
         statement_recorder: StatementRecorder,
+        key: ReplacementKey,
         cursor_type: str | None = None,
-        unique_key: tuple[str, ...] = (),
     ) -> int | None:
         statements: tuple[str, ...] = self.render_delete_insert_cursor(
             destination=destination,
@@ -1690,7 +1692,7 @@ class SnowflakeAdapter(
             cursor_end=cursor_end,
             columns=columns,
             cursor_type=cursor_type,
-            unique_key=unique_key,
+            unique_key=key.columns,
         )
         statement_recorder.record_many(statements)
         return self._replace_staged(connection=connection, statements=statements)

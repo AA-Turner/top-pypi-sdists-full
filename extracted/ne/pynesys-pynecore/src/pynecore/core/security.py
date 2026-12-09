@@ -182,11 +182,13 @@ NO_BATCH = os.environ.get("PYNE_NO_SECURITY_BATCH", "").strip().lower() in (
 # how a data vendor serves the contexts of one script. A traced run is a
 # discovery run: a context with no feed behind it is logged with
 # ``"missing": true`` and reads as ``na`` instead of stopping the run, so ONE
-# pass names every feed the script needs. Each line also carries the ``stack`` of
-# script-side ``[file, line]`` frames, outermost first, that reached the read: a
-# helper serves several call sites, and only the stack tells them apart. Read
-# when a run builds its protocol functions, so it costs a run without it nothing
-# per bar.
+# pass names every feed the script needs, each by the qualified symbol and the
+# timeframe the data lookup searched for (the key a ``--security`` mapping must
+# repeat, even when the script wrote ``""`` for the chart's own symbol). Each line
+# also carries the ``stack`` of script-side ``[file, line]`` frames, outermost
+# first, that reached the read: a helper serves several call sites, and only the
+# stack tells them apart. Read when a run builds its protocol functions, so it
+# costs a run without it nothing per bar.
 SECURITY_TRACE_ENV = "PYNE_SECURITY_TRACE"
 
 def watch_security_child(
@@ -412,6 +414,10 @@ class SecurityState:
     # ``gap ? barmerge.gaps_on : barmerge.gaps_off``) that the context's first
     # signal has yet to bring. ``gaps_on`` reads as ``gaps_off`` until then.
     gaps_pending: bool = False
+
+    # The call's ``calc_bars_count`` (a Pine "simple"), as its first signal
+    # brought it; None when the call has none.
+    calc_bars_count: int | None = None
 
     # Per-sec_id HTF aggregator (chart-side). Populated by
     # ``setup_security_states`` for every same-symbol HTF context — drives
@@ -780,14 +786,17 @@ def _get_confirmed_time(state: SecurityState, chart_time: int,
         # chart bar instead of the last closed one, so a script can be measured
         # with TradingView's future-leak and without it. ``chart_time`` (not the
         # close instant) selects the period, so the period's last chart bar
-        # still maps to that period rather than the next.
-        resampler = state.resampler
-        assert resampler is not None
+        # still maps to that period rather than the next. The period comes from
+        # the aggregator's grid: without its ``grid_mode`` a 24/7 market's nD
+        # period would count weekdays (5D: 01-01, 01-08 instead of 01-01, 01-06).
+        aggregator = state.htf_aggregator
         if state.session_starts is not None:
+            resampler = state.resampler
+            assert resampler is not None
             return resampler.get_bar_time(
                 chart_time, state.session_tz, state.session_starts,
-                state.session_opening_hours)
-        return resampler.get_bar_time(chart_time, state.tz)
+                state.session_opening_hours, aggregator.grid_mode)
+        return aggregator.period_start(chart_time)
 
     if (ALLOW_LOOKAHEAD and state.lookahead is Lookahead.ON
             and state.resampler is not None and state.bar_opens):
@@ -1451,6 +1460,7 @@ def create_chart_protocol(
     merge_primary: 'dict[str, str] | None' = None,
     merge_members: 'dict[str, list[str]] | None' = None,
     invalid_ltf_ids: 'set[str] | frozenset[str]' = frozenset(),
+    first_signal_fn: 'Callable[[str, Any], None] | None' = None,
 ) -> tuple:
     """
     Create protocol functions for the **chart** process.
@@ -1537,6 +1547,10 @@ def create_chart_protocol(
                             and every read answers ``na``. Captured by
                             reference: the deferred resolver adds the contexts
                             whose timeframe is only known at runtime.
+    :param first_signal_fn: Optional callback told of each context's FIRST own
+                            ``__sec_signal__``, with the ``calc_bars_count`` that
+                            signal passes. A merged or adopted member is told
+                            with its own count, not its group's.
     :return: (sec_signal, sec_write, sec_read, sec_wait, cleanup,
               signal_rate_sources, begin_bar, end_bar)
     """
@@ -1917,11 +1931,14 @@ def create_chart_protocol(
             # proves — so the ones that have not signalled yet are resolved here
             # with the seed's own values instead of being left out. The runner
             # then sees a fully resolved group and re-checks it below; an
-            # adopted member whose own signal later disagrees raises.
+            # adopted member whose own signal later disagrees raises. The key
+            # holds the ``calc_bars_count`` argument too, so the member asks for
+            # the seed's count, which its feed is prepared with.
             adopted = [m for m in group if m not in resolved]
             if adopted:
                 for member in adopted:
                     adopted_from[member] = sec_id
+                    states[member].calc_bars_count = state.calc_bars_count
                     _resolve_context(member, states[member],
                                      *signal_values[sec_id])
                 group = _merge_group(sec_id)
@@ -2209,7 +2226,7 @@ def create_chart_protocol(
 
     def __sec_signal__(sec_id: str, symbol: str | None = None,
                        timeframe: str | None = None, lookahead=None, gaps=None,
-                       _scope_id=None):
+                       calc_bars_count=None, _scope_id=None):
         """Signal one context's bar, or let its group's primary do it.
 
         A member of a merged group has no round of its own: the primary's signal
@@ -2229,6 +2246,8 @@ def create_chart_protocol(
         """
         if sec_id not in signal_order:
             signal_order[sec_id] = len(signal_order)
+            if first_signal_fn is not None:
+                first_signal_fn(sec_id, calc_bars_count)
         seed = adopted_from.get(sec_id)
         if seed is not None and signal_values[sec_id] != (symbol, timeframe, lookahead, gaps):
             # The chart resolved this context from its group's seed because the
@@ -2248,7 +2267,8 @@ def create_chart_protocol(
             # SECOND round for a context that has already signalled. A context
             # whose signal stands in a loop body is left out — there every
             # iteration signals, as before.
-            _signal_context(sec_id, states[sec_id], symbol, timeframe, lookahead, gaps)
+            _signal_context(sec_id, states[sec_id], symbol, timeframe, lookahead, gaps,
+                            calc_bars_count)
             _mirror_members(sec_id)
             if not states[sec_id].in_loop:
                 signalled_primaries.add(sec_id)
@@ -2260,12 +2280,18 @@ def create_chart_protocol(
         # (that is what the key proves, and ``__sec_signal__`` raises above when
         # a member disagrees), so the member's own arguments drive the primary's
         # round.
-        _signal_context(primary, states[primary], symbol, timeframe, lookahead, gaps)
+        _signal_context(primary, states[primary], symbol, timeframe, lookahead, gaps,
+                        calc_bars_count)
         _mirror_members(primary)
 
     def _signal_context(sec_id: str, state: SecurityState,
-                        symbol: str | None, timeframe: str | None, lookahead, gaps):
+                        symbol: str | None, timeframe: str | None, lookahead, gaps,
+                        calc_bars_count=None):
         signalled_this_call.add(sec_id)
+        # An na count limits nothing, like an absent one
+        if (state.calc_bars_count is None and isinstance(calc_bars_count, int | float)
+                and calc_bars_count == calc_bars_count):
+            state.calc_bars_count = int(calc_bars_count)
 
         # Resolve deferred symbol/timeframe on first call. The two callbacks are
         # NOT alternatives: in a script with both deferred and static contexts the
@@ -3034,8 +3060,9 @@ def _trace_first_reads(read, signal_values: dict[str, tuple],
     :param signal_values: Per sid, the ``(symbol, timeframe, lookahead, gaps)`` its
         signal resolved to.
     :param same_context_ids: Sids sharing the chart's symbol and timeframe.
-    :param missing_data_ids: Sids resolved at runtime with no feed behind them;
-        the traced read answers ``default`` for these.
+    :param missing_data_ids: Sids resolved at runtime with no feed behind them,
+        each with the ``(symbol, timeframe)`` the data lookup searched for; the
+        traced read answers ``default`` for these.
     :param path: The trace file (see :data:`SECURITY_TRACE_ENV`).
     :return: The wrapped read.
     """
@@ -3046,6 +3073,12 @@ def _trace_first_reads(read, signal_values: dict[str, tuple],
             traced.add(sec_id)
             symbol, timeframe, _lookahead, _gaps = (signal_values.get(sec_id)
                                                     or (None, None, None, None))
+            # A missing context names the pair the data lookup searched for: the
+            # signal may still carry an empty symbol (the chart's own instrument)
+            # or a bare chart ticker, and only the qualified spelling is a
+            # ``--security`` key that provisions the feed
+            if sec_id in missing_data_ids:
+                symbol, timeframe = missing_data_ids[sec_id]
             stack = []
             for info in reversed(inspect.stack(0)):
                 filename = os.path.abspath(info.filename)
@@ -3418,7 +3451,7 @@ def create_security_protocol(
     last_own_value: dict[str, object] = {sid: None for sid in sec_ids}
 
     def __sec_signal__(_sid: str, _symbol=None, _timeframe=None, _lookahead=None,
-                       _gaps=None, _scope_id=None):
+                       _gaps=None, _calc_bars_count=None, _scope_id=None):
         pass
 
     def _peer_asof(record: dict) -> int:
@@ -5121,7 +5154,8 @@ def setup_security_states(
 
 def inject_protocol(module, signal_fn, write_fn, read_fn, wait_fn,
                     active_security: 'frozenset[str] | None' = None,
-                    same_context: 'set[str] | frozenset[str]' = frozenset()):
+                    same_context: 'set[str] | frozenset[str]' = frozenset(),
+                    register_fn: 'Callable[[str, Any, Any, Any], None] | None' = None):
     """
     Inject protocol functions and __active_security__ into a script module's globals.
 
@@ -5133,13 +5167,41 @@ def inject_protocol(module, signal_fn, write_fn, read_fn, wait_fn,
     :param active_security: None in the chart context, the set of sec_ids this
                             security process serves in a child
     :param same_context: Frozenset of sec_ids sharing the chart's symbol+timeframe
+    :param register_fn: __sec_register__, set only while the runner probes the
+                        calls' requests (see :func:`request_register_fn`); None
+                        makes every registration block of the script a no-op
     """
     module.__sec_signal__ = signal_fn
     module.__sec_write__ = write_fn
     module.__sec_read__ = read_fn
     module.__sec_wait__ = wait_fn
+    module.__sec_register__ = register_fn
     module.__active_security__ = active_security
     module.__same_context__ = same_context
+
+
+def request_register_fn(registered: 'dict[str, tuple[Any, Any, Any]]') \
+        -> 'Callable[[str, Any, Any, Any], None]':
+    """
+    The ``__sec_register__`` of a probe: it records each context's request.
+
+    The security transformer emits ``__sec_register__(sid, symbol, timeframe,
+    calc_bars_count)`` in the script entry, ahead of the statement holding a
+    static ``request.security`` call whose request is not known at module level,
+    where every value of that request is already what the call reads (see
+    ``SecurityTransformer._plan_registrations``). TradingView registers the
+    request of every static call before any bar runs (see
+    :mod:`~pynecore.transformers.security_reach`), so the probe takes the request
+    from there whether the call ever runs or not.
+
+    :param registered: Filled with ``(symbol, timeframe, calc_bars_count)`` by
+                       sid, the first registration of each context
+    :return: The function to inject
+    """
+    def __sec_register__(sec_id: str, symbol=None, timeframe=None, calc_bars_count=None):
+        if sec_id not in registered:
+            registered[sec_id] = (symbol, timeframe, calc_bars_count)
+    return __sec_register__
 
 
 def remove_protocol(module):
@@ -5149,7 +5211,7 @@ def remove_protocol(module):
     :param module: The script module
     """
     for name in ('__sec_signal__', '__sec_write__', '__sec_read__', '__sec_wait__',
-                 '__active_security__', '__same_context__'):
+                 '__sec_register__', '__active_security__', '__same_context__'):
         module.__dict__.pop(name, None)
 
 

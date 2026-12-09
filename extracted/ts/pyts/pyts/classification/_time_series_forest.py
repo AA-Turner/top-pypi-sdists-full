@@ -3,7 +3,6 @@
 # Author: Johann Faouzi <johann.faouzi@gmail.com>
 # License: BSD-3-Clause
 
-from math import ceil
 from typing import Any, Self, cast
 
 import numpy as np
@@ -14,6 +13,7 @@ from scipy.sparse import csr_matrix
 from sklearn.base import BaseEstimator
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.utils.validation import (
     check_array,
     check_is_fitted,
@@ -21,6 +21,7 @@ from sklearn.utils.validation import (
 )
 
 from pyts._base import UnivariateClassifierMixin, UnivariateTransformerMixin
+from pyts.utils._utils import _ceil_size
 
 
 @njit(
@@ -130,6 +131,7 @@ class WindowFeatureExtractor(BaseEstimator, UnivariateTransformerMixin):
         # int32 on Windows), but 'extract_features' is compiled ahead of
         # time for int64 indices, so the dtype must be pinned explicitly.
         self.indices_ = np.c_[start, end].astype(np.int64)
+        self._n_timestamps_fit = n_timestamps
         return self
 
     def transform(self, X: npt.ArrayLike) -> npt.NDArray[np.float64]:
@@ -151,6 +153,16 @@ class WindowFeatureExtractor(BaseEstimator, UnivariateTransformerMixin):
         """
         X = cast(npt.NDArray[np.float64], check_array(X, dtype=np.float64))
         check_is_fitted(self)
+        # The windows are positions in the series seen in ``fit``: series of
+        # another length would give other features (or out-of-range indices).
+        # (``_n_timestamps_fit`` is missing if the indices were set by hand.)
+        n_timestamps_fit = getattr(self, '_n_timestamps_fit', X.shape[1])
+        if X.shape[1] != n_timestamps_fit:
+            raise ValueError(
+                "The number of timestamps in X must be the same as "
+                "the number of timestamps when `fit` was called "
+                f"({n_timestamps_fit} != {X.shape[1]})."
+            )
 
         # Extract the features from each window
         n_samples = X.shape[0]
@@ -177,7 +189,7 @@ class WindowFeatureExtractor(BaseEstimator, UnivariateTransformerMixin):
                     "If 'n_windows' is a float, it must be greater "
                     f"than 0 (got {self.n_windows})."
                 )
-            n_windows = ceil(self.n_windows * n_timestamps)
+            n_windows = _ceil_size(self.n_windows * n_timestamps)
 
         if not isinstance(self.min_window_size, (int, np.integer, float, np.floating)):
             raise TypeError("'min_window_size' must be an integer or a float.")
@@ -196,7 +208,7 @@ class WindowFeatureExtractor(BaseEstimator, UnivariateTransformerMixin):
                     "than 0 and lower than or equal to 1 "
                     f"(got {self.min_window_size})."
                 )
-            min_window_size = ceil(self.min_window_size * n_timestamps)
+            min_window_size = _ceil_size(self.min_window_size * n_timestamps)
 
         rng = check_random_state(self.random_state)
 
@@ -213,7 +225,8 @@ class TimeSeriesForest(UnivariateClassifierMixin, BaseEstimator):
     This transformer extracts 3 features from each window: the mean, the
     standard deviation and the slope. The total number of features is thus
     equal to ``3 * n_windows``. Then a random forest is built using
-    these features as input data.
+    these features as input data. The features are standardized beforehand,
+    so that the forest does not depend on the scale of the time series.
 
     Parameters
     ----------
@@ -290,7 +303,7 @@ class TimeSeriesForest(UnivariateClassifierMixin, BaseEstimator):
 
     bootstrap : bool (default = True)
         Whether bootstrap samples are used when building trees. If False, the
-        whole datset is used to build each tree.
+        whole dataset is used to build each tree.
 
     oob_score : bool (default = False)
         Whether to use out-of-bag samples to estimate
@@ -467,7 +480,7 @@ class TimeSeriesForest(UnivariateClassifierMixin, BaseEstimator):
         """
         check_is_fitted(self)
         X = cast(npt.NDArray[np.float64], check_array(X, dtype=np.float64))
-        X_new = self._feature_extractor.transform(X)
+        X_new = self._scaler.transform(self._feature_extractor.transform(X))
         return self._rfc.apply(X_new)
 
     def decision_path(
@@ -493,7 +506,7 @@ class TimeSeriesForest(UnivariateClassifierMixin, BaseEstimator):
         """
         check_is_fitted(self)
         X = cast(npt.NDArray[np.float64], check_array(X, dtype=np.float64))
-        X_new = self._feature_extractor.transform(X)
+        X_new = self._scaler.transform(self._feature_extractor.transform(X))
         indicator, n_nodes_ptr = self._rfc.decision_path(X_new)
         # RandomForestClassifier.decision_path always returns a csr_matrix
         # for the indicator, but sklearn's stub only gives the generic
@@ -553,7 +566,13 @@ class TimeSeriesForest(UnivariateClassifierMixin, BaseEstimator):
             max_samples=self.max_samples,
             warm_start=False,
         )
-        self._pipeline = Pipeline([('fe', feature_extractor), ('rfc', rfc)])
+        # Each feature is standardized: an increasing affine transformation
+        # does not change the trees, but the trees convert their input to
+        # float32 and treat features with a range below 1e-7 as constant.
+        scaler = StandardScaler()
+        self._pipeline = Pipeline(
+            [('fe', feature_extractor), ('scaler', scaler), ('rfc', rfc)]
+        )
         # 'fe' (the feature extractor) validates and converts X itself;
         # sklearn's Pipeline.fit stub still wants its own narrower,
         # already-ndarray type for the raw arguments passed in here.
@@ -574,6 +593,7 @@ class TimeSeriesForest(UnivariateClassifierMixin, BaseEstimator):
         self.oob_score_ = getattr(rfc, 'oob_score_', None)
 
         self._feature_extractor = feature_extractor
+        self._scaler = scaler
         self._rfc = rfc
 
         return self

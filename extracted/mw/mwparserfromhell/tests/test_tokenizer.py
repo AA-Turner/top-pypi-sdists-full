@@ -21,6 +21,11 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
+import sysconfig
+import textwrap
+import threading
 from collections.abc import Generator
 from dataclasses import dataclass
 
@@ -71,7 +76,7 @@ def _load_tests(file_path, filename, text) -> Generator[_TestCase]:
                 raw = line[len("output:") :].strip()
                 try:
                     output = eval(raw, dict(vars(tokens)))
-                except Exception as err:
+                except Exception as err:  # noqa
                     raise _TestParseError(
                         f"Could not parse a test in {file_path!r}:\n\t{err}\n\n"
                         f"Raw test:\n{test}"
@@ -145,3 +150,147 @@ def test_describe_context():
     assert "" == contexts.describe(0)
     ctx = contexts.describe(contexts.TEMPLATE_PARAM_KEY | contexts.HAS_TEXT)
     assert "TEMPLATE_PARAM_KEY|HAS_TEXT" == ctx
+
+
+@pytest.mark.skipif(CTokenizer is None, reason="CTokenizer not available")
+def test_entity_does_not_corrupt_heap():
+    """Regression test: the C tokenizer must not mix raw libc calloc with
+    PyObject_Free when handling an ampersand that is not a valid entity.
+
+    Run in a subprocess with PYTHONMALLOC=debug so any allocator mismatch on
+    the entity-parsing path is reported as a fatal error rather than silent
+    heap corruption.
+    """
+    program = textwrap.dedent(
+        """
+        import mwparserfromhell
+        from mwparserfromhell.parser._tokenizer import CTokenizer
+        assert isinstance(mwparserfromhell.parser.Parser()._tokenizer, CTokenizer)
+        for text in ("a & b", "{{T|p=a & b}}", "&amp;", "&#42;", "&#x2A;"):
+            assert str(mwparserfromhell.parse(text)) == text
+        """
+    )
+    env = {**os.environ, "PYTHONMALLOC": "debug"}
+    result = subprocess.run(
+        [sys.executable, "-c", program],
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, (
+        "C tokenizer triggered allocator mismatch under PYTHONMALLOC=debug:\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+
+
+@pytest.mark.skipif(CTokenizer is None, reason="CTokenizer not available")
+@pytest.mark.skipif(
+    not sysconfig.get_config_var("Py_GIL_DISABLED"),
+    reason="requires a free-threaded build",
+)
+def test_import_keeps_gil_disabled():
+    """On free-threaded builds, importing the C tokenizer must not turn the
+    GIL back on for the whole process.
+
+    Run in a subprocess because the GIL state is process-wide and another
+    extension imported by the test run could already have enabled it.
+    """
+    program = textwrap.dedent(
+        """
+        import sys
+        import mwparserfromhell
+        from mwparserfromhell.parser._tokenizer import CTokenizer
+        assert isinstance(mwparserfromhell.parser.Parser()._tokenizer, CTokenizer)
+        assert not sys._is_gil_enabled(), "importing the C tokenizer enabled the GIL"
+        """
+    )
+    env = {key: value for key, value in os.environ.items() if key != "PYTHON_GIL"}
+    result = subprocess.run(
+        [sys.executable, "-c", program],
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, (
+        "C tokenizer re-enabled the GIL on a free-threaded build:\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+
+
+@pytest.mark.skipif(CTokenizer is None, reason="CTokenizer not available")
+def test_ctokenizer_can_be_handed_to_another_thread():
+    """Using one CTokenizer from different threads, one after another, is fine."""
+    assert CTokenizer is not None
+    tokenizer = CTokenizer()
+    text = "[[a|b]] {{c|d=e}}"
+    expected = tokenizer.tokenize(text)
+    results = []
+    worker = threading.Thread(target=lambda: results.append(tokenizer.tokenize(text)))
+    worker.start()
+    worker.join()
+    assert results == [expected]
+    assert tokenizer.tokenize(text) == expected
+
+
+@pytest.mark.skipif(CTokenizer is None, reason="CTokenizer not available")
+@pytest.mark.skipif(
+    not sysconfig.get_config_var("Py_GIL_DISABLED"),
+    reason="requires a free-threaded build",
+)
+def test_ctokenizer_refuses_concurrent_use():
+    """A CTokenizer used by two threads at once must raise rather than corrupt
+    its parse state.
+
+    Run in a subprocess because unguarded concurrent use can crash the
+    interpreter.
+    """
+    program = textwrap.dedent(
+        """
+        import threading
+        from mwparserfromhell.parser._tokenizer import CTokenizer
+
+        text = "[[a|b]] {{c|d=e}} ''f'' <ref>g</ref> " * 4000
+        expected = CTokenizer().tokenize(text)
+        shared = CTokenizer()
+        barrier = threading.Barrier(4)
+        lock = threading.Lock()
+        outcomes = []
+
+        def run():
+            barrier.wait()
+            for _ in range(5):
+                try:
+                    outcome = shared.tokenize(text) == expected
+                except RuntimeError as exc:
+                    outcome = str(exc)
+                with lock:
+                    outcomes.append(outcome)
+
+        threads = [threading.Thread(target=run) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        refused = [item for item in outcomes if isinstance(item, str)]
+        assert refused, "no concurrent call was refused"
+        assert all("already in use" in item for item in refused), refused
+        assert all(item is True for item in outcomes if not isinstance(item, str)), (
+            "a shared tokenizer returned wrong tokens"
+        )
+        assert shared.tokenize(text) == expected
+        """
+    )
+    env = {key: value for key, value in os.environ.items() if key != "PYTHON_GIL"}
+    result = subprocess.run(
+        [sys.executable, "-c", program],
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, (
+        "concurrent use of one CTokenizer was not refused:\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )

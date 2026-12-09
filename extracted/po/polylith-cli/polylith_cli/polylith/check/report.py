@@ -1,9 +1,8 @@
 from pathlib import Path
-from typing import Set
+from rich.console import Console
 from polylith_cli.polylith import imports, libs, workspace
 from polylith_cli.polylith.check import collect
 from polylith_cli.polylith.reporting import theme
-from rich.console import Console
 
 def _print_imports(bricks: dict, brick_type: str) -> None:
     console = Console(theme=theme.poly_theme)
@@ -24,21 +23,21 @@ def print_brick_imports(brick_imports: dict) -> None:
     _print_imports(bases, 'bases')
     _print_imports(components, 'components')
 
-def print_missing_deps(diff: Set[str], project_name: str) -> None:
+def print_missing_deps(diff: set[str], project_name: str) -> None:
     if not diff:
         return
     console = Console(theme=theme.poly_theme)
     missing = ', '.join(sorted(diff))
     console.print(f':thinking_face: Cannot locate [data]{missing}[/] in [proj]{project_name}[/]')
 
-def print_excluded_deps(excluded: Set[str], project_name: str) -> None:
+def print_excluded_deps(excluded: set[str], project_name: str) -> None:
     if not excluded:
         return
     console = Console(theme=theme.poly_theme)
     skipped = ', '.join(sorted(excluded))
     console.print(f':information: Marked as excluded in [proj]{project_name}[/]: [data]{skipped}[/]')
 
-def print_unused_bricks(bricks: Set[str], project_name: str) -> None:
+def print_unused_bricks(bricks: set[str], project_name: str) -> None:
     if not bricks:
         return
     console = Console(theme=theme.poly_theme)
@@ -80,7 +79,7 @@ def create_exclude_report(collected_excludes: dict) -> dict:
     third_party = collect.to_flattened_imports(collected_third_party)
     return {'brick_exclude': bricks, 'libs_exclude': third_party}
 
-def create_report(project_data: dict, collected_imports: dict, third_party_libs: Set, is_strict: bool=False) -> dict:
+def create_report(project_data: dict, collected_imports: dict, third_party_libs: set, is_strict: bool=False) -> dict:
     bases = set(project_data.get('bases', []))
     components = set(project_data.get('components', []))
     brick_imports = collected_imports['brick_imports']

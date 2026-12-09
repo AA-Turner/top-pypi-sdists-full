@@ -8,6 +8,8 @@ from sarj_python_lint.rules._declared_contracts import DeclaredClass, DeclaredCo
 
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from sarj_python_lint.rules._imports import ImportIndex
 
 
@@ -19,6 +21,26 @@ _TYPING = frozenset({"typing", "typing_extensions"})
 _TYPING_RECORDS = frozenset({"TypedDict", "NamedTuple"})
 _TYPING_RECORD_OPTIONS = frozenset({"total", "closed", "extra_items"})
 _MAX_ANCESTORS = 32
+
+
+def declared_value_models(
+    contracts: DeclaredContracts, *, include_typing_records: bool = False, include_dataclasses: bool = False
+) -> Iterator[DeclaredClass]:
+    unit = contracts.unit
+    if unit is None or unit.tree is None:
+        return
+    for owner in unit.tree.body:
+        if not isinstance(owner, ast.ClassDef):
+            continue
+        model = DeclaredClass(unit, owner)
+        if value_model(
+            model,
+            contracts,
+            include_settings=True,
+            include_dataclasses=include_dataclasses,
+            include_typing_records=include_typing_records,
+        ):
+            yield model
 
 
 def value_model(
@@ -68,10 +90,12 @@ def _supported_declaration(
     tree = model.unit.tree
     if owner.type_params or tree is None or _wildcard(tree):
         return False
-    if owner.keywords and (
-        not allow_record_options or any(keyword.arg not in _TYPING_RECORD_OPTIONS for keyword in owner.keywords)
-    ):
-        return False
+    if owner.keywords:
+        record_options = allow_record_options and all(
+            keyword.arg in _TYPING_RECORD_OPTIONS for keyword in owner.keywords
+        )
+        if not record_options and not contracts.pydantic_config_keywords(model):
+            return False
     imports = contracts.imports_for(model.unit)
     return all(
         _identity_decorator(node, model, imports, allow_model_config=allow_model_config)

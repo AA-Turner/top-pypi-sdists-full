@@ -38,9 +38,18 @@ def read_mapping(directory: str | os.PathLike) -> dict:
 def _write_mapping(directory: Path, key: str, run_id: str, **extra: Any) -> None:
     """Atomic: a crash leaves the old mapping or the new one, never half. Under the queue's lock: the outbox root's
     mapping is shared by every deferred run and every lookup (T9.8), and a lost entry is a run nobody beats."""
-    with file_lock(Path(directory) / MANIFEST_LOCK_NAME):
+    update_mapping(directory, key, {"id": str(run_id), "synced_at": now_iso(), **extra}, should_replace=True)
+
+
+def update_mapping(directory: str | os.PathLike, key: str, fields: dict, *, should_replace: bool = False) -> None:
+    """Merge ``fields`` into the mapping's ``key`` entry (``should_replace``: the entry becomes ``fields``), as
+    `_write_mapping` writes: atomic, under the queue's lock. A queued project or experiment create keeps its
+    entry here too, under `op:<op id>` (outbox T9.13, `ops/awaited.py`)."""
+    directory = Path(directory)
+    with file_lock(directory / MANIFEST_LOCK_NAME):
         mapping = read_mapping(directory)
-        mapping[key] = {"id": str(run_id), "synced_at": now_iso(), **extra}
+        entry = mapping.get(key) if isinstance(mapping.get(key), dict) and not should_replace else {}
+        mapping[key] = {**entry, **fields}
         write_text_atomic(directory / MAPPING_NAME, json.dumps(mapping, indent=2) + "\n", mode=0o600)
 
 
@@ -76,7 +85,8 @@ def describe(directory: Path) -> dict:
     # A write a busy lock spilled is not in the queue yet, and not delivered either (Codex on #6809).
     pending = len(journal.pending()) + len(journal.waiting()) + count_spilled(directory)
     failed = len(journal.failed())
-    mapped = read_mapping(directory).get(str(manifest.get("creation_key")))
+    # An entry with no id (a create a person discarded, `ops/awaited.set_aside_waiters`) made no run.
+    mapped = (read_mapping(directory).get(str(manifest.get("creation_key"))) or {}).get("id")
     state = "synced" if mapped and not pending and not failed else "unsynced"
     if mapped and (pending or failed):
         state = "partial"
@@ -84,7 +94,7 @@ def describe(directory: Path) -> dict:
         "key": manifest.get("creation_key"),
         "dir": str(directory),
         "state": state,
-        "run_id": (mapped or {}).get("id"),
+        "run_id": mapped,
         "name": manifest.get("name"),
         "project": manifest.get("project"),
         "experiment": manifest.get("experiment"),

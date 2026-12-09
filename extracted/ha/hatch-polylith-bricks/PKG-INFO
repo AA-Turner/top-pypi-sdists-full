@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: hatch-polylith-bricks
-Version: 1.6.0
+Version: 1.6.2
 Summary: Hatch build hook plugin for Polylith
 License-Expression: MIT
 Author: David Vujic

@@ -49,6 +49,7 @@ __all__ = (
     "PaginatorName",
     "PartitionDateSourceType",
     "PayloadFormatType",
+    "ReplicationMetricsStatusType",
     "ReplicationStatusType",
     "ResourceServiceName",
     "S3TablesServiceName",
@@ -116,6 +117,7 @@ MigrationTypeType = Literal["start", "sync"]
 OpenTableFormatType = Literal["ICEBERG"]
 PartitionDateSourceType = Literal["DeliveryTime", "EventTime"]
 PayloadFormatType = Literal["AVRO", "JSON"]
+ReplicationMetricsStatusType = Literal["disabled", "enabled"]
 ReplicationStatusType = Literal["completed", "failed", "pending"]
 SSEAlgorithmType = Literal["AES256", "aws:kms"]
 SchemaV2FieldTypeType = Literal["struct"]
@@ -555,6 +557,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

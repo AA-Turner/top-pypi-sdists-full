@@ -185,6 +185,8 @@ def test_eligibility():
 
 
 def test_trusted_build_equals_init_build():
+    # rows are built this way only after the model passed this check
+    assert Plain.trusted_row_construction() is True
     row = {
         "id": 1,
         "name": "n",
@@ -201,8 +203,8 @@ def test_trusted_build_equals_init_build():
     }
     for excluded in (frozenset(), frozenset({"note", "ratio"})):
         values = {k: v for k, v in row.items() if k not in excluded}
-        trusted = Plain._construct_from_row(excluded, values)
-        built = Plain._construct_with_excluded(excluded, **values)
+        trusted = Plain._construct_from_row(excluded=excluded, values=values)
+        built = Plain._construct_with_excluded(excluded=excluded, **values)
         assert trusted.__dict__ == built.__dict__
         assert trusted.__pydantic_fields_set__ == built.__pydantic_fields_set__
         assert trusted.model_dump() == built.model_dump()
@@ -251,8 +253,9 @@ class WrongConstruct:
         return instance
 
 
+@pytest.mark.parametrize("exclude", [[], ["note"]], ids=["plain_rows", "row"])
 @pytest.mark.asyncio
-async def test_cross_check_detects_trusted_mismatch(connected, monkeypatch):
+async def test_cross_check_detects_trusted_mismatch(connected, monkeypatch, exclude):
     monkeypatch.setattr(cross_check, "ENABLED", True)
     async with base_ormar_config.database.transaction(force_rollback=True):
         await Plain.objects.create(name="a", amount=decimal.Decimal("1"))
@@ -260,7 +263,7 @@ async def test_cross_check_detects_trusted_mismatch(connected, monkeypatch):
             Plain, "_construct_from_row", WrongConstruct(Plain._construct_from_row)
         )
         with pytest.raises(AssertionError, match="Trusted row construction"):
-            await Plain.objects.all()
+            await Plain.objects.exclude_fields(exclude).all()
 
 
 def test_reverse_relation_resets_eligibility():
@@ -287,8 +290,11 @@ class RetypedConstruct:
         return instance
 
 
+@pytest.mark.parametrize("exclude", [[], ["note"]], ids=["plain_rows", "row"])
 @pytest.mark.asyncio
-async def test_cross_check_detects_equal_values_of_other_type(connected, monkeypatch):
+async def test_cross_check_detects_equal_values_of_other_type(
+    connected, monkeypatch, exclude
+):
     monkeypatch.setattr(cross_check, "ENABLED", True)
     async with base_ormar_config.database.transaction(force_rollback=True):
         await Plain.objects.create(name="a", amount=decimal.Decimal("1"))
@@ -296,7 +302,7 @@ async def test_cross_check_detects_equal_values_of_other_type(connected, monkeyp
             Plain, "_construct_from_row", RetypedConstruct(Plain._construct_from_row)
         )
         with pytest.raises(AssertionError, match="Trusted row construction"):
-            await Plain.objects.all()
+            await Plain.objects.exclude_fields(exclude).all()
 
 
 @pytest.mark.asyncio

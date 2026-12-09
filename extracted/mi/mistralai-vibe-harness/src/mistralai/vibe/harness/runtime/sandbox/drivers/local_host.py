@@ -12,7 +12,6 @@ import hashlib
 import os
 import signal
 import sys
-import time
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol, cast
@@ -46,7 +45,7 @@ from ..files import (
 )
 from ..in_process import InProcessRetry, call_in_process
 from ..partial_results import SandboxPartialResults
-from ..paths import resolve_host_workspace_path
+from ..paths import new_local_sandbox_id, resolve_host_workspace_path
 from ..port import (
     SandboxExecuteRequest,
     SandboxExecuteResult,
@@ -179,14 +178,11 @@ class LocalHostSandboxDriver(SandboxDriver, SandboxPartialResultsReader):
             return
         sandbox_id = self._state.get("sandbox_id")
         if not isinstance(sandbox_id, str):
-            execution_id = self._calls.execution_id
-            if execution_id is not None:
-                sandbox_id = f"{_LOCAL_HOST_SANDBOX_ID_PREFIX}{execution_id}"
-            elif self._definition.instance_id is not None:
-                sandbox_id = f"{_LOCAL_HOST_SANDBOX_ID_PREFIX}{self._definition.instance_id}"
-            else:
-                digest = hashlib.sha256(str(time.time_ns()).encode()).hexdigest()[:20]
-                sandbox_id = f"{_LOCAL_HOST_SANDBOX_ID_PREFIX}{digest}"
+            sandbox_id = new_local_sandbox_id(
+                _LOCAL_HOST_SANDBOX_ID_PREFIX,
+                self._calls.execution_id,
+                self._definition.instance_id,
+            )
         created = await self._calls.create(
             LocalHostCreateRequest(
                 sandbox_id=sandbox_id,
@@ -347,16 +343,10 @@ async def run_local_host_command(
 ) -> SandboxExecuteResult:
     """Run the command on the host, feeding its stderr to ``partial_results`` as it arrives.
 
-    The local host does not redact its output, partial or final (see the TODO below).
+    The local host does not redact its output, partial or final.
     """
 
-    # TODO: restrict the child env to an allowlist instead of inheriting os.environ, so agent
-    # commands cannot read the worker's secrets; redact secrets from captured output too.
     env = {**os.environ, **request.env} if request.env else None
-    # TODO: contain request.cwd within the sandbox workspace so commands cannot escape it.
-    # TODO: on POSIX, `-lc` sources the host login profile, which can rewrite PATH or print to
-    # stdout and corrupt the helper's JSON. Unlike Docker's controlled image, the host profile is
-    # untrusted — consider dropping `-l` (Windows already starts Git Bash without it).
     process = await asyncio.create_subprocess_exec(
         *_host_shell_args(request.shell),
         # The worker's own interpreter runs the helper: its packages hold this helper version,

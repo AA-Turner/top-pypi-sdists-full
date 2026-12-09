@@ -17,15 +17,12 @@ from __future__ import annotations
 
 import json
 import sys
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from doppler.tests._repo import repo_root
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 sys.path.insert(0, str(repo_root(__file__) / "scripts"))
 
@@ -196,3 +193,55 @@ def test_one_caption_source_and_a_count_of_records(tmp_path: Path) -> None:
         plot_capture.main([str(cap), "--caption-file", str(tmp_path / "x")])
     with pytest.raises(SystemExit, match="count of records"):
         plot_capture.main([str(cap), "--mean", "rx.car.nco=0"])
+
+
+def test_vline_labels_stack_in_rows_and_cycle() -> None:
+    """Close marks take distinct rows, and the rows repeat after N labels."""
+    offsets = [plot_capture._vline_label_offset(i, 3, 10.0) for i in range(6)]
+    assert offsets[:3] == sorted(offsets[:3], reverse=True)
+    assert len(set(offsets[:3])) == 3
+    assert offsets[3:] == offsets[:3]
+
+
+def test_vline_stagger_draws_a_figure(tmp_path: Path) -> None:
+    """End to end: four close --vline marks, staggered into two rows."""
+    cap = _capture(tmp_path)
+    out = tmp_path / "stagger.png"
+    marks = ["--vline", "0.50:a", "--vline", "0.51:b"]
+    marks += ["--vline", "0.52:c", "--vline", "0.53:d"]
+    assert (
+        plot_capture.main(
+            [
+                str(cap),
+                "rx.car.nco",
+                "--time",
+                "--vline-stagger",
+                "2",
+                *marks,
+                "-o",
+                str(out),
+            ]
+        )
+        == 0
+    )
+    assert out.stat().st_size > 0
+
+
+def test_panel_height_sets_the_figure_height(tmp_path: Path) -> None:
+    """--panel-in sets each panel's height: 69 panels at 1.05 in fit 8,000 px
+    at 110 dpi, the most a chat takes a side."""
+    cap = _capture(tmp_path)
+    out = tmp_path / "tall.png"
+    assert (
+        plot_capture.main(
+            [str(cap), "--time", "--panel-in", "1.05", "-o", str(out)]
+        )
+        == 0
+    )
+    from PIL import Image
+
+    meta = json.loads(Path(f"{cap}-meta").read_text(encoding="utf-8"))
+    n = len(meta["probes"])
+    with Image.open(out) as im:
+        # Panels plus the margins tight_layout adds: within 5 percent.
+        assert abs(im.size[1] - n * 1.05 * 110) <= 0.05 * n * 1.05 * 110

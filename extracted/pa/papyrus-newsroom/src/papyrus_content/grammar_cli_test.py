@@ -1,3 +1,4 @@
+from features_backend.fixtures.tool_session import call_tool as configured_tool
 import dataclasses
 import io
 import json
@@ -89,7 +90,7 @@ def test_group_and_command_help_use_the_cli_surface_wording():
     status, out, _ = run("sites", "--help")
     assert status == 0 and "list  [read]" in out
     status, out, _ = run("today", "--help")
-    assert out.splitlines()[0] == "papyrus today [--day VALUE] [--time-zone VALUE] [--runs]"
+    assert out.splitlines()[0] == "papyrus today [--day VALUE] [--time-zone VALUE] [--runs] [--attention-limit N] [--attention-next-token VALUE]"
     assert out.splitlines()[1] == "[read] Reads only. Lane: editorial."
     assert "Run with papyrus." not in out and "--time-zone" in out
     assert "Papyrus: one command per call" not in run("help")[1]
@@ -124,8 +125,8 @@ def test_json_prints_the_same_envelope_as_the_papyrus_tool():
     status, out, _ = run("today", "--json", client=Client())
     assert status == 0
     staff = mcp_tools.StaffReads(Client())
-    tool = mcp_tools.call_tool(mcp_tools.Principal("staff", "x", is_agent=True), "papyrus", {"command": "today"}, staff=staff)
-    assert json.loads(out) == tool == {"ok": True, "result": {**OVERVIEW, "rows": [{k: v for k, v in OVERVIEW["rows"][0].items() if k != "runs"}]}}
+    tool = configured_tool(mcp_tools.Principal("staff", "x", is_agent=True), "papyrus", {"command": "today"}, staff=staff)
+    assert json.loads(out) == tool == {"ok": True, "result": {**OVERVIEW, "attentionCount": 0, "rows": [{k: v for k, v in OVERVIEW["rows"][0].items() if k != "runs"}]}}
     status, out, _ = run("help", "--json")
     assert json.loads(out)["result"]["text"].startswith("Papyrus: one command per line")
     assert "topics" in json.loads(run("guide", "--json")[1])["result"]
@@ -244,9 +245,9 @@ def test_a_cli_function_verb_has_help_and_is_never_a_hosted_command(monkeypatch)
     assert isinstance(parsed, Run) and parsed.arguments == {"argv": ["--help", "-x"]}
     staff = mcp_tools.StaffReads(object())
     assert not mcp_tools._runnable(verb, staff)
-    answer = mcp_tools.call_tool(mcp_tools.Principal("staff", "x", is_agent=True), "papyrus_write", {"command": "sites tidy"}, staff=staff)
+    answer = configured_tool(mcp_tools.Principal("staff", "x", is_agent=True), "papyrus_write", {"command": "sites tidy"}, staff=staff)
     assert answer["ok"] is False and answer["error"]["code"] == "unavailable"
-    assert "tidy" not in mcp_tools.call_tool(mcp_tools.Principal("staff", "x", is_agent=True), "papyrus", {"command": "sites --help"}, staff=staff)["result"]["text"]
+    assert "tidy" not in configured_tool(mcp_tools.Principal("staff", "x", is_agent=True), "papyrus", {"command": "sites --help"}, staff=staff)["result"]["text"]
 
 
 def test_a_cli_function_runs_with_the_module_relative_to_papyrus_content(monkeypatch):
@@ -277,7 +278,7 @@ def test_cli_flags_are_accepted_on_the_cli_only(monkeypatch):
 def test_an_optional_variadic_positional_is_bracketed_and_may_be_left_out(monkeypatch):
     verb = dataclasses.replace(BY_PATH[("today",)], positionals=(Positional("day", "when", variadic=True),))
     with_verb(monkeypatch, verb)
-    assert usage_line(verb) == "papyrus today [<when...>] [--time-zone VALUE] [--runs]"
+    assert usage_line(verb) == "papyrus today [<when...>] [--time-zone VALUE] [--runs] [--attention-limit N] [--attention-next-token VALUE]"
     assert parse_command(["today"]).arguments == {}
     assert parse_command(["today", "2026-12-07"]).arguments == {"day": "2026-12-07"}
 
@@ -287,7 +288,7 @@ def test_body_file_and_stdin_fill_the_body(monkeypatch, tmp_path):
     with_verb(monkeypatch, dataclasses.replace(BY_PATH[("stories", "save-revision")], noun="sites", sub_noun="", verb="save", examples=("papyrus sites save s1",)))
     monkeypatch.setattr(mcp_tools.StaffReads, "available_commands", mcp_tools.StaffReads.available_commands | {"sites save"})   # the stand-in verb has its own words
     seen = []
-    monkeypatch.setattr(mcp_tools.StaffReads, "story_save_draft", lambda self, principal, **arguments: seen.append(arguments) or {"saved": True})
+    monkeypatch.setattr(mcp_tools.StaffReads, "story_save_revision", lambda self, principal, **arguments: seen.append(arguments) or {"saved": True})
     path = tmp_path / "story.md"
     path.write_text("# Story\n\ntext", encoding="utf-8")
     base = ["sites", "save", "s1", "--version-id", "v", "--reason", "why"]
@@ -327,7 +328,7 @@ def test_cli_and_mcp_call_the_same_handler_with_the_same_arguments(monkeypatch, 
     staff = mcp_tools.StaffReads(Client())
     staff.site_admin = True
     staff.site_names = frozenset({"x"})
-    mcp_tools.call_tool(mcp_tools.Principal("staff", "x", is_agent=True), "papyrus" if verb.access == "read" else "papyrus_write",
+    configured_tool(mcp_tools.Principal("staff", "x", is_agent=True), "papyrus" if verb.access == "read" else "papyrus_write",
                         {"command": verb.examples[0], **({"body": "Text"} if verb.body else {})}, staff=staff)
     assert len(calls) == 2 and calls[0] == calls[1]
 
@@ -518,6 +519,19 @@ def test_a_system_read_on_the_command_line_needs_the_admin_group_or_operator_cre
     monkeypatch.setattr(grammar_cli, "_signed_in_admin", lambda client: False)
     monkeypatch.setenv("PAPYRUS_GRAPHQL_AUTH", "iam")
     assert run("system", "config", "show", client=Client())[0] == 0
+
+
+def test_a_local_projection_needs_no_auth_iam_but_a_bucket_does(monkeypatch):
+    from . import system_cli
+
+    ran = []
+    monkeypatch.setattr(system_cli, "pages_project", lambda argv: ran.append(argv) or 0)
+    monkeypatch.delenv("PAPYRUS_GRAPHQL_AUTH", raising=False)
+    assert run("system", "pages", "project", "--all", "--from-dir", "content", "--out", "out", client=Client())[0] == 0
+    assert run("system", "pages", "project", "--all", "--from-dir=content", "--out", "out", client=Client())[0] == 0
+    assert ran == [["--all", "--from-dir", "content", "--out", "out"], ["--all", "--from-dir=content", "--out", "out"]]
+    status, _, err = run("system", "pages", "project", "--all", "--from-dir", "content", "--out", "out", "--bucket", "b", client=Client())
+    assert status == 1 and "papyrus --auth iam system pages project" in err and len(ran) == 2
 
 
 def test_an_operator_system_command_needs_auth_iam_and_passes_its_words_through(monkeypatch):

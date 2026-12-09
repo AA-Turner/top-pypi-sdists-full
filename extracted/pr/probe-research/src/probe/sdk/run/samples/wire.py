@@ -19,6 +19,7 @@ from pydantic import BaseModel, ValidationError
 
 from ....foundation.compat.compat import StrEnum
 from ....foundation.safe_warn import safe_warn as _diagnostics
+from ... import errors
 from ...values.unstorable import ESCAPE as NUL_ESCAPE
 from ...values.unstorable import NUL
 from ....generated.samples import (
@@ -647,8 +648,9 @@ def gate_samples(client: Any, body: dict) -> dict:
 
 def gate_reread_task(client: Any, body: dict) -> dict:
     """At SEND time: a `/samples/batch` body whose reread parts name their task only to a server declaring
-    `samples_reread_task`; else they come off a copy (the turns still go). A body without them never asks; a failed ask
-    takes them off (an older server refuses the batch; without them the sample shows once its generator lands)."""
+    `samples_reread_task`; else they come off a copy (the turns still go). A body without them never asks. A failed ask
+    raises a transient error: the batch stays queued with its fields until Probe answers (outbox T9.21, O9), never
+    sent without them to a server that stores them."""
     samples = body.get("samples")
     if not isinstance(samples, list) or not any(map(_has_reread_task, samples)) or _is_reread_task_stored(client):
         return body
@@ -662,7 +664,8 @@ def _has_reread_task(part: Any) -> bool:
 
 def _is_reread_task_stored(client: Any) -> bool:
     """Whether ``client``'s server declares `samples_reread_task`: its feature cache, else this process's answer for
-    its server, else asked once (`GET /v1/server/features`). A failed ask is "no", never remembered."""
+    its server, else asked once (`GET /v1/server/features`). A failed ask raises (`errors.RosError`), never
+    remembered."""
     features = getattr(client, "_server_features_cache", None)
     if isinstance(features, frozenset):
         return REREAD_TASK_FEATURE in features
@@ -672,8 +675,10 @@ def _is_reread_task_stored(client: Any) -> bool:
         return REREAD_TASK_FEATURE in known[0]
     try:
         answer = bool(client.supports_feature(REREAD_TASK_FEATURE))
-    except Exception:  # noqa: BLE001 -- cannot ask: leave them off, the batch still lands
-        return False
+    except errors.RosError:
+        raise  # the batch waits for the answer: sent stripped, the reread's task is lost for good
+    except Exception as exc:  # noqa: BLE001 -- an unreadable answer is no answer: transient, never a raise into log()
+        raise errors.TransportError(f"Probe's server features could not be read ({type(exc).__name__})") from exc
     features = getattr(client, "_server_features_cache", None)
     if base and isinstance(features, frozenset):
         _FEATURES_KNOWN[base] = (features, time.monotonic() + _KNOWN_FOR_S)

@@ -123,7 +123,8 @@ class ProjectAdminMixin:
         metadata: dict | None = None,
         kind: str | None = None,
         authored_by: str | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """PATCH /v1/projects/{id} for display fields and visible Markdown.
 
         ``document`` is authored Markdown that lives INSIDE the
@@ -153,6 +154,8 @@ class ProjectAdminMixin:
         Re-filing into another workspace is :meth:`move_project`, not a keyword here.
         Same route, but splitting the verbs keeps a reindex fan-out (see move_project)
         from being something you can trigger by mistyping an update.
+
+        ``can_queue``: a send Probe did not answer is queued (`Client.write`) and None returned (outbox T9.13).
         """
         body = {
             key: value
@@ -173,7 +176,12 @@ class ProjectAdminMixin:
         # and letting it satisfy "at least one field to set" would turn a
         # no-op call into a PATCH.
         _put_authorship(body, authored_by)
-        row = self.transport.patch(f"/v1/projects/{project_id}", body)
+        if can_queue:
+            row = self.write("PATCH", f"/v1/projects/{project_id}", body)
+            if row is None:
+                return None
+        else:
+            row = self.transport.patch(f"/v1/projects/{project_id}", body)
         if document is not None:
             self._verify_entity_markdown_written(
                 "project",
@@ -241,7 +249,7 @@ class ProjectAdminMixin:
                 "on document/--summary"
             )
 
-    def move_project(self, project_id: str, workspace_id: str) -> dict:
+    def move_project(self, project_id: str, workspace_id: str, *, can_queue: bool = False) -> dict | None:
         """Re-file a project into another workspace.
 
         PATCH is the only backend door, but this is a much heavier operation than the
@@ -251,8 +259,11 @@ class ProjectAdminMixin:
         skips the fan-out entirely.
 
         An unknown workspace is a 422, not a 404 — it is a rejected *value*, not a
-        missing resource. Projects linked to this one stay where they are.
+        missing resource. Projects linked to this one stay where they are. ``can_queue``: as
+        :meth:`update_project`'s.
         """
+        if can_queue:
+            return self.write("PATCH", f"/v1/projects/{project_id}", {"workspace_id": workspace_id})
         return self.transport.patch(f"/v1/projects/{project_id}", {"workspace_id": workspace_id})
 
     def delete_project(

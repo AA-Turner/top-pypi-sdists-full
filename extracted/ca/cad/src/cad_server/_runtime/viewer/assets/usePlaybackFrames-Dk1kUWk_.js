@@ -1,0 +1,2 @@
+import{r as e}from"./rolldown-runtime-BLXQ4ufn.js";import{i as t}from"./vendor-react-CtCHDbmr.js";var n=e(t(),1);function r(e,t,r){(0,n.useEffect)(()=>{if(t&&e)return e.subscribe(()=>r.current?.(e.getAnimationClock()))},[e,t,r])}function i(e,t){let n=t?.playing===!0&&e?e.getAnimationClock():t?.elapsedSec;return Number(n)||0}export{r as n,i as t};
+//# debugId=abe90583-dd53-47f9-a1f2-bf83ff521ca9

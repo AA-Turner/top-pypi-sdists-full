@@ -92,48 +92,51 @@ class C2CHttpGateway(PermanentOperator):
         )
         async def dispatch(request: Request, path: str):
             route_path = f"/{path}"
-            try:
-                target = self._find_route(request.method, route_path)
-            except RuntimeError as error:
-                return JSONResponse(
-                    {"error": str(error)},
-                    status_code=503,
-                )
-            if target is None:
+            targets = self._find_routes(request.method, route_path)
+            if not targets:
                 return JSONResponse(
                     {"error": f"未找到路由: {request.method} {route_path}"},
                     status_code=404,
                 )
 
-            if target[3] is not None:
-                try:
-                    response = await asyncio.to_thread(
-                        self._open_channel_response,
-                        target,
-                        request,
-                        route_path,
-                    )
-                    headers = self._response_headers(response)
-                    if request.method == "HEAD":
-                        self._close_channel_response(response)
-                        return Response(
-                            b"",
+            if targets[0][3] is not None:
+                last_error = None
+                for target in targets:
+                    try:
+                        response = await asyncio.to_thread(
+                            self._open_channel_response,
+                            target,
+                            request,
+                            route_path,
+                        )
+                        headers = self._response_headers(response)
+                        if request.method == "HEAD":
+                            self._close_channel_response(response)
+                            return Response(
+                                b"",
+                                status_code=response.status,
+                                headers=headers,
+                            )
+                        return StreamingResponse(
+                            self._stream_response(response),
                             status_code=response.status,
                             headers=headers,
                         )
-                    return StreamingResponse(
-                        self._stream_response(response),
-                        status_code=response.status,
-                        headers=headers,
-                    )
-                except Exception as error:
-                    self._discard_http_route(target)
-                    logging.exception(
-                        "[HTTP] 通道转发失败: %s %s",
-                        request.method,
-                        route_path,
-                    )
-                    return JSONResponse({"error": str(error)}, status_code=502)
+                    except Exception as error:
+                        last_error = error
+                        self._discard_http_route(target)
+                        logging.warning(
+                            "[HTTP] 通道候选转发失败，尝试下一个: "
+                            "%s %s target=%s error=%s",
+                            request.method,
+                            route_path,
+                            target,
+                            error,
+                        )
+                return JSONResponse(
+                    {"error": str(last_error or "所有路由候选均不可用")},
+                    status_code=502,
+                )
 
             request_data = {
                 "method": request.method,
@@ -154,13 +157,32 @@ class C2CHttpGateway(PermanentOperator):
                         body.write(chunk)
                         body_size += len(chunk)
                     body.seek(0)
-                    connection, response = await asyncio.to_thread(
-                        self._open_stream_response,
-                        target,
-                        request_data,
-                        body,
-                        body_size,
-                    )
+                    last_error = None
+                    connection = response = None
+                    for target in targets:
+                        body.seek(0)
+                        try:
+                            connection, response = await asyncio.to_thread(
+                                self._open_stream_response,
+                                target,
+                                request_data,
+                                body,
+                                body_size,
+                            )
+                            break
+                        except Exception as error:
+                            last_error = error
+                            self._discard_http_route(target)
+                            logging.warning(
+                                "[HTTP] 路由候选转发失败，尝试下一个: "
+                                "%s %s target=%s error=%s",
+                                request.method,
+                                route_path,
+                                target,
+                                error,
+                            )
+                    if connection is None or response is None:
+                        raise last_error or RuntimeError("所有路由候选均不可用")
                 headers = response["headers"]
                 if not any(name.lower() == "content-length" for name in headers):
                     headers["content-length"] = str(response["body_size"])
@@ -327,24 +349,16 @@ class C2CHttpGateway(PermanentOperator):
             connection.close()
             raise
 
-    def _find_route(
+    def _find_routes(
         self,
         method: str,
         path: str,
-    ) -> tuple[str, str, str | None, str | None] | None:
+    ) -> list[tuple[str, str, str | None, str | None]]:
         matches = self._matching_routes(method, path)
         if not matches:
             self._probe_http_route(method, path)
             matches = self._matching_routes(method, path)
-        if len(matches) > 1:
-            targets = ", ".join(
-                f"{operator_name}.{handler or channel}"
-                for _, operator_name, handler, channel in matches
-            )
-            raise RuntimeError(
-                f"路由冲突: {method} {path} 同时由 {targets} 提供"
-            )
-        return matches[0] if matches else None
+        return matches
 
     def _matching_routes(
         self,

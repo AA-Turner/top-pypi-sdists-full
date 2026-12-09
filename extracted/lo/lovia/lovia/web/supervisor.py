@@ -39,6 +39,7 @@ from ..runner import Runner
 from ..runtime.checkpoint import CheckpointWriter
 from ..runtime.loop import pending_tool_calls
 from ..runtime.resume import normalize_replayed_entries
+from ..runtime.tool_calls import INTERRUPTED
 from ..session import NOTICE_META_KEY, STATE_META_KEY, TIMING_META_KEY
 from ..steering import Injected, InjectedContent, Mailbox
 from ..transcript import (
@@ -113,10 +114,13 @@ log = logging.getLogger(__name__)
 # What a stop says when its caller names no one else (the HTTP stop).
 USER_STOP = "user requested stop"
 
-# The result a stopped run's unanswered tool call is saved with.
-_INTERRUPTED = (
-    "Interrupted: the run stopped before this tool returned; its outcome is unknown."
-)
+# Why a call waiting for approval did not run: send now (Mailbox.interrupt)
+# had the run read its waiting messages first. The model reads it after
+# "Tool <name> was not approved: ".
+NOT_APPROVED_FOR_MESSAGE = "a new message arrived before anyone answered"
+
+# Who settled a waiting approval when no person did.
+_SettledBy = Literal["policy", "stop", "message"]
 
 
 @dataclass(frozen=True)
@@ -467,9 +471,10 @@ class RunController:
         # its result: a re-attach tells the card how long it has run.
         self._call_started: dict[str, float] = {}
         self.pending_approval: ApprovalAsked | None = None
-        # The call id a mode switch settled (recheck_pending): its card says
-        # the permission mode decided, not a person.
-        self._policy_settled: str | None = None
+        # Who settled the request the run waits on, when not a person: a mode
+        # switch, a stop, or send now. Set only by the sweep that actually
+        # settled it, so a person's claimed answer stays theirs.
+        self._settled_by: tuple[events.ApprovalRequired, _SettledBy] | None = None
         # A resume's answers to the cards its run was suspended on, by call
         # id: the resumed run asks again (core judges a dangling call afresh)
         # and is answered from here, once.
@@ -576,6 +581,26 @@ class RunController:
     def uninject(self, token: str) -> bool:
         return self.mailbox.remove(token)
 
+    def send_now(self, token: str) -> bool:
+        """Have the run read its waiting messages now, ``token`` one of
+        them (``Mailbox.interrupt``): its running tool calls are cut. A card
+        nobody has answered yet goes as a stop's does; one being answered is
+        that person's, and its call does not run either."""
+        if not self.mailbox.interrupt(token):
+            return False
+        self._deny_pending("message", reason=NOT_APPROVED_FOR_MESSAGE)
+        return True
+
+    def _deny_pending(self, by: _SettledBy, **kw: str) -> None:
+        """Deny the card nobody has claimed, and mark ``by`` as who settled it.
+        Marked only when this denied it: a second sweep (a repeat click, a
+        stop after send now) denies nothing and must not re-mark the first.
+        (The waiter reads the mark on a later loop turn: deny_pending
+        resolves, never runs.)"""
+        asked = self.pending_approval
+        if self.deps.approvals.deny_pending(self.session_id, **kw) and asked:
+            self._settled_by = (asked.request, by)
+
     def cancel_run(self, *, user: bool, reason: str | None = None) -> None:
         self._user_cancelled = self._user_cancelled or user
         if user and not self._discard_partial:
@@ -584,7 +609,7 @@ class RunController:
         # ``run.interrupted`` line); the record keeps the stable "cancelled".
         self.cancel.cancel(reason or (USER_STOP if user else "server shutdown"))
         # Unblock a run parked on a pending approval (deny) so it can wind down.
-        self.deps.approvals.deny_pending(self.session_id)
+        self._deny_pending("stop")
         # Same for a run parked on an ask_human question (cancel).
         if self.deps.questions is not None:
             self.deps.questions.cancel_session(self.session_id)
@@ -607,7 +632,7 @@ class RunController:
         ):
             return
         allowed = verdict.action == "allow"
-        self._policy_settled = call_id
+        self._settled_by = (asked.request, "policy")
         reason = "" if allowed else verdict.reason or "denied by the permission mode"
         await self.deps.approvals.resolve(
             self.session_id, call_id, Approval(allowed, reason)
@@ -697,18 +722,17 @@ class RunController:
             )
             return None
         # A sweep that found the approval still unclaimed decided it: a stop
-        # (deny_pending) or a mode switch (recheck_pending). Anything else was
-        # a tab's answer.
-        cause: Literal["user", "cancel", "policy"] = (
-            "cancel"
-            if self.cancel.is_cancelled and not approval.approved
-            else "policy"
-            if self._policy_settled == ev.call.id
-            else "user"
+        # or send now (deny_pending), or a mode switch (recheck_pending).
+        # Anything else was a tab's answer.
+        marked, self._settled_by = self._settled_by, None
+        by = marked[1] if marked and marked[0] is ev else None
+        return ApprovalResolved(
+            ev.call.id,
+            approval.approved,
+            "user" if by is None else "policy" if by == "policy" else "cancel",
+            approval.reason,
+            superseded=by == "message",
         )
-        # Spent: a provider may reuse the call id for a later request.
-        self._policy_settled = None
-        return ApprovalResolved(ev.call.id, approval.approved, cause, approval.reason)
 
     async def _settled(
         self,
@@ -725,6 +749,8 @@ class RunController:
             cause = frame.cause
             if frame.approved:
                 outcome = "approve"
+            elif frame.superseded:
+                outcome = "superseded"
             elif cause == "cancel":
                 outcome = "cancel"
             else:
@@ -836,9 +862,10 @@ class RunController:
         # Unanswered calls are the newest turn's (a turn's next model call waits
         # for all its results), so their results go at the end. Paired by
         # occurrence, as core does: a provider may reuse an id across turns.
-        # The tool may still be running: say so rather than claim it never ran.
+        # The tool may still be running: say so rather than claim it never ran
+        # (the result a resume gives such a call, too).
         entries += [
-            ToolResultEntry(call_id=call.id, output=_INTERRUPTED, is_error=True)
+            ToolResultEntry(call_id=call.id, output=INTERRUPTED, is_error=True)
             for call in pending_tool_calls(entries)
         ]
         # The mirror holds MessageCompleted's copies, which keep the model's raw
@@ -1270,18 +1297,37 @@ class RunController:
                                 ),
                             )
                             continue
-                        if await self._granted(ev):
+                        granted = await self._granted(ev)
+                        if self.cancel.is_cancelled:
+                            # A stop landed during the grant lookup, before the
+                            # approval was registered for ``deny_pending`` to
+                            # find: answer it here or the run parks forever.
+                            # First: a stopped call is neither remembered nor
+                            # left for a newer message.
+                            ev.reject("the run was cancelled")
+                            continue
+                        if self.mailbox._interrupting():
+                            # Send now came before the card or during the
+                            # lookup: the call will not run, granted or not,
+                            # so nobody is asked about it.
+                            ev.reject(NOT_APPROVED_FOR_MESSAGE)
+                            await self._settled(
+                                ev,
+                                ApprovalResolved(
+                                    ev.call.id,
+                                    False,
+                                    "cancel",
+                                    NOT_APPROVED_FOR_MESSAGE,
+                                    superseded=True,
+                                ),
+                            )
+                            continue
+                        if granted:
                             # Remembered: answer it here and publish a note in
                             # the card's place. Never for a deny — a verdict
                             # with a scope is an ask by construction.
                             ev.approve()
                             await self._settled(ev, ApprovalAsked(ev, granted=True))
-                            continue
-                        if self.cancel.is_cancelled:
-                            # A stop landed during the grant lookup, before the
-                            # approval was registered for ``deny_pending`` to
-                            # find: answer it here or the run parks forever.
-                            ev.reject("the run was cancelled")
                             continue
                         # The loop gates on the consumer: do not advance the
                         # iterator until the decision lands. The awaiter is

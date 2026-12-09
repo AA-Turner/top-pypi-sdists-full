@@ -1,5 +1,6 @@
 use core::net::Ipv4Addr;
 use std::{
+    fs,
     io::{Read as _, Write as _},
     path::{Path, PathBuf},
     process::Stdio,
@@ -13,17 +14,155 @@ use fs_extra::dir::CopyOptions;
 use predicates::prelude::predicate;
 use tar::Archive;
 
+fn write_test_registry(directory: &Path, package: &str, wit: &str) -> anyhow::Result<PathBuf> {
+    let (namespace, name) = package.split_once(':').unwrap();
+    let mut resolve = wit_parser::Resolve::new();
+    let package_id = resolve.push_str("registry.wit", wit)?;
+    let version = resolve.packages[package_id]
+        .name
+        .version
+        .as_ref()
+        .unwrap()
+        .to_string();
+    let root = directory.join("registry");
+    let package_path = root
+        .join(namespace)
+        .join(name)
+        .join(format!("{version}.wasm"));
+    fs::create_dir_all(package_path.parent().unwrap())?;
+    fs::write(package_path, wit_component::encode(&resolve, package_id)?)?;
+
+    let config = directory.join("registry.toml");
+    fs::write(
+        &config,
+        format!(
+            r#"[namespace_registries]
+test = "test.invalid"
+
+[registry."test.invalid".local]
+root = {:?}
+"#,
+            root
+        ),
+    )?;
+    Ok(config)
+}
+
+#[test]
+fn componentizes_remote_target_without_local_wit() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let config = write_test_registry(
+        dir.path(),
+        "test:registry",
+        "package test:registry@1.2.3;\nworld command { export marker: func() -> string; }",
+    )?;
+    fs::write(
+        dir.path().join("app.py"),
+        "import wit\n\n@wit.guest\nclass App(wit.WorldExports):\n    def marker(self) -> str:\n        return \"registry\"\n",
+    )?;
+
+    cargo::cargo_bin_cmd!("componentize-py")
+        .current_dir(dir.path())
+        .args([
+            "--no-default-registries",
+            "--registry-config",
+            config.to_str().unwrap(),
+            "-w",
+            "test:registry/command@1.2.3",
+            "componentize",
+            "app",
+            "-o",
+            "app.wasm",
+        ])
+        .assert()
+        .success();
+    assert!(dir.path().join("app.wasm").is_file());
+    Ok(())
+}
+
+#[test]
+fn remote_intersector_preserves_local_default_target() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let config = write_test_registry(
+        dir.path(),
+        "test:registry",
+        "package test:registry@1.2.3;\nworld limiter { export marker: func() -> u32; }",
+    )?;
+    fs::write(
+        dir.path().join("local.wit"),
+        "package test:local@1.0.0;\nworld local { export marker: func() -> string; }",
+    )?;
+    fs::write(
+        dir.path().join("app.py"),
+        "import wit\n\n@wit.guest\nclass App(wit.WorldExports):\n    def marker(self) -> str:\n        return \"local\"\n",
+    )?;
+
+    cargo::cargo_bin_cmd!("componentize-py")
+        .current_dir(dir.path())
+        .args([
+            "--no-default-registries",
+            "--registry-config",
+            config.to_str().unwrap(),
+            "-d",
+            "local.wit",
+            "componentize",
+            "app",
+            "--intersect-world",
+            "test:registry/limiter@1.2.3",
+            "-o",
+            "app.wasm",
+        ])
+        .assert()
+        .success();
+
+    let bytes = fs::read(dir.path().join("app.wasm"))?;
+    let wit_component::DecodedWasm::Component(resolve, world) = wit_component::decode(&bytes)?
+    else {
+        anyhow::bail!("expected a component");
+    };
+    let wit_parser::WorldItem::Function(marker) =
+        &resolve.worlds[world].exports[&wit_parser::WorldKey::Name("marker".into())]
+    else {
+        anyhow::bail!("expected the marker function");
+    };
+    assert_eq!(marker.result, Some(wit_parser::Type::String));
+    Ok(())
+}
+
 #[test]
 fn cli_example() -> anyhow::Result<()> {
-    test_cli_example("cli", "wasi:cli/command@0.2.0")
+    test_cli_example("cli", "wasi:cli/command@0.2.0", "Hello, world!\n", false)
 }
 
 #[test]
 fn cli_p3_example() -> anyhow::Result<()> {
-    test_cli_example("cli-p3", "wasi:cli/command@0.3.0")
+    test_cli_example("cli-p3", "wasi:cli/command@0.3.0", "Hello, world!\n", false)
 }
 
-fn test_cli_example(name: &str, world: &str) -> anyhow::Result<()> {
+#[test]
+fn multithreading_example() -> anyhow::Result<()> {
+    test_cli_example(
+        "multithreading",
+        "wasi:cli/command@0.3.0",
+        r#"thread `a` started
+thread `b` started
+thread `c` started
+started all threads
+thread `a` finished
+thread `b` finished
+thread `c` finished
+joined all threads
+"#,
+        true,
+    )
+}
+
+fn test_cli_example(
+    name: &str,
+    world: &str,
+    stdout: &'static str,
+    threading: bool,
+) -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     fs_extra::copy_items(
         &[format!("./examples/{name}").as_str(), "./wit"],
@@ -32,28 +171,41 @@ fn test_cli_example(name: &str, world: &str) -> anyhow::Result<()> {
     )?;
     let path = dir.path().join(name);
 
-    cargo::cargo_bin_cmd!("componentize-py")
-        .current_dir(&path)
-        .args([
-            "-d",
-            "../wit",
-            "-w",
-            world,
-            "componentize",
-            "app",
-            "-o",
-            "cli.wasm",
-        ])
+    let mut command = cargo::cargo_bin_cmd!("componentize-py");
+    command.current_dir(&path).args([
+        "-d",
+        "../wit",
+        "-w",
+        world,
+        "componentize",
+        "app",
+        "-o",
+        "cli.wasm",
+    ]);
+    if threading {
+        command.arg("--target=wasm32-wasip3-threads");
+    }
+    command
         .assert()
         .success()
         .stdout("Component built successfully\n");
 
-    Command::new("wasmtime")
-        .current_dir(&path)
-        .args(["run", "-Sp3", "-Wcomponent-model-async", "cli.wasm"])
-        .assert()
-        .success()
-        .stdout("Hello, world!\n");
+    let mut command = Command::new("wasmtime");
+    command.current_dir(&path).arg("run");
+    if threading {
+        command.arg("-Wcomponent-model-threading");
+    }
+    match world {
+        "wasi:cli/command@0.2.0" => {
+            // A WASIp2 component should run on hosts that don't support the
+            // component model async feature.
+            command.arg("-Wcomponent-model-async=n");
+        }
+        "wasi:cli/command@0.3.0" => {}
+        _ => panic!("unsupported world: {world}"),
+    }
+    command.arg("cli.wasm");
+    command.assert().success().stdout(stdout);
 
     Ok(())
 }
@@ -98,8 +250,7 @@ fn test_http_example(name: &str, world: &str, port: u16) -> anyhow::Result<()> {
         .args([
             "serve",
             &format!("--addr=0.0.0.0:{port}"),
-            "-Sp3,common",
-            "-Wcomponent-model-async",
+            "-Scommon",
             "http.wasm",
         ])
         .spawn()?;
@@ -162,6 +313,8 @@ fn matrix_math_example() -> anyhow::Result<()> {
             "-w",
             "matrix-math",
             "componentize",
+            "--target",
+            "wasm32-wasip3",
             "app",
             "-o",
             "matrix-math.wasm",
@@ -214,19 +367,7 @@ fn sandbox_example() -> anyhow::Result<()> {
 
     Command::new(venv_path(&path).join("pip"))
         .current_dir(&path)
-        .args(["install", "wasmtime==38.0.0"])
-        .assert()
-        .success();
-
-    Command::new(venv_path(&path).join("python"))
-        .current_dir(&path)
-        .args([
-            "-m",
-            "wasmtime.bindgen",
-            "sandbox.wasm",
-            "--out-dir",
-            "sandbox",
-        ])
+        .args(["install", "wasmtime==48.0.0"])
         .assert()
         .success();
 
@@ -282,8 +423,7 @@ fn test_tcp_example(name: &str, world: &str) -> anyhow::Result<()> {
         .current_dir(&path)
         .args([
             "run",
-            "-Sp3,inherit-network",
-            "-Wcomponent-model-async",
+            "-Sinherit-network",
             "tcp.wasm",
             &format!("127.0.0.1:{port}"),
         ])
@@ -337,7 +477,7 @@ fn venv_path(path: &Path) -> PathBuf {
 
 fn install_numpy(path: &Path) -> anyhow::Result<()> {
     let bytes = reqwest::blocking::get(
-        "https://github.com/dicej/wasi-wheels/releases/download/v0.0.2/numpy-wasi.tar.gz",
+        "https://github.com/dicej/wasi-wheels/releases/download/v0.0.3/numpy-wasi.tar.gz",
     )?
     .error_for_status()?
     .bytes()?;

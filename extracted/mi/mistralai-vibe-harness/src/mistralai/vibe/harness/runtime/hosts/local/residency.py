@@ -18,17 +18,26 @@ class LocalSessionResidencyPolicy:
     them loaded). ``max_retained_events`` caps retained durable events in
     ``LocalSessionRecord.events`` while leaving any on-disk ``SessionEventLog`` complete;
     in-flight transient deltas and partial results are dropped when their entry completes,
-    when their Turn ends, or if durable eviction passes them.
+    when their Turn ends, or if durable eviction passes them. ``resident_history_bytes``, when
+    set, keeps in memory only the newest history entries of a reopened Session's saved read
+    model that fit in that many bytes; the older ones stay in the file and are read back when
+    asked for (``None`` reads the whole history). Without ``restore_runtime_on_reopen``, a
+    reopened root with no work to resume (``RuntimeSessionState.has_work_to_resume``) restores
+    its Runtime only at its first command, so a Session only read or listed never restores it.
     """
 
     idle_timeout_seconds: float | None = 60.0
     max_retained_events: int = 2_000
+    resident_history_bytes: int | None = None
+    restore_runtime_on_reopen: bool = True
 
     def __post_init__(self) -> None:
         delay = self.idle_timeout_seconds
         if delay is not None and (not math.isfinite(delay) or delay < 0):
             raise ValueError("Local idle timeout must be finite and non-negative")
         validate_max_retained_events(self.max_retained_events)
+        if self.resident_history_bytes is not None and self.resident_history_bytes < 1:
+            raise ValueError("Resident history bytes must be positive")
 
 
 DEFAULT_LOCAL_SESSION_RESIDENCY_POLICY = LocalSessionResidencyPolicy()

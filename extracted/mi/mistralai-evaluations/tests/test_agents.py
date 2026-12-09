@@ -502,7 +502,7 @@ async def test_retry_failed_records_hands_the_agent_to_the_task(monkeypatch: pyt
     manager = client.evaluation
     seen: list[Any] = []
 
-    async def one_retryable_record(run_id: str, dataset: Any) -> list[Any]:
+    async def one_retryable_record(run_id: str, dataset: Any, redaction: Any = None) -> list[Any]:
         return [_managers_module._RetrySelection(global_index=0, source_input_record_id="in-1")]
 
     async def get_run(run_id: str) -> Any:
@@ -520,6 +520,7 @@ async def test_retry_failed_records_hands_the_agent_to_the_task(monkeypatch: pyt
             num_generations=1,
             evaluators=[SimpleNamespace(name="e", num_scores=1, id="ev-1")],
             run_evaluators=[],
+            run_info=None,
         )
 
     async def accept_upload(*args: Any, **kwargs: Any) -> None:

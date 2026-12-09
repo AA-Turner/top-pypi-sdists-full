@@ -67,7 +67,7 @@ def merge_config(parser, source: Namespace, target: Namespace) -> Namespace:
     source = source.clone()
     target = target.clone()
     with parser_context(parent_parser=parser):
-        ActionTypeHint.discard_init_args_on_class_path_change(parser, target, source)
+        ActionTypeHint.discard_prior_init_args_in_config(parser, target, source)
     target.update(source)
     return target
 
@@ -197,6 +197,10 @@ def import_object(name: str, check_path: bool = True):
     if not all(x.isidentifier() for x in name.split(".")):
         raise ValueError(f"Unexpected import path format: {name}")
     if check_path:
+        from ._deprecated import unset_import_path_deprecation
+
+        if unset_import_path_deprecation(name):
+            return import_object(name, check_path=False)
         check_import_path(name)
     name_module, name_object = name.rsplit(".", 1)
     try:

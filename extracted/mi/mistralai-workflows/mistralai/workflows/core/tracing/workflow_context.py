@@ -4,6 +4,7 @@ from opentelemetry.context import Context
 from opentelemetry.sdk.trace import Span, SpanProcessor
 from opentelemetry.util.types import AttributeValue
 
+from mistralai.workflows.core.worker_registrations import get_workflow_registration_ref
 from mistralai.workflows.models import EventAttributes
 
 ContextInfo = temporalio.activity.Info | temporalio.workflow.Info
@@ -12,6 +13,8 @@ WORKFLOW_EXECUTION_ID_ATTRIBUTE = EventAttributes.workflow_execution_id.value
 TEMPORAL_WORKFLOW_ID_ATTRIBUTE = "temporalWorkflowID"
 # Key the Traces backend (dora) reads a trace's workflow name from; it does not index wf.workflow.type.
 GEN_AI_WORKFLOW_NAME_ATTRIBUTE = "gen_ai.workflow.name"
+# The workflow's stable id, which survives renames, unlike its name.
+GEN_AI_WORKFLOW_ID_ATTRIBUTE = "gen_ai.workflow.id"
 
 
 def current_context_info() -> ContextInfo | None:
@@ -53,6 +56,9 @@ def workflow_context_span_attributes(info: ContextInfo | None = None) -> dict[st
     if info.workflow_type:
         attributes[EventAttributes.workflow_type] = info.workflow_type
         attributes[GEN_AI_WORKFLOW_NAME_ATTRIBUTE] = info.workflow_type
+        registration = get_workflow_registration_ref(info.workflow_type)
+        if registration is not None:
+            attributes[GEN_AI_WORKFLOW_ID_ATTRIBUTE] = str(registration.workflow_id)
 
     if isinstance(info, temporalio.activity.Info):
         if info.workflow_run_id:

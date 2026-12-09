@@ -22,7 +22,7 @@ import re
 import time
 
 from .. import fhem, generic, utils
-from ..core import fhemweb
+from ..core import catalog, fhemweb
 from . import evaluate, index, lint, parser, rooms, values
 from .history import History
 
@@ -35,7 +35,18 @@ INDEX_MAX_AGE = 30
 # devices can take longer than FHEM waits for a get), a get answers from the
 # cache and refreshes it when it is older than this
 CATALOG_MAX_AGE = 60
-CATALOG_WAIT = 2
+# both waits stay well below 1s: fhempy logs every get slower than that as an
+# error, the page simply asks again
+CATALOG_WAIT = 0.8
+# the overview is built in the background as well (right after a start FHEM
+# and fhempy are busy and it takes longer than FHEM waits for a get): a get
+# waits this long for it, then answers pending and the page asks again
+OVERVIEW_WAIT = 0.8
+# the last overview is answered right away while it is this young and nothing
+# was changed (rules, attributes, sets of the editor); older than
+# OVERVIEW_REFRESH it is rebuilt in the background for the next get
+OVERVIEW_MAX_AGE = 30
+OVERVIEW_REFRESH = 5
 GLOBAL_DELAY = 2
 # a room value is written this long after the last event of its devices
 ROOM_DELAY = 0.2
@@ -167,6 +178,34 @@ def device_kind(info):
 UMLAUTS = {"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"}
 
 
+EDITOR_ATTRS = (
+    "alias",
+    "room",
+    "group",
+    "genericDeviceType",
+    "icon",
+    "webCmd",
+    "devStateIcon",
+    "cmdIcon",
+)
+
+
+def editor_fields(info, with_sets):
+    """catalog entry -> fields of fetch_devices"""
+    attrs = info.get("attrs") or {}
+    result = {
+        "NAME": info.get("NAME", ""),
+        "TYPE": info.get("TYPE", ""),
+        "FHEMPYTYPE": info.get("FHEMPYTYPE", ""),
+        "STATE": info.get("STATE", ""),
+        "readings": info.get("readings") or {},
+        "attrs": {a: attrs.get(a, "") for a in EDITOR_ATTRS},
+    }
+    if with_sets:
+        result["sets"] = info.get("sets", "")
+    return result
+
+
 class doif_editor(generic.FhemModule):
     def __init__(self, logger):
         super().__init__(logger)
@@ -197,6 +236,12 @@ class doif_editor(generic.FhemModule):
         self._catalog_time = 0
         self._catalog_task = None
         self._catalog_dirty = False
+        self._overview_task = None
+        self._overview_task_generation = -1
+        # (generation, built at, json) of the last overview
+        self._overview = None
+        # increased by every change the overview shows
+        self._overview_generation = 0
 
     # FHEM FUNCTION
     async def Define(self, hash, args, argsh):
@@ -334,6 +379,15 @@ class doif_editor(generic.FhemModule):
         self.create_async_task(self.run())
 
     # FHEM FUNCTION
+    async def Set(self, hash, args, argsh):
+        try:
+            return await super().Set(hash, args, argsh)
+        finally:
+            # values, inputs, rules saved by the page: the overview it loads
+            # next shows the change ("set x ?" only lists the commands)
+            if len(args) > 1 and args[1] != "?":
+                self._overview_generation += 1
+
     async def Undefine(self, hash):
         self._stopping = True
         await self.unregister_events()
@@ -428,7 +482,7 @@ class doif_editor(generic.FhemModule):
         await self.find_history()
         await self.resolve_rooms()
         await self.compute_values()
-        self.create_async_task(self.value_loop())
+        self.create_async_task(self.value_loop, restart=True)
         self.refresh_catalog()
         await fhem.readingsSingleUpdate(self.hash, "state", "ready", 1)
 
@@ -531,12 +585,12 @@ class doif_editor(generic.FhemModule):
         ):
             self.schedule_resolve_rooms()
         if words[0] in ("DEFINED", "MODIFIED", "DELETED", "RENAMED"):
-            self._index_time = 0
+            self._invalidate_index()
             if not words[1].endswith(TEMP_SUFFIX):
                 self._global_pending.add((words[0], words[1], " ".join(words[2:])))
                 self.schedule_global()
         elif words[0] in ("ATTR", "DELETEATTR") and len(words) > 2:
-            self._index_time = 0
+            self._invalidate_index()
             if words[2] in DOIF_ATTRS:
                 self._global_pending.add(("ATTR", words[1], ""))
                 self.schedule_global()
@@ -584,8 +638,10 @@ class doif_editor(generic.FhemModule):
 
     # --- reading FHEM -------------------------------------------------------
 
-    async def fetch_rules(self, names=None):
-        """DEF, attributes, readings of the DOIF/notify/at/watchdog devices"""
+    async def fetch_rules(self, names=None, required=False):
+        """DEF, attributes, readings of the DOIF/notify/at/watchdog devices
+
+        required: raise if FHEM didn't answer instead of returning no rules"""
         types = ",".join(fhem.perlString(t) for t in index.RULE_TYPES)
         selection = (
             "(" + ",".join(fhem.perlString(n) for n in names) + ")"
@@ -607,9 +663,28 @@ class doif_editor(generic.FhemModule):
             " STATE => ($h->{STATE} // '') } } }"
             " to_json(\\%r)"
         )
-        return self._json(await fhem.sendCommandHash(self.hash, cmd), {})
+        result = await fhem.sendCommandHash(self.hash, cmd)
+        if required:
+            # not "no rules": the overview would show an empty list
+            if fhem.no_answer(result):
+                raise ConnectionError(fhem.command_error(result))
+            try:
+                return json.loads(result)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"Unexpected answer of FHEM: {str(result)[:300]}"
+                ) from None
+        return self._json(result, {})
 
     async def fetch_devices(self, with_sets=False, names=None):
+        if names is None:
+            # all devices: the catalog shared with the other modules, only
+            # changed devices are read again (getAllSets of every fhempy
+            # device is a round trip while FHEM waits)
+            devices = await catalog.devices(self.hash, CATALOG_MAX_AGE)
+            return {
+                name: editor_fields(info, with_sets) for name, info in devices.items()
+            }
         selection = (
             "(" + ",".join(fhem.perlString(n) for n in names) + ")"
             if names is not None
@@ -667,13 +742,15 @@ class doif_editor(generic.FhemModule):
                 or self._index is None
                 or time.time() - self._index_time > INDEX_MAX_AGE
             ):
-                rules = await self.fetch_rules()
+                rules = await self.fetch_rules(required=True)
                 devices = await self.fetch_devices()
-                self._index = index.Index(
+                # parsing all rules takes a while on a Raspberry Pi
+                self._index = await self.blocking(
+                    index.Index,
                     list(rules.values()),
                     list(devices.values()),
                     editor=self.hash["NAME"],
-                    values=self.data["values"],
+                    values=list(self.data["values"]),
                 )
                 self._index_time = time.time()
             return self._index
@@ -945,6 +1022,67 @@ class doif_editor(generic.FhemModule):
     # --- get ----------------------------------------------------------------
 
     async def get_overview(self, hash, params):
+        """FHEM waits only 3s for a get and answers empty afterwards, the page
+        showed that as "no rules yet" (e.g. right after a restart, when FHEM
+        and fhempy are busy). Building the overview takes seconds on a
+        Raspberry Pi, so the last one is answered right away while nothing
+        changed and it is rebuilt in the background. Otherwise the get waits
+        for the build a little and answers pending, the page asks again and
+        gets the result as soon as it is finished."""
+        cached = self._overview
+        if cached is not None and cached[0] == self._overview_generation:
+            age = time.time() - cached[1]
+            if age < OVERVIEW_MAX_AGE:
+                if age > OVERVIEW_REFRESH:
+                    self._start_overview_build()
+                return cached[2]
+        task = self._start_overview_build()
+        # asyncio.wait neither cancels the build on timeout nor raises its error
+        await asyncio.wait({task}, timeout=OVERVIEW_WAIT)
+        if not task.done() or task.cancelled():
+            return dumps({"pending": True})
+        if task.exception() is not None:
+            return dumps(
+                {"error": utils.describe_exception(task.exception()), "retry": True}
+            )
+        return task.result()
+
+    def _invalidate_index(self):
+        """rules or attributes changed: read them again, the next overview
+        waits for a new build"""
+        self._index_time = 0
+        self._overview_generation += 1
+
+    def _start_overview_build(self):
+        """a running build of the current state is shared"""
+        task = self._overview_task
+        if (
+            task is not None
+            and not task.done()
+            and self._overview_task_generation == self._overview_generation
+        ):
+            return task
+        generation = self._overview_task_generation = self._overview_generation
+
+        async def build():
+            result = await self.build_overview()
+            self._overview = (generation, time.time(), result)
+            return result
+
+        task = self._overview_task = asyncio.create_task(build())
+        # cancelled on Undefine, the result is fetched by the next get
+        self.track_async_task(task)
+        task.add_done_callback(self._overview_done)
+        return task
+
+    def _overview_done(self, task):
+        if not task.cancelled() and task.exception() is not None:
+            self.logger.warning(
+                "Automations overview failed: %s",
+                utils.describe_exception(task.exception()),
+            )
+
+    async def build_overview(self):
         idx = await self.get_index(force=True)
         findings = idx.health(flaps=await self.flaps(idx))
         rooms = sorted(
@@ -1610,7 +1748,7 @@ class doif_editor(generic.FhemModule):
         )
         self._own_changes.add(name)
         result = await fhem.sendCommandHash(self.hash, cmd)
-        self._index_time = 0
+        self._invalidate_index()
         if result == "ok":
             return ""
         # None: Perl error, details in the FHEM log
@@ -1688,7 +1826,7 @@ class doif_editor(generic.FhemModule):
         )
         self.add_change(name, "deleted")
         await self.save_data()
-        self._index_time = 0
+        self._invalidate_index()
         return str(result or "")
 
     async def set_restore(self, hash, params):
@@ -1764,11 +1902,10 @@ class doif_editor(generic.FhemModule):
         except (TypeError, ValueError):
             return "case must be a number"
         return str(
-            await fhem.sendCommandHash(
+            await fhem.run_command(
                 self.hash,
                 f"CommandSet(undef, {fhem.perlString(f'{name} cmd_{case}')}) // ''",
             )
-            or ""
         )
 
     async def switch_rule(self, name, enable):
@@ -1786,10 +1923,10 @@ class doif_editor(generic.FhemModule):
         else:
             cmd = f"CommandAttr(undef, {fhem.perlString(name + ' disable 1')}) // ''"
         self._own_changes.add(name)
-        result = await fhem.sendCommandHash(self.hash, cmd)
+        result = await fhem.run_command(self.hash, cmd)
         self.add_change(name, "enabled" if enable else "disabled")
         await self.save_data()
-        self._index_time = 0
+        self._invalidate_index()
         return str(result or "")
 
     async def set_enable(self, hash, params):

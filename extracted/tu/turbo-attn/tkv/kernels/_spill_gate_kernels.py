@@ -19,6 +19,7 @@ SPARSE_TOPK_ENTRIES = (
     "tq_sparse_topk_kernel",
     "tq_sparse_index_plan_kernel",
     "tq_sparse_index_score_kernel",
+    "tq_sparse_index_score_ring_kernel",
 )
 
 

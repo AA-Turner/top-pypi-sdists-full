@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import builtins
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, cast
 
 from cmpnd_ingest import retry
@@ -242,15 +243,101 @@ def _check_filter_value(key: str, value: str) -> None:
         raise ValueError(f"label filter {key!r} has a value longer than {trace_labels.MAX_VALUE_BYTES} bytes")
 
 
-def show(trace_id: str, *, api_key: str | None = None, endpoint: str | None = None) -> dict[str, Any]:
-    """Fetch one trace and its spans: ``{"schema_version": 2, "trace": {...}, "spans": [...]}``.
+def show(
+    trace_id: str, *, expand: bool = False, api_key: str | None = None, endpoint: str | None = None
+) -> dict[str, Any]:
+    """Fetch one trace and every span: the document :func:`read_document` returns.
 
-    ``schema_version`` versions the answer. A span carries no labels of its own;
-    the trace's ``labels`` hold them. ``component_signatures`` is JSON, or ``None``.
-
+    Span bodies are as stored unless ``expand``, which resolves every
+    ``_same_as`` and ``_extends`` reference (:func:`expand_document`).
     ``api_key`` / ``endpoint`` override the configured credentials for this call.
     """
-    return _client(api_key, endpoint).get(f"/api/v1/traces/{trace_id}")
+    document = read_document(_client(api_key, endpoint), trace_id)
+    return expand_document(document) if expand else document
+
+
+def expand_document(document: dict[str, Any]) -> dict[str, Any]:
+    """The document with every span's ``inputs`` and ``outputs`` resolved
+    (:mod:`cmpnd.resolve_references`). A late turn of a long chain resolves to
+    its whole prompt, so the result can be far larger than the document."""
+    from . import resolve_references
+
+    spans = document.get("spans") or []
+    return {**document, "spans": resolve_references.resolved_spans(spans)}
+
+
+# The refusal a cursor or changes token gets once its walk's read model is no
+# longer selected (a new one published, or the trace started again).
+TRACE_READ_RESTART = "trace_read_restart"
+
+
+@dataclass(frozen=True)
+class TracePage:
+    """One page of ``GET /api/v1/traces/{id}`` (``schema_version`` 3).
+
+    ``document`` is the page as serve answered it: ``trace``, one page of
+    ``spans`` with ``inputs``, ``outputs`` and ``attributes`` as stored (span
+    references unresolved), ``next_cursor`` and, on the last page,
+    ``changes_token``. ``restarted`` is true on the first page of a walk that
+    started again after ``trace_read_restart``: every page before it belongs to
+    a read model serve no longer selects, so a reader drops what they gave.
+    """
+
+    document: dict[str, Any]
+    restarted: bool
+
+
+def iter_pages(client: _http.ApiClient, trace_id: str, *, changes_after: str | None = None) -> Iterator[TracePage]:
+    """Walk a trace's pages, following ``next_cursor`` to the last page.
+
+    With ``changes_after`` (a walk's ``changes_token``) the walk returns only the
+    spans serve admitted since that walk began, paged the same way. On
+    ``trace_read_restart`` the walk starts once more from the trace's first page,
+    as a whole walk even when it began from ``changes_after``; a second refusal
+    raises. The one walker the CLI, the shell and the SDK share.
+    """
+    path = f"/api/v1/traces/{trace_id}"
+    params: dict[str, str] | None = {"changes_after": changes_after} if changes_after else None
+    restarted = False
+    first_after_restart = False
+    while True:
+        try:
+            document = client.get(path, params=params) if params else client.get(path)
+        except _http.ApiError as e:
+            if e.error_code != TRACE_READ_RESTART or restarted:
+                raise
+            restarted, first_after_restart, params = True, True, None
+            continue
+        yield TracePage(document=document, restarted=first_after_restart)
+        first_after_restart = False
+        cursor = document.get("next_cursor")
+        if not cursor:
+            return
+        params = {"cursor": cursor}
+
+
+def read_document(client: _http.ApiClient, trace_id: str, *, changes_after: str | None = None) -> dict[str, Any]:
+    """Walk every page into one document: the last page's ``trace`` and
+    ``changes_token``, every page's ``spans`` in order, and no ``next_cursor``.
+
+    Bodies stay as stored. A span stores a value an earlier span recorded as a
+    ``_same_as`` or ``_extends`` reference (``cmpnd.references``).
+    """
+    return read_document_from(iter_pages(client, trace_id, changes_after=changes_after))
+
+
+def read_document_from(pages: Iterable[TracePage]) -> dict[str, Any]:
+    """Merge a walk's pages into one document, as :func:`read_document` does."""
+    document: dict[str, Any] = {}
+    spans: builtins.list[dict[str, Any]] = []
+    for page in pages:
+        if page.restarted:
+            spans = []
+        spans.extend(page.document.get("spans") or [])
+        document = page.document
+    merged = {key: value for key, value in document.items() if key != "next_cursor"}
+    merged["spans"] = spans
+    return merged
 
 
 def _client(api_key: str | None, endpoint: str | None) -> _http.ApiClient:

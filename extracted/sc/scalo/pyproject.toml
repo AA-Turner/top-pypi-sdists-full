@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "scalo"
-version = "2.32.19"
+version = "2.32.23"
 description = "Python services from config file to container image: a generated Dockerfile and deployment contract, redacted logs, metrics, health probes, secrets and a service CLI."
 readme = "docs/pypi.md"
 requires-python = ">=3.15"
@@ -42,12 +42,13 @@ keywords = [
 ]
 dependencies = [
     "dynaconf>=3.2.13",
-    "loguru>=0.7.3",
+    "loguru>=0.8.0",
     "python-dotenv>=1.0.0",
     "pyyaml>=6.0.4",
     "mergedeep>=1.3.4",
     "tomli-w>=1.0.0",
-    "typer>=0.25.0",
+    "typer>=0.29.3",
+    "rich>=15.0.0",
     "dulwich>=1.2.15",
     "anyio>=4.14.2",
     "asyncer>=0.0.17",
@@ -69,11 +70,13 @@ email = "dev@hyperi.io"
 
 [project.optional-dependencies]
 api = [
-    "fastapi>=0.142.2",
+    "fastapi>=0.165.2",
+    "starlette>=1.10.0",
     "pydantic>=2.14.4",
+    "pydantic-core>=2.50.5",
 ]
 cli = [
-    "typer>=0.25.0",
+    "typer>=0.29.3",
     "jmespath>=1.1.0",
 ]
 mcp = [
@@ -88,18 +91,18 @@ http = [
     "stamina>=26.1.0",
 ]
 metrics = [
-    "prometheus-client>=0.25.0",
+    "prometheus-client>=0.26.0",
     "psutil>=7.2.0",
     "opentelemetry-api>=1.41.0",
     "opentelemetry-sdk>=1.41.0",
     "opentelemetry-exporter-otlp>=1.41.0",
-    "opentelemetry-exporter-prometheus>=0.62b0",
+    "opentelemetry-exporter-prometheus>=0.67b1",
 ]
 opentelemetry = [
     "opentelemetry-api>=1.41.0",
     "opentelemetry-sdk>=1.41.0",
     "opentelemetry-exporter-otlp>=1.41.0",
-    "opentelemetry-exporter-prometheus>=0.62b0",
+    "opentelemetry-exporter-prometheus>=0.67b1",
 ]
 expression = []
 deployment = ["pydantic>=2.14.4"]
@@ -110,6 +113,7 @@ kafka = [
 secrets-vault = ["httpx>=0.28.0"]
 secrets-aws = [
     "boto3>=1.43.0",
+    "botocore>=1.43.0",
     "aiobotocore>=3.6.0",
 ]
 secrets-gcp = ["google-cloud-secret-manager>=2.28.0"]
@@ -125,6 +129,7 @@ secrets = [
     "httpx>=0.28.0",
     "stamina>=26.1.0",
     "boto3>=1.43.0",
+    "botocore>=1.43.0",
     "aiobotocore>=3.6.0",
     "google-cloud-secret-manager>=2.28.0",
     "azure-keyvault-secrets>=4.11.0",
@@ -133,7 +138,7 @@ secrets = [
 version-check = []
 enhanced = []
 dev = [
-    "cryptography>=50.0.0",
+    "cryptography>=51.0.1",
     "pytest>=9.1.1",
     "pytest-cov>=7.0.0",
     "pytest-asyncio>=1.4.0",
@@ -141,13 +146,12 @@ dev = [
     "httpx>=0.28.0",
     "stamina>=26.1.0",
     "boto3>=1.43.0",
+    "botocore>=1.43.0",
     "aiobotocore>=3.6.0",
     "moto[secretsmanager]>=5.2.0",
     "pydantic>=2.14.4",
-    "ruff>=0.16.0",
-    "ty>=0.0.34",
-    "mypy>=2.4.0",
-    "bandit[toml]>=1.7.0",
+    "ruff>=0.17.6",
+    "ty>=1.3.0",
     "pip-audit>=2.6.0",
     "vulture>=2.16",
     "mergedeep>=1.3.4",
@@ -172,7 +176,7 @@ Changelog = "https://github.com/hyperi-io/scalo-py/blob/main/CHANGELOG.md"
 
 [tool.uv]
 index-strategy = "unsafe-best-match"
-exclude-newer = "7 days"
+exclude-newer = "2026-12-08T21:30:00Z"
 override-dependencies = [
     "aiohttp>=3.14.3",
     "pyjwt>=2.15.0",
@@ -348,39 +352,22 @@ python-version = "3.15"
 [tool.vulture]
 min_confidence = 80
 
-[tool.bandit]
-exclude_dirs = [
-    "tests",
-    ".venv",
-]
-skips = [
-    "B101",
-    "B601",
-]
-
 [tool.vermin]
 targets = ["3.12"]
 no_tips = true
 
-[tool.mypy]
-python_version = "3.12"
-warn_return_any = false
-warn_unused_configs = true
-disallow_untyped_defs = false
-ignore_missing_imports = true
-
 [tool.hatch.build.targets.sdist]
 exclude = [
-    "/.gemini",
-    "/CURSOR.md",
-    "/CLAUDE.md",
-    "/ci",
-    "/STATE.md",
     "/.windsurf",
-    "/GEMINI.md",
+    "/STATE.md",
+    "/.gemini",
+    "/CLAUDE.md",
     "/.cursor",
-    "/.github/copilot-instructions.md",
+    "/ci",
     "/.claude",
+    "/GEMINI.md",
+    "/.github/copilot-instructions.md",
+    "/CURSOR.md",
     "/hyperi-ai",
 ]
 
@@ -388,7 +375,7 @@ exclude = [
 dev = [
     "azure-identity>=1.25.1",
     "azure-keyvault-secrets>=4.9.0",
-    "fastapi>=0.142.2",
+    "fastapi>=0.165.2",
     "google-cloud-secret-manager>=2.26.0",
     "mcp>=2.3.0",
     "httpx2>=2.13.1",

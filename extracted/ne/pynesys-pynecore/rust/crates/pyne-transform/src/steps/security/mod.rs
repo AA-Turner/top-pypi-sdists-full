@@ -5,8 +5,8 @@
 //! Each call gets a sec id, `sec·<sha1(module path)[:8]>·<n>`, and:
 //!
 //! 1. at function start (chart context only), a `__sec_signal__` with its symbol,
-//!    timeframe, runtime lookahead and runtime gaps mode, when those can be
-//!    evaluated there; inline before the write otherwise;
+//!    timeframe, runtime lookahead, runtime gaps mode and `calc_bars_count`, when
+//!    those can be evaluated there; inline before the write otherwise;
 //! 2. at the call's statement, a write block (`__sec_write__`) for the security
 //!    process (or a same-context chart), and the call replaced by `__sec_read__`;
 //! 3. at function end (chart context only), a `__sec_wait__`.
@@ -21,6 +21,10 @@
 //! - [`dependencies`]: the taint analysis behind `depends` / `late_reads` /
 //!   `in_loop` (shared with the slice pass);
 //! - [`groups`]: `always_read`, `signal_per_bar` and the feed groups;
+//! - [`reach`]: the path states each call is reached with from the module's
+//!   entries, or a library's functions;
+//! - [`registration`]: the `static` / `roots` marks, `__security_reach__` and the
+//!   request registrations ahead of a call;
 //! - [`contexts`]: the reading of the `__security_contexts__` literal, for the
 //!   steps after this one;
 //! - this module: the module visit and the registry it emits.
@@ -32,9 +36,11 @@ pub mod dependencies;
 pub mod groups;
 pub mod lift;
 pub mod predicates;
+pub mod reach;
+pub mod registration;
 pub mod rewrite;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use indexmap::IndexMap;
 use pyne_ast::walk::{clone, future_end};
@@ -42,6 +48,7 @@ use pyne_ast::{Ast, Constant, ExprContext, Kind, NodeId, Unsupported, Value};
 
 use self::dependencies::DependencyAnalyzer;
 use self::predicates::has_security_call;
+use self::reach::{States, library_names};
 use crate::sha1::sha1_hex;
 use crate::{Context, Error};
 
@@ -71,6 +78,19 @@ pub(crate) struct Security {
     /// Per sid, the symbol, timeframe, runtime lookahead and runtime gaps mode its
     /// signal passes
     signal_args: HashMap<String, [Option<NodeId>; 4]>,
+    /// The `calc_bars_count` argument of every non-LTF call that has one, passed as
+    /// the signal's sixth argument
+    signal_calc_bars: HashMap<String, NodeId>,
+    /// The security calls the module's entries reach statically (see
+    /// [`Security::scan_reach`]), and the non-LTF sids of their contexts
+    static_calls: HashSet<NodeId>,
+    static_sids: HashSet<String>,
+    /// In a library module, per function it defines, the path states of each
+    /// security call the function reaches
+    root_states: BTreeMap<String, HashMap<NodeId, States>>,
+    /// The library functions the entry (`""`) and those functions reach, with their
+    /// path states (see [`Security::scan_reach`])
+    links: BTreeMap<String, BTreeMap<(String, String), States>>,
     needs_barmerge: bool,
     needs_ltf_unzip: bool,
     ltf_sec_ids: HashSet<String>,
@@ -101,6 +121,11 @@ impl Security {
             counter: 0,
             all_contexts: IndexMap::new(),
             signal_args: HashMap::new(),
+            signal_calc_bars: HashMap::new(),
+            static_calls: HashSet::new(),
+            static_sids: HashSet::new(),
+            root_states: BTreeMap::new(),
+            links: BTreeMap::new(),
             needs_barmerge: false,
             needs_ltf_unzip: false,
             ltf_sec_ids: HashSet::new(),
@@ -133,8 +158,16 @@ impl Security {
     /// The module visit (`visit_Module`); answers the module node the step hands back.
     fn visit_module(&mut self, ast: &mut Ast, node: NodeId) -> Result<NodeId, Error> {
         if !has_security_call(ast, node) {
-            // Every rewrite of this pass starts at a security call: a module
-            // without one would only be walked to be handed back unchanged
+            // Every rewrite of this pass starts at a security call. A module without
+            // one only records the library functions its code reaches, which may
+            // hold calls of their own.
+            if !library_names(ast, node).is_empty() {
+                self.scan_reach(ast, node);
+                if !self.links.is_empty() {
+                    let assign = self.reach_assign(ast);
+                    module_body(ast, node).push(assign);
+                }
+            }
             return Ok(node);
         }
         self.module_file = match ast.extra(node, "_module_file_path") {
@@ -152,11 +185,33 @@ impl Security {
         } else {
             None
         };
+        self.scan_reach(ast, node);
+        let plans = Security::plan_registrations(ast, node);
         self.visit_nested_defs(ast, node)?;
 
-        if self.all_contexts.is_empty() {
-            return Ok(node);
+        if !self.all_contexts.is_empty()
+            && let Some(rerun) = self.finish_contexts(ast, node, original, &plans)?
+        {
+            return Ok(rerun);
         }
+        if !self.links.is_empty() {
+            let assign = self.reach_assign(ast);
+            module_body(ast, node).push(assign);
+        }
+        Ok(node)
+    }
+
+    /// The module visit once its functions are lowered, for a module with contexts:
+    /// the lift, the dependencies (and the re-run they may call for), the marks, the
+    /// imports and the `__security_contexts__` registry. Answers the module of the
+    /// re-run when there is one: the step hands that back instead.
+    fn finish_contexts(
+        &mut self,
+        ast: &mut Ast,
+        node: NodeId,
+        original: Option<NodeId>,
+        plans: &HashMap<NodeId, registration::Plan>,
+    ) -> Result<Option<NodeId>, Error> {
         let (load_counts, signal_counts) = self.lift_helper_signals(ast, node);
         if let Some(err) = self.error.take() {
             return Err(err.into());
@@ -185,13 +240,16 @@ impl Security {
                     "security: a deferral the up-front check did not foresee".into(),
                 ));
             };
-            return Security::new(keep_top).visit_module(ast, original);
+            return Security::new(keep_top).visit_module(ast, original).map(Some);
         }
         self.mark_always_read(ast, node);
         self.mark_signal_per_bar(ast, node, &signal_counts);
         // Groups are decided on the FINAL pass only: the re-run above starts from
         // the untransformed module and assigns its own.
         self.assign_groups(ast, node, &load_counts);
+        if self.mark_static(ast, node) {
+            self.emit_registrations(ast, plans)?;
+        }
 
         // The barmerge import (this step runs after the import normalizer, so it
         // adds the import itself)
@@ -234,7 +292,7 @@ impl Security {
         let value = ast.add(Kind::Dict { keys, values });
         let assign = ast.add(Kind::Assign { targets: vec![target], value, type_comment: None });
         module_body(ast, node).push(assign);
-        Ok(node)
+        Ok(None)
     }
 
     /// Run the taint analysis on the lowered module and record its result

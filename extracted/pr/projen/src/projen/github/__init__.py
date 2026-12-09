@@ -136,7 +136,7 @@ class ActionRefs(metaclass=jsii.JSIIMeta, jsii_type="projen.github.ActionRefs"):
     @jsii.member(jsii_name="ACTIONS_SETUP_NODE")
     @builtins.classmethod
     def ACTIONS_SETUP_NODE(cls) -> builtins.str:
-        '''(experimental) actions/setup-node at v7.1.0 (immutable).
+        '''(experimental) actions/setup-node at v7.2.0 (immutable).
 
         :stability: experimental
         '''

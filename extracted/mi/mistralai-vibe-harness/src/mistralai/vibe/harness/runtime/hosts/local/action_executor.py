@@ -295,6 +295,7 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         completion_metadata: CompletionMetadata | None = None,
         completion_config: CompletionConfig | None = None,
         completion_budget: CompletionBudget | None = None,
+        session_id: str | None = None,
     ) -> None:
         if completion_budget is not None and completion_config is None:
             raise ValueError("a completion budget needs the completion route")
@@ -315,14 +316,49 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         self._output_type_mapper = output_type_mapper
         self._structured_outputs = structured_outputs
         self._completion_factory = completion_factory
-        self._runtime_builtin_tools = dict(runtime_builtin_tools or {})
+        self._runtime_builtin_tools: dict[
+            core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler
+        ] = dict(runtime_builtin_tools or {})
         self._filesystem = filesystem
+        # Tools a move staged, which take over at the next model call (`stage_tools`).
+        self._staged_tools: (
+            tuple[
+                Mapping[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler],
+                FilesystemHandler | None,
+            ]
+            | None
+        ) = None
         self._completion_provider_name = completion_provider_name
         self._completion_model = completion_model
         self._sink = guarded_sink(sink)
         self._first_output_timeout_seconds = first_output_timeout_seconds
         self._stream_idle_timeout_seconds = stream_idle_timeout_seconds
         self._completion_policy = completion_policy
+        self._session_id = session_id
+
+    def stage_tools(
+        self,
+        runtime_builtin_tools: Mapping[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler],
+        filesystem: FilesystemHandler | None,
+    ) -> None:
+        """Run the built-in tools and file system of another folder from the next model call.
+
+        A Session that moves during a Turn changes folder between two steps: the tool calls
+        the model already made run where it made them, and the next model call's run in the
+        new folder. Only the tools this executor runs are replaced, so a policy that turned one
+        off keeps it off; those `runtime_builtin_tools` does not name stay.
+        """
+        self._staged_tools = (dict(runtime_builtin_tools), filesystem)
+
+    def _take_staged_tools(self) -> None:
+        if self._staged_tools is None:
+            return
+        tools, filesystem = self._staged_tools
+        self._staged_tools = None
+        self._runtime_builtin_tools = {
+            name: tools.get(name, handler) for name, handler in self._runtime_builtin_tools.items()
+        }
+        self._filesystem = filesystem
 
     async def execute(
         self,
@@ -342,6 +378,8 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         pending: PendingLLMAction,
         live_output: ActionLiveOutputPublisher,
     ) -> ActionExecutionResult:
+        # Before the call, so the tools it asks for run in the folder the Session moved to.
+        self._take_staged_tools()
         action = pending.action
         request = pending.request
         if request.purpose == "agent":
@@ -443,6 +481,7 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
     ) -> CompletionExecutionResult:
         action = pending.action
         provider, provider_name, model = route.provider, route.provider_name, route.model
+        session_id = self._session_id
         stall_retries = 0
         # Every provider call of this action gets its own attempt number, stream retries included.
         attempts = itertools.count(1)
@@ -478,6 +517,7 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
                     genai_parent=pending.genai_parent,
                     policy=self._completion_policy,
                     retry_reporter=output,
+                    session_id=session_id,
                 )
             except StreamStalledError:
                 attempt.raised()

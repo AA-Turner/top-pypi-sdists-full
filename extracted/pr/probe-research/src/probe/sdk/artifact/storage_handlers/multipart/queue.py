@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 from ...anchors import Anchor
-from .....foundation.durable.durable import write_text_atomic
+from .....foundation.durable.durable import file_lock, write_text_atomic
 
 #: The outbox op kind (registered in `journal.OP_KINDS`).
 KIND = "multipart_upload"
@@ -87,7 +87,15 @@ def enqueue(journal: Any, op: dict) -> Path:
     from probe.sdk.artifact.storage_handlers.multipart.staging import _private  # call time: staging imports this module
 
     path = _private(ops_dir(journal)) / f"{time.time_ns():020d}-{op['op_id']}.json"
-    write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
+    keeper = getattr(journal, "key_keeper", None)
+    if keeper is None:
+        write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
+    else:
+        # A credential queue's key stays on disk while this upload waits (D6.2): kept and queued under the append
+        # lock its delete checks under, so the two never cross.
+        with file_lock(journal.append_lock):
+            keeper()
+            write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
     try:
         # An older worker never sees this op; this lets a current one take over sooner.
         outbox_worker.ready_for(KIND, str(journal.dir))
@@ -111,6 +119,28 @@ def pending(journal: Any) -> list[tuple[Path, dict]]:
         except (OSError, ValueError):
             continue
         if isinstance(op, dict) and op.get("kind") == KIND:
+            out.append((path, op))
+    return out
+
+
+def list_letters_waiting_for_run(journal: Any) -> list[tuple[Path, dict]]:
+    """This kind's dead letters set aside with a deferred run whose create was refused (`waits_for_run`): their
+    staged copy is kept until 7 days after staging (`staging.gc_staging`), and the run's landing requeues them
+    (#6897 R2). A discarded run's are not set aside here: their copy goes when they are dead-lettered."""
+    from probe.sdk.delivery.ops.ops import WAITS_FOR_RUN_KEY  # call time: the delivery package imports this one
+
+    out: list[tuple[Path, dict]] = []
+    try:
+        names = sorted(n for n in os.listdir(failed_dir(journal)) if n.endswith(".json"))
+    except OSError:
+        return out
+    for name in names:
+        path = failed_dir(journal) / name
+        try:
+            op = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(op, dict) and op.get("kind") == KIND and op.get(WAITS_FOR_RUN_KEY):
             out.append((path, op))
     return out
 

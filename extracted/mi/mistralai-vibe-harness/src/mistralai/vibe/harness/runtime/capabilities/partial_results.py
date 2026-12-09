@@ -82,8 +82,9 @@ class ActionResultReporter:
     async def aclose(self, *, send_unsent: bool) -> None:
         """End the call's partial results, before its result is returned.
 
-        `send_unsent` is true when the call returned: the updates not yet sent go out first. A
-        cancelled call drops them. Closing twice has no effect.
+        With `send_unsent`, the updates not yet sent go out first. Without it they are dropped,
+        as when the call's result replaces them or the call was cancelled. Closing twice has no
+        effect.
         """
 
         if self._closed:

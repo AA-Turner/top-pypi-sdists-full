@@ -13,8 +13,10 @@ from .....foundation.durable.durable import (
     file_lock,
     now_iso)
 from probe.sdk.delivery.status_fields import StatusField
+from ...ops.awaited import skip_held_slug_checks_in
 
 
+@skip_held_slug_checks_in  # it binds and settles held creates itself
 def drain(
     journal: Journal,
     *,
@@ -91,7 +93,11 @@ def drain(
         senders=senders,
         should_take_unreported=should_take_unreported,
     )
-    return DrainPass(journal, options).run()
+    report = DrainPass(journal, options).run()
+    kept = KeptKey.find(journal.dir) if not report.remaining else None
+    if kept is not None:
+        kept.clear_if_empty()  # a credential queue's key leaves the disk with its last write, receipt ones too (D6.2)
+    return report
 
 
 def _drain_namespaces(
@@ -127,7 +133,8 @@ def _drain_namespaces(
                 continue
         if queue.dir.parent.name == CREDENTIAL_NAMESPACE and _queue_is_empty(queue.dir):
             # An idle credential queue: nothing to lock, scan or rewrite status for
-            # (#2041 round 3: hundreds of them made every pass slow).
+            # (#2041 round 3: hundreds of them made every pass slow). A key still kept goes (D6.2).
+            KeptKey(queue.dir).clear_if_empty()
             continue
         part = drain(
             queue,
@@ -544,3 +551,4 @@ from probe.sdk.delivery.outbox.drain.lanes import DrainLanesMixin  # noqa: E402 
 
 # DrainPass's parts read it back at import time, so they load after it and are folded in here.
 fold_parts(DrainPass, DrainSettleMixin, DrainSendersMixin, DrainLanesMixin)
+from probe.sdk.delivery.outbox.kept_key import KeptKey  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -15,7 +15,6 @@ them for recovery.
 
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
-from typing import Literal
 
 from pydantic import JsonValue
 
@@ -35,6 +34,7 @@ from ....app_server.session import (
     InputContextMessageHistoryEntry,
     MessageHistoryEntry,
     NoticeHistoryEntry,
+    NoticeLevel,
     ProtocolError,
     Session,
     SessionEvent,
@@ -679,7 +679,8 @@ def build_session_notice_event(
     details: JsonValue,
     annotations: dict[str, JsonValue],
     emitted_at: int,
-    level: Literal["warning", "error"] = "warning",
+    level: NoticeLevel = "warning",
+    turn_id: str | None = None,
 ) -> HistoryEntryAddedEvent:
     """Record a Session-level warning, such as a guessed context window, in public history.
 
@@ -690,13 +691,19 @@ def build_session_notice_event(
     index = _allocate_history_index(state)
     entry_id = f"history:notice:{state.event_producer.counted_id_part(index)}"
     active_turn = state.event_producer.active_turn
-    if active_turn is not None:
+    active_turn_id = active_turn.turn_id if active_turn is not None else None
+    resolved_turn_id = turn_id if turn_id is not None else active_turn_id
+    if active_turn is not None and active_turn.turn_id == resolved_turn_id:
         active_turn.history_entry_ids.append(entry_id)
+    elif resolved_turn_id is not None:
+        state.event_producer.pending_turn_history_entry_ids.setdefault(resolved_turn_id, []).append(
+            entry_id
+        )
     return HistoryEntryAddedEvent(
         entry=NoticeHistoryEntry(
             id=entry_id,
             index=index,
-            turn_id=active_turn.turn_id if active_turn is not None else None,
+            turn_id=resolved_turn_id,
             generation_status="complete",
             created_at=emitted_at,
             updated_at=emitted_at,
@@ -888,17 +895,20 @@ def build_relocation_checkpoint_event(
 ) -> HistoryEntryAddedEvent:
     """Record that the Session moved to another working folder.
 
-    The entry is display-only: the model never sees it. A move needs an idle Session, so
-    the entry belongs to no Turn.
+    The entry is display-only: the model never sees it. It belongs to the running Turn, if
+    any, as a move can land between two of its steps.
     """
 
     index = _allocate_history_index(state)
     entry_id = f"history:relocation:{state.event_producer.counted_id_part(index)}"
+    active_turn = state.event_producer.active_turn
+    if active_turn is not None:
+        active_turn.history_entry_ids.append(entry_id)
     return HistoryEntryAddedEvent(
         entry=CheckpointHistoryEntry(
             id=entry_id,
             index=index,
-            turn_id=None,
+            turn_id=active_turn.turn_id if active_turn is not None else None,
             generation_status="complete",
             created_at=emitted_at,
             updated_at=emitted_at,
@@ -939,10 +949,11 @@ def _build_turn_started_events(
         emitted_at,
         fallback_id=f"history:{observation.turn_id}:user",
     )
+    pending_ids = producer.pending_turn_history_entry_ids.pop(observation.turn_id, [])
     producer.active_turn = ProducerTurnState(
         turn_id=observation.turn_id,
         started_at=emitted_at,
-        history_entry_ids=[entry.id],
+        history_entry_ids=[entry.id, *pending_ids],
     )
     events: list[SessionEvent] = [
         HistoryEntryAddedEvent(entry=entry),
@@ -969,6 +980,7 @@ def _build_context_turn_started_events(
 
     producer = state.event_producer
     cause = producer.pending_public_user_messages.pop(observation.turn_id, None)
+    pending_ids = producer.pending_turn_history_entry_ids.pop(observation.turn_id, [])
     producer.active_turn = ProducerTurnState(
         turn_id=observation.turn_id, started_at=emitted_at, history_entry_ids=[]
     )
@@ -976,6 +988,7 @@ def _build_context_turn_started_events(
         HistoryEntryAddedEvent(entry=entry)
         for entry in _cause_entries(state, observation.turn_id, cause, emitted_at)
     ]
+    producer.active_turn.history_entry_ids.extend(pending_ids)
     events.extend(
         [
             TurnStartedEvent(turn=_build_running_turn(state)),
@@ -1283,6 +1296,7 @@ def _complete_assistant_entries(
                 CompletionMessageEntry(
                     entry_id=legacy_opened.entry_id,
                     entry_index=legacy_opened.entry_index,
+                    created_at=legacy_opened.created_at,
                 )
             ],
         )
@@ -1366,7 +1380,7 @@ def _keep_live_tool_call_entries(
             entry_id=shown.entry_id,
             entry_index=shown.entry_index,
             turn_id=completion.turn_id,
-            created_at=completion.created_at,
+            created_at=shown.created_at,
             call_id=shown.call_id,
             name=shown.name,
             tool_kind=shown.tool_kind,

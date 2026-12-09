@@ -25,8 +25,11 @@ class TaxQuoteRequestItemsItem:
         net_minor (int): The **net** amount, integer minor units (§2.8 — money is never a float). Display only; capped
             at 10^12 minor units (a 422 above it).
         plan_version_id (UUID | Unset):
-        listing_package_id (UUID | Unset): REQUIRED when `kind` is `marketplace_package` (the package's type decides its
-            VAT treatment); without it the request is refused with a `422`.
+        listing_package_id (UUID | Unset): `marketplace_package` lines need this or `listing_type_key` (the type decides
+            the VAT treatment); with neither the request is refused with a `422`.
+        listing_type_key (str | Unset): For a `marketplace_package` line whose package does not exist yet (a guest post
+            is created only after Pay): the listing type's key, for example `guest_post`. The engine resolves the type's VAT
+            class from it.
         extra_code (str | Unset): REQUIRED when `kind` is `extra` (each extra carries its own VAT classification; the
             bare kind has none); without it the request is refused with a `422`.
     """
@@ -36,6 +39,7 @@ class TaxQuoteRequestItemsItem:
     net_minor: int
     plan_version_id: UUID | Unset = UNSET
     listing_package_id: UUID | Unset = UNSET
+    listing_type_key: str | Unset = UNSET
     extra_code: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -54,6 +58,8 @@ class TaxQuoteRequestItemsItem:
         if not isinstance(self.listing_package_id, Unset):
             listing_package_id = str(self.listing_package_id)
 
+        listing_type_key = self.listing_type_key
+
         extra_code = self.extra_code
 
         field_dict: dict[str, Any] = {}
@@ -69,6 +75,8 @@ class TaxQuoteRequestItemsItem:
             field_dict["plan_version_id"] = plan_version_id
         if listing_package_id is not UNSET:
             field_dict["listing_package_id"] = listing_package_id
+        if listing_type_key is not UNSET:
+            field_dict["listing_type_key"] = listing_type_key
         if extra_code is not UNSET:
             field_dict["extra_code"] = extra_code
 
@@ -97,6 +105,8 @@ class TaxQuoteRequestItemsItem:
         else:
             listing_package_id = UUID(_listing_package_id)
 
+        listing_type_key = d.pop("listing_type_key", UNSET)
+
         extra_code = d.pop("extra_code", UNSET)
 
         tax_quote_request_items_item = cls(
@@ -105,6 +115,7 @@ class TaxQuoteRequestItemsItem:
             net_minor=net_minor,
             plan_version_id=plan_version_id,
             listing_package_id=listing_package_id,
+            listing_type_key=listing_type_key,
             extra_code=extra_code,
         )
 

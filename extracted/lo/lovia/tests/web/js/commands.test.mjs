@@ -16,7 +16,7 @@ import {
 
 const names = () => listCommands().map((c) => c.name);
 
-test('built-ins offer review in a workspace and branch in a branchable chat', async () => {
+test('built-ins are offered where they apply', async () => {
   const store = {
     agent: 'text',
     agents: [{ name: 'text' }, { name: 'coding', workspace: true }],
@@ -26,6 +26,8 @@ test('built-ins offer review in a workspace and branch in a branchable chat', as
   const sent = [];
   const branches = [];
   let chat = null;
+  const folders = { canAdd: true, root: '/repo' };
+  const toasts = [];
   const commands = evaluate(
     ['core/registry.js', 'chat/composer/commands.js', 'chat/composer/builtin-commands.js'],
     ['initBuiltinCommands', 'listCommands', 'runCommand'],
@@ -35,6 +37,10 @@ test('built-ins offer review in a workspace and branch in a branchable chat', as
       openChat: () => chat,
       sendText: async (message) => { sent.push(message); },
       forkChat: async (id) => { branches.push(id); },
+      toast: (text) => { toasts.push(text); },
+      canAddWorkspace: () => folders.canAdd,
+      composerRoot: () => folders.root,
+      isRemote: (root) => root.includes('://'),
     },
   );
   const offered = () => Array.from(commands.listCommands(), (command) => command.name);
@@ -42,11 +48,7 @@ test('built-ins offer review in a workspace and branch in a branchable chat', as
   assert.deepEqual(offered(), []);
 
   store.agent = 'coding';
-  assert.deepEqual(offered(), ['review']);
-  await commands.runCommand('review', '', null);
-  assert.equal(sent.length, 1);
-  assert.match(sent[0], /staged and unstaged diffs, and relevant untracked source files/);
-  assert.match(sent[0], /do not modify files or apply fixes/);
+  assert.deepEqual(offered(), []);
 
   // A task chat takes no message: nothing that sends one, and no branch.
   store.agents[1].goal = true;
@@ -54,13 +56,13 @@ test('built-ins offer review in a workspace and branch in a branchable chat', as
   assert.deepEqual(offered(), []);
   store.agents[1].goal = false;
   chat = { id: 'session' };
-  assert.deepEqual(offered(), ['review', 'branch']);
+  assert.deepEqual(offered(), ['branch']);
   await commands.runCommand('branch', '', chat.id);
   assert.deepEqual(branches, ['session']);
 
   // `/goal` where the agent carries the Goal plugin: every form is a prompt.
   store.agents[1].goal = true;
-  assert.deepEqual(offered(), ['review', 'branch', 'goal']);
+  assert.deepEqual(offered(), ['branch', 'goal']);
   sent.length = 0;
   await commands.runCommand('goal', 'every test passes', chat.id);
   await commands.runCommand('goal', 'Clear', chat.id);
@@ -68,6 +70,27 @@ test('built-ins offer review in a workspace and branch in a branchable chat', as
   assert.match(sent[0], /^Goal: every test passes\n\nRecord this goal with update_goal/);
   assert.match(sent[1], /mark it cancelled with update_goal/);
   assert.match(sent[2], /^Read the current goal with get_goal/);
+
+  // `/worktree` where the assistant can start chats, chats may open other
+  // folders, and this one's is on this machine.
+  store.agents[1].start_session = true;
+  assert.deepEqual(offered(), ['branch', 'goal', 'worktree']);
+  folders.canAdd = false;
+  assert.deepEqual(offered(), ['branch', 'goal']);
+  folders.canAdd = true;
+  folders.root = 'ssh://box/srv/app';
+  assert.deepEqual(offered(), ['branch', 'goal']);
+  folders.root = '/repo';
+  sent.length = 0;
+  await commands.runCommand('worktree', 'fix the login redirect', chat.id);
+  assert.match(sent[0], /^Do not start on the task below yourself/);
+  assert.match(sent[0], /git worktree add -b lovia\/<name> "<top>\.worktrees\/<name>" HEAD/);
+  assert.match(sent[0], /Never reuse a name/);
+  assert.match(sent[0], /\n\nTask: fix the login redirect$/);
+  // No task: nothing is sent, and the reason is a toast.
+  await commands.runCommand('worktree', '', chat.id);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(toasts, ['command.worktreeNeedsTask']);
 });
 
 test('a name is typed after a slash: lower-case, digits and dashes', () => {

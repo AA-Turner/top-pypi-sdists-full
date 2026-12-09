@@ -95,7 +95,6 @@ class FakeApi:
                 "name": body["name"],
                 "org": org,
                 "url": f"https://{body['name']}--{org}.{self.domain}" if self.domain else None,
-                "web_url": f"https://app.test/{org}/apps/{body['name']}",
                 "bucket": body.get("bucket", "default"),
                 "kind": body.get("kind", "oauth"),
                 "reads": body.get("reads"),
@@ -254,6 +253,8 @@ def test_parse_scopes() -> None:
     assert parse_scopes(None) == {}
     assert parse_scopes("write:data") == {"scopes": ["read:data", "write:data"]}
     assert parse_scopes("read:data, write:data") == {"scopes": ["read:data", "write:data"]}
+    assert parse_scopes("run:compute") == {"scopes": ["read:data", "run:compute"]}
+    assert parse_scopes("read:data,run:compute,write:data") == {"scopes": ["read:data", "run:compute", "write:data"]}
     with pytest.raises(AppsError):
         parse_scopes("manage:org")
 
@@ -297,7 +298,6 @@ async def test_first_deploy_creates_the_app_and_uploads_everything(site: Path) -
     result = await apply(api, planned, activate=True, log=lambda _: None)
     assert (result["created"], result["uploaded"], result["unchanged"]) == (True, 2, 0)
     assert result["url"] == "https://viewer--acme.apps.test"
-    assert result["web_url"] == "https://app.test/acme/apps/viewer"
     assert result["app"]["current_deploy_id"] == result["deploy"]["id"] == "d1"
     assert fake.uploads == {"d1/index.html": b"<h1>app</h1>", "d1/assets/app.js": b"console.log(1)"}
 
@@ -397,8 +397,8 @@ def test_missing_gateway_says_how_to_install_it(monkeypatch: pytest.MonkeyPatch)
 def test_deploy_prints_the_url_and_json(fake_api: FakeApi, small_site: Path) -> None:
     result = runner.invoke(al, ["apps", "deploy", "acme/viewer", str(small_site)])
     assert result.exit_code == 0, result.output
-    # It prints the app's page in the web app, where people open and share it.
-    assert result.stdout.strip().endswith("https://app.test/acme/apps/viewer")
+    # It prints the app's URL, where people open and share it.
+    assert result.stdout.strip().endswith("https://viewer--acme.apps.test")
 
     (small_site / "index.html").write_text("<h1>v2</h1>")
     code, out, _ = al_json("deploy", "acme/viewer", str(small_site))
@@ -418,7 +418,6 @@ def test_deploy_dry_run_changes_nothing(fake_api: FakeApi, small_site: Path) -> 
         "create": True,
         "app_settings": {"name": "viewer", "visibility": "AUTHENTICATED_PUBLIC"},
         "url": None,
-        "web_url": None,
         "files": 2,
         "bytes": len("<h1>app</h1>") + 2,
         "unchanged": [],

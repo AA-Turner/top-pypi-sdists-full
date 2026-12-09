@@ -8,6 +8,7 @@ from http import HTTPStatus
 from typing import Any
 
 import structlog
+from pydantic.types import JsonValue
 
 from mistralai.evaluations import _http
 from mistralai.evaluations._api import (
@@ -26,7 +27,8 @@ from mistralai.evaluations.api_models import (
     ScoreRequest,
 )
 from mistralai.evaluations.execution import OnRecordComplete
-from mistralai.evaluations.models import EvaluationRunRecord
+from mistralai.evaluations.models import EvaluationRunRecord, Generation
+from mistralai.evaluations.redaction import Redaction, mask, mask_json
 from mistralai.evaluations.utils import serialize_for_json
 
 logger = structlog.get_logger(__name__)
@@ -106,6 +108,53 @@ def build_output_record_requests(
     ]
 
 
+async def redacted_record(record: EvaluationRunRecord, redaction: Redaction) -> EvaluationRunRecord:
+    """A copy of ``record`` as AI Studio may see it: the redacted fields left out, the rationales left
+    out or masked, exact copies of redacted values masked in the text still sent, then that text
+    cleaned by ``redaction.redact_text``. Only what an output record sends is redacted: its input is
+    uploaded on its own."""
+    secrets = redaction.secrets(record.input_record, [gen.output for gen in record.generations])
+    # Every text value the output record sends, in a fixed order, cleaned in one round of calls.
+    values: list[JsonValue] = [mask_json(record.metadata, secrets)]
+    for gen in record.generations:
+        values += [redaction.output_payload(gen.output), mask_json(gen.metadata, secrets), mask(gen.error, secrets)]
+        for evaluator_scores in gen.scores.values():
+            for score in evaluator_scores:
+                rationale, metadata = redaction.score_payload(score.rationale, score.metadata, secrets)
+                values += [rationale, metadata, mask(score.error, secrets)]
+    cleaned = iter(await redaction.clean(values))
+
+    record_metadata = _as_dict(next(cleaned))
+    generations: list[Generation] = []
+    for gen in record.generations:
+        output, metadata, error = next(cleaned), _as_dict(next(cleaned)), _as_str(next(cleaned))
+        scores = {
+            name: [
+                score.model_copy(
+                    update={
+                        "rationale": _as_str(next(cleaned)),
+                        "metadata": _as_dict(next(cleaned)),
+                        "error": _as_str(next(cleaned)),
+                    }
+                )
+                for score in evaluator_scores
+            ]
+            for name, evaluator_scores in gen.scores.items()
+        }
+        generations.append(
+            gen.model_copy(update={"output": output, "metadata": metadata, "error": error, "scores": scores})
+        )
+    return record.model_copy(update={"metadata": record_metadata, "generations": generations})
+
+
+def _as_dict(value: JsonValue) -> dict[str, JsonValue]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_str(value: JsonValue) -> str | None:
+    return value if isinstance(value, str) else None
+
+
 @dataclass
 class _PendingBatch:
     entries: list[tuple[int, EvaluationRunRecord]]
@@ -173,6 +222,7 @@ class _StreamingUploader:
         upload_records: _UploadOutputRecords | None = None,
         conflict_error_code: str = OUTPUT_RECORD_CONFLICT_ERROR_CODE,
         log_event: str = "Uploaded output records batch",
+        redaction: Redaction | None = None,
     ) -> None:
         self._endpoints = endpoints
         self._run_id = run_id
@@ -182,6 +232,7 @@ class _StreamingUploader:
         self._upload_records = upload_records or endpoints.upload_output_records
         self._conflict_error_code = conflict_error_code
         self._log_event = log_event
+        self._redaction = redaction
         self._pending: list[tuple[int, EvaluationRunRecord]] = []
         self._retry_batches: list[_PendingBatch] = []
         self._upload_lock = asyncio.Lock()
@@ -195,6 +246,8 @@ class _StreamingUploader:
                 # The run is already failing with that error; raising it again from a
                 # concurrent sibling would only duplicate it in the task group.
                 return
+            if self._redaction is not None:
+                record = await redacted_record(record, self._redaction)
             self._pending.append((index, record))
             if len(self._pending) < self._batch_size:
                 return

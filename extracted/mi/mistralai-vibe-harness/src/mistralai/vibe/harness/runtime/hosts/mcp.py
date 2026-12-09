@@ -14,7 +14,7 @@ from ..capabilities.models import (
     McpToolCallResult,
     McpToolCallSucceeded,
 )
-from .mcp_results import from_mcp_result, unreadable_content_note
+from .mcp_results import from_mcp_result, log_replaced_content, unreadable_content_note
 
 _MCP_2 = int(version("mcp").split(".", 1)[0]) >= 2
 # MCP 2 builds its HTTP transport on httpx2 and takes timeouts in seconds; MCP 1 uses httpx and
@@ -62,6 +62,7 @@ def build_mcp_tool_call_result(result: CallToolResult) -> McpToolCallResult:
         return McpToolCallFailed(message=text or "MCP tool returned an error")
     # No completion provider takes audio, so a Turn holding it would fail: a note replaces it,
     # so the model knows the tool sent something it cannot read.
+    log_replaced_content("audio", sum(isinstance(block, AudioContent) for block in result.content))
     content = [
         _AUDIO_NOTE if isinstance(block, AudioContent) else block for block in result.content
     ]

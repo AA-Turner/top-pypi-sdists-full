@@ -7,6 +7,8 @@ from pydantic import JsonValue
 
 from ...app_server.session.models.configuration import AgentConfig, PartialAgentConfig
 from ...core import protocol as core_protocol
+from ..completion.config import parse_completion_config, response_format_provider
+from ..completion.extensions import completion_config_keys
 from .programs import DEFAULT_PROGRAM_EXECUTION_POLICY
 
 BASH_DEFAULT_TIMEOUT_SECONDS = 120
@@ -196,8 +198,13 @@ WRITABLE_COMPLETION_KEYS = frozenset(
     }
 )
 """The `completion` keys a running Session applies through `config/write`: the model, its
-sampling and reasoning settings, and its limits. Any other key (the provider `type`,
-`base_url`, `api_key_env_var`, retries, timeouts) is refused as `completion.<key>`."""
+sampling and reasoning settings, and its limits. The provider keys
+(`_PROVIDER_COMPLETION_KEYS`) change only as a provider move (`moves_provider`); any other
+key (retries, timeouts) is refused as `completion.<key>`."""
+_PROVIDER_COMPLETION_KEYS = frozenset({"type", "base_url", "api_key_env_var"})
+"""The `completion` keys that name the provider: its type, endpoint and credential variable.
+A `config/write` that changes them moves the Session to that provider (`moves_provider`):
+between Turns only, and with the compaction model, which must name the same provider."""
 WRITABLE_CONFIG_FIELDS = frozenset(
     {
         "auto_compact_threshold",
@@ -206,10 +213,12 @@ WRITABLE_CONFIG_FIELDS = frozenset(
         "mcps",
         "connectors",
         "subagents",
-        "subagent_policy",
         "plugins",
         "plugin_sources",
         "plugin_listing_key",
+        "skills",
+        "skill_catalog_fingerprint",
+        "skill_sources",
     }
 )
 """The `AgentConfig` fields, besides the writable keys of `completion` and
@@ -218,15 +227,13 @@ MOVE_WRITABLE_CONFIG_FIELDS = frozenset(
     {
         "workdir",
         "instructions",
-        "skills",
-        "skill_catalog_fingerprint",
-        "skill_sources",
     }
 )
 """Besides `WRITABLE_CONFIG_FIELDS`, the `AgentConfig` fields a `config/write` that moves the
 Session to another folder changes: the folder, and what the new folder brings."""
 
 _COMPLETION_FIELDS = frozenset({"completion", "compaction_completion"})
+_RESPONSE_FORMAT_KEY = "response_format"
 
 
 def refused_config_fields(
@@ -239,8 +246,10 @@ def refused_config_fields(
 
     A field outside `writable` is named by its name; a `completion` or
     `compaction_completion` key outside `WRITABLE_COMPLETION_KEYS` by a dotted name, such
-    as `completion.base_url`. `subagent_policy` is named when the effective subagent
-    policy changes, even when the declared one does not.
+    as `completion.api_timeout`. The provider keys (`_PROVIDER_COMPLETION_KEYS`) are writable
+    when `written` moves the provider (`moves_provider`), which may also drop the keys of the
+    old provider's settings; the compaction model's provider keys must then name the new
+    provider.
     """
     # Open item for the permission-mode rework: hooks and subagents are replaced as written,
     # so a caller can drop the parent's permission hook here (the agents_sdk
@@ -252,16 +261,31 @@ def refused_config_fields(
         if field_name not in _COMPLETION_FIELDS
         and getattr(current, field_name) != getattr(written, field_name)
     }
+    moves = moves_provider(current.completion, written.completion)
     refused = (
         (changed_fields - writable)
-        | _refused_completion_keys(current.completion, written.completion)
+        | _refused_completion_keys(current.completion, written.completion, moves=moves)
         | _refused_compaction_completion_fields(
-            current.compaction_completion, written.compaction_completion, written.completion
+            current.compaction_completion,
+            written.compaction_completion,
+            written.completion,
+            moves=moves,
         )
     )
-    if current.effective_subagent_policy() != written.effective_subagent_policy():
-        refused.add("subagent_policy")
     return tuple(sorted(refused))
+
+
+def moves_provider(current: Mapping[str, object], written: Mapping[str, object]) -> bool:
+    """Whether the `completion` `written` names another provider than `current` does: another
+    type, endpoint or credential variable, as written (a key left out reads as null).
+
+    `config/write`'s rule (`refused_config_fields`) and the Runtime's check that no Turn runs
+    when the move commits both read it, so they cannot disagree."""
+    return _provider_keys(current) != _provider_keys(written)
+
+
+def _provider_keys(completion: Mapping[str, object]) -> dict[str, object]:
+    return {key: completion.get(key) for key in _PROVIDER_COMPLETION_KEYS}
 
 
 def refused_patch_fields(
@@ -302,8 +326,7 @@ def immutable_config_message(refused: tuple[str, ...]) -> str:
     if refused == ("subagent_policy",):
         return (
             "A running Session cannot change its subagent policy; the Session Tree keeps "
-            "the policy it started with. Without an explicit policy, adding the first or "
-            "removing the last subagent configuration also changes it"
+            "the policy it started with"
         )
     return f"Local Session configuration cannot change immutable field(s): {', '.join(refused)}"
 
@@ -345,40 +368,105 @@ def _refused_completion_keys(
     written: Mapping[str, object],
     *,
     field: str = "completion",
+    moves: bool = False,
 ) -> set[str]:
     """The `field` keys outside `WRITABLE_COMPLETION_KEYS` that `written` adds, removes or
     changes.
 
-    Each is named as a dotted field, such as `completion.base_url`.
+    A provider move (`moves`) may also change the provider keys (`_PROVIDER_COMPLETION_KEYS`),
+    and drop the keys the new provider does not take, which belong to the old provider's
+    settings only, but not add, change or drop another one. It cannot carry an output type
+    (`response_format`) to a provider that sends it in another payload shape, such as from
+    Mistral to Anthropic, or to or from a provider without structured outputs. Each is named as
+    a dotted field, such as `completion.api_timeout`.
     """
+    writable = (
+        WRITABLE_COMPLETION_KEYS | _PROVIDER_COMPLETION_KEYS if moves else WRITABLE_COMPLETION_KEYS
+    )
+    taken = _keys_taken(written) if moves else frozenset()
+    reshaped = (
+        moves
+        and current.get(_RESPONSE_FORMAT_KEY) is not None
+        and _reshapes_output_type(current, written)
+    )
+
+    def refused(key: str) -> bool:
+        if key == _RESPONSE_FORMAT_KEY and reshaped:
+            return True
+        if key in written:
+            return key not in current or current[key] != written[key]
+        return not moves or key in taken
+
     return {
         f"{field}.{key}"
         for key in set(current) | set(written)
-        if key not in WRITABLE_COMPLETION_KEYS
-        and (key not in current or key not in written or current[key] != written[key])
+        if key not in writable and refused(key)
     }
+
+
+def _keys_taken(completion: Mapping[str, object]) -> frozenset[str]:
+    """The keys the provider `completion` names takes; none when `completion` is not valid,
+    which its own validation refuses."""
+    try:
+        config = parse_completion_config(completion)
+    except ValueError:
+        return frozenset()
+    return completion_config_keys(type(config))
+
+
+def _reshapes_output_type(current: Mapping[str, object], written: Mapping[str, object]) -> bool:
+    """Whether the provider `written` names takes an output type in another payload shape than
+    `current`'s: Mistral and OpenAI share theirs, and a provider without structured outputs has
+    its own, in both directions, since a stored output type's shape is known only from the
+    provider it was written for. False when either is not valid, which its own validation
+    refuses."""
+    try:
+        old, new = (
+            response_format_provider(parse_completion_config(c)) for c in (current, written)
+        )
+    except ValueError:
+        return False
+    return _payload_shape(old) != _payload_shape(new)
+
+
+def _payload_shape(provider: str | None) -> str | None:
+    return "chat_completions" if provider in ("mistral", "openai") else provider
 
 
 def _refused_compaction_completion_fields(
     current: Mapping[str, object] | None,
     written: Mapping[str, object] | None,
     completion: Mapping[str, object],
+    *,
+    moves: bool = False,
 ) -> set[str]:
     """What a write changes in `compaction_completion` that a running Session keeps.
 
-    A write cannot move the compaction calls, which carry the whole Session context, to
-    another provider, endpoint or credential. A compaction model already set follows the
-    rule of `completion`. One added mid-Session may differ from `completion` only in the
-    writable keys, since a custom provider can route on any other key. Removing it is
-    refused.
+    The compaction calls carry the whole Session context, so they move to another provider,
+    endpoint or credential only with the model: when the write moves `completion`'s provider,
+    the compaction model must name the provider `completion` now names. A compaction model
+    already set follows the rule of `completion`. One added mid-Session may differ from
+    `completion` only in the writable keys, since a custom provider can route on any other
+    key. Removing it is refused.
     """
     if current is None and written is None:
         return set()
     if written is None:
         return {"compaction_completion"}
-    return _refused_completion_keys(
-        completion if current is None else current, written, field="compaction_completion"
+    refused = _refused_completion_keys(
+        completion if current is None else current,
+        written,
+        field="compaction_completion",
+        # One added mid-Session follows `completion` whole, a move or not.
+        moves=moves and current is not None,
     )
+    if moves:
+        refused |= {
+            f"compaction_completion.{key}"
+            for key in _PROVIDER_COMPLETION_KEYS
+            if written.get(key) != completion.get(key)
+        }
+    return refused
 
 
 __all__ = [
@@ -397,6 +485,7 @@ __all__ = [
     "declared_bash_max_timeout",
     "immutable_config_message",
     "merge_config_patch",
+    "moves_provider",
     "refused_config_fields",
     "refused_patch_fields",
 ]

@@ -5,6 +5,7 @@
 import { t } from '../core/i18n.js';
 import { store } from '../core/store.js';
 import { api } from '../core/api.js';
+import { reloadWorkspaces, workspaceList, workspacesOn } from '../core/workspaces.js';
 import { toast } from '../ui/toast.js';
 import { createRunNotices } from './run-notices.js';
 import { createAttention } from './attention.js';
@@ -192,9 +193,14 @@ export function initEventStream() {
   if (typeof EventSource === 'undefined') return; // keep polling instead
   const refresh = () => _list.reload();
   const es = new EventSource(api.eventsUrl());
+  let opened = false;
   es.onopen = () => {
     _eventsLive = true;
     clearTimeout(_pollTimer);
+    // A chat the assistant started in a new folder while the stream was
+    // down: its `session_created` was missed, and with it the folder.
+    if (opened && workspacesOn()) void reloadWorkspaces();
+    opened = true;
     // What changed while the stream was down told no one: the open chat
     // too, which the list drawn next may not carry.
     _checkOpen = true;
@@ -260,7 +266,18 @@ export function initEventStream() {
   // A live run started or stopped waiting on an approval: the tasks' badges
   // and the task tray read it from the runs snapshot — only that changed.
   es.addEventListener('run_status', () => void refreshRuns());
-  es.addEventListener('session_created', refresh);
+  es.addEventListener('session_created', (e) => {
+    // A chat the agent started in a folder the list doesn't hold yet: the
+    // sidebar groups by that list, so the chat would stay out of it. The
+    // reload redraws the chats itself.
+    let root;
+    try {
+      root = JSON.parse(e.data).workspace_root;
+    } catch { /* malformed payload — the refresh below still resyncs */ }
+    const known = workspaceList()?.workspaces.some((w) => w.root === root);
+    if (root && workspacesOn() && !known) void reloadWorkspaces();
+    refresh();
+  });
   es.addEventListener('session_retitled', (e) => {
     try {
       const d = JSON.parse(e.data);

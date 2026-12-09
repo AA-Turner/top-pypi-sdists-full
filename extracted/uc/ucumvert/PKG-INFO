@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: ucumvert
-Version: 0.3.3
+Version: 0.4.0
 Summary: Python parser & interface for UCUM (Unified Code for Units of Measure).
 Project-URL: Documentation, https://github.com/dalito/ucumvert
 Project-URL: GitHub, https://github.com/dalito/ucumvert

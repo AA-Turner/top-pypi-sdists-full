@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from enum import Enum
 from types import MappingProxyType
-from typing import Any, AsyncGenerator, Callable, Generator
+from typing import Any, AsyncGenerator, Callable, Generator, NamedTuple
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -29,10 +29,12 @@ from mistralai.workflows.core._registration.execution_registration_interceptor i
 from mistralai.workflows.core._registration.registration_activity import _register_execution
 from mistralai.workflows.core._registration.search_key_ingestion import (
     _MAX_REQUEST_ATTEMPTS,
+    SEARCH_KEYS_NOT_PERSISTED,
     _is_retryable,
     _must_propagate,
     _upsert_search_keys,
     _validate_and_coerce,
+    ingest_search_keys_strict,
 )
 from mistralai.workflows.core.config.config import (
     MAX_SEARCH_KEY_CHARS,
@@ -43,7 +45,6 @@ from mistralai.workflows.core.definition.workflow_definition import get_workflow
 from mistralai.workflows.core.sandbox import get_sandbox_restrictions
 from mistralai.workflows.core.temporal.context_handler_interceptor import ContextHandlerInterceptor
 from mistralai.workflows.core.temporal.payload_converter import MistralWorkflowsPayloadConverter
-from mistralai.workflows.models import PayloadWithContext, WorkflowContext
 from mistralai.workflows.worker_client.errors.no_response_error import NoResponseError
 from mistralai.workflows.worker_client.errors.responsevalidationerror import ResponseValidationError
 from mistralai.workflows.worker_client.errors.sdkerror import SDKError
@@ -59,10 +60,23 @@ from .fixtures_add_search_keys import (
     AddNoneSearchKeysWorkflow,
     AddSearchKeysFromActivityWorkflow,
     AddSearchKeysWorkflow,
+    AtCapWithPathBuilderWorkflow,
+    BuilderShadowsDotPathWorkflow,
+    CollidingBuildersWorkflow,
+    ConversationKeyWorkflow,
+    FailingBuilderWorkflow,
+    InvalidKeyBuilderWorkflow,
     LegacyAddAllNoneSearchKeysWorkflow,
+    MultiParamBuilderWorkflow,
+    OverCapWithPathBuilderWorkflow,
+    ScalarParamBuilderWorkflow,
+    StrictAddSearchKeysFromActivityWorkflow,
+    StrictAddSearchKeysWorkflow,
+    UnionParamBuilderWorkflow,
+    strict_tag_from_activity,
     tag_from_activity,
 )
-from .utils import create_test_worker
+from .utils import create_test_worker, initial_arg
 
 _REGISTER_PATCH = "mistralai.workflows.core._registration.registration_activity.get_worker_client"
 _INGEST_MODULE = "mistralai.workflows.core._registration.search_key_ingestion"
@@ -210,6 +224,42 @@ def _unwrap(exc: BaseException | None) -> BaseException | None:
     return exc
 
 
+class _StrictCase(NamedTuple):
+    """One strict upsert failure in one dispatch branch, and what it must leave behind."""
+
+    workflow_cls: type
+    activities: list[Callable] | None
+    error: Callable[[], Exception]
+    upsert_calls: int
+    failure_type: str
+
+
+def _strict_cases(workflow_cls: type, activities: list[Callable] | None, transient_calls: int) -> list[Any]:
+    branch = "workflow_body" if activities is None else "from_activity"
+    return [
+        pytest.param(_StrictCase(workflow_cls, activities, error, calls, failure_type), id=f"{name}-{branch}")
+        for name, error, calls, failure_type in [
+            (
+                "server_error",
+                lambda: _sdk_error(500, "Internal Server Error"),
+                transient_calls,
+                SEARCH_KEYS_NOT_PERSISTED,
+            ),
+            ("unprocessable", lambda: _sdk_error(422, "Unprocessable Entity"), 1, SEARCH_KEYS_NOT_PERSISTED),
+            ("unparseable_body", _unparseable_response, 1, SEARCH_KEYS_NOT_PERSISTED),
+            ("bug", lambda: TypeError("unsupported operand"), 1, "TypeError"),
+        ]
+    ]
+
+
+# The activity branch retries the whole activity once more after the request's own retries run out,
+# which is how a transient failure there stays recoverable.
+_STRICT_CASES = [
+    *_strict_cases(StrictAddSearchKeysWorkflow, None, _MAX_REQUEST_ATTEMPTS),
+    *_strict_cases(StrictAddSearchKeysFromActivityWorkflow, [strict_tag_from_activity], 2 * _MAX_REQUEST_ATTEMPTS),
+]
+
+
 class _UpsertTracker:
     def __init__(
         self,
@@ -266,20 +316,13 @@ async def _env_with_converter() -> AsyncGenerator[WorkflowEnvironment, None]:
         yield env
 
 
-def _initial_arg() -> PayloadWithContext:
-    return PayloadWithContext(
-        payload=b"null",
-        empty=True,
-        context=WorkflowContext(namespace="test-ns", execution_id="placeholder", execution_token=None),
-    )
-
-
 async def _run(
     workflow_cls: Any,
     tracker: _UpsertTracker,
     *,
     workflow_id: str,
     extra_activities: list[Callable] | None = None,
+    payload: Any = None,
 ) -> Any:
     activities: list[Callable] = [_register_execution, _upsert_search_keys, *(extra_activities or [])]
     async with _env_with_converter() as env:
@@ -292,7 +335,10 @@ async def _run(
             ):
                 wf = get_workflow_definition(workflow_cls)
                 handle = await env.client.start_workflow(
-                    wf.name, _initial_arg(), id=workflow_id, task_queue="test-task-queue"
+                    wf.name,
+                    initial_arg(payload),
+                    id=workflow_id,
+                    task_queue="test-task-queue",
                 )
                 return await handle.result()
 
@@ -469,7 +515,7 @@ class TestDispatch:
                 ):
                     wf = get_workflow_definition(AddSearchKeysWorkflow)
                     handle = await env.client.start_workflow(
-                        wf.name, _initial_arg(), id="wf-search-keys-cancel", task_queue="test-task-queue"
+                        wf.name, initial_arg(), id="wf-search-keys-cancel", task_queue="test-task-queue"
                     )
                     # Wait until the upsert is in-flight, then cancel.
                     await _wait_for_upsert(tracker, count=1)
@@ -493,7 +539,7 @@ class TestDispatch:
                 ):
                     handle = await env.client.start_workflow(
                         "test-add-all-none-search-keys-from-workflow",
-                        _initial_arg(),
+                        initial_arg(),
                         id="wf-search-keys-legacy-history",
                         task_queue="test-task-queue",
                     )
@@ -551,6 +597,146 @@ class TestFailureMatrix:
             assert result.payload["result"] == "ok"
 
         assert len(tracker.upsert_calls) == case.attempts
+
+
+class TestStrictUpsert:
+    """Strict upserts raise `SEARCH_KEYS_NOT_PERSISTED` wherever the default ones degrade; bugs keep their type."""
+
+    @pytest.mark.parametrize("case", _STRICT_CASES)
+    @pytest.mark.asyncio
+    async def test_failure_fails_the_execution(self, case: _StrictCase, request: pytest.FixtureRequest) -> None:
+        tracker = _UpsertTracker(upsert_error=case.error())
+
+        with pytest.raises(WorkflowFailureError) as exc_info:
+            await _run(
+                case.workflow_cls,
+                tracker,
+                workflow_id=f"wf-strict-{abs(hash(request.node.callspec.id)):x}",
+                extra_activities=case.activities,
+            )
+
+        failure = _unwrap(exc_info.value.cause)
+        assert isinstance(failure, ApplicationError)
+        assert failure.type == case.failure_type
+        assert len(tracker.upsert_calls) == case.upsert_calls
+
+    @pytest.mark.asyncio
+    async def test_partially_persisted_keys_fail_the_execution(self) -> None:
+        tracker = _UpsertTracker(
+            upsert_response=UpsertExecutionMetadataResponse(metadata_status="partial", dropped_keys=["customer.tier"])
+        )
+
+        with pytest.raises(WorkflowFailureError) as exc_info:
+            await _run(StrictAddSearchKeysWorkflow, tracker, workflow_id="wf-strict-partial")
+
+        failure = exc_info.value.cause
+        assert isinstance(failure, ApplicationError)
+        assert failure.type == SEARCH_KEYS_NOT_PERSISTED
+        assert "customer.tier" in failure.message
+
+    @pytest.mark.asyncio
+    async def test_strict_raises_outside_an_execution(self) -> None:
+        with pytest.raises(ApplicationError) as exc_info:
+            await ingest_search_keys_strict({"k": "v"})
+
+        assert exc_info.value.type == SEARCH_KEYS_NOT_PERSISTED
+
+
+_CONVERSATION = {"conversation_id": "c-1", "customer": "acme"}
+
+
+async def _failure_before_any_upsert(workflow_cls: type) -> ApplicationError:
+    """Run a workflow whose built keys are rejected; it must fail without upserting anything."""
+    tracker = _UpsertTracker()
+
+    with pytest.raises(WorkflowFailureError) as exc_info:
+        await _run(workflow_cls, tracker, workflow_id=f"wf-builder-{workflow_cls.__name__}", payload=_CONVERSATION)
+
+    assert not tracker.upsert_calls
+    failure = exc_info.value.cause
+    assert isinstance(failure, ApplicationError)
+    assert failure.non_retryable
+    return failure
+
+
+class TestSearchKeyBuilders:
+    @pytest.mark.asyncio
+    async def test_built_keys_persist_before_the_body_runs(self) -> None:
+        tracker = _UpsertTracker()
+
+        result = await _run(ConversationKeyWorkflow, tracker, workflow_id="wf-builder", payload=_CONVERSATION)
+
+        assert result.payload["result"] == "c-1"
+        assert tracker.register_calls[0]["search_key_metadata"] == {"customer": "acme"}
+        assert [call["search_key_metadata"] for call in tracker.upsert_calls] == [
+            {"conversation": "c-1"},
+            {"body": "ran"},
+        ]
+
+    @pytest.mark.parametrize(
+        ("workflow_cls", "payload"),
+        [
+            pytest.param(ScalarParamBuilderWorkflow, "c-1", id="scalar_param"),
+            pytest.param(MultiParamBuilderWorkflow, _CONVERSATION, id="multi_param"),
+            pytest.param(UnionParamBuilderWorkflow, _CONVERSATION, id="union_param"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_builder_receives_the_validated_input_model(self, workflow_cls: type, payload: Any) -> None:
+        tracker = _UpsertTracker()
+
+        await _run(workflow_cls, tracker, workflow_id=f"wf-builder-{workflow_cls.__name__}", payload=payload)
+
+        assert tracker.upsert_calls[0]["search_key_metadata"] == {"conversation": "c-1"}
+
+    @pytest.mark.asyncio
+    async def test_raising_builder_fails_with_its_error_type(self) -> None:
+        failure = await _failure_before_any_upsert(FailingBuilderWorkflow)
+
+        assert failure.type == "ValueError"
+        assert "Search key builder `failing_key` failed" in failure.message
+
+    @pytest.mark.parametrize(
+        ("workflow_cls", "message"),
+        [
+            pytest.param(InvalidKeyBuilderWorkflow, "Search key `bad:key` must not contain ':'", id="invalid_key"),
+            pytest.param(CollidingBuildersWorkflow, "already set by builder `conversation_key`", id="builders_collide"),
+            pytest.param(BuilderShadowsDotPathWorkflow, "already set by a dot path", id="shadows_dot_path"),
+            pytest.param(
+                OverCapWithPathBuilderWorkflow,
+                f"got 1 from dot paths and {MAX_SEARCH_KEYS} from builders",
+                id="over_cap_with_path",
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_rejected_built_keys_fail_before_the_body_runs(self, workflow_cls: type, message: str) -> None:
+        failure = await _failure_before_any_upsert(workflow_cls)
+
+        assert message in failure.message
+
+    @pytest.mark.asyncio
+    async def test_built_keys_up_to_the_cap_persist(self) -> None:
+        tracker = _UpsertTracker()
+
+        result = await _run(
+            AtCapWithPathBuilderWorkflow, tracker, workflow_id="wf-builder-at-cap", payload=_CONVERSATION
+        )
+
+        assert result.payload["result"] == "c-1"
+        assert len(tracker.upsert_calls[0]["search_key_metadata"]) == MAX_SEARCH_KEYS - 1
+
+    @pytest.mark.asyncio
+    async def test_unpersisted_built_keys_fail_before_the_body_runs(self) -> None:
+        tracker = _UpsertTracker(upsert_error=_sdk_error(422, "Unprocessable Entity"))
+
+        with pytest.raises(WorkflowFailureError) as exc_info:
+            await _run(ConversationKeyWorkflow, tracker, workflow_id="wf-builder-unsaved", payload=_CONVERSATION)
+
+        failure = exc_info.value.cause
+        assert isinstance(failure, ApplicationError)
+        assert failure.type == SEARCH_KEYS_NOT_PERSISTED
+        assert len(tracker.upsert_calls) == 1
 
 
 def _activity_error(cause: BaseException) -> ActivityError:

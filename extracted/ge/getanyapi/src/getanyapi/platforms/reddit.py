@@ -37,8 +37,25 @@ class RedditAvatarInput(TypedDict, total=False):
     """Reddit username, without the u/ prefix. Example: "spez"."""
 
 
-class RedditPostInput(TypedDict, total=False):
-    """Input for Reddit Post."""
+class RedditCommentInput(TypedDict, total=False):
+    """Input for Reddit Comment."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    requireFields: NotRequired[list[Literal["parentId"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `parentId` or `postId`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    url: Required[str]
+    """Reddit comment permalink, e.g. "https://www.reddit.com/r/pics/comments/1xwxo1e/comment/19sogasefdc5g/"."""
+
+
+class RedditCommentRepliesInput(TypedDict, total=False):
+    """Input for Reddit Comment Replies."""
 
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
@@ -49,6 +66,46 @@ class RedditPostInput(TypedDict, total=False):
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
     url: Required[str]
+    """Reddit comment permalink, e.g. "https://www.reddit.com/r/pics/comments/1xwxo1e/comment/19sogasefdc5g/"."""
+
+
+class RedditPopularPostsInput(TypedDict, total=False):
+    """Input for Reddit Popular Feeds."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Opaque pagination cursor from a previous response's nextCursor. Omit for the first page."""
+    feed: NotRequired[Literal["popular"]]
+    """Which Reddit feed: popular (r/popular), the only one served. Default: popular."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    sort: NotRequired[Literal["hot", "new", "top", "rising", "controversial"]]
+    """Sort order, as on Reddit: hot (the default), new, top, rising or controversial. Default: hot."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    timeframe: NotRequired[Literal["hour", "day", "week", "month", "year", "all"]]
+    """Time window for top and controversial: hour, day, week, month, year or all."""
+
+
+class RedditPostInput(TypedDict, total=False):
+    """Input for Reddit Post."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    id: NotRequired[str]
+    """Reddit post ID, as reddit.search_comments and reddit.search return it in postId or id, with or without the t3_ prefix, e.g. "z1c9z". Use it when you have the ID and no URL. Send url or id."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    subreddit: NotRequired[str]
+    """Subreddit the post is in, without r/, e.g. "IAmA". Optional, used only with id."""
+    url: NotRequired[str]
     """Reddit post URL on reddit.com, e.g. "https://www.reddit.com/r/IAmA/comments/z1c9z/i_am_barack_obama_president_of_the_united_states/". The /r/<subreddit>/comments/<id>/, /user/<name>/comments/<id>/, /comments/<id>/ and /gallery/<id> forms are accepted. Any other link, such as a share link or a link to another site, is refused as invalid input, with no charge."""
 
 
@@ -59,6 +116,8 @@ class RedditPostCommentsInput(TypedDict, total=False):
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
     cursor: NotRequired[str]
     """Cursor from a previous response for more comments."""
+    id: NotRequired[str]
+    """Reddit post ID, as reddit.search_comments and reddit.search return it in postId or id, with or without the t3_ prefix, e.g. "z1c9z". Use it when you have the ID and no URL. Send url or id."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
@@ -67,7 +126,9 @@ class RedditPostCommentsInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `media`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
-    url: Required[str]
+    subreddit: NotRequired[str]
+    """Subreddit the post is in, without r/, e.g. "IAmA". Optional, used only with id. Send it with id whenever you have it: one source needs the subreddit in the post URL, so an id without it is served by every source but that one."""
+    url: NotRequired[str]
     """Full Reddit post URL on reddit.com. A gallery link (https://www.reddit.com/gallery/<id>) is read as the post it belongs to, and a relative permalink (/r/<subreddit>/comments/<id>/...) as the same path on https://www.reddit.com."""
 
 
@@ -119,7 +180,12 @@ class RedditSearchInput(TypedDict, total=False):
     query: Required[str]
     """Free-text search across all of Reddit. The words are searched exactly as given: Reddit's default spelling correction is not applied. Reddit's field operators are supported inside the string: subreddit:<name> to scope to one subreddit, author:<user>, title:<text>, selftext:<text>, self:yes|no, nsfw:yes|no, and boolean AND/OR/NOT. To restrict to a single subreddit you can use subreddit:<name> here, or use the reddit.subreddit_posts SKU for a plain subreddit listing."""
     requireFields: NotRequired[
-        list[Literal["isArchived", "isLocked", "media", "nextCursor"] | str]
+        list[
+            Literal[
+                "flair", "isArchived", "isLocked", "media", "nextCursor", "upvoteRatio"
+            ]
+            | str
+        ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `nextCursor` or `media`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Name `nextCursor` only if you will fetch more than the first page: when you leave it out, a cheaper source that cannot paginate may serve the request, and its nextCursor is null, so there is no next page to ask for. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     sort: NotRequired[Literal["relevance", "hot", "top", "new", "comments"]]
@@ -128,6 +194,42 @@ class RedditSearchInput(TypedDict, total=False):
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
     timeframe: NotRequired[Literal["hour", "day", "week", "month", "year", "all"]]
     """Time window for results."""
+
+
+class RedditSearchCommentsInput(TypedDict, total=False):
+    """Input for Reddit Comment Search."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Opaque pagination cursor from a previous response's nextCursor. Omit for the first page."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    query: Required[str]
+    """Words to search for in comments, e.g. "coffee"."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
+class RedditSearchUsersInput(TypedDict, total=False):
+    """Input for Reddit User Search."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Opaque pagination cursor from a previous response's nextCursor. Omit for the first page."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    query: Required[str]
+    """Words to match against usernames, e.g. "coffee"."""
+    requireFields: NotRequired[list[Literal["description", "karma"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `description`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
 
 class RedditSubredditDetailsInput(TypedDict, total=False):
@@ -165,7 +267,12 @@ class RedditSubredditPostsInput(TypedDict, total=False):
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     requireFields: NotRequired[
-        list[Literal["authorId", "isArchived", "isLocked", "nsfw", "upvoteRatio"] | str]
+        list[
+            Literal[
+                "authorId", "isArchived", "isLocked", "media", "nsfw", "upvoteRatio"
+            ]
+            | str
+        ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `isArchived`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     sort: NotRequired[Literal["hot", "new", "top"]]
@@ -176,6 +283,23 @@ class RedditSubredditPostsInput(TypedDict, total=False):
     """Subreddit name without the leading r/ (e.g. "golang")."""
     timeframe: NotRequired[Literal["all", "year", "month", "week", "day", "hour"]]
     """Time window, applied when sort is "top" (e.g. "year" for the year's top posts). Ignored for hot/new. Omit to default to the current day for top."""
+
+
+class RedditSubredditRulesInput(TypedDict, total=False):
+    """Input for Reddit Subreddit Rules."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    requireFields: NotRequired[list[Literal["kind"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `kind`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    subreddit: Required[str]
+    """Subreddit name without r/ (e.g. "python"), or its reddit.com link."""
 
 
 class RedditSubredditSearchInput(TypedDict, total=False):
@@ -218,6 +342,21 @@ class RedditTrendingPostsInput(TypedDict, total=False):
     """Maximum number of trending posts to return (1-100, default 100). Range: 1 to 100. Default: 100."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
+class RedditTrendingSearchesInput(TypedDict, total=False):
+    """Input for Reddit Trending Searches."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    requireFields: NotRequired[list[Literal["url"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `url`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
@@ -301,6 +440,143 @@ class RedditAvatarData(BaseModel):
     )
     username: str = Field(
         description="Account username, without the u/ prefix. Populated whenever the provider has data for the entity."
+    )
+
+
+class RedditCommentData(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author: str | None = Field(
+        description="Commenter's username. Null or [deleted] when the account is gone. Populated whenever the provider has data for the entity."
+    )
+    body: str = Field(
+        description="Comment text. Populated whenever the provider has data for the entity."
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    id: str = Field(
+        description="Comment ID (without the t1_ prefix). Populated whenever the provider has data for the entity."
+    )
+    parent_id: str | None = Field(
+        default=None,
+        alias="parentId",
+        description="ID of the comment this one replies to; null for a top-level comment or when this source does not report it.",
+    )
+    post_id: str | None = Field(
+        default=None,
+        alias="postId",
+        description="ID of the post the comment is on (without t3_). Null when this source does not report it.",
+    )
+    post_title: str | None = Field(
+        default=None,
+        alias="postTitle",
+        description="Title of the post the comment is on. Null when this source does not report it.",
+    )
+    score: int | None = Field(
+        default=None, description="Score (upvotes minus downvotes) as Reddit shows it."
+    )
+    subreddit: str | None = Field(
+        default=None, description="Subreddit name, without r/."
+    )
+    url: str | None = Field(
+        default=None,
+        description="The comment's permalink. Null when this source does not report it.",
+    )
+
+
+class RedditCommentRepliesData(BaseModel):
+    replies: list[RedditCommentRepliesReplie] = Field(
+        description="Replies under the comment, in Reddit's order. Populated whenever the provider has data for the entity."
+    )
+
+
+class RedditCommentRepliesReplie(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author: str | None = Field(
+        default=None,
+        description="Commenter's username. Null or [deleted] when the account is gone. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    body: str = Field(
+        description="Comment text. Populated whenever the provider has data for the entity."
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    depth: int | None = Field(
+        default=None,
+        description="How deep the reply sits under the comment: 1 for a direct reply.",
+    )
+    id: str = Field(
+        description="Comment ID (without the t1_ prefix). Populated whenever the provider has data for the entity."
+    )
+    parent_id: str | None = Field(
+        default=None,
+        alias="parentId",
+        description="ID of the comment this one replies to; null for a top-level comment or when this source does not report it.",
+    )
+    score: int | None = Field(
+        default=None, description="Score (upvotes minus downvotes) as Reddit shows it."
+    )
+    url: str | None = Field(
+        default=None,
+        description="The comment's permalink. Null when this source does not report it.",
+    )
+
+
+class RedditPopularPostsData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Cursor for the next page; pass it back as cursor. Null when there are no more results.",
+    )
+    posts: list[RedditPopularPostsPost] = Field(
+        description="One page of posts, about 25, in the feed's order. Populated whenever the provider has data for the entity."
+    )
+
+
+class RedditPopularPostsPost(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author: str | None = Field(
+        default=None,
+        description="Poster's username. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    id: str = Field(
+        description="Post ID (without the t3_ prefix). Populated whenever the provider has data for the entity."
+    )
+    num_comments: int | None = Field(
+        default=None, alias="numComments", description="Comment count."
+    )
+    permalink: str = Field(
+        description="Path of the post on reddit.com, e.g. /r/comics/comments/1yf88d5/not_like_this/. Populated whenever the provider has data for the entity."
+    )
+    score: int | None = Field(default=None, description="Score as Reddit shows it.")
+    selftext: str | None = Field(
+        default=None,
+        description="Text of a text post. Null or empty for a link, image or video post.",
+    )
+    subreddit: str = Field(
+        description="Subreddit name, without r/. Populated whenever the provider has data for the entity."
+    )
+    title: str = Field(
+        description="Post title. Populated whenever the provider has data for the entity."
+    )
+    url: str | None = Field(
+        default=None,
+        description="The link the post points to: the external page, image or video, or the post itself for a text post.",
     )
 
 
@@ -558,6 +834,10 @@ class RedditSearchPost(BaseModel):
         alias="createdUtc",
         description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
     )
+    flair: str | None = Field(
+        default=None,
+        description='The post\'s flair label as the community shows it, for example "Discussion". A flair with an emoji carries the emoji\'s code, as in ":hardware: Need Help!". Absent when the post has no flair or the source that served this request does not report it.',
+    )
     id: str = Field(
         description="Reddit post ID (base-36, without the t3_ prefix). Populated whenever the provider has data for the entity."
     )
@@ -573,7 +853,7 @@ class RedditSearchPost(BaseModel):
     )
     media: list[RedditSearchMedia] | None = Field(
         default=None,
-        description="Photo, video, and GIF attachments on the post. Empty when the post has none.",
+        description="Photo, video, and GIF attachments on the post: one photo per gallery image, at full size where the source gives it, and a video's playable file in videoUrl. Empty when the post has none.",
     )
     nsfw: bool | None = Field(
         default=None, description="Whether the post is marked not-safe-for-work."
@@ -595,6 +875,11 @@ class RedditSearchPost(BaseModel):
     title: str = Field(
         description="Post title. Populated whenever the provider has data for the entity."
     )
+    upvote_ratio: float | None = Field(
+        default=None,
+        alias="upvoteRatio",
+        description="Share of votes on the post that are upvotes, between 0 and 1. Absent when the source that served this request does not report it.",
+    )
     url: str = Field(
         description="The post's destination link: the external URL for a link post, the media URL for an image, gallery or video post, or the thread URL for a text post. On a crosspost a source may give the original post's destination, its thread, its media file or its gallery page. Some sources give a video post's thread URL instead of its v.redd.it link. A text post that also carries an image may give either its thread URL or the image URL. permalink always holds this post's own thread. Populated whenever the provider has data for the entity."
     )
@@ -614,6 +899,105 @@ class RedditSearchMedia(BaseModel):
         description="Playable video file URL. Present only for video and gif items.",
     )
     width: int | None = None
+
+
+class RedditSearchCommentsData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    comments: list[RedditSearchCommentsComment] = Field(
+        description="One page of matching comments, best match first. Populated whenever the provider has data for the entity."
+    )
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Cursor for the next page; pass it back as cursor. Null when there are no more results.",
+    )
+
+
+class RedditSearchCommentsComment(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author: str | None = Field(
+        default=None,
+        description="Commenter's username. Null or [deleted] when the account is gone. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    body: str = Field(
+        description="Comment text. Populated whenever the provider has data for the entity."
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    id: str = Field(
+        description="Comment ID (without the t1_ prefix). Populated whenever the provider has data for the entity."
+    )
+    post_id: str | None = Field(
+        default=None,
+        alias="postId",
+        description="ID of the post the comment is on (without t3_). Null when this source does not report it.",
+    )
+    post_title: str | None = Field(
+        default=None,
+        alias="postTitle",
+        description="Title of the post the comment is on. Null when this source does not report it.",
+    )
+    post_url: str | None = Field(
+        default=None,
+        alias="postUrl",
+        description="Link to the post the comment is on, with its subreddit, ready to pass as url to reddit.post or reddit.post_comments. Null when this source does not report it.",
+    )
+    score: int | None = Field(
+        default=None, description="Score (upvotes minus downvotes) as Reddit shows it."
+    )
+    subreddit: str | None = Field(
+        default=None, description="Subreddit name, without r/."
+    )
+    url: str | None = Field(
+        default=None,
+        description="The comment's permalink. Null when this source does not report it.",
+    )
+
+
+class RedditSearchUsersData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Cursor for the next page; pass it back as cursor. Null when there are no more results.",
+    )
+    users: list[RedditSearchUsersUser] = Field(
+        description="One page of matching accounts, best match first. Populated whenever the provider has data for the entity."
+    )
+
+
+class RedditSearchUsersUser(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. When the account was created.",
+    )
+    description: str | None = Field(
+        default=None,
+        description="Profile description. Null when empty or the source does not report it.",
+    )
+    id: str = Field(
+        description="Account ID (without the t2_ prefix). Populated whenever the provider has data for the entity."
+    )
+    image: str | None = Field(default=None, description="Avatar image URL.")
+    karma: int | None = Field(
+        default=None,
+        description="Total karma, as Reddit's profile API reports it. Null when the source does not report it.",
+    )
+    url: str = Field(
+        description="Profile URL. Populated whenever the provider has data for the entity."
+    )
+    username: str = Field(
+        description="Username, without u/. Populated whenever the provider has data for the entity."
+    )
 
 
 class RedditSubredditDetailsData(BaseModel):
@@ -686,6 +1070,10 @@ class RedditSubredditPostsPost(BaseModel):
         alias="isLocked",
         description="True when a moderator has locked the thread, which blocks new comments. Absent when the source that served this request does not report it, which means unknown rather than false.",
     )
+    media: list[RedditSubredditPostsMedia] | None = Field(
+        default=None,
+        description="Photo, video, and GIF attachments on the post: one photo per gallery image, at full size where the source gives it, and a video's playable file in videoUrl. Empty when the post has none. Some sources give only an image post's image, with no gallery images or video files; name media in requireFields to be served by a source that gives them. Absent when the source that served this request does not report it.",
+    )
     nsfw: bool | None = Field(
         default=None, description="Whether the post is marked not-safe-for-work."
     )
@@ -713,6 +1101,43 @@ class RedditSubredditPostsPost(BaseModel):
     )
     url: str = Field(
         description="The post's destination link: the external URL for a link post, the media URL for an image, gallery or video post, or the thread URL for a text post. On a crosspost a source may give the original post's destination, its thread, its media file or its gallery page. Some sources give a video post's thread URL instead of its v.redd.it link. A text post that also carries an image may give either its thread URL or the image URL. permalink always holds this post's own thread. Populated whenever the provider has data for the entity."
+    )
+
+
+class RedditSubredditPostsMedia(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    height: int | None = None
+    type_: str = Field(alias="type", description="One of photo, video, or gif.")
+    url: str = Field(
+        description="Image URL. For a video or GIF this is the poster/thumbnail frame."
+    )
+    video_url: str | None = Field(
+        default=None,
+        alias="videoUrl",
+        description="Playable video file URL. Present only for video and gif items.",
+    )
+    width: int | None = None
+
+
+class RedditSubredditRulesData(BaseModel):
+    rules: list[RedditSubredditRulesRule] = Field(
+        description="The subreddit's rules in the order it lists them. Populated whenever the provider has data for the entity."
+    )
+
+
+class RedditSubredditRulesRule(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    description: str = Field(
+        description="The rule's full explanation. Empty when the subreddit gives none. Populated whenever the provider has data for the entity."
+    )
+    kind: str | None = Field(
+        default=None,
+        description="What the rule applies to as Reddit labels it: link (posts), comment or all. Null when the source does not report it.",
+    )
+    title: str = Field(
+        description="The rule's short title. Populated whenever the provider has data for the entity."
     )
 
 
@@ -850,6 +1275,24 @@ class RedditTrendingPostsPost(BaseModel):
     )
     url: str = Field(
         description="The post's destination link: the external URL for a link post, the media URL for an image, gallery or video post, or the thread URL for a text post. A text post that also carries an image may give either its thread URL or the image URL. Populated whenever the provider has data for the entity."
+    )
+
+
+class RedditTrendingSearchesData(BaseModel):
+    searches: list[RedditTrendingSearchesSearche] = Field(
+        description="Trending searches, top first. Populated whenever the provider has data for the entity."
+    )
+
+
+class RedditTrendingSearchesSearche(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    query: str = Field(
+        description="The trending search phrase. Populated whenever the provider has data for the entity."
+    )
+    url: str | None = Field(
+        default=None,
+        description="Link to Reddit's results for the phrase. Null when the source does not report it.",
     )
 
 
@@ -1028,6 +1471,86 @@ class RedditNamespace:
         )
         return parse_run_result(raw, RedditAvatarData)
 
+    def comment(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditCommentInput],
+    ) -> RunResult[RedditCommentData]:
+        """Reddit Comment
+
+        Get one Reddit comment by its permalink: text, author, score, time,
+        subreddit and the post it is on.
+
+        Example:
+            res = client.reddit.comment(url="https://www.reddit.com/r/pics/comments/1xwxo1e/comment/19sogasefdc5g/")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.comment", dict(input), options
+        )
+        return parse_run_result(raw, RedditCommentData)
+
+    def comment_replies(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditCommentRepliesInput],
+    ) -> RunResult[RedditCommentRepliesData]:
+        """Reddit Comment Replies
+
+        List the replies under one Reddit comment, by the comment's permalink: text,
+        author, score, time and depth.
+
+        Example:
+            res = client.reddit.comment_replies(url="https://www.reddit.com/r/pics/comments/1xwxo1e/comment/19sogasefdc5g/")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.comment_replies", dict(input), options
+        )
+        return parse_run_result(raw, RedditCommentRepliesData)
+
+    def popular_posts(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditPopularPostsInput],
+    ) -> RunResult[RedditPopularPostsData]:
+        """Reddit Popular Feeds
+
+        List posts from r/popular, Reddit's own feed, sorted hot, new, top, rising
+        or controversial.
+
+        Example:
+            res = client.reddit.popular_posts(feed="popular")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.popular_posts", dict(input), options
+        )
+        return parse_run_result(raw, RedditPopularPostsData)
+
+    def iter_popular_posts(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditPopularPostsInput],
+    ) -> Paginator[RedditPopularPostsPost, RedditPopularPostsData]:
+        """Iterate Reddit Popular Feeds results, following pagination cursors.
+
+        Yields validated `RedditPopularPostsPost` items from the `posts` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "reddit.popular_posts",
+            dict(input),
+            "posts",
+            item_model=RedditPopularPostsPost,
+            data_model=RedditPopularPostsData,
+            bare=False,
+            options=options,
+        )
+
     def post(
         self, *, options: RequestOptions | None = None, **input: Unpack[RedditPostInput]
     ) -> RunResult[RedditPostData]:
@@ -1164,6 +1687,90 @@ class RedditNamespace:
             options=options,
         )
 
+    def search_comments(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditSearchCommentsInput],
+    ) -> RunResult[RedditSearchCommentsData]:
+        """Reddit Comment Search
+
+        Search Reddit comments across all subreddits by keyword: text, author,
+        score, time, subreddit and the post each is on.
+
+        Example:
+            res = client.reddit.search_comments(query="coffee")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.search_comments", dict(input), options
+        )
+        return parse_run_result(raw, RedditSearchCommentsData)
+
+    def iter_search_comments(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditSearchCommentsInput],
+    ) -> Paginator[RedditSearchCommentsComment, RedditSearchCommentsData]:
+        """Iterate Reddit Comment Search results, following pagination cursors.
+
+        Yields validated `RedditSearchCommentsComment` items from the `comments` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "reddit.search_comments",
+            dict(input),
+            "comments",
+            item_model=RedditSearchCommentsComment,
+            data_model=RedditSearchCommentsData,
+            bare=False,
+            options=options,
+        )
+
+    def search_users(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditSearchUsersInput],
+    ) -> RunResult[RedditSearchUsersData]:
+        """Reddit User Search
+
+        Search Reddit accounts by keyword: username, profile link, karma, account
+        age and avatar.
+
+        Example:
+            res = client.reddit.search_users(query="coffee")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.search_users", dict(input), options
+        )
+        return parse_run_result(raw, RedditSearchUsersData)
+
+    def iter_search_users(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditSearchUsersInput],
+    ) -> Paginator[RedditSearchUsersUser, RedditSearchUsersData]:
+        """Iterate Reddit User Search results, following pagination cursors.
+
+        Yields validated `RedditSearchUsersUser` items from the `users` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "reddit.search_users",
+            dict(input),
+            "users",
+            item_model=RedditSearchUsersUser,
+            data_model=RedditSearchUsersData,
+            bare=False,
+            options=options,
+        )
+
     def subreddit_details(
         self,
         *,
@@ -1224,6 +1831,25 @@ class RedditNamespace:
             options=options,
         )
 
+    def subreddit_rules(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditSubredditRulesInput],
+    ) -> RunResult[RedditSubredditRulesData]:
+        """Reddit Subreddit Rules
+
+        Get a subreddit's posting rules by name: each rule's title, full explanation
+        and whether it covers posts or comments.
+
+        Example:
+            res = client.reddit.subreddit_rules(subreddit="python")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.subreddit_rules", dict(input), options
+        )
+        return parse_run_result(raw, RedditSubredditRulesData)
+
     def subreddit_search(
         self,
         *,
@@ -1283,6 +1909,25 @@ class RedditNamespace:
             "reddit.trending_posts", dict(input), options
         )
         return parse_run_result(raw, RedditTrendingPostsData)
+
+    def trending_searches(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditTrendingSearchesInput],
+    ) -> RunResult[RedditTrendingSearchesData]:
+        """Reddit Trending Searches
+
+        Get the searches trending on Reddit right now, as shown under Reddit's
+        search box.
+
+        Example:
+            res = client.reddit.trending_searches()
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.trending_searches", dict(input), options
+        )
+        return parse_run_result(raw, RedditTrendingSearchesData)
 
     def user_comments(
         self,
@@ -1398,6 +2043,86 @@ class AsyncRedditNamespace:
             "reddit.avatar", dict(input), options
         )
         return parse_run_result(raw, RedditAvatarData)
+
+    async def comment(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditCommentInput],
+    ) -> RunResult[RedditCommentData]:
+        """Reddit Comment
+
+        Get one Reddit comment by its permalink: text, author, score, time,
+        subreddit and the post it is on.
+
+        Example:
+            res = client.reddit.comment(url="https://www.reddit.com/r/pics/comments/1xwxo1e/comment/19sogasefdc5g/")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.comment", dict(input), options
+        )
+        return parse_run_result(raw, RedditCommentData)
+
+    async def comment_replies(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditCommentRepliesInput],
+    ) -> RunResult[RedditCommentRepliesData]:
+        """Reddit Comment Replies
+
+        List the replies under one Reddit comment, by the comment's permalink: text,
+        author, score, time and depth.
+
+        Example:
+            res = client.reddit.comment_replies(url="https://www.reddit.com/r/pics/comments/1xwxo1e/comment/19sogasefdc5g/")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.comment_replies", dict(input), options
+        )
+        return parse_run_result(raw, RedditCommentRepliesData)
+
+    async def popular_posts(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditPopularPostsInput],
+    ) -> RunResult[RedditPopularPostsData]:
+        """Reddit Popular Feeds
+
+        List posts from r/popular, Reddit's own feed, sorted hot, new, top, rising
+        or controversial.
+
+        Example:
+            res = client.reddit.popular_posts(feed="popular")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.popular_posts", dict(input), options
+        )
+        return parse_run_result(raw, RedditPopularPostsData)
+
+    def iter_popular_posts(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditPopularPostsInput],
+    ) -> AsyncPaginator[RedditPopularPostsPost, RedditPopularPostsData]:
+        """Iterate Reddit Popular Feeds results, following pagination cursors.
+
+        Yields validated `RedditPopularPostsPost` items from the `posts` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "reddit.popular_posts",
+            dict(input),
+            "posts",
+            item_model=RedditPopularPostsPost,
+            data_model=RedditPopularPostsData,
+            bare=False,
+            options=options,
+        )
 
     async def post(
         self, *, options: RequestOptions | None = None, **input: Unpack[RedditPostInput]
@@ -1535,6 +2260,90 @@ class AsyncRedditNamespace:
             options=options,
         )
 
+    async def search_comments(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditSearchCommentsInput],
+    ) -> RunResult[RedditSearchCommentsData]:
+        """Reddit Comment Search
+
+        Search Reddit comments across all subreddits by keyword: text, author,
+        score, time, subreddit and the post each is on.
+
+        Example:
+            res = client.reddit.search_comments(query="coffee")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.search_comments", dict(input), options
+        )
+        return parse_run_result(raw, RedditSearchCommentsData)
+
+    def iter_search_comments(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditSearchCommentsInput],
+    ) -> AsyncPaginator[RedditSearchCommentsComment, RedditSearchCommentsData]:
+        """Iterate Reddit Comment Search results, following pagination cursors.
+
+        Yields validated `RedditSearchCommentsComment` items from the `comments` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "reddit.search_comments",
+            dict(input),
+            "comments",
+            item_model=RedditSearchCommentsComment,
+            data_model=RedditSearchCommentsData,
+            bare=False,
+            options=options,
+        )
+
+    async def search_users(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditSearchUsersInput],
+    ) -> RunResult[RedditSearchUsersData]:
+        """Reddit User Search
+
+        Search Reddit accounts by keyword: username, profile link, karma, account
+        age and avatar.
+
+        Example:
+            res = client.reddit.search_users(query="coffee")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.search_users", dict(input), options
+        )
+        return parse_run_result(raw, RedditSearchUsersData)
+
+    def iter_search_users(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditSearchUsersInput],
+    ) -> AsyncPaginator[RedditSearchUsersUser, RedditSearchUsersData]:
+        """Iterate Reddit User Search results, following pagination cursors.
+
+        Yields validated `RedditSearchUsersUser` items from the `users` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "reddit.search_users",
+            dict(input),
+            "users",
+            item_model=RedditSearchUsersUser,
+            data_model=RedditSearchUsersData,
+            bare=False,
+            options=options,
+        )
+
     async def subreddit_details(
         self,
         *,
@@ -1595,6 +2404,25 @@ class AsyncRedditNamespace:
             options=options,
         )
 
+    async def subreddit_rules(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditSubredditRulesInput],
+    ) -> RunResult[RedditSubredditRulesData]:
+        """Reddit Subreddit Rules
+
+        Get a subreddit's posting rules by name: each rule's title, full explanation
+        and whether it covers posts or comments.
+
+        Example:
+            res = client.reddit.subreddit_rules(subreddit="python")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.subreddit_rules", dict(input), options
+        )
+        return parse_run_result(raw, RedditSubredditRulesData)
+
     async def subreddit_search(
         self,
         *,
@@ -1654,6 +2482,25 @@ class AsyncRedditNamespace:
             "reddit.trending_posts", dict(input), options
         )
         return parse_run_result(raw, RedditTrendingPostsData)
+
+    async def trending_searches(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[RedditTrendingSearchesInput],
+    ) -> RunResult[RedditTrendingSearchesData]:
+        """Reddit Trending Searches
+
+        Get the searches trending on Reddit right now, as shown under Reddit's
+        search box.
+
+        Example:
+            res = client.reddit.trending_searches()
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "reddit.trending_searches", dict(input), options
+        )
+        return parse_run_result(raw, RedditTrendingSearchesData)
 
     async def user_comments(
         self,

@@ -17,6 +17,7 @@ from typing import Any
 from bitfab.gmail_sandbox import (
     PROFILE_METHOD,
     GmailAccountError,
+    GmailMethodRefusedError,
     _attachment,
     _batch_modify,
     _clock_millis,
@@ -55,6 +56,7 @@ from bitfab.gmail_sandbox import (
 from bitfab.google_calls import CREDENTIAL_PARAM, HTTP_ERROR_KEY, request_credentials
 from bitfab.mock_override import MockOverrideCtx
 from bitfab.sandbox import SandboxStartCtx, fail_replay_item
+from bitfab.service_calls import refuse, sending_own_call
 
 READ_REAL_WRITE_FAKE = "read-real-write-fake"
 API_URL = "https://gmail.googleapis.com/gmail/v1/users/me"
@@ -101,7 +103,10 @@ def urllib_transport(
 ) -> tuple[int, bytes]:
     request = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with (
+            sending_own_call(),
+            urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response,
+        ):
             return response.status, response.read()
     except urllib.error.HTTPError as error:
         return error.code, error.read()
@@ -1184,10 +1189,12 @@ def answer_live_gmail_call(
     method = call.node.trace_function_key
     handler = LIVE_HANDLERS.get(method)
     if handler is None:
-        raise NotImplementedError(
-            f"The Gmail sandbox does not answer {method} in {READ_REAL_WRITE_FAKE} "
-            f"mode yet, and never sends it to Google. It answers "
-            f"{', '.join(sorted(LIVE_HANDLERS))}."
+        raise refuse(
+            GmailMethodRefusedError(
+                f"The Gmail sandbox does not answer {method} in "
+                f"{READ_REAL_WRITE_FAKE} mode yet, and never sends it to Google. "
+                f"It answers {', '.join(sorted(LIVE_HANDLERS))}."
+            )
         )
     params = dict(call.kwargs)
     try:

@@ -1,4 +1,4 @@
-"""The 30-turn RLM trace serve resolves against real Postgres.
+"""The 30-turn RLM trace whose prompts the SDK's resolver rebuilds.
 
 ``docs/schemas/span-references/rlm-30-turns.json.gz`` is what the SDK emits for a
 real ``dspy.RLM`` run of 30 turns, with DummyLM and a fake interpreter, made
@@ -7,7 +7,8 @@ are replaced by fixed values in order of appearance. The trace carries the facts
 a producer sends, with fixed ids and times: a started fact, a completion fact and
 one metadata fact that labels the root module's class. Beside the trace it records,
 for every LM call, the role and a SHA-256 of each message the LM received, so
-serve can check that each stored prompt resolves to the full one.
+a test can check that each stored prompt resolves to the full one, and serve
+reads it back as stored.
 
 ``tests/test_span_references.py`` regenerates it and fails when the committed
 file is stale. Refresh it with::
@@ -68,9 +69,9 @@ def build() -> dict[str, Any]:
     doc: dict[str, Any] = {
         "description": (
             "A 30-turn dspy.RLM trace as the SDK emits it, made deterministic "
-            "(python-sdk/tests/span_reference_fixture.py). serve ingests it and checks "
+            "(python-sdk/tests/span_reference_fixture.py). The SDK's resolver checks "
             "each lm_call's messages resolve to the digests below "
-            "(serve/internal/platform/pg/traces_spanrefs_integration_test.go)."
+            "(python-sdk/tests/test_span_references.py)."
         ),
         "trace": {
             "trace_id": str(trace.trace_id),

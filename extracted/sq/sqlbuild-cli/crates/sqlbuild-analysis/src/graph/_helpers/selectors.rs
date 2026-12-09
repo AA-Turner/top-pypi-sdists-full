@@ -7,10 +7,10 @@ use crate::assembly::project::types::ObjectKey;
 use crate::graph::_helpers::run_selectors::{audit, run_results};
 use crate::graph::constants::{
     AUDIT_KIND, EMPTY_SELECTOR_CODE, EMPTY_VALUE_CODE, EXPANSION_MARKER, FOLDER_SEPARATOR,
-    FUNCTION_KIND_ALIAS, INTERSECTION_SEPARATOR, JOB_KIND, JOBPATH_KIND, JOBS_ROOT, KIND_SEPARATOR,
-    LOAD_RESOURCE, MISPLACED_MARKER_CODE, MISSING_NAME_CODE, MODEL_RESOURCE, MODEL_ROOT,
-    MODEL_ROOT_PREFIX, NAME_KIND, NODE_KIND_KIND, PATH_KIND, PATH_ROOT_CODE, PATH_ROOT_ERROR,
-    PATH_SELECTOR_CODE, PATH_SEPARATOR, PATTERN_CHARACTERS, PLANNER_DEFAULT_CODE,
+    FUNCTION_KIND_ALIAS, INTERSECTION_SEPARATOR, JOB_GROUP_KIND, JOB_KIND, JOBPATH_KIND, JOBS_ROOT,
+    KIND_SEPARATOR, LOAD_RESOURCE, MISPLACED_MARKER_CODE, MISSING_NAME_CODE, MODEL_RESOURCE,
+    MODEL_ROOT, MODEL_ROOT_PREFIX, NAME_KIND, NODE_KIND_KIND, PATH_KIND, PATH_ROOT_CODE,
+    PATH_ROOT_ERROR, PATH_SELECTOR_CODE, PATH_SEPARATOR, PATTERN_CHARACTERS, PLANNER_DEFAULT_CODE,
     RUN_SELECTOR_KINDS, SEED_RESOURCE, SELECTABLE_NODE_KINDS, SOURCE_RESOURCE, SQL_FILE_SUFFIX,
     SUGGESTION_CUTOFF, SUGGESTION_LIMIT, TABLE_FUNCTION_RESOURCE, TAG_KIND, TEST_KIND,
     UDF_RESOURCE, UNIT_TEST_CODE, UNIT_TEST_ONLY_TEST_AND_BUILD, UNKNOWN_KIND_CODE,
@@ -35,6 +35,7 @@ pub(crate) fn error(code: &'static str, message: String) -> SelectorError {
     }
 }
 
+/// The nodes `select` less `exclude` selects, with the functions and seeds they need. A whole job's nodes already hold what the job builds, less what its own exclude leaves out, so they are not expanded again.
 pub(crate) fn resolve(
     graph: &ProjectGraph,
     select: &[String],
@@ -44,26 +45,64 @@ pub(crate) fn resolve(
     if select.is_empty() && exclude.is_empty() {
         return Ok(all().into_iter().collect());
     }
+    let (jobs, others): (Vec<String>, Vec<String>) = select
+        .iter()
+        .flat_map(|selector| selector.split_whitespace())
+        .map(str::to_owned)
+        .partition(|token| whole_job(graph, token));
     let selected: Keys = if select.is_empty() {
         all()
     } else {
-        tokens(graph, select)?
+        tokens(graph, &others)?
     };
     let excluded: Keys = tokens(graph, exclude)?;
     let scoped: Keys = selected.difference(&excluded).cloned().collect();
-    Ok(build_resources(graph, &scoped, BuildResources::SELECTION)
-        .into_iter()
-        .collect())
+    let mut built: Keys = build_resources(graph, &scoped, BuildResources::SELECTION)
+        .difference(&excluded)
+        .cloned()
+        .collect();
+    built.extend(tokens(graph, &jobs)?.difference(&excluded).cloned());
+    Ok(built.into_iter().collect())
 }
 
-/// Python's `expand_required_build_resources`: functions and seeds a selected scope needs; one walk from every selected key reaches the union of their upstream closures.
+/// Whether `token` selects whole jobs, a bare name counting only when it names no graph resource.
+fn whole_job(graph: &ProjectGraph, token: &str) -> bool {
+    !token.contains(INTERSECTION_SEPARATOR)
+        && parse(token).is_ok_and(|parsed| {
+            parsed.selects_whole_job(|name| {
+                graph.key_named(name).is_none()
+                    && graph
+                        .jobs
+                        .as_ref()
+                        .is_some_and(|jobs| jobs.contains_key(name))
+            })
+        })
+}
+
+/// Python's `expand_required_build_resources`: the functions a selected scope calls, with the functions those call, and the seeds anywhere upstream of it.
 pub(crate) fn build_resources(
     graph: &ProjectGraph,
     selected: &Keys,
     include: BuildResources,
 ) -> Keys {
     let mut expanded: Keys = selected.clone();
-    if include.upstream_functions || include.upstream_seeds {
+    if include.upstream_functions {
+        let called = selected
+            .iter()
+            .flat_map(|key| graph.edges(key, Direction::Upstream))
+            .filter(|upstream| is_function(upstream));
+        let mut reached: HashSet<&ObjectKey> = called.clone().collect();
+        let Ok(()) = breadth_first_reach(called, None, &mut reached, |current| {
+            Ok::<_, Infallible>(
+                graph
+                    .edges(current, Direction::Upstream)
+                    .iter()
+                    .filter(|upstream| is_function(upstream)),
+            )
+        });
+        expanded.extend(reached.into_iter().cloned());
+    }
+    if include.upstream_seeds {
         let mut reached: HashSet<&ObjectKey> = HashSet::new();
         let Ok(()) = breadth_first_reach(selected, None, &mut reached, |current| {
             Ok::<_, Infallible>(graph.edges(current, Direction::Upstream))
@@ -71,10 +110,7 @@ pub(crate) fn build_resources(
         expanded.extend(
             reached
                 .into_iter()
-                .filter(|upstream| {
-                    (include.upstream_functions && is_function(upstream))
-                        || (include.upstream_seeds && upstream.0 == SEED_RESOURCE)
-                })
+                .filter(|upstream| upstream.0 == SEED_RESOURCE)
                 .cloned(),
         );
     }
@@ -175,6 +211,7 @@ fn named(graph: &ProjectGraph, name: &str) -> Result<ObjectKey, SelectorError> {
         return Ok(key.clone());
     }
     let job: bool = name.starts_with(&format!("{JOB_KIND}{KIND_SEPARATOR}"))
+        || name.starts_with(&format!("{JOB_GROUP_KIND}{KIND_SEPARATOR}"))
         || graph
             .jobs
             .as_ref()
@@ -199,6 +236,7 @@ pub(crate) fn needs_jobs(graph: &ProjectGraph, selectors: &[String], also_known:
         .any(|part| match parse(part) {
             Ok(ParsedSelector::Kind { kind, value, .. }) => {
                 kind == JOB_KIND
+                    || kind == JOB_GROUP_KIND
                     || kind == JOBPATH_KIND
                     || (kind == NAME_KIND
                         && !is_pattern(&value)
@@ -285,6 +323,7 @@ fn is_selector_kind(prefix: &str) -> bool {
         PATH_KIND,
         TEST_KIND,
         JOB_KIND,
+        JOB_GROUP_KIND,
         JOBPATH_KIND,
         NODE_KIND_KIND,
         AUDIT_KIND,
@@ -308,7 +347,8 @@ pub(crate) fn matched(graph: &ProjectGraph, kind: &str, value: &str) -> Resolved
             Ok(keys)
         }
         PATH_KIND => folder(graph, value),
-        JOB_KIND => job(graph, value),
+        JOB_KIND => job(graph, value, false),
+        JOB_GROUP_KIND => job(graph, value, true),
         JOBPATH_KIND => job_folder(graph, value),
         AUDIT_KIND => audit(graph, value),
         kind if RUN_SELECTOR_KINDS.contains(&kind) => run_results(graph, (kind, value)),
@@ -436,18 +476,40 @@ pub(crate) fn unknown_node_kind(value: &str) -> SelectorError {
     }
 }
 
-/// The nodes the jobs and job groups `value` names or matches select.
-fn job(graph: &ProjectGraph, value: &str) -> Resolved {
+/// The nodes the jobs, or with `groups` the job groups, `value` names or matches select.
+fn job(graph: &ProjectGraph, value: &str, groups: bool) -> Resolved {
+    let (kind, noun, other_kind, other_noun) = match groups {
+        true => (JOB_GROUP_KIND, "job group", JOB_KIND, "job"),
+        false => (JOB_KIND, "job", JOB_GROUP_KIND, "job group"),
+    };
     let Some(jobs) = &graph.jobs else {
         return Err(error(
             UNMAPPED_KIND_CODE,
             format!(
-                "selector '{JOB_KIND}{KIND_SEPARATOR}{value}' selects a job; jobs cannot be selected here"
+                "selector '{kind}{KIND_SEPARATOR}{value}' selects a {noun}; {noun}s cannot be selected here"
             ),
         ));
     };
+    let wanted = jobs
+        .keys()
+        .filter(|name| graph.job_groups.contains(*name) == groups);
+    let names: Vec<&String> = match matching_names(value, wanted, noun) {
+        Ok(names) => names,
+        Err(_) if jobs.contains_key(value) => {
+            return Err(SelectorError {
+                code: UNKNOWN_NAME_CODE,
+                message: format!(
+                    "'{kind}{KIND_SEPARATOR}{value}' names a {other_noun}, and {kind}{KIND_SEPARATOR} selects {noun}s only"
+                ),
+                help: Some(format!(
+                    "select it with '{other_kind}{KIND_SEPARATOR}{value}'"
+                )),
+            });
+        }
+        Err(unknown) => return Err(unknown),
+    };
     let mut keys: Keys = Keys::new();
-    for name in matching_names(value, jobs.keys(), "job")? {
+    for name in names {
         keys.extend(jobs[name].clone()?);
     }
     Ok(keys)

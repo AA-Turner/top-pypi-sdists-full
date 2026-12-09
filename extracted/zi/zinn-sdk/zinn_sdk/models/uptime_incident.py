@@ -28,6 +28,8 @@ class UptimeIncident:
         confirmed_by (list[str] | Unset): Which vantage points agreed the address was unreachable, e.g. `edge:FRA`.
             Stored rather than inferred, so an incident opened on a single vantage is visibly weaker evidence than one two
             locations agreed on.
+        escalated_at (datetime.datetime | None | Unset): ANS-123 slice 4: when this outage was escalated to the
+            monitor's escalation destinations; null if it never was. An outage escalates at most once.
     """
 
     id: UUID
@@ -37,6 +39,7 @@ class UptimeIncident:
     status_code: int | None | Unset = UNSET
     detail: str | Unset = UNSET
     confirmed_by: list[str] | Unset = UNSET
+    escalated_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -66,6 +69,14 @@ class UptimeIncident:
         if not isinstance(self.confirmed_by, Unset):
             confirmed_by = self.confirmed_by
 
+        escalated_at: None | str | Unset
+        if isinstance(self.escalated_at, Unset):
+            escalated_at = UNSET
+        elif isinstance(self.escalated_at, datetime.datetime):
+            escalated_at = self.escalated_at.isoformat()
+        else:
+            escalated_at = self.escalated_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -83,6 +94,8 @@ class UptimeIncident:
             field_dict["detail"] = detail
         if confirmed_by is not UNSET:
             field_dict["confirmed_by"] = confirmed_by
+        if escalated_at is not UNSET:
+            field_dict["escalated_at"] = escalated_at
 
         return field_dict
 
@@ -125,6 +138,23 @@ class UptimeIncident:
 
         confirmed_by = cast(list[str], d.pop("confirmed_by", UNSET))
 
+        def _parse_escalated_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                escalated_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return escalated_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        escalated_at = _parse_escalated_at(d.pop("escalated_at", UNSET))
+
         uptime_incident = cls(
             id=id,
             started_at=started_at,
@@ -133,6 +163,7 @@ class UptimeIncident:
             status_code=status_code,
             detail=detail,
             confirmed_by=confirmed_by,
+            escalated_at=escalated_at,
         )
 
         uptime_incident.additional_properties = d

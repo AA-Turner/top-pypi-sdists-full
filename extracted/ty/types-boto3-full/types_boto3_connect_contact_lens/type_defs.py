@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_boto3_connect_contact_lens.type_defs import TagConditionTypeDef
+    from types_boto3_connect_contact_lens.type_defs import AutomatedInteractionSummaryTypeDef
 
-    data: TagConditionTypeDef = ...
+    data: AutomatedInteractionSummaryTypeDef = ...
     ```
 """
 
@@ -20,7 +20,11 @@ import sys
 from collections.abc import Sequence
 
 from .literals import (
+    AutomatedInteractionSummaryFailureCodeType,
+    AutomatedInteractionSummaryStatusType,
     ExtractedInformationFailureCodeType,
+    InputTypeType,
+    InteractionStageType,
     PostContactSummaryFailureCodeType,
     PostContactSummaryStatusType,
     SentimentValueType,
@@ -34,6 +38,7 @@ else:
 
 
 __all__ = (
+    "AutomatedInteractionSummaryTypeDef",
     "CategoriesAttributeAndConditionTypeDef",
     "CategoriesAttributeFilterTypeDef",
     "CategoriesTypeDef",
@@ -52,6 +57,12 @@ __all__ = (
     "TagConditionTypeDef",
     "TranscriptTypeDef",
 )
+
+
+class AutomatedInteractionSummaryTypeDef(TypedDict):
+    Status: AutomatedInteractionSummaryStatusType
+    Content: NotRequired[str]
+    FailureCode: NotRequired[AutomatedInteractionSummaryFailureCodeType]
 
 
 class TagConditionTypeDef(TypedDict):
@@ -111,6 +122,7 @@ class CategoriesAttributeFilterTypeDef(TypedDict):
 class CategoriesTypeDef(TypedDict):
     MatchedCategories: list[str]
     MatchedDetails: dict[str, CategoryDetailsTypeDef]
+    InteractionStage: NotRequired[InteractionStageType]
 
 
 class ExtractedInformationTypeDef(TypedDict):
@@ -119,6 +131,7 @@ class ExtractedInformationTypeDef(TypedDict):
     ExtractionDefinitionDisplayLabel: NotRequired[str]
     ExtractedValues: NotRequired[list[ExtractedInformationValueTypeDef]]
     FailureCode: NotRequired[ExtractedInformationFailureCodeType]
+    InteractionStage: NotRequired[InteractionStageType]
 
 
 class TranscriptTypeDef(TypedDict):
@@ -131,6 +144,8 @@ class TranscriptTypeDef(TypedDict):
     Sentiment: NotRequired[SentimentValueType]
     IssuesDetected: NotRequired[list[IssueDetectedTypeDef]]
     LanguageCode: NotRequired[str]
+    InteractionStage: NotRequired[InteractionStageType]
+    InputType: NotRequired[InputTypeType]
 
 
 class RealTimeContactAnalysisSegmentsFilterTypeDef(TypedDict):
@@ -142,6 +157,7 @@ class RealtimeContactAnalysisSegmentTypeDef(TypedDict):
     Categories: NotRequired[CategoriesTypeDef]
     PostContactSummary: NotRequired[PostContactSummaryTypeDef]
     ExtractedInformation: NotRequired[ExtractedInformationTypeDef]
+    AutomatedInteractionSummary: NotRequired[AutomatedInteractionSummaryTypeDef]
 
 
 class ListRealtimeContactAnalysisSegmentsRequestTypeDef(TypedDict):

@@ -193,7 +193,7 @@ class CodeUploadMixin:
                     "reason": "tree drifted during capture",
                     **drift_meta,
                 }
-            drifted_set = set(drifted)
+            drifted_set = set(drifted) | set(summary.get("refused") or ())  # refused: counted, never named (S3)
             # This method says what happened to the archive, once, below: the
             # generic "pass strict=True" line would name a call the user never
             # made, on top of that.
@@ -244,7 +244,7 @@ class CodeUploadMixin:
             except OSError:
                 pass
 
-        if drifted:
+        if drifted_set:
             _diagnostics.warn(drift_warning, stacklevel=3)
         # A fail-open spooled write returns None -- unverifiable until flush, so
         # it cannot be claimed as stored.
@@ -283,7 +283,7 @@ class CodeUploadMixin:
             "uploaded": True,
             # The files whose bytes did NOT land: drifted ones are unstored
             # exactly like a failed upload, and named so a reader knows which.
-            "pending_upload": len(drifted),
+            "pending_upload": len(drifted_set),
             "artifact_id": rec.get("id"),
             "archive_sha256": summary["sha256"],
             "size_bytes": summary["size_bytes"],
@@ -343,7 +343,7 @@ class CodeUploadMixin:
             raise
         drifted = list(summary["missing"]) + list(summary["changed"])
         drift_meta = {"drifted": drifted[: _snapshot.DRIFTED_META_LIMIT]} if drifted else {}
-        if drifted or summary["n_files"] == 0:
+        if drifted or summary.get("refused") or summary["n_files"] == 0:
             _diagnostics.warn(
                 f"code capture stored {summary['n_files']} of {len(pending)} files; "
                 f"{summary['drift_message']}",
@@ -358,7 +358,7 @@ class CodeUploadMixin:
                 "storage": CODE_STORAGE_ARCHIVE,
                 **drift_meta,
             }, None, None
-        drifted_set = set(drifted)
+        drifted_set = set(drifted) | set(summary.get("refused") or ())  # refused: counted, never named (S3)
         meta = {
             "n_files": summary["n_files"],
             "uncompressed_bytes": summary["uncompressed_bytes"],
@@ -369,13 +369,23 @@ class CodeUploadMixin:
         return {
             "uploaded": False,
             "queued": True,
-            "pending_upload": len(drifted),
+            "pending_upload": len(drifted_set),
             "storage": CODE_STORAGE_ARCHIVE,
             "archive_sha256": summary["sha256"],
             "size_bytes": summary["size_bytes"],
             "n_files": summary["n_files"],
             **drift_meta,
         }, tmp.name, meta
+
+    def _stage_pending_code(self, manifest: dict, cwd: str | None, *, should_upload: bool, max_upload_bytes: int) -> dict:
+        """`snapshot()`'s bytes while Probe does not answer (T9.11): the open's queued path, one archive built
+        now and staged in the outbox (`_stage_open_archive`); returns the code_bytes meta to record."""
+        if not should_upload:
+            return self._upload_pending_code(manifest, cwd, upload=False, max_upload_bytes=max_upload_bytes, strict=None)
+        code_bytes, archive, archive_meta = self._archive_pending_code(manifest, cwd, max_upload_bytes=max_upload_bytes)
+        if archive is None:
+            return code_bytes
+        return self._stage_open_archive(archive, archive_meta, code_bytes)
 
     def _stage_open_archive(self, path: str, meta: dict, code_bytes: dict) -> dict:
         """Queue the open's archive as a NON-blocking upload with its bytes copied into the

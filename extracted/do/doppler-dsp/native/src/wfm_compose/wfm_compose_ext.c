@@ -241,7 +241,7 @@ static const char *const _enum_wfm_pulse[] = {
 };
 
 static const char *const _enum_ofdm_constellation[] = {
-  "bpsk", "qpsk", "qam16", "qam64", "auto", NULL,
+  "bpsk", "qpsk", "qam16", "qam64", "auto", "qam256", NULL,
 };
 
 static const char *const _enum_ofdm_code_rate[] = {
@@ -250,6 +250,13 @@ static const char *const _enum_ofdm_code_rate[] = {
 
 static const char *const _enum_ofdm_mac[] = {
   "none", "fcs", "data", "auto", NULL,
+};
+
+static const char *const _enum_ofdm_standard[] = {
+  "auto",
+  "lte",
+  "nr",
+  NULL,
 };
 
 static const char *const _enum_gap_noise[] = {
@@ -1088,6 +1095,9 @@ Synth_init (SynthObject *self, PyObject *args, PyObject *kwds)
                                                "mac",
                                                "gap",
                                                "bandwidth",
+                                               "standard",
+                                               "cell_id",
+                                               "control_symbols",
                                                "mac_header",
                                                "fs",
                                                NULL };
@@ -1143,6 +1153,9 @@ Synth_init (SynthObject *self, PyObject *args, PyObject *kwds)
   PyObject          *gap_obj               = NULL;
   unsigned long long gap_raw               = 0;
   double             bandwidth             = 20e6;
+  const char        *standard              = "auto";
+  int                cell_id               = 0;
+  int                control_symbols       = 0;
   PyObject          *mac_header            = NULL;
   double             fs                    = WFM_SYNTH_FS_DEFAULT;
   PyObject          *_kw                   = kwds;
@@ -1232,16 +1245,16 @@ Synth_init (SynthObject *self, PyObject *args, PyObject *kwds)
       }
     }
   if (!PyArg_ParseTupleAndKeywords (
-          args, _kw, "|sOOsLiiOsOiOOOOdsssdiOOOOOOdiOOOOOOOissiOsOdOd", kwlist,
-          &type, &freq, &snr, &snr_mode, &seed_raw, &sps, &pn_length,
+          args, _kw, "|sOOsLiiOsOiOOOOdsssdiOOOOOOdiOOOOOOOissiOsOdsiiOd",
+          kwlist, &type, &freq, &snr, &snr_mode, &seed_raw, &sps, &pn_length,
           &pn_poly_obj, &lfsr, &level, &background, &f_end, &span_obj,
           &doppler, &doppler_rate, &carrier_hz, &doppler_lifetime, &modulation,
           &pulse, &rrc_beta, &rrc_span, &symbols, &acq_code, &acq_reps_obj,
           &data_code, &sync, &crc, &symbol_rate, &dsss_code_only, &frame,
           &bits, &data, &data_len_obj, &fill, &code_only_symbols_obj,
           &frame_symbols_obj, &wlan, &constellation, &code_rate,
-          &scrambler_init, &window_obj, &mac, &gap_obj, &bandwidth,
-          &mac_header, &fs))
+          &scrambler_init, &window_obj, &mac, &gap_obj, &bandwidth, &standard,
+          &cell_id, &control_symbols, &mac_header, &fs))
     {
       if (_kw_owned)
         Py_DECREF (_kw);
@@ -1710,7 +1723,7 @@ Synth_init (SynthObject *self, PyObject *args, PyObject *kwds)
       {
         PyErr_Format (PyExc_ValueError,
                       "invalid constellation '%s' (choices: bpsk, qpsk, "
-                      "qam16, qam64, auto)",
+                      "qam16, qam64, auto, qam256)",
                       constellation);
         return -1;
       }
@@ -1783,6 +1796,19 @@ Synth_init (SynthObject *self, PyObject *args, PyObject *kwds)
   size_t gap         = (size_t)gap_raw;
   _jm_copy.gap       = gap;
   _jm_copy.bandwidth = bandwidth;
+  {
+    int _i = _enum_index (_enum_ofdm_standard, standard);
+    if (_i < 0)
+      {
+        PyErr_Format (PyExc_ValueError,
+                      "invalid standard '%s' (choices: auto, lte, nr)",
+                      standard);
+        return -1;
+      }
+    _jm_copy.standard = _i;
+  }
+  _jm_copy.cell_id         = cell_id;
+  _jm_copy.control_symbols = control_symbols;
   if (!_attach_symbols (&_jm_copy, symbols))
     {
       free (_jm_copy.symbols);
@@ -3660,12 +3686,12 @@ static PyObject *
 Synth_read_constellation (SynthObject *self, double fs)
 {
   long _v = (long)(dp_wfm_source_constellation (&self->src, fs));
-  if (_v < 0 || _v >= 5)
+  if (_v < 0 || _v >= 6)
     {
       PyErr_Format (
           PyExc_ValueError,
           "constellation holds out-of-range ofdm_constellation value %ld"
-          " (valid: 0..4)",
+          " (valid: 0..5)",
           _v);
       return NULL;
     }
@@ -3689,7 +3715,7 @@ Synth_set_constellation (SynthObject *self, PyObject *value, void *closure)
     {
       PyErr_Format (PyExc_ValueError,
                     "invalid constellation '%s' (choices: bpsk, qpsk, qam16, "
-                    "qam64, auto)",
+                    "qam64, auto, qam256)",
                     s);
       return -1;
     }
@@ -4000,6 +4026,134 @@ Synth_set_bandwidth (SynthObject *self, PyObject *value, void *closure)
       PyErr_SetString (PyExc_ValueError, _why);
       return -1;
     }
+  if (self->_gen)
+    {
+      dp_wfm_synth_destroy (self->_gen);
+      self->_gen = NULL;
+    }
+  return 0;
+}
+static PyObject *
+Synth_get_standard (SynthObject *self, void *closure)
+{
+  (void)closure;
+  long _v = (long)(self->src.standard);
+  if (_v < 0 || _v >= 3)
+    {
+      PyErr_Format (PyExc_ValueError,
+                    "standard holds out-of-range ofdm_standard value %ld"
+                    " (valid: 0..2)",
+                    _v);
+      return NULL;
+    }
+  return PyUnicode_FromString (_enum_ofdm_standard[_v]);
+}
+static int
+Synth_set_standard (SynthObject *self, PyObject *value, void *closure)
+{
+  (void)closure;
+  const char *s = PyUnicode_AsUTF8 (value);
+  if (!s)
+    return -1;
+  int _i = _enum_index (_enum_ofdm_standard, s);
+  if (_i < 0)
+    {
+      PyErr_Format (PyExc_ValueError,
+                    "invalid standard '%s' (choices: auto, lte, nr)", s);
+      return -1;
+    }
+  /* gh-2272: a GIL-free call may still be running on this
+     object; new ones are refused from here, so wait for those. */
+  if (jm_inflight_wait (&self->_jm_inflight) < 0)
+    {
+      return -1;
+    }
+  const char *_why = dp_wfm_source_set_standard (&self->src, _i);
+  if (_why)
+    {
+      PyErr_SetString (PyExc_ValueError, _why);
+      return -1;
+    }
+  if (self->_gen)
+    {
+      dp_wfm_synth_destroy (self->_gen);
+      self->_gen = NULL;
+    }
+  return 0;
+}
+static PyObject *
+Synth_get_cell_id (SynthObject *self, void *closure)
+{
+  (void)closure;
+  return PyLong_FromLong ((long)self->src.cell_id);
+}
+static int
+Synth_set_cell_id (SynthObject *self, PyObject *value, void *closure)
+{
+  (void)closure;
+  int _v = 0;
+  if (!PyArg_Parse (value, "i", &_v))
+    return -1;
+  wfm_source_t _jm_copy = self->src;
+  _jm_copy.cell_id      = _v;
+  {
+    const char *_chk = dp_wfm_source_rate_why (&_jm_copy);
+    if (_chk)
+      {
+        PyErr_SetString (PyExc_ValueError, _chk);
+        return -1;
+      }
+  }
+  /* gh-2272: a GIL-free call may still be running on this
+     object; new ones are refused from here, so wait for those. */
+  if (jm_inflight_wait (&self->_jm_inflight) < 0)
+    {
+      return -1;
+    }
+  self->src = _jm_copy;
+  if (self->_gen)
+    {
+      dp_wfm_synth_destroy (self->_gen);
+      self->_gen = NULL;
+    }
+  return 0;
+}
+static PyObject *
+Synth_read_control_symbols (SynthObject *self, double fs)
+{
+  return PyLong_FromLong (
+      (long)dp_wfm_source_control_symbols (&self->src, fs));
+}
+static PyObject *
+Synth_get_control_symbols (SynthObject *self, void *closure)
+{
+  (void)closure;
+  return Synth_read_control_symbols (self, self->fs);
+}
+static int
+Synth_set_control_symbols (SynthObject *self, PyObject *value, void *closure)
+{
+  (void)closure;
+  int _v = 0;
+  if (!PyArg_Parse (value, "i", &_v))
+    return -1;
+  wfm_source_t _jm_copy    = self->src;
+  _jm_copy.control_symbols = _v;
+  {
+    const char *_chk = dp_wfm_source_rate_why (&_jm_copy);
+    if (_chk)
+      {
+        PyErr_SetString (PyExc_ValueError, _chk);
+        return -1;
+      }
+  }
+  /* gh-2272: a GIL-free call may still be running on this
+     object; new ones are refused from here, so wait for those. */
+  if (jm_inflight_wait (&self->_jm_inflight) < 0)
+    {
+      return -1;
+    }
+  self->src = _jm_copy;
   if (self->_gen)
     {
       dp_wfm_synth_destroy (self->_gen);
@@ -4333,11 +4487,14 @@ static PyGetSetDef Synth_getset[] = {
     NULL },
   { "constellation", (getter)Synth_get_constellation,
     (setter)Synth_set_constellation,
-    "For type=ofdm: the subcarrier constellation, one of bpsk, qpsk, qam16, "
-    "qam64; the pair with code_rate must be a row of the standard's rate "
-    "table, and is given whole or not at all. auto (the default) is the pair "
-    "wlan names, or with no wlan the 36 Mb/s pair, qam16 and 3/4 (18 or 9 "
-    "Mb/s at a 10 or 5 MHz bandwidth). A Synth reads, and a record holds, the "
+    "For type=ofdm: the subcarrier constellation. For 802.11 (standard auto), "
+    "one of bpsk, qpsk, qam16, qam64; the pair with code_rate must be a row "
+    "of the standard's rate table, and is given whole or not at all. auto "
+    "(the default) is the pair wlan names, or with no wlan the 36 Mb/s pair, "
+    "qam16 and 3/4 (18 or 9 Mb/s at a 10 or 5 MHz bandwidth). For lte or nr, "
+    "one of qpsk, qam16, qam64, qam256, with no code rate; auto is qam64. In "
+    "C the index 0 is bpsk, so a zeroed source given standard lte or nr sets "
+    "constellation, to auto or a name. A Synth reads, and a record holds, the "
     "resolved value, never auto. Set on a live ofdm source, the pair stays "
     "whole: with code_rate auto, code_rate is fixed at the value it read; "
     "auto returns both halves to auto; beside wlan it is refused; a pair the "
@@ -4360,13 +4517,15 @@ static PyGetSetDef Synth_getset[] = {
     NULL },
   { "window", (getter)Synth_get_window, (setter)Synth_set_window,
     "For type=ofdm: the transition window in samples at the output rate, 0 "
-    "for none, at most 80 times fs over bandwidth (the shortest OFDM symbol). "
-    "Unset (WFM_WINDOW_UNSET, 2**64 - 1) is the 100 ns default, 2 * fs / "
-    "bandwidth samples; a scene or a record written from the source holds "
-    "that count. A Synth reads that count at its fs, so an unset window reads "
-    "2, 4 or 8 at 1, 2 or 4 times the bandwidth; at an fs with no "
-    "oversampling the read is WFM_WINDOW_UNSET, 2**64 - 1, which the scene is "
-    "refused for. What is stored, set and written is what was given.\n",
+    "for none. For 802.11, at most 80 times fs over bandwidth (the shortest "
+    "OFDM symbol), and unset (WFM_WINDOW_UNSET, 2**64 - 1) is the 100 ns "
+    "default, 2 * fs / bandwidth samples; for lte or nr, at most the shorter "
+    "cyclic prefix, 144 n_fft / 2048 samples, and unset is none. A scene or a "
+    "record written from the source holds the count. A Synth reads that count "
+    "at its fs: an unset 802.11 window reads 2, 4 or 8 at 1, 2 or 4 times the "
+    "bandwidth, and at an fs with no oversampling WFM_WINDOW_UNSET, 2**64 - "
+    "1, which the scene is refused for; an unset lte or nr window reads 0. "
+    "What is stored, set and written is what was given.\n",
     NULL },
   { "mac", (getter)Synth_get_mac, (setter)Synth_set_mac,
     "For type=ofdm: how the caller's octets become the PSDU. none: as given. "
@@ -4380,12 +4539,48 @@ static PyGetSetDef Synth_getset[] = {
     "with noise at the source's noise variance.\n",
     NULL },
   { "bandwidth", (getter)Synth_get_bandwidth, (setter)Synth_set_bandwidth,
-    "For type=ofdm: the channel bandwidth in Hz, 20e6, 10e6 or 5e6 for "
-    "802.11a/g/p/j; 0 is 20e6, the default. The segment's fs must be an "
+    "For type=ofdm: the channel bandwidth in Hz; 0 is 20e6, the default. For "
+    "802.11a/g/p/j, 20e6, 10e6 or 5e6, and the segment's fs must be an "
     "integer multiple of it, at most 128 times it; the multiple is the "
-    "oversampling M, done by a larger transform. Set on a live ofdm source "
-    "whose rate wlan spells, a bandwidth other than 20 MHz is refused at "
-    "once.\n",
+    "oversampling M, done by a larger transform. For lte or nr, a row of the "
+    "standard's table (see standard), and fs is n_fft * 15 kHz: unset, the "
+    "smallest power-of-two n_fft that holds the carrier (30.72 MHz at 20 "
+    "MHz). Set on a live ofdm source whose rate wlan spells, a bandwidth "
+    "other than 20 MHz is refused at once.\n",
+    NULL },
+  { "standard", (getter)Synth_get_standard, (setter)Synth_set_standard,
+    "For type=ofdm: the layout its frames are. auto (the default) is 802.11's "
+    "PPDUs. lte (TS 36.211) and nr (TS 38.211, 15 kHz, normal prefix) are a "
+    "continuous downlink carrier, one frame of the data source a 10 ms radio "
+    "frame of data_bits bits (doppler.cellular.Downlink): data_len is that "
+    "count, and another is refused; constellation is qpsk, qam16, qam64 or "
+    "qam256, auto qam64; bandwidth picks the resource blocks from the "
+    "standard's table, LTE 1.4e6, 3e6, 5e6, 10e6, 15e6 or 20e6 (6 to 100), NR "
+    "5e6, 7e6, 10e6 and every 5e6 to 50e6 (25 to 270); fs is n_fft * 15 kHz, "
+    "n_fft a multiple of 128 holding them, and unset it is the smallest power "
+    "of two that does (30.72 MHz at 20 MHz); window unset is none. Refused "
+    "beside wlan, a code_rate other than 1/2, scrambler_init, a mac other "
+    "than none, mac_header, gap and bpsk: code_rate 1/2 and mac none are 0, "
+    "which a C source that skipped the defaults holds, so they read as not "
+    "given, and a record omits them. With no data source it sends one radio "
+    "frame of the PN15 m-sequence. Set on a live ofdm source, moving to lte "
+    "or nr returns code_rate to auto (the carrier is uncoded), and moving "
+    "back to auto is refused while the constellation is given without a "
+    "code_rate (dp_wfm_source_set_standard).\n",
+    NULL },
+  { "cell_id", (getter)Synth_get_cell_id, (setter)Synth_set_cell_id,
+    "For type=ofdm with standard lte or nr: N_ID^cell, LTE 0 to 503, NR 0 to "
+    "1007; it selects the reference signal and the primary sync signal's "
+    "root. Refused on any other source but 0.\n",
+    NULL },
+  { "control_symbols", (getter)Synth_get_control_symbols,
+    (setter)Synth_set_control_symbols,
+    "For type=ofdm with standard lte or nr: OFDM symbols of control region at "
+    "the start of each subframe (LTE) or slot (NR), 1 to 3, or 2 to 4 for LTE "
+    "at 10 resource blocks or fewer (TS 36.211 Table 6.7-1), carried as QPSK "
+    "stand-ins; 0 (the default) is LTE's 2 or NR's 1. A Synth reads, and a "
+    "record holds, the resolved value, never 0. Refused on any other source "
+    "but 0.\n",
     NULL },
   { "mac_header", (getter)Synth_get_mac_header, (setter)Synth_set_mac_header,
     "For type=ofdm with mac=data: the MAC header, 24 or 30 octets (a data "
@@ -5054,29 +5249,33 @@ static PyTypeObject SynthType = {
       "table\n"
       "    names it, and at a bandwidth other than 20 MHz.\n"
       "constellation : str, default ``\"auto\"``\n"
-      "    For type=ofdm: the subcarrier constellation, one of bpsk, qpsk, "
-      "qam16,\n"
-      "    qam64; the pair with code_rate must be a row of the standard's "
-      "rate\n"
-      "    table, and is given whole or not at all. auto (the default) is the "
-      "pair\n"
-      "    wlan names, or with no wlan the 36 Mb/s pair, qam16 and 3/4 (18 or "
-      "9\n"
-      "    Mb/s at a 10 or 5 MHz bandwidth). A Synth reads, and a record "
-      "holds,\n"
-      "    the resolved value, never auto. Set on a live ofdm source, the "
-      "pair\n"
-      "    stays whole: with code_rate auto, code_rate is fixed at the value "
+      "    For type=ofdm: the subcarrier constellation. For 802.11 (standard\n"
+      "    auto), one of bpsk, qpsk, qam16, qam64; the pair with code_rate "
+      "must be\n"
+      "    a row of the standard's rate table, and is given whole or not at "
+      "all.\n"
+      "    auto (the default) is the pair wlan names, or with no wlan the 36 "
+      "Mb/s\n"
+      "    pair, qam16 and 3/4 (18 or 9 Mb/s at a 10 or 5 MHz bandwidth). For "
+      "lte\n"
+      "    or nr, one of qpsk, qam16, qam64, qam256, with no code rate; auto "
+      "is\n"
+      "    qam64. In C the index 0 is bpsk, so a zeroed source given standard "
+      "lte\n"
+      "    or nr sets constellation, to auto or a name. A Synth reads, and a\n"
+      "    record holds, the resolved value, never auto. Set on a live ofdm\n"
+      "    source, the pair stays whole: with code_rate auto, code_rate is "
+      "fixed\n"
+      "    at the value it read; auto returns both halves to auto; beside "
+      "wlan it\n"
+      "    is refused; a pair the table lacks is written and refused when "
+      "the\n"
+      "    source builds (dp_wfm_source_set_constellation). On any other type "
       "it\n"
-      "    read; auto returns both halves to auto; beside wlan it is refused; "
-      "a\n"
-      "    pair the table lacks is written and refused when the source "
-      "builds\n"
-      "    (dp_wfm_source_set_constellation). On any other type it reads back "
-      "what\n"
-      "    was given, auto unless set.\n"
+      "    reads back what was given, auto unless set.\n"
       "    One of ``\"bpsk\"``, ``\"qpsk\"``, ``\"qam16\"``, ``\"qam64\"``, "
-      "``\"auto\"``.\n"
+      "``\"auto\"``,\n"
+      "    ``\"qam256\"``.\n"
       "code_rate : str, default ``\"auto\"``\n"
       "    For type=ofdm: the convolutional code rate, one of 1/2, 2/3, 3/4, "
       "5/6;\n"
@@ -5097,17 +5296,23 @@ static PyTypeObject SynthType = {
       "window : int, default WFM_WINDOW_UNSET\n"
       "    For type=ofdm: the transition window in samples at the output "
       "rate, 0\n"
-      "    for none, at most 80 times fs over bandwidth (the shortest OFDM\n"
-      "    symbol). Unset (WFM_WINDOW_UNSET, 2**64 - 1) is the 100 ns "
-      "default, 2 *\n"
-      "    fs / bandwidth samples; a scene or a record written from the "
-      "source\n"
-      "    holds that count. A Synth reads that count at its fs, so an unset\n"
-      "    window reads 2, 4 or 8 at 1, 2 or 4 times the bandwidth; at an fs "
-      "with\n"
-      "    no oversampling the read is WFM_WINDOW_UNSET, 2**64 - 1, which "
-      "the\n"
-      "    scene is refused for. What is stored, set and written is what was\n"
+      "    for none. For 802.11, at most 80 times fs over bandwidth (the "
+      "shortest\n"
+      "    OFDM symbol), and unset (WFM_WINDOW_UNSET, 2**64 - 1) is the 100 "
+      "ns\n"
+      "    default, 2 * fs / bandwidth samples; for lte or nr, at most the "
+      "shorter\n"
+      "    cyclic prefix, 144 n_fft / 2048 samples, and unset is none. A "
+      "scene or\n"
+      "    a record written from the source holds the count. A Synth reads "
+      "that\n"
+      "    count at its fs: an unset 802.11 window reads 2, 4 or 8 at 1, 2 or "
+      "4\n"
+      "    times the bandwidth, and at an fs with no oversampling\n"
+      "    WFM_WINDOW_UNSET, 2**64 - 1, which the scene is refused for; an "
+      "unset\n"
+      "    lte or nr window reads 0. What is stored, set and written is what "
+      "was\n"
       "    given.\n"
       "mac : str, default ``\"auto\"``\n"
       "    For type=ofdm: how the caller's octets become the PSDU. none: as "
@@ -5125,15 +5330,71 @@ static PyTypeObject SynthType = {
       "filled\n"
       "    with noise at the source's noise variance.\n"
       "bandwidth : float, default 20e6\n"
-      "    For type=ofdm: the channel bandwidth in Hz, 20e6, 10e6 or 5e6 for\n"
-      "    802.11a/g/p/j; 0 is 20e6, the default. The segment's fs must be "
-      "an\n"
+      "    For type=ofdm: the channel bandwidth in Hz; 0 is 20e6, the "
+      "default. For\n"
+      "    802.11a/g/p/j, 20e6, 10e6 or 5e6, and the segment's fs must be an\n"
       "    integer multiple of it, at most 128 times it; the multiple is the\n"
-      "    oversampling M, done by a larger transform. Set on a live ofdm "
+      "    oversampling M, done by a larger transform. For lte or nr, a row "
+      "of the\n"
+      "    standard's table (see standard), and fs is n_fft * 15 kHz: unset, "
+      "the\n"
+      "    smallest power-of-two n_fft that holds the carrier (30.72 MHz at "
+      "20\n"
+      "    MHz). Set on a live ofdm source whose rate wlan spells, a "
+      "bandwidth\n"
+      "    other than 20 MHz is refused at once.\n"
+      "standard : str, default ``\"auto\"``\n"
+      "    For type=ofdm: the layout its frames are. auto (the default) is\n"
+      "    802.11's PPDUs. lte (TS 36.211) and nr (TS 38.211, 15 kHz, normal\n"
+      "    prefix) are a continuous downlink carrier, one frame of the data "
       "source\n"
-      "    whose rate wlan spells, a bandwidth other than 20 MHz is refused "
-      "at\n"
-      "    once.\n"
+      "    a 10 ms radio frame of data_bits bits "
+      "(doppler.cellular.Downlink):\n"
+      "    data_len is that count, and another is refused; constellation is "
+      "qpsk,\n"
+      "    qam16, qam64 or qam256, auto qam64; bandwidth picks the resource "
+      "blocks\n"
+      "    from the standard's table, LTE 1.4e6, 3e6, 5e6, 10e6, 15e6 or 20e6 "
+      "(6\n"
+      "    to 100), NR 5e6, 7e6, 10e6 and every 5e6 to 50e6 (25 to 270); fs "
+      "is\n"
+      "    n_fft * 15 kHz, n_fft a multiple of 128 holding them, and unset it "
+      "is\n"
+      "    the smallest power of two that does (30.72 MHz at 20 MHz); window "
+      "unset\n"
+      "    is none. Refused beside wlan, a code_rate other than 1/2,\n"
+      "    scrambler_init, a mac other than none, mac_header, gap and bpsk:\n"
+      "    code_rate 1/2 and mac none are 0, which a C source that skipped "
+      "the\n"
+      "    defaults holds, so they read as not given, and a record omits "
+      "them.\n"
+      "    With no data source it sends one radio frame of the PN15 "
+      "m-sequence.\n"
+      "    Set on a live ofdm source, moving to lte or nr returns code_rate "
+      "to\n"
+      "    auto (the carrier is uncoded), and moving back to auto is refused "
+      "while\n"
+      "    the constellation is given without a code_rate\n"
+      "    (dp_wfm_source_set_standard).\n"
+      "    One of ``\"auto\"``, ``\"lte\"``, ``\"nr\"``.\n"
+      "cell_id : int, default 0\n"
+      "    For type=ofdm with standard lte or nr: N_ID^cell, LTE 0 to 503, NR "
+      "0 to\n"
+      "    1007; it selects the reference signal and the primary sync "
+      "signal's\n"
+      "    root. Refused on any other source but 0.\n"
+      "control_symbols : int, default 0\n"
+      "    For type=ofdm with standard lte or nr: OFDM symbols of control "
+      "region\n"
+      "    at the start of each subframe (LTE) or slot (NR), 1 to 3, or 2 to "
+      "4 for\n"
+      "    LTE at 10 resource blocks or fewer (TS 36.211 Table 6.7-1), "
+      "carried as\n"
+      "    QPSK stand-ins; 0 (the default) is LTE's 2 or NR's 1. A Synth "
+      "reads,\n"
+      "    and a record holds, the resolved value, never 0. Refused on any "
+      "other\n"
+      "    source but 0.\n"
       "mac_header : bytes | None, default None\n"
       "    For type=ofdm with mac=data: the MAC header, 24 or 30 octets (a "
       "data\n"
@@ -5630,7 +5891,7 @@ Segment_init (SegmentObject *self, PyObject *args, PyObject *kwds)
           goto fail;
       }
   }
-  int _fs_pos = args && PyTuple_GET_SIZE (args) > 45;
+  int _fs_pos = args && PyTuple_GET_SIZE (args) > 48;
   if (_fs_pos && kwds && PyDict_GetItemString (kwds, "fs"))
     {
       PyErr_SetString (PyExc_TypeError,
@@ -6988,6 +7249,47 @@ Segment_flat_bandwidth (SegmentObject *self, void *closure)
   return PyObject_GetAttrString (_it, "bandwidth");
 }
 static PyObject *
+Segment_flat_standard (SegmentObject *self, void *closure)
+{
+  (void)closure;
+  if (PyList_GET_SIZE (self->sources) != 1)
+    {
+      PyErr_SetString (PyExc_AttributeError,
+                       "standard is only on a single-source Segment");
+      return NULL;
+    }
+  PyObject *_it = PyList_GET_ITEM (self->sources, 0);
+  return PyObject_GetAttrString (_it, "standard");
+}
+static PyObject *
+Segment_flat_cell_id (SegmentObject *self, void *closure)
+{
+  (void)closure;
+  if (PyList_GET_SIZE (self->sources) != 1)
+    {
+      PyErr_SetString (PyExc_AttributeError,
+                       "cell_id is only on a single-source Segment");
+      return NULL;
+    }
+  PyObject *_it = PyList_GET_ITEM (self->sources, 0);
+  return PyObject_GetAttrString (_it, "cell_id");
+}
+static PyObject *
+Segment_flat_control_symbols (SegmentObject *self, void *closure)
+{
+  (void)closure;
+  if (PyList_GET_SIZE (self->sources) != 1)
+    {
+      PyErr_SetString (PyExc_AttributeError,
+                       "control_symbols is only on a single-source Segment");
+      return NULL;
+    }
+  PyObject *_it = PyList_GET_ITEM (self->sources, 0);
+  if (PyObject_TypeCheck (_it, &SynthType))
+    return Synth_read_control_symbols ((SynthObject *)_it, self->fs);
+  return PyObject_GetAttrString (_it, "control_symbols");
+}
+static PyObject *
 Segment_flat_mac_header (SegmentObject *self, void *closure)
 {
   (void)closure;
@@ -7316,11 +7618,14 @@ static PyGetSetDef Segment_getset[] = {
     "bandwidth other than 20 MHz.\n",
     NULL },
   { "constellation", (getter)Segment_flat_constellation, NULL,
-    "For type=ofdm: the subcarrier constellation, one of bpsk, qpsk, qam16, "
-    "qam64; the pair with code_rate must be a row of the standard's rate "
-    "table, and is given whole or not at all. auto (the default) is the pair "
-    "wlan names, or with no wlan the 36 Mb/s pair, qam16 and 3/4 (18 or 9 "
-    "Mb/s at a 10 or 5 MHz bandwidth). A Synth reads, and a record holds, the "
+    "For type=ofdm: the subcarrier constellation. For 802.11 (standard auto), "
+    "one of bpsk, qpsk, qam16, qam64; the pair with code_rate must be a row "
+    "of the standard's rate table, and is given whole or not at all. auto "
+    "(the default) is the pair wlan names, or with no wlan the 36 Mb/s pair, "
+    "qam16 and 3/4 (18 or 9 Mb/s at a 10 or 5 MHz bandwidth). For lte or nr, "
+    "one of qpsk, qam16, qam64, qam256, with no code rate; auto is qam64. In "
+    "C the index 0 is bpsk, so a zeroed source given standard lte or nr sets "
+    "constellation, to auto or a name. A Synth reads, and a record holds, the "
     "resolved value, never auto. Set on a live ofdm source, the pair stays "
     "whole: with code_rate auto, code_rate is fixed at the value it read; "
     "auto returns both halves to auto; beside wlan it is refused; a pair the "
@@ -7342,13 +7647,15 @@ static PyGetSetDef Segment_getset[] = {
     NULL },
   { "window", (getter)Segment_flat_window, NULL,
     "For type=ofdm: the transition window in samples at the output rate, 0 "
-    "for none, at most 80 times fs over bandwidth (the shortest OFDM symbol). "
-    "Unset (WFM_WINDOW_UNSET, 2**64 - 1) is the 100 ns default, 2 * fs / "
-    "bandwidth samples; a scene or a record written from the source holds "
-    "that count. A Synth reads that count at its fs, so an unset window reads "
-    "2, 4 or 8 at 1, 2 or 4 times the bandwidth; at an fs with no "
-    "oversampling the read is WFM_WINDOW_UNSET, 2**64 - 1, which the scene is "
-    "refused for. What is stored, set and written is what was given.\n",
+    "for none. For 802.11, at most 80 times fs over bandwidth (the shortest "
+    "OFDM symbol), and unset (WFM_WINDOW_UNSET, 2**64 - 1) is the 100 ns "
+    "default, 2 * fs / bandwidth samples; for lte or nr, at most the shorter "
+    "cyclic prefix, 144 n_fft / 2048 samples, and unset is none. A scene or a "
+    "record written from the source holds the count. A Synth reads that count "
+    "at its fs: an unset 802.11 window reads 2, 4 or 8 at 1, 2 or 4 times the "
+    "bandwidth, and at an fs with no oversampling WFM_WINDOW_UNSET, 2**64 - "
+    "1, which the scene is refused for; an unset lte or nr window reads 0. "
+    "What is stored, set and written is what was given.\n",
     NULL },
   { "mac", (getter)Segment_flat_mac, NULL,
     "For type=ofdm: how the caller's octets become the PSDU. none: as given. "
@@ -7362,12 +7669,47 @@ static PyGetSetDef Segment_getset[] = {
     "with noise at the source's noise variance.\n",
     NULL },
   { "bandwidth", (getter)Segment_flat_bandwidth, NULL,
-    "For type=ofdm: the channel bandwidth in Hz, 20e6, 10e6 or 5e6 for "
-    "802.11a/g/p/j; 0 is 20e6, the default. The segment's fs must be an "
+    "For type=ofdm: the channel bandwidth in Hz; 0 is 20e6, the default. For "
+    "802.11a/g/p/j, 20e6, 10e6 or 5e6, and the segment's fs must be an "
     "integer multiple of it, at most 128 times it; the multiple is the "
-    "oversampling M, done by a larger transform. Set on a live ofdm source "
-    "whose rate wlan spells, a bandwidth other than 20 MHz is refused at "
-    "once.\n",
+    "oversampling M, done by a larger transform. For lte or nr, a row of the "
+    "standard's table (see standard), and fs is n_fft * 15 kHz: unset, the "
+    "smallest power-of-two n_fft that holds the carrier (30.72 MHz at 20 "
+    "MHz). Set on a live ofdm source whose rate wlan spells, a bandwidth "
+    "other than 20 MHz is refused at once.\n",
+    NULL },
+  { "standard", (getter)Segment_flat_standard, NULL,
+    "For type=ofdm: the layout its frames are. auto (the default) is 802.11's "
+    "PPDUs. lte (TS 36.211) and nr (TS 38.211, 15 kHz, normal prefix) are a "
+    "continuous downlink carrier, one frame of the data source a 10 ms radio "
+    "frame of data_bits bits (doppler.cellular.Downlink): data_len is that "
+    "count, and another is refused; constellation is qpsk, qam16, qam64 or "
+    "qam256, auto qam64; bandwidth picks the resource blocks from the "
+    "standard's table, LTE 1.4e6, 3e6, 5e6, 10e6, 15e6 or 20e6 (6 to 100), NR "
+    "5e6, 7e6, 10e6 and every 5e6 to 50e6 (25 to 270); fs is n_fft * 15 kHz, "
+    "n_fft a multiple of 128 holding them, and unset it is the smallest power "
+    "of two that does (30.72 MHz at 20 MHz); window unset is none. Refused "
+    "beside wlan, a code_rate other than 1/2, scrambler_init, a mac other "
+    "than none, mac_header, gap and bpsk: code_rate 1/2 and mac none are 0, "
+    "which a C source that skipped the defaults holds, so they read as not "
+    "given, and a record omits them. With no data source it sends one radio "
+    "frame of the PN15 m-sequence. Set on a live ofdm source, moving to lte "
+    "or nr returns code_rate to auto (the carrier is uncoded), and moving "
+    "back to auto is refused while the constellation is given without a "
+    "code_rate (dp_wfm_source_set_standard).\n",
+    NULL },
+  { "cell_id", (getter)Segment_flat_cell_id, NULL,
+    "For type=ofdm with standard lte or nr: N_ID^cell, LTE 0 to 503, NR 0 to "
+    "1007; it selects the reference signal and the primary sync signal's "
+    "root. Refused on any other source but 0.\n",
+    NULL },
+  { "control_symbols", (getter)Segment_flat_control_symbols, NULL,
+    "For type=ofdm with standard lte or nr: OFDM symbols of control region at "
+    "the start of each subframe (LTE) or slot (NR), 1 to 3, or 2 to 4 for LTE "
+    "at 10 resource blocks or fewer (TS 36.211 Table 6.7-1), carried as QPSK "
+    "stand-ins; 0 (the default) is LTE's 2 or NR's 1. A Synth reads, and a "
+    "record holds, the resolved value, never 0. Refused on any other source "
+    "but 0.\n",
     NULL },
   { "mac_header", (getter)Segment_flat_mac_header, NULL,
     "For type=ofdm with mac=data: the MAC header, 24 or 30 octets (a data "
@@ -7755,29 +8097,33 @@ static PyTypeObject SegmentType = {
       "table\n"
       "    names it, and at a bandwidth other than 20 MHz.\n"
       "constellation : str, default ``\"auto\"``\n"
-      "    For type=ofdm: the subcarrier constellation, one of bpsk, qpsk, "
-      "qam16,\n"
-      "    qam64; the pair with code_rate must be a row of the standard's "
-      "rate\n"
-      "    table, and is given whole or not at all. auto (the default) is the "
-      "pair\n"
-      "    wlan names, or with no wlan the 36 Mb/s pair, qam16 and 3/4 (18 or "
-      "9\n"
-      "    Mb/s at a 10 or 5 MHz bandwidth). A Synth reads, and a record "
-      "holds,\n"
-      "    the resolved value, never auto. Set on a live ofdm source, the "
-      "pair\n"
-      "    stays whole: with code_rate auto, code_rate is fixed at the value "
+      "    For type=ofdm: the subcarrier constellation. For 802.11 (standard\n"
+      "    auto), one of bpsk, qpsk, qam16, qam64; the pair with code_rate "
+      "must be\n"
+      "    a row of the standard's rate table, and is given whole or not at "
+      "all.\n"
+      "    auto (the default) is the pair wlan names, or with no wlan the 36 "
+      "Mb/s\n"
+      "    pair, qam16 and 3/4 (18 or 9 Mb/s at a 10 or 5 MHz bandwidth). For "
+      "lte\n"
+      "    or nr, one of qpsk, qam16, qam64, qam256, with no code rate; auto "
+      "is\n"
+      "    qam64. In C the index 0 is bpsk, so a zeroed source given standard "
+      "lte\n"
+      "    or nr sets constellation, to auto or a name. A Synth reads, and a\n"
+      "    record holds, the resolved value, never auto. Set on a live ofdm\n"
+      "    source, the pair stays whole: with code_rate auto, code_rate is "
+      "fixed\n"
+      "    at the value it read; auto returns both halves to auto; beside "
+      "wlan it\n"
+      "    is refused; a pair the table lacks is written and refused when "
+      "the\n"
+      "    source builds (dp_wfm_source_set_constellation). On any other type "
       "it\n"
-      "    read; auto returns both halves to auto; beside wlan it is refused; "
-      "a\n"
-      "    pair the table lacks is written and refused when the source "
-      "builds\n"
-      "    (dp_wfm_source_set_constellation). On any other type it reads back "
-      "what\n"
-      "    was given, auto unless set.\n"
+      "    reads back what was given, auto unless set.\n"
       "    One of ``\"bpsk\"``, ``\"qpsk\"``, ``\"qam16\"``, ``\"qam64\"``, "
-      "``\"auto\"``.\n"
+      "``\"auto\"``,\n"
+      "    ``\"qam256\"``.\n"
       "code_rate : str, default ``\"auto\"``\n"
       "    For type=ofdm: the convolutional code rate, one of 1/2, 2/3, 3/4, "
       "5/6;\n"
@@ -7798,17 +8144,23 @@ static PyTypeObject SegmentType = {
       "window : int, default WFM_WINDOW_UNSET\n"
       "    For type=ofdm: the transition window in samples at the output "
       "rate, 0\n"
-      "    for none, at most 80 times fs over bandwidth (the shortest OFDM\n"
-      "    symbol). Unset (WFM_WINDOW_UNSET, 2**64 - 1) is the 100 ns "
-      "default, 2 *\n"
-      "    fs / bandwidth samples; a scene or a record written from the "
-      "source\n"
-      "    holds that count. A Synth reads that count at its fs, so an unset\n"
-      "    window reads 2, 4 or 8 at 1, 2 or 4 times the bandwidth; at an fs "
-      "with\n"
-      "    no oversampling the read is WFM_WINDOW_UNSET, 2**64 - 1, which "
-      "the\n"
-      "    scene is refused for. What is stored, set and written is what was\n"
+      "    for none. For 802.11, at most 80 times fs over bandwidth (the "
+      "shortest\n"
+      "    OFDM symbol), and unset (WFM_WINDOW_UNSET, 2**64 - 1) is the 100 "
+      "ns\n"
+      "    default, 2 * fs / bandwidth samples; for lte or nr, at most the "
+      "shorter\n"
+      "    cyclic prefix, 144 n_fft / 2048 samples, and unset is none. A "
+      "scene or\n"
+      "    a record written from the source holds the count. A Synth reads "
+      "that\n"
+      "    count at its fs: an unset 802.11 window reads 2, 4 or 8 at 1, 2 or "
+      "4\n"
+      "    times the bandwidth, and at an fs with no oversampling\n"
+      "    WFM_WINDOW_UNSET, 2**64 - 1, which the scene is refused for; an "
+      "unset\n"
+      "    lte or nr window reads 0. What is stored, set and written is what "
+      "was\n"
       "    given.\n"
       "mac : str, default ``\"auto\"``\n"
       "    For type=ofdm: how the caller's octets become the PSDU. none: as "
@@ -7826,15 +8178,71 @@ static PyTypeObject SegmentType = {
       "filled\n"
       "    with noise at the source's noise variance.\n"
       "bandwidth : float, default 20e6\n"
-      "    For type=ofdm: the channel bandwidth in Hz, 20e6, 10e6 or 5e6 for\n"
-      "    802.11a/g/p/j; 0 is 20e6, the default. The segment's fs must be "
-      "an\n"
+      "    For type=ofdm: the channel bandwidth in Hz; 0 is 20e6, the "
+      "default. For\n"
+      "    802.11a/g/p/j, 20e6, 10e6 or 5e6, and the segment's fs must be an\n"
       "    integer multiple of it, at most 128 times it; the multiple is the\n"
-      "    oversampling M, done by a larger transform. Set on a live ofdm "
+      "    oversampling M, done by a larger transform. For lte or nr, a row "
+      "of the\n"
+      "    standard's table (see standard), and fs is n_fft * 15 kHz: unset, "
+      "the\n"
+      "    smallest power-of-two n_fft that holds the carrier (30.72 MHz at "
+      "20\n"
+      "    MHz). Set on a live ofdm source whose rate wlan spells, a "
+      "bandwidth\n"
+      "    other than 20 MHz is refused at once.\n"
+      "standard : str, default ``\"auto\"``\n"
+      "    For type=ofdm: the layout its frames are. auto (the default) is\n"
+      "    802.11's PPDUs. lte (TS 36.211) and nr (TS 38.211, 15 kHz, normal\n"
+      "    prefix) are a continuous downlink carrier, one frame of the data "
       "source\n"
-      "    whose rate wlan spells, a bandwidth other than 20 MHz is refused "
-      "at\n"
-      "    once.\n"
+      "    a 10 ms radio frame of data_bits bits "
+      "(doppler.cellular.Downlink):\n"
+      "    data_len is that count, and another is refused; constellation is "
+      "qpsk,\n"
+      "    qam16, qam64 or qam256, auto qam64; bandwidth picks the resource "
+      "blocks\n"
+      "    from the standard's table, LTE 1.4e6, 3e6, 5e6, 10e6, 15e6 or 20e6 "
+      "(6\n"
+      "    to 100), NR 5e6, 7e6, 10e6 and every 5e6 to 50e6 (25 to 270); fs "
+      "is\n"
+      "    n_fft * 15 kHz, n_fft a multiple of 128 holding them, and unset it "
+      "is\n"
+      "    the smallest power of two that does (30.72 MHz at 20 MHz); window "
+      "unset\n"
+      "    is none. Refused beside wlan, a code_rate other than 1/2,\n"
+      "    scrambler_init, a mac other than none, mac_header, gap and bpsk:\n"
+      "    code_rate 1/2 and mac none are 0, which a C source that skipped "
+      "the\n"
+      "    defaults holds, so they read as not given, and a record omits "
+      "them.\n"
+      "    With no data source it sends one radio frame of the PN15 "
+      "m-sequence.\n"
+      "    Set on a live ofdm source, moving to lte or nr returns code_rate "
+      "to\n"
+      "    auto (the carrier is uncoded), and moving back to auto is refused "
+      "while\n"
+      "    the constellation is given without a code_rate\n"
+      "    (dp_wfm_source_set_standard).\n"
+      "    One of ``\"auto\"``, ``\"lte\"``, ``\"nr\"``.\n"
+      "cell_id : int, default 0\n"
+      "    For type=ofdm with standard lte or nr: N_ID^cell, LTE 0 to 503, NR "
+      "0 to\n"
+      "    1007; it selects the reference signal and the primary sync "
+      "signal's\n"
+      "    root. Refused on any other source but 0.\n"
+      "control_symbols : int, default 0\n"
+      "    For type=ofdm with standard lte or nr: OFDM symbols of control "
+      "region\n"
+      "    at the start of each subframe (LTE) or slot (NR), 1 to 3, or 2 to "
+      "4 for\n"
+      "    LTE at 10 resource blocks or fewer (TS 36.211 Table 6.7-1), "
+      "carried as\n"
+      "    QPSK stand-ins; 0 (the default) is LTE's 2 or NR's 1. A Synth "
+      "reads,\n"
+      "    and a record holds, the resolved value, never 0. Refused on any "
+      "other\n"
+      "    source but 0.\n"
       "mac_header : bytes | None, default None\n"
       "    For type=ofdm with mac=data: the MAC header, 24 or 30 octets (a "
       "data\n"
@@ -9088,6 +9496,9 @@ static const char *const _Composer_src_keys[] = { "type",
                                                   "mac",
                                                   "gap",
                                                   "bandwidth",
+                                                  "standard",
+                                                  "cell_id",
+                                                  "control_symbols",
                                                   "mac_header",
                                                   NULL };
 

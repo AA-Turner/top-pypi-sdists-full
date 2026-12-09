@@ -121,6 +121,8 @@ def is_item_finder_search_available(session: Session) -> bool:
     Also gated on spy.options.compatibility >= 203. An untyped ItemFinder search returns fewer types than legacy
     search by default so this would be considered a breaking behavior change.
 
+    Also gated on a server whose FixedListSearch leaves out missing IDs; see is_fixed_list_search_lenient().
+
     Returns
     -------
     True if ItemFinder search should be used.
@@ -132,7 +134,21 @@ def is_item_finder_search_available(session: Session) -> bool:
     if session.options.wants_compatibility_with(ITEM_FINDER_SPY_VERSION - 1):
         return False
 
-    return is_user_in_early_access(session)
+    # Checked after Early Access, which is False when not logged in, because reading the server version requires a
+    # login.
+    return is_user_in_early_access(session) and is_fixed_list_search_lenient(session)
+
+
+def is_fixed_list_search_lenient(session: Session) -> bool:
+    """
+    Check if an ItemFinder FixedListSearch leaves out IDs that do not exist. Earlier servers fail the whole request
+    instead, which would break SPy's lookup by ID whenever a query names a deleted item.
+
+    Returns
+    -------
+    True if the server leaves out missing IDs from a FixedListSearch.
+    """
+    return _version.is_server_version_at_least(66, 250, session=session)
 
 
 def are_capsule_color_properties_a_list(workstep_version: int) -> bool:

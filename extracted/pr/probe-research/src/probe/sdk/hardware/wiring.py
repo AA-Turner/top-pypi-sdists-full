@@ -12,6 +12,7 @@ import os
 import socket
 import weakref
 
+from probe.sdk import errors
 from probe.sdk.hardware.grid import HW_STEP_SECONDS
 from probe.sdk.hardware.mappings import MappingPack
 from probe.sdk.hardware.hardware import HwMonitor, elect_leader
@@ -19,6 +20,7 @@ from probe.sdk.hardware.resources.gpu import open_gpu_resource
 from probe.sdk.hardware.resources.openmetrics import OpenMetricsResource
 from probe.sdk.hardware.resources.system import SystemResource
 from probe.sdk.routes import WriteOp, path_for
+from probe.sdk.run.files.record_route import OLD_RECORD_PATH, ask_record_route
 
 logger = logging.getLogger(__name__)
 
@@ -121,12 +123,21 @@ def _write_to_run(client, method: str, path: str, body: dict) -> bool:
 
     Sync: direct, ``durable=False`` (nothing drains a sync client's journal mid-run, so a queued point
     would reach no chart until `finish()`); the old collision stays (a 503 the SDK retries or spools).
-    The collector stops before `finish()` drains; the inventory thread may not.
+    A send Probe did not take (unreachable, 5xx) is queued as the async rail's is, so an outage longer
+    than the collector's memory buffer loses nothing (outbox T9.18). The collector stops before
+    `finish()` drains; the inventory thread may not.
 
-    Raises if the write could not be made at all; the caller's buffer or ``except`` owns that."""
+    Raises if the write could not be made at all (a refusal); the caller's buffer or ``except`` owns that."""
     if client.async_writes:
         return client._enqueue_best_effort(method, path, body)
-    client.write(method, path, body, durable=False)
+    try:
+        client.write(method, path, body, durable=False)
+    except errors.RosError as exc:
+        from probe.sdk.delivery.sender.resend_rule import is_queueable
+
+        if not is_queueable(exc):
+            raise
+        return client._enqueue_best_effort(method, path, body)
     return True
 
 
@@ -257,21 +268,28 @@ def _current_env_ref(env_ref) -> str | None:
 
 
 def publish_inventory(client, *, run_id: str, env_ref, inventory: dict) -> None:
-    """Mint a minimal execution record with the hardware inventory, only if the run has no env_ref yet
+    """Record a minimal execution record with the hardware inventory, only if the run has no env_ref yet
     (a real snapshot's record, which already carries `hardware`, is never clobbered). ``env_ref`` is the
     run's current env_ref or a zero-argument callable returning it.
 
-    The record POST stays direct (content-addressed, names no run; the PATCH needs the SERVER-computed
-    hash). The PATCH goes through `_write_to_run`: queued behind the run's writes under async (plan 0.3)."""
+    One write to the run's record route (T9.11), marked a fallback: the server sets env_ref only on a run that
+    has none, so a snapshot's record queued or sent around it wins whichever lands first. Async: queued behind
+    the run's writes (`_write_to_run`, plan 0.3). Sync: sent now, and queued if Probe does not answer. A server
+    without the route (review of #6875, B1): the record POSTed at the old door, then the env_ref PATCH."""
     if not inventory:
         return
     if _current_env_ref(env_ref):
         logger.debug("hw: run %s already has env_ref; inventory mint skipped", run_id)
         return
-    record = client.send(
-        "POST", "/v1/execution-records", {"hardware": inventory}, durable=False
-    )
-    content_hash = (record or {}).get("content_hash")
-    # Re-checked before queueing: a snapshot() that pinned while the record was in flight must win.
-    if content_hash and not _current_env_ref(env_ref):
-        _write_to_run(client, "PATCH", path_for(WriteOp.RUN_PATCH, run_id), {"env_ref": content_hash})
+    if ask_record_route(client) is False:
+        record = client.send("POST", OLD_RECORD_PATH, {"hardware": inventory}, durable=False)
+        content_hash = (record or {}).get("content_hash")
+        # Re-checked before queueing: a snapshot() that pinned while the record was in flight must win.
+        if content_hash and not _current_env_ref(env_ref):
+            _write_to_run(client, "PATCH", path_for(WriteOp.RUN_PATCH, run_id), {"env_ref": content_hash})
+        return
+    body = {"hardware": inventory, "is_fallback": True}
+    if client.async_writes:
+        _write_to_run(client, "POST", path_for(WriteOp.EXECUTION_RECORD, run_id), body)
+    else:  # queued when Probe does not answer, never holding the run's close (as `durable=False` did before)
+        client.write("POST", path_for(WriteOp.EXECUTION_RECORD, run_id), body, blocking=False)

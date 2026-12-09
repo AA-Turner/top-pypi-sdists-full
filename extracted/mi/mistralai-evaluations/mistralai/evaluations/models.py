@@ -19,6 +19,7 @@ from mistralai.evaluations.api_models import GoalResult, RunStatus
 from mistralai.evaluations.display import Level, Mode, show_run
 from mistralai.evaluations.display_format import Display, EvaluatorFormatting
 from mistralai.evaluations.goal import STATISTIC_GOAL_METRICS, GoalSpec, check_statistic_goal_metric
+from mistralai.evaluations.redaction import Redaction
 from mistralai.evaluations.run_metrics import (
     Direction,
     DirectionName,
@@ -763,6 +764,10 @@ class EvaluationRun(_EvaluationRunConfig):
     # last such error: a local run where every generation failed this way measured nothing.
     _auth_failed_generations: int = PrivateAttr(default=0)
     _auth_failure: str | None = PrivateAttr(default=None)
+    # What the run keeps local, and the ID it gave each record in AI Studio (in ``output_records``
+    # order): a retry of a run that kept fields local selects its failed records by these IDs.
+    _redaction: Redaction | None = PrivateAttr(default=None)
+    _record_ids: list[str] = PrivateAttr(default_factory=list)
 
     @computed_field  # type: ignore[prop-decorator]
     @property

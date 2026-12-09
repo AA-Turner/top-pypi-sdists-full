@@ -42,8 +42,10 @@ from bitfab.mock_override import (
     normalize_mock_overrides,
 )
 from bitfab.notion_sandbox import NOTION_SANDBOX_NAME
+from bitfab.patch_points import check_sandboxes
 from bitfab.postgres_calls import install as install_postgres_interception
 from bitfab.postgres_calls import postgres_live_sandbox
+from bitfab.recorded_placeholders import recorded_placeholder_hint
 from bitfab.replay_branch import DbBranchOptions
 from bitfab.replay_heartbeat import replay_heartbeat
 from bitfab.replay_interrupt import (
@@ -65,6 +67,7 @@ from bitfab.sandbox import (
     SandboxSession,
     SandboxStartCtx,
     SandboxStoreBinding,
+    is_sandbox_off,
 )
 from bitfab.sandbox_modes import (
     SandboxModeSetting,
@@ -74,6 +77,8 @@ from bitfab.sandbox_modes import (
     replay_sandbox_settings,
     resolve_sandboxes,
     sandbox_recording_of,
+    sandboxes_for_trace,
+    sandboxes_named_by_replay,
 )
 from bitfab.sandbox_stores import read_sandbox_store_state, write_sandbox_stores
 from bitfab.selective_replay import (
@@ -276,6 +281,16 @@ class ProcessLauncher(Protocol):
         carried_over_items: list[ReplayItem] = ...,
         db_branch: DbBranchOptions | bool | None = ...,
     ) -> list[ReplayItem]: ...
+
+
+def _sandboxes_for_replay(
+    sandboxes: Sequence[Sandbox] | None,
+    service_settings: Mapping[str, Any] | None,
+) -> list[Sandbox]:
+    resolved = resolve_sandboxes(sandboxes, service_settings)
+    install_service_hooks_for_sandboxes(resolved)
+    check_sandboxes(sandbox.name for sandbox in resolved if not is_sandbox_off(sandbox))
+    return resolved
 
 
 def _resolve_concurrency(
@@ -1271,9 +1286,8 @@ def replay(
             already has a name keeps it. Requires ``experiment_group_id``.
         baseline_experiment_id: Optional UUID of an earlier experiment to
             compare this run against. When set, the run's summary measures
-            against that experiment instead of the first finished experiment
-            in its group or the original traces. The server refuses an
-            experiment outside your organization.
+            against that experiment instead of the original traces. The
+            server refuses an experiment outside your organization.
         skip_experiment_group: Runs without an experiment group, for scripts
             and schedules whose runs should not be grouped. Cannot be combined
             with ``experiment_group_id`` or ``experiment_group_name``.
@@ -1559,7 +1573,7 @@ def replay(
     listed_sandboxes, service_settings = replay_sandbox_settings(
         getattr(client, "_sandboxes", None), sandboxes, sandbox_modes
     )
-    resolved_sandboxes = resolve_sandboxes(listed_sandboxes, service_settings)
+    resolved_sandboxes = _sandboxes_for_replay(listed_sandboxes, service_settings)
     db_branch = _with_postgres_sandbox(
         db_branch,
         service_settings,
@@ -1802,6 +1816,7 @@ def replay(
                     carried_over_items=carried_over_items,
                     experimental_selective_replay=experimental_selective_replay,
                     sandboxes=resolved_sandboxes,
+                    named_sandboxes=sandboxes_named_by_replay(sandboxes, sandbox_modes),
                 )
             )
         reported_items = [*carried_over_items, *result_items]
@@ -2472,7 +2487,8 @@ def execute_replay_item(
             replayed_trace_id=replayed_trace_id,
             dry_run=dry_run,
             attempt=attempt,
-            sandboxes=resolve_sandboxes(listed_sandboxes, service_settings),
+            sandboxes=_sandboxes_for_replay(listed_sandboxes, service_settings),
+            named_sandboxes=sandboxes_named_by_replay(sandboxes, sandbox_modes),
         )
     )
     if not dry_run:
@@ -2698,6 +2714,7 @@ async def _run_replay_async(
     carried_over_items: list[ReplayItem] | None = None,
     experimental_selective_replay: SelectiveReplayOptions | None = None,
     sandboxes: list[Sandbox] | None = None,
+    named_sandboxes: frozenset[str] = frozenset(),
 ) -> list[ReplayItem]:
     """Process all replay items concurrently using asyncio.gather."""
     _validate_max_concurrency(max_concurrency)
@@ -2884,6 +2901,7 @@ async def _run_replay_async(
                 attempt=attempt,
                 experimental_selective_replay=experimental_selective_replay,
                 sandboxes=sandboxes,
+                named_sandboxes=named_sandboxes,
             )
             await report_finish(result[0], result[1], replayed_trace_id, attempt)
             return result
@@ -2924,6 +2942,7 @@ async def _process_item_async(
     attempt: int = 0,
     experimental_selective_replay: SelectiveReplayOptions | None = None,
     sandboxes: list[Sandbox] | None = None,
+    named_sandboxes: frozenset[str] = frozenset(),
 ) -> tuple[ReplayItem, bool]:
     """Fetch span data and execute a single replay item.
 
@@ -3027,6 +3046,9 @@ async def _process_item_async(
             replay_view=True,
         )
         item_data = _with_inline_input(_extract_span_data(span), server_item)
+        sandboxes = sandboxes_for_trace(
+            sandboxes, item_data.get("sandboxRecording"), named_sandboxes
+        )
         refuse_unrecorded_modes(item_data.get("sandboxRecording"), sandboxes)
 
         # Fetch the span tree whenever it's needed: the "all"/"marked" base
@@ -3503,6 +3525,22 @@ def _recorded_span_loader(
     return load
 
 
+def _item_error_message(
+    item_error: BaseException | None,
+    fn_error: BaseException | None,
+    fn: Callable,
+    args: Sequence[Any],
+    kwargs: Mapping[str, Any],
+) -> str | None:
+    if item_error is None:
+        return None
+    message = describe_error(item_error)
+    if fn_error is None:
+        return message
+    hint = recorded_placeholder_hint(fn, args, kwargs)
+    return message if hint is None else f"{message} ({hint})"
+
+
 async def _execute_item_async(
     item: dict[str, Any],
     fn: Callable,
@@ -3702,7 +3740,7 @@ async def _execute_item_async(
         input=reported_input,
         result=fn_result,
         original_output=item.get("output"),
-        error=describe_error(item_error) if item_error is not None else None,
+        error=_item_error_message(item_error, fn_error, fn, args, kwargs),
         trace_error=fn_error,
         replay_error=replay_error,
         duration_ms=replay_duration_ms,

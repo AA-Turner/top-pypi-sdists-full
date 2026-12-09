@@ -79,7 +79,8 @@ public:
 
 #define AMPL_CALL_CPP(x) \
   do{ \
-    AMPL_ERRORINFO *call = (x); \
+    AMPL_ErrorInfoHandle callHandle_((x)); \
+    AMPL_ERRORINFO *call = callHandle_.get(); \
     if (call) { \
     switch (AMPL_ErrorInfoGetError(call)) { \
     case AMPL_INFEASIBILITY_EXCEPTION: \

@@ -52,8 +52,8 @@ class SAXVSM(UnivariateClassifierMixin, BaseEstimator):
         - 'normal': Bin edges are quantiles from a standard normal distribution
 
     numerosity_reduction : bool (default = True)
-        If True, delete sample-wise all but one occurence of back to back
-        identical occurences of the same words.
+        If True, delete sample-wise all but one occurrence of back to back
+        identical occurrences of the same words.
 
     window_step : int or float (default = 1)
         Step of the sliding window. If float, it represents the percentage of
@@ -61,10 +61,10 @@ class SAXVSM(UnivariateClassifierMixin, BaseEstimator):
         sliding window will be computed as
         ``ceil(window_step * n_timestamps)``.
 
-    threshold_std: float (default = 0.01)
+    threshold_std : int, float or None (default = 0.01)
         Threshold used to determine whether a subsequence is standardized.
         Subsequences whose standard deviations are lower than this threshold
-        are not standardized.
+        are not standardized. If None, all the subsequences are standardized.
 
     norm_mean : bool (default = True)
         If True, center each subseries before scaling.
@@ -196,6 +196,12 @@ class SAXVSM(UnivariateClassifierMixin, BaseEstimator):
             overlapping=self.overlapping,
             alphabet=self.alphabet,
         )
+        # Resolve float sizes with the length of the training series, so that
+        # test series of another length are cut into words of the same size.
+        window_size, word_size, window_step, _ = bow._check_params(X.shape[1])
+        bow.set_params(
+            window_size=window_size, word_size=word_size, window_step=window_step
+        )
         X_bow = bow.fit_transform(X)
 
         X_class = [' '.join(X_bow[y_ind == classe]) for classe in range(n_classes)]
@@ -232,7 +238,7 @@ class SAXVSM(UnivariateClassifierMixin, BaseEstimator):
         Returns
         -------
         X : array-like, shape (n_samples, n_classes)
-            osine similarity between the document-term matrix and X.
+            Cosine similarity between the document-term matrix and X.
 
         """
         check_is_fitted(self, ['vocabulary_', 'tfidf_', 'idf_', '_tfidf', 'classes_'])

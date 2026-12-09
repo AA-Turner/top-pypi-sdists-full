@@ -1,6 +1,6 @@
+from rich.console import Console
 from polylith_cli.polylith import check
 from polylith_cli.polylith.reporting import theme
-from rich.console import Console
 
 def print_brick_imports(diff: dict) -> None:
     brick_imports = diff['brick_imports']

@@ -59,6 +59,7 @@ import {
   changesList,
   dirname,
   ext,
+  groupHead,
   keyMove,
   revealPages,
   shownDirs,
@@ -95,6 +96,11 @@ const state = {
   // Listed because only a version says the chat changed them (a task's, a
   // command's), with when it last set out to.
   kept: /** @type {Map<string, number>} */ (new Map()),
+  // The message each of the chat's files was last changed in: its group.
+  turns: /** @type {Map<string, import('./files-list.js').Turn>} */ (new Map()),
+  // Message groups the user folded or unfolded, by heading (the rest: the
+  // newest open). The chat's own: another chat starts afresh.
+  groupOpen: /** @type {Map<string, boolean>} */ (new Map()),
   // Per-path edit counter — busts the browser's in-page image cache only when
   // the agent actually touched the file. First opens use the bare URL, so the
   // HTTP cache (revalidated via the server's ETag/no-cache) does its job.
@@ -541,6 +547,8 @@ async function fetchChanges() {
   let paths = [...state.touched].slice(-MAX_TOUCHED);
   let kept = [];
   let byTask = [];
+  /** @type {[string, import('./files-list.js').Turn][]} */
+  let turns = [];
   if (originals.originalsOn()) {
     // What a task or a shell command changed is the chat's too: listed like
     // what its file tools wrote (a task's marked). Asked anew, as neither
@@ -553,16 +561,18 @@ async function fetchChanges() {
       state.touched.has(touchKey(p)) || (!!root && state.touched.has(`${root}/${p}`));
     kept = [...originals.keptPaths(entries, root)].filter(([p]) => !own(p));
     byTask = originals.taskPaths(entries, root).filter((p) => !own(p));
+    turns = [...originals.lastTurns(entries, root)];
     paths = [...kept.map(([p]) => p), ...paths].slice(-MAX_TOUCHED);
   }
   const changes = await api.workspaceChanges({ agent: store.agent, paths });
-  return { ...changes, kept, byTask };
+  return { ...changes, kept, byTask, turns };
 }
 
 /** Take a change list as what the viewer knows of diffs. */
 function applyChangeMap(changes) {
   state.kept = new Map(changes.kept);
   state.byTask = new Set(changes.byTask);
+  state.turns = new Map(changes.turns);
   state.git = changes.git;
   state.uncounted = !!changes.uncounted;
   state.head = !!changes.head;
@@ -585,6 +595,9 @@ function updateStat() {
 let _mapSeq = 0;
 let _mapBusy = false; // an ask is out: what wants another waits for it
 let _mapAgain = false;
+// Whose change map an answer is: the chat's too, as a change list is one chat's
+// files (`viewingScope` leaves the chat out on purpose).
+const mapScope = () => `${store.sessionId}|${viewingScope()}`;
 async function refreshChangeMap() {
   if (_mapBusy) {
     _mapAgain = true;
@@ -595,15 +608,15 @@ async function refreshChangeMap() {
     do {
       _mapAgain = false;
       const seq = ++_mapSeq;
-      const scope = viewingScope();
+      const scope = mapScope();
       let changes;
       try {
         changes = await fetchChanges();
       } catch {
         continue; // the map stays as it was: at worst a tab missing, as before
       }
-      // A newer ask, another agent or folder, or the Changes tab took over.
-      if (seq !== _mapSeq || scope !== viewingScope() || state.mode === 'changes') continue;
+      // A newer ask, another chat, agent or folder, or the Changes tab took over.
+      if (seq !== _mapSeq || scope !== mapScope() || state.mode === 'changes') continue;
       applyChangeMap(changes);
     } while (_mapAgain);
   } finally {
@@ -617,6 +630,7 @@ function clearList() {
   state.changes = new Map();
   state.byTask = new Set();
   state.kept = new Map();
+  state.turns = new Map();
   state.git = false;
   state.uncounted = false;
   state.head = false;
@@ -1022,6 +1036,8 @@ function listView(pinned, focused) {
     active,
     written: (p) => Math.max(rank.get(touchKey(p)) ?? -1, rank.get(`${root}/${p}`) ?? -1),
     keptAt: (p) => state.kept.get(p) ?? 0,
+    turnOf: (p) => state.turns.get(p) ?? null,
+    groupOpen: state.groupOpen,
   });
   return { kind: 'changes', ...list, stop: tabStop(list.rows, { pinned, focused }) };
 }
@@ -1029,7 +1045,12 @@ function listView(pinned, focused) {
 /** A row's click, and Enter. @param {import('./files-list.js').Row} row */
 function activate(row) {
   const { entry } = row;
-  if (!entry.is_dir) {
+  if (row.group) {
+    // A filter shows every group: a fold now would only show once it's cleared.
+    if (state.filter) return;
+    state.groupOpen.set(row.head, !row.open);
+    drawList();
+  } else if (!entry.is_dir) {
     // From the change list a file opens on what changed; browsing, on itself.
     void openFile(entry.path, { view: row.depth < 0 ? 'diff' : 'file' });
     // Narrow, the file covers the list and the row the keyboard was on: the
@@ -1290,6 +1311,9 @@ function leaveViewer() {
   // A file still looking up its versions is named by its open, not yet viewed.
   const path = fileViewing()?.path ?? state.opening?.path;
   const guest = viewedGuest()?.key;
+  // Back on the list, the file's message group is open: its row is there.
+  const turn = path ? state.turns.get(path) : null;
+  if (turn) state.groupOpen.set(groupHead(turn), true);
   closeViewer();
   if (!focusGone()) return;
   if (guest) {
@@ -1471,6 +1495,8 @@ function syncViewerViews() {
 const chromeEl = (id) =>
   /** @type {HTMLElement} */ (els.viewerChrome.querySelector(`#${CSS.escape(id)}`));
 const downloadLink = () => /** @type {HTMLAnchorElement} */ (chromeEl('files-download'));
+/** The chrome as last drawn: the "⋯" menu reads the picked version's download. @type {import('./viewer/viewer-chrome.js').Chrome | null} */
+let _chrome = null;
 
 /**
  * Draw the viewer's header and version bar from the state: all of it, every
@@ -1480,7 +1506,7 @@ const downloadLink = () => /** @type {HTMLAnchorElement} */ (chromeEl('files-dow
 function renderChrome() {
   const v = fileViewing();
   originals.syncOriginals(v);
-  const chrome = viewerChrome({
+  const chrome = (_chrome = viewerChrome({
     viewing: state.viewing,
     path: state.opening?.path ?? null,
     change: v ? (state.changes.get(v.path) ?? null) : null,
@@ -1489,7 +1515,7 @@ function renderChrome() {
     table: state.table,
     rawUrl: (path) => api.workspaceRawUrl({ agent: store.agent, path, download: true }),
     versionUrl: originals.versionUrl,
-  });
+  }));
   drawViewerChrome(els.viewerChrome, chrome, chromeActions);
 }
 
@@ -1833,9 +1859,10 @@ function maybeReloadViewing(touchedPath) {
 }
 
 /**
- * "⋯": what the header has no room for — a narrow panel folds the source
- * toggle, line wrap, attach, download, copy and expand into it (CSS decides when) — then
- * the file's place: show it in the tree, copy its path.
+ * "⋯": what the header doesn't draw — the change / whole file switch, the
+ * source toggle, line wrap, attach, download and copy, and on a narrow panel
+ * expand and the versions too (CSS decides when) — then the file's place:
+ * show it in the tree, copy its path.
  * @param {HTMLElement} anchor
  */
 function openMore(anchor) {
@@ -1844,11 +1871,23 @@ function openMore(anchor) {
   // Folded away by the container query — not merely off for this file.
   const folded = (/** @type {string} */ id) => {
     const b = chromeEl(id);
-    return !b.classList.contains('lv-hidden') && !b.getClientRects().length;
+    return !!b && !b.classList.contains('lv-hidden') && !b.getClientRects().length;
   };
   const f = fileViewing();
   /** @type {(import('../ui/menu.js').MenuItem | null)[]} */
   const items = [];
+  if (f && folded('files-diff-toggle')) {
+    const diff = f.view === 'diff';
+    items.push({
+      label: t(diff ? 'files.showWhole' : 'files.showChanges'),
+      icon: icon(diff ? 'file-text' : 'file-diff', { size: 15 }),
+      // The item went with the menu: "⋯" takes the keyboard, to switch back from.
+      onSelect: () => {
+        chromeActions.toggleDiff();
+        if (focusGone()) anchor.focus();
+      },
+    });
+  }
   if (f && folded('files-md-toggle')) {
     items.push({
       label: t(f.raw ? 'files.rendered' : 'files.raw'),
@@ -1869,6 +1908,15 @@ function openMore(anchor) {
   }
   if (folded('files-download')) {
     items.push({ label: t('files.download'), icon: icon('download', { size: 15 }), onSelect: () => downloadLink().click() });
+  }
+  // The picked version's own download, when it kept content.
+  const version = _chrome?.bar?.download;
+  if (version) {
+    items.push({
+      label: t('files.downloadVersion'),
+      icon: icon('download', { size: 15 }),
+      onSelect: () => Object.assign(document.createElement('a'), { href: version, download: '' }).click(),
+    });
   }
   if (folded('files-copy')) {
     items.push({ label: t('files.copyContent'), icon: icon('copy', { size: 15 }), onSelect: chromeActions.copy });
@@ -2190,6 +2238,8 @@ export function initFiles() {
     state.touched.clear();
     state.byTask = new Set();
     state.kept = new Map();
+    state.turns = new Map();
+    state.groupOpen = new Map();
     state.revs.clear();
     clearUnseen();
     state.entries = state.entries.filter((e) => !e.touched);
@@ -2267,10 +2317,10 @@ export function initFiles() {
     // The change map decides whether there is a diff to open on: a panel
     // that was closed may not have it yet.
     if (view === 'diff' && !state.changes.has(path)) {
-      const scope = viewingScope();
+      const scope = mapScope();
       try {
         const changes = await fetchChanges();
-        if (scope === viewingScope()) applyChangeMap(changes);
+        if (scope === mapScope()) applyChangeMap(changes);
       } catch {
         /* opens on what is known */
       }

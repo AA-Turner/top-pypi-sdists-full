@@ -15607,8 +15607,8 @@ class PnpmWorkspaceYaml(
         :param allow_non_applied_patches: (experimental) When true, installation won't fail if some of the patches from the "patchedDependencies" field were not applied.
         :param allow_unused_patches: (experimental) When true, installation won't fail if some of the patches from the "patchedDependencies" field were not applied. (Previously named "allowNonAppliedPatches")
         :param audit: 
-        :param audit_config: 
-        :param audit_level: (experimental) Controls the level of issues reported by ``pnpm audit``. When set to 'low', all vulnerabilities are reported. When set to 'moderate', 'high', or 'critical', only vulnerabilities with that severity or higher are reported.
+        :param audit_config: (experimental) Configures pnpm audit. Deprecated: pnpm 13 will not read this setting; use audit instead. pnpm v12.28.0 warns when it is set.
+        :param audit_level: (experimental) Controls the level of issues reported by ``pnpm audit``. When set to 'low', all vulnerabilities are reported. When set to 'moderate', 'high', or 'critical', only vulnerabilities with that severity or higher are reported. Deprecated: pnpm 13 will not read this setting; use audit.level instead. pnpm v12.28.0 warns when it is set.
         :param auto_dedupe: (experimental) When set to true, pnpm install and pnpm add deduplicate compatible dependency versions during installation. If a dependency appears at multiple versions and one version satisfies every range in the workspace, pnpm picks that version for all of them. Frozen installs (--frozen-lockfile) leave the lockfile unchanged; deduplication only runs when the lockfile is being written. Added in pnpm v12.6.0.
         :param auto_install_peers: (experimental) When true, any missing non-optional peer dependencies are automatically installed.
         :param auto_install_peers_from_highest_match: (experimental) When set to true, pnpm joins conflicting peer dependency ranges with || and installs the highest version that satisfies any of them. For example, if one dependency requires react@^16.0.0 and another requires react@^17.0.0, pnpm installs the highest react@17. Only semver ranges can be joined; conflicting paths, aliases, or tags leave the peer dependency missing, and identical non-semver specifiers are preserved.
@@ -15620,13 +15620,13 @@ class PnpmWorkspaceYaml(
         :param cargo: (experimental) Cargo (Rust) dependencies support: when enabled, ``pnpm install`` resolves and installs the workspace's Cargo dependencies next to the npm packages. Multi-ecosystem support is experimental. Added in: v12.4.0 (pnpm v12 only).
         :param catalog: (experimental) Define dependency version ranges as reusable constants, for later reference in package.json files. This (singular) field creates a catalog named default. The packages may also be nested under catalog.entries to configure cleanup and pnpm add behavior alongside them; without entries, a key named unused refers to a package.
         :param catalog_mode: (experimental) Controlling if and how dependencies are added to the default catalog. When the catalog field uses the object form and sets catalog.mode, catalog.mode wins.
-        :param catalog_prune: (experimental) When set to true, pnpm will remove unused catalog entries during installation. ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting.
+        :param catalog_prune: (experimental) When set to true, pnpm will remove unused catalog entries during installation. ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting. Deprecated: pnpm 13 will not read this setting; use catalog.unused instead. pnpm v12.28.0 warns when it is set.
         :param catalogs: (experimental) Define arbitrarily named catalogs.
         :param cert: (experimental) A client certificate to pass when accessing the registry.
         :param changed_files_ignore_pattern: (experimental) Glob patterns of changed files to ignore when filtering for the projects changed since a commit or branch.
         :param child_concurrency: (experimental) The maximum number of child processes to allocate simultaneously to build node_modules.
         :param ci: (experimental) Explicitly tells pnpm whether the current environment is a Continuous Integration system, overriding pnpm's automatic CI detection. Added in pnpm v10.12.1.
-        :param cleanup_unused_catalogs: (experimental) When set to ``true``, pnpm will remove unused catalog entries during installation.
+        :param cleanup_unused_catalogs: (experimental) When set to ``true``, pnpm will remove unused catalog entries during installation. Deprecated: pnpm 13 will not read this setting; use catalog.unused instead. pnpm v12.28.0 warns when it is set.
         :param color: (experimental) Controls colors in the output.
         :param concurrency_groups: (experimental) Machine-wide concurrency limits for named groups of tasks (assigned via ``tasks.<name>.concurrencyGroup``). At most the given number of tasks in a group run at once across pnpm processes sharing the same stateDir, including pnpm pipeline. A missing or zero group limit does not restrict execution. Added in pnpm v12.5.0.
         :param config_dependencies: (experimental) Config dependencies allow you to share and centralize configuration files, settings, and hooks across multiple projects. They are installed before all regular dependencies ('dependencies', 'devDependencies', 'optionalDependencies'), making them ideal for setting up custom hooks, patches, and catalog entries.
@@ -15634,13 +15634,13 @@ class PnpmWorkspaceYaml(
         :param dangerously_allow_all_builds: (experimental) If set to true, all build scripts (e.g. preinstall, install, postinstall) from dependencies will run automatically, without requiring approval.
         :param dedupe_direct_deps: (experimental) When set to true, dependencies that are already symlinked to the root node_modules directory of the workspace will not be symlinked to subproject node_modules directories.
         :param dedupe_injected_deps: (experimental) When this setting is enabled, dependencies that are injected will be symlinked from the workspace whenever possible.
-        :param dedupe_peer_dependents: (experimental) When this setting is set to true, packages with peer dependencies will be deduplicated after peers resolution.
-        :param dedupe_peers: (experimental) When enabled, peer dependency suffixes use version-only identifiers (``name@version``) instead of full dep paths, eliminating nested suffixes like ``(foo@1.0.0(bar@2.0.0))``. This dramatically reduces the number of package instances in projects with many recursive peer dependencies.
+        :param dedupe_peer_dependents: (experimental) When this setting is set to true, packages with peer dependencies will be deduplicated after peers resolution. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
+        :param dedupe_peers: (experimental) When enabled, peer dependency suffixes use version-only identifiers (``name@version``) instead of full dep paths, eliminating nested suffixes like ``(foo@1.0.0(bar@2.0.0))``. This dramatically reduces the number of package instances in projects with many recursive peer dependencies. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param deploy_all_files: (experimental) When deploying a package or installing a local package, all files of the package are copied.
         :param disallow_workspace_cycles: (experimental) When set to true, installation will fail if the workspace has cycles.
         :param dlx_cache_max_age: (experimental) The time in minutes after which dlx cache expires.
         :param embed_readme: (experimental) UNDOCUMENTED. When ``true``, ``pnpm publish`` writes the README file's content into the published package.json (the ``readme`` field), so registries such as npmjs.com render the package's README. Added in pnpm 6.28.0; pnpm does not embed the README unless this is enabled. It also won't override a ``readme`` field already set in the package.json
-        :param enable_global_virtual_store: (experimental) When enabled, node_modules contains only symlinks to a central virtual store, rather than to node_modules/.pnpm.
+        :param enable_global_virtual_store: (experimental) When enabled, node_modules contains only symlinks to a central virtual store, rather than to node_modules/.pnpm. Deprecated: pnpm 13 will not read this setting; use virtualStoreType: global instead. pnpm v12.28.0 warns when it is set.
         :param enable_modules_dir: (experimental) When false, pnpm will not write any files to the modules directory (node_modules).
         :param enable_pre_post_scripts: (experimental) When true, pnpm will run any pre/post scripts automatically.
         :param engine_strict: (experimental) If this is enabled, pnpm will not install any package that claims to not be compatible with the current Node version.
@@ -15675,7 +15675,7 @@ class PnpmWorkspaceYaml(
         :param ignore_compatibility_db: (experimental) During installation the dependencies of some packages are automatically patched. If you want to disable this, set this config to false.
         :param ignored_built_dependencies: (experimental) A list of package names that should not be built during installation.
         :param ignore_dep_scripts: (experimental) Do not execute any scripts of the installed packages. Scripts of the projects are executed.
-        :param ignored_optional_dependencies: (experimental) A list of optional dependencies that the install should be skipped.
+        :param ignored_optional_dependencies: (experimental) A list of optional dependencies that the install should be skipped. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param ignore_patch_failures: (experimental) Default is undefined. Errors out when a patch with an exact version or version range fails. Ignores failures from name-only patches. When true, prints a warning instead of failing when any patch cannot be applied. When false, errors out for any patch failure. Default: undefined. Errors out when a patch with an exact version or version range fails. Ignores failures from name-only patches. When true, prints a warning instead of failing when any patch cannot be applied. When false, errors out for any patch failure.
         :param ignore_pnpmfile: (experimental) .pnpmfile.cjs will be ignored. Useful together with --ignore-scripts when you want to make sure that no script gets executed during install.
         :param ignore_scripts: (experimental) Do not execute any scripts defined in the project package.json and its dependencies.
@@ -15704,15 +15704,15 @@ class PnpmWorkspaceYaml(
         :param minimum_release_age_strict: (experimental) Controls how pnpm behaves when no version of a dependency satisfies the minimumReleaseAge constraint within the requested range. https://pnpm.io/settings#minimumreleaseagestrict
         :param modules_cache_max_age: (experimental) The time in minutes after which orphan packages from the modules directory should be removed.
         :param modules_dir: (experimental) The directory in which dependencies will be installed (instead of node_modules).
-        :param named_registries: (experimental) Defines named registry aliases that can be used as a prefix when installing packages, e.g. ``pnpm add work:@corp/lib@^2.0.0`` resolves ``@corp/lib@^2.0.0`` against the configured URL. Built-in aliases ``gh:`` (https://npm.pkg.github.com/) and ``npmjs:`` (https://registry.npmjs.org/) work without any configuration and can be overridden. An alias must start with a letter and contain only letters, digits, ``.``, ``_``, and ``-``. Added in pnpm 11.1.0.
+        :param named_registries: (experimental) Defines named registry aliases that can be used as a prefix when installing packages, e.g. ``pnpm add work:@corp/lib@^2.0.0`` resolves ``@corp/lib@^2.0.0`` against the configured URL. Built-in aliases ``gh:`` (https://npm.pkg.github.com/) and ``npmjs:`` (https://registry.npmjs.org/) work without any configuration and can be overridden. An alias must start with a letter and contain only letters, digits, ``.``, ``_``, and ``-``. Added in pnpm 11.1.0. Deprecated: pnpm 13 will not read this setting; declare the registry in registries with a prefix instead. pnpm v12.28.0 warns when it is set.
         :param network_concurrency: (experimental) Controls the maximum number of HTTP(S) requests to process simultaneously.
         :param never_built_dependencies: (experimental) A list of dependencies to run builds for.
         :param node_download_mirrors: (experimental) Configure custom Node.js download mirrors in ``pnpm-workspace.yaml``. The keys are release channels (``release``, ``rc``, ``nightly``, ``v8-canary``, etc.) and the values are base URLs.
-        :param node_experimental_package_map: (experimental) When true, pnpm injects the generated node_modules/.package-map.json into pnpm-managed Node.js script environments by adding Node's --experimental-package-map option to NODE_OPTIONS. see https://pnpm.io/settings/node-modules#nodeexperimentalpackagemap. Deprecated since pnpm v12.13.0: use nodePackageMap.mode instead. true is the same as mode: load and false the same as mode: off; nodePackageMap wins when both are set in the same place.
+        :param node_experimental_package_map: (experimental) When true, pnpm injects the generated node_modules/.package-map.json into pnpm-managed Node.js script environments by adding Node's --experimental-package-map option to NODE_OPTIONS. see https://pnpm.io/settings/node-modules#nodeexperimentalpackagemap. Deprecated since pnpm v12.13.0: use nodePackageMap.mode instead. true is the same as mode: load and false the same as mode: off; nodePackageMap wins when both are set in the same place. pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set.
         :param node_linker: (experimental) Defines what linker should be used for installing Node packages. Scalar values remain supported. The object form selects a linker with type and groups linker-specific options with it: isolated accepts hoist, hoisted accepts hoistingLimits, and loaded accepts excluded. Configuration sources replace the selected linker; options from a higher-priority object override the same options from lower-priority sources. PNPM_CONFIG_NODE_LINKER and --config.node-linker accept the object as JSON.
         :param node_options: (experimental) Options to pass through to Node.js via the NODE_OPTIONS environment variable.
         :param node_package_map: (experimental) Groups the package-map settings, which control node_modules/.package-map.json during isolated and hoisted installs. Replaces nodeExperimentalPackageMap and nodePackageMapType, which still work; nodePackageMap takes precedence when both are set in the same place. Added in pnpm v12.13.0.
-        :param node_package_map_type: (experimental) Controls how node_modules/.package-map.json is generated. standard - only declared dependencies are available through the package map. loose - also maps packages that are reachable through the installed node_modules layout, which can allow undeclared hoisted dependencies to resolve. Deprecated since pnpm v12.13.0: use nodePackageMap.type instead; nodePackageMap wins when both are set in the same place.
+        :param node_package_map_type: (experimental) Controls how node_modules/.package-map.json is generated. standard - only declared dependencies are available through the package map. loose - also maps packages that are reachable through the installed node_modules layout, which can allow undeclared hoisted dependencies to resolve. Deprecated since pnpm v12.13.0: use nodePackageMap.type instead; nodePackageMap wins when both are set in the same place. pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set.
         :param node_version: (experimental) The Node.js version to use when checking a package's engines setting.
         :param no_proxy: (experimental) A comma-separated string of domain extensions that a proxy should not be used for, or a boolean. A null value leaves the setting unset. Since pnpm v12.23.0, any other type fails validation.
         :param npm_path: (experimental) The location of the npm binary that pnpm uses for some actions, like publishing.
@@ -15729,7 +15729,7 @@ class PnpmWorkspaceYaml(
         :param packages: (experimental) Workspace package paths. Glob patterns are supported
         :param patched_dependencies: (experimental) A list of dependencies that are patched.
         :param patches_dir: (experimental) The generated patch file will be saved to this directory.
-        :param peer_dependency_rules: 
+        :param peer_dependency_rules: (experimental) Rules for handling peer dependencies. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param peers_suffix_max_length: (experimental) Max length of the peer IDs suffix added to dependency keys in the lockfile. If the suffix is longer, it is replaced with a hash.
         :param pipeline_base: (experimental) The git ref the affected selection of ``pnpm pipeline`` resolves its merge base against. Overridden by the ``--base <ref>`` option.
         :param pipelines: (experimental) Named sets of task names, keyed by pipeline name, run by ``pnpm pipeline [name]``. A pipeline is a set, not a sequence: the order in which its tasks run comes from ``tasks.<name>.dependsOn``. The pipeline named ``default`` runs when no name is given. Added in pnpm v12.4.0 (experimental, pnpm v12 only).
@@ -15751,7 +15751,7 @@ class PnpmWorkspaceYaml(
         :param reference_time: (experimental) The reference time, as an RFC 3339 timestamp, used to evaluate time-dependent settings. minimumReleaseAge and trustPolicyIgnoreAfter count back from this time during resolution and lockfile verification. When unset, pnpm uses the current time. Set it in pnpm-workspace.yaml or with PNPM_CONFIG_REFERENCE_TIME; the global config.yaml does not apply it. A value that is not a timestamp, or is more than 10 minutes in the future, fails the command. Added in pnpm v12.23.0.
         :param registries: (experimental) Configures the registries packages resolve from, in one of two shapes. The declaration shape keys each registry by its URL and states everything about it in one place: which scopes and bare-specifier prefix are routed to it, how it lays out tarball URLs, and whether its abbreviated metadata carries the ``time`` field. The older shape maps the ``default`` registry and ``@``-prefixed scopes straight to registry URLs. The two shapes cannot be mixed. https://pnpm.io/settings#registries
         :param registry: (experimental) The base URL of the npm package registry (trailing slash included).
-        :param registry_supports_time_field: (experimental) Set this to true if the registry that you are using returns the "time" field in the abbreviated metadata.
+        :param registry_supports_time_field: (experimental) Set this to true if the registry that you are using returns the "time" field in the abbreviated metadata. Deprecated: pnpm 13 will not read this setting; declare the registry in registries with supportsTimeField instead. pnpm v12.28.0 warns when it is set.
         :param remote_cache: (experimental) The server that shares task results and dependency builds between machines, and the keys every shared artifact is signed and verified with. Read by both sideEffectsCache.remote and the task cache of pnpm pipeline. Only org may be set in pnpm-workspace.yaml; the fields naming the server and its trust material (url, team, trustedKeys, publish, privateKey, keyId, builderId, imageDigest, architectureBaseline, buildEnv) are read from the global configuration file or the PNPM_REMOTE_CACHE_* environment variables instead, and setting them here fails with ERR_PNPM_WORKSPACE_REMOTE_CACHE_TRUST. Added in pnpm v12.12.0.
         :param reporter: (experimental) Allows you to customize the output style of the logs. https://pnpm.io/cli/install#--reportername
         :param required_scripts: (experimental) A list of scripts that must exist in each project.
@@ -15768,7 +15768,7 @@ class PnpmWorkspaceYaml(
         :param shared_workspace_lockfile: (experimental) If this is enabled, pnpm creates a single pnpm-lock.yaml file in the root of the workspace.
         :param shell_emulator: (experimental) When true, pnpm will use a JavaScript implementation of a bash-like shell to execute scripts.
         :param side_effects_cache: (experimental) Use and cache the results of (pre/post)install hooks. When a pre/post install script modify the contents of a package (e.g. build output), pnpm saves the modified package in the global store. On future installs on the same machine, pnpm reuses this cached, prebuilt version. An object is the canonical way to declare the remote tier; ``sideEffectsCache: true`` is the shorthand for reading and writing.
-        :param side_effects_cache_readonly: (experimental) Only use the side effects cache if present, do not create it for new packages. The older spelling of sideEffectsCache: { read: true, write: false }.
+        :param side_effects_cache_readonly: (experimental) Only use the side effects cache if present, do not create it for new packages. The older spelling of sideEffectsCache: { read: true, write: false }. Deprecated: pnpm 13 will not read this setting; use sideEffectsCache.read and sideEffectsCache.write instead. pnpm v12.28.0 warns when it is set.
         :param skills: (experimental) Agent skills that approved dependencies ship. Added in pnpm v12.11.0.
         :param state_dir: (experimental) The location where all the packages are saved on the disk.
         :param store_dir: (experimental) The location where all the packages are saved on the disk.
@@ -15790,7 +15790,7 @@ class PnpmWorkspaceYaml(
         :param trust_policy_ignore_after: (experimental) Allows ignoring the trust policy check for packages published more than the specified number of minutes ago. This is useful when enabling strict trust policies, as it allows older versions of packages (which may lack a process for publishing with signatures or provenance) to be installed without manual exclusion, assuming they are safe due to their age. The age is counted back from referenceTime when that setting is set.
         :param unsafe_perm: (experimental) Set to true to enable UID/GID switching when running package scripts. If set explicitly to false, then installing as a non-root user will fail.
         :param update: 
-        :param update_config: 
+        :param update_config: (experimental) Deprecated: pnpm 13 will not read this setting; use update.ignoreDeps instead. pnpm v12.28.0 warns when it is set.
         :param update_notifier: (experimental) When true, pnpm will check for updates to the installed packages and notify the user.
         :param use_beta_cli: (experimental) Experimental option that enables beta features of the CLI.
         :param use_node_version: (experimental) Specifies which exact Node.js version should be used for the project's runtime.
@@ -15803,7 +15803,7 @@ class PnpmWorkspaceYaml(
         :param virtual_store_dir_max_length: (experimental) Sets the maximum allowed length of directory names inside the virtual store directory (node_modules/.pnpm).
         :param virtual_store_only: (experimental) When set to true, pnpm populates the virtual store without creating importer symlinks, hoisting, bin links, or running lifecycle scripts. This is useful for pre-populating a store (e.g., in Nix builds) without creating unnecessary project-level artifacts. pnpm fetch uses this mode internally.
         :param virtual_store_type: (experimental) Determines where the virtual store is located. When set to project, a separate virtual store is created in each project's node_modules/.pnpm. When set to global, a single store is shared by every project on the machine, with each project's node_modules holding only symlinks into it. The value may also be an environment variable placeholder such as ${PNPM_VIRTUAL_STORE_TYPE:-global}. Added in pnpm v11.23.0.
-        :param warn_unused_overrides: (experimental) When true, an install that resolves the whole dependency graph warns about every entry in overrides that matched no dependency. Only overrides declared in pnpm-workspace.yaml are checked; entries added by a config dependency or an updateConfig hook are not. Added in pnpm v12.23.0.
+        :param warn_unused_overrides: (experimental) When true, an install that resolves the whole dependency graph warns about every entry in overrides that matched no dependency. Only overrides declared in pnpm-workspace.yaml are checked; entries added by a config dependency or an updateConfig hook are not. Added in pnpm v12.23.0. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param workspace_concurrency: (experimental) Set the maximum number of tasks to run simultaneously. For unlimited concurrency use Infinity. You can set the value to <= 0 and it will use amount of CPU cores of the host minus the absolute value of the provided number as: max(1, (number of cores) - abs(workspaceConcurrency)).
 
         :stability: experimental
@@ -16478,8 +16478,8 @@ class PnpmWorkspaceYamlSchema:
         :param allow_non_applied_patches: (experimental) When true, installation won't fail if some of the patches from the "patchedDependencies" field were not applied.
         :param allow_unused_patches: (experimental) When true, installation won't fail if some of the patches from the "patchedDependencies" field were not applied. (Previously named "allowNonAppliedPatches")
         :param audit: 
-        :param audit_config: 
-        :param audit_level: (experimental) Controls the level of issues reported by ``pnpm audit``. When set to 'low', all vulnerabilities are reported. When set to 'moderate', 'high', or 'critical', only vulnerabilities with that severity or higher are reported.
+        :param audit_config: (experimental) Configures pnpm audit. Deprecated: pnpm 13 will not read this setting; use audit instead. pnpm v12.28.0 warns when it is set.
+        :param audit_level: (experimental) Controls the level of issues reported by ``pnpm audit``. When set to 'low', all vulnerabilities are reported. When set to 'moderate', 'high', or 'critical', only vulnerabilities with that severity or higher are reported. Deprecated: pnpm 13 will not read this setting; use audit.level instead. pnpm v12.28.0 warns when it is set.
         :param auto_dedupe: (experimental) When set to true, pnpm install and pnpm add deduplicate compatible dependency versions during installation. If a dependency appears at multiple versions and one version satisfies every range in the workspace, pnpm picks that version for all of them. Frozen installs (--frozen-lockfile) leave the lockfile unchanged; deduplication only runs when the lockfile is being written. Added in pnpm v12.6.0.
         :param auto_install_peers: (experimental) When true, any missing non-optional peer dependencies are automatically installed.
         :param auto_install_peers_from_highest_match: (experimental) When set to true, pnpm joins conflicting peer dependency ranges with || and installs the highest version that satisfies any of them. For example, if one dependency requires react@^16.0.0 and another requires react@^17.0.0, pnpm installs the highest react@17. Only semver ranges can be joined; conflicting paths, aliases, or tags leave the peer dependency missing, and identical non-semver specifiers are preserved.
@@ -16491,13 +16491,13 @@ class PnpmWorkspaceYamlSchema:
         :param cargo: (experimental) Cargo (Rust) dependencies support: when enabled, ``pnpm install`` resolves and installs the workspace's Cargo dependencies next to the npm packages. Multi-ecosystem support is experimental. Added in: v12.4.0 (pnpm v12 only).
         :param catalog: (experimental) Define dependency version ranges as reusable constants, for later reference in package.json files. This (singular) field creates a catalog named default. The packages may also be nested under catalog.entries to configure cleanup and pnpm add behavior alongside them; without entries, a key named unused refers to a package.
         :param catalog_mode: (experimental) Controlling if and how dependencies are added to the default catalog. When the catalog field uses the object form and sets catalog.mode, catalog.mode wins.
-        :param catalog_prune: (experimental) When set to true, pnpm will remove unused catalog entries during installation. ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting.
+        :param catalog_prune: (experimental) When set to true, pnpm will remove unused catalog entries during installation. ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting. Deprecated: pnpm 13 will not read this setting; use catalog.unused instead. pnpm v12.28.0 warns when it is set.
         :param catalogs: (experimental) Define arbitrarily named catalogs.
         :param cert: (experimental) A client certificate to pass when accessing the registry.
         :param changed_files_ignore_pattern: (experimental) Glob patterns of changed files to ignore when filtering for the projects changed since a commit or branch.
         :param child_concurrency: (experimental) The maximum number of child processes to allocate simultaneously to build node_modules.
         :param ci: (experimental) Explicitly tells pnpm whether the current environment is a Continuous Integration system, overriding pnpm's automatic CI detection. Added in pnpm v10.12.1.
-        :param cleanup_unused_catalogs: (experimental) When set to ``true``, pnpm will remove unused catalog entries during installation.
+        :param cleanup_unused_catalogs: (experimental) When set to ``true``, pnpm will remove unused catalog entries during installation. Deprecated: pnpm 13 will not read this setting; use catalog.unused instead. pnpm v12.28.0 warns when it is set.
         :param color: (experimental) Controls colors in the output.
         :param concurrency_groups: (experimental) Machine-wide concurrency limits for named groups of tasks (assigned via ``tasks.<name>.concurrencyGroup``). At most the given number of tasks in a group run at once across pnpm processes sharing the same stateDir, including pnpm pipeline. A missing or zero group limit does not restrict execution. Added in pnpm v12.5.0.
         :param config_dependencies: (experimental) Config dependencies allow you to share and centralize configuration files, settings, and hooks across multiple projects. They are installed before all regular dependencies ('dependencies', 'devDependencies', 'optionalDependencies'), making them ideal for setting up custom hooks, patches, and catalog entries.
@@ -16505,13 +16505,13 @@ class PnpmWorkspaceYamlSchema:
         :param dangerously_allow_all_builds: (experimental) If set to true, all build scripts (e.g. preinstall, install, postinstall) from dependencies will run automatically, without requiring approval.
         :param dedupe_direct_deps: (experimental) When set to true, dependencies that are already symlinked to the root node_modules directory of the workspace will not be symlinked to subproject node_modules directories.
         :param dedupe_injected_deps: (experimental) When this setting is enabled, dependencies that are injected will be symlinked from the workspace whenever possible.
-        :param dedupe_peer_dependents: (experimental) When this setting is set to true, packages with peer dependencies will be deduplicated after peers resolution.
-        :param dedupe_peers: (experimental) When enabled, peer dependency suffixes use version-only identifiers (``name@version``) instead of full dep paths, eliminating nested suffixes like ``(foo@1.0.0(bar@2.0.0))``. This dramatically reduces the number of package instances in projects with many recursive peer dependencies.
+        :param dedupe_peer_dependents: (experimental) When this setting is set to true, packages with peer dependencies will be deduplicated after peers resolution. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
+        :param dedupe_peers: (experimental) When enabled, peer dependency suffixes use version-only identifiers (``name@version``) instead of full dep paths, eliminating nested suffixes like ``(foo@1.0.0(bar@2.0.0))``. This dramatically reduces the number of package instances in projects with many recursive peer dependencies. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param deploy_all_files: (experimental) When deploying a package or installing a local package, all files of the package are copied.
         :param disallow_workspace_cycles: (experimental) When set to true, installation will fail if the workspace has cycles.
         :param dlx_cache_max_age: (experimental) The time in minutes after which dlx cache expires.
         :param embed_readme: (experimental) UNDOCUMENTED. When ``true``, ``pnpm publish`` writes the README file's content into the published package.json (the ``readme`` field), so registries such as npmjs.com render the package's README. Added in pnpm 6.28.0; pnpm does not embed the README unless this is enabled. It also won't override a ``readme`` field already set in the package.json
-        :param enable_global_virtual_store: (experimental) When enabled, node_modules contains only symlinks to a central virtual store, rather than to node_modules/.pnpm.
+        :param enable_global_virtual_store: (experimental) When enabled, node_modules contains only symlinks to a central virtual store, rather than to node_modules/.pnpm. Deprecated: pnpm 13 will not read this setting; use virtualStoreType: global instead. pnpm v12.28.0 warns when it is set.
         :param enable_modules_dir: (experimental) When false, pnpm will not write any files to the modules directory (node_modules).
         :param enable_pre_post_scripts: (experimental) When true, pnpm will run any pre/post scripts automatically.
         :param engine_strict: (experimental) If this is enabled, pnpm will not install any package that claims to not be compatible with the current Node version.
@@ -16546,7 +16546,7 @@ class PnpmWorkspaceYamlSchema:
         :param ignore_compatibility_db: (experimental) During installation the dependencies of some packages are automatically patched. If you want to disable this, set this config to false.
         :param ignored_built_dependencies: (experimental) A list of package names that should not be built during installation.
         :param ignore_dep_scripts: (experimental) Do not execute any scripts of the installed packages. Scripts of the projects are executed.
-        :param ignored_optional_dependencies: (experimental) A list of optional dependencies that the install should be skipped.
+        :param ignored_optional_dependencies: (experimental) A list of optional dependencies that the install should be skipped. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param ignore_patch_failures: (experimental) Default is undefined. Errors out when a patch with an exact version or version range fails. Ignores failures from name-only patches. When true, prints a warning instead of failing when any patch cannot be applied. When false, errors out for any patch failure. Default: undefined. Errors out when a patch with an exact version or version range fails. Ignores failures from name-only patches. When true, prints a warning instead of failing when any patch cannot be applied. When false, errors out for any patch failure.
         :param ignore_pnpmfile: (experimental) .pnpmfile.cjs will be ignored. Useful together with --ignore-scripts when you want to make sure that no script gets executed during install.
         :param ignore_scripts: (experimental) Do not execute any scripts defined in the project package.json and its dependencies.
@@ -16575,15 +16575,15 @@ class PnpmWorkspaceYamlSchema:
         :param minimum_release_age_strict: (experimental) Controls how pnpm behaves when no version of a dependency satisfies the minimumReleaseAge constraint within the requested range. https://pnpm.io/settings#minimumreleaseagestrict
         :param modules_cache_max_age: (experimental) The time in minutes after which orphan packages from the modules directory should be removed.
         :param modules_dir: (experimental) The directory in which dependencies will be installed (instead of node_modules).
-        :param named_registries: (experimental) Defines named registry aliases that can be used as a prefix when installing packages, e.g. ``pnpm add work:@corp/lib@^2.0.0`` resolves ``@corp/lib@^2.0.0`` against the configured URL. Built-in aliases ``gh:`` (https://npm.pkg.github.com/) and ``npmjs:`` (https://registry.npmjs.org/) work without any configuration and can be overridden. An alias must start with a letter and contain only letters, digits, ``.``, ``_``, and ``-``. Added in pnpm 11.1.0.
+        :param named_registries: (experimental) Defines named registry aliases that can be used as a prefix when installing packages, e.g. ``pnpm add work:@corp/lib@^2.0.0`` resolves ``@corp/lib@^2.0.0`` against the configured URL. Built-in aliases ``gh:`` (https://npm.pkg.github.com/) and ``npmjs:`` (https://registry.npmjs.org/) work without any configuration and can be overridden. An alias must start with a letter and contain only letters, digits, ``.``, ``_``, and ``-``. Added in pnpm 11.1.0. Deprecated: pnpm 13 will not read this setting; declare the registry in registries with a prefix instead. pnpm v12.28.0 warns when it is set.
         :param network_concurrency: (experimental) Controls the maximum number of HTTP(S) requests to process simultaneously.
         :param never_built_dependencies: (experimental) A list of dependencies to run builds for.
         :param node_download_mirrors: (experimental) Configure custom Node.js download mirrors in ``pnpm-workspace.yaml``. The keys are release channels (``release``, ``rc``, ``nightly``, ``v8-canary``, etc.) and the values are base URLs.
-        :param node_experimental_package_map: (experimental) When true, pnpm injects the generated node_modules/.package-map.json into pnpm-managed Node.js script environments by adding Node's --experimental-package-map option to NODE_OPTIONS. see https://pnpm.io/settings/node-modules#nodeexperimentalpackagemap. Deprecated since pnpm v12.13.0: use nodePackageMap.mode instead. true is the same as mode: load and false the same as mode: off; nodePackageMap wins when both are set in the same place.
+        :param node_experimental_package_map: (experimental) When true, pnpm injects the generated node_modules/.package-map.json into pnpm-managed Node.js script environments by adding Node's --experimental-package-map option to NODE_OPTIONS. see https://pnpm.io/settings/node-modules#nodeexperimentalpackagemap. Deprecated since pnpm v12.13.0: use nodePackageMap.mode instead. true is the same as mode: load and false the same as mode: off; nodePackageMap wins when both are set in the same place. pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set.
         :param node_linker: (experimental) Defines what linker should be used for installing Node packages. Scalar values remain supported. The object form selects a linker with type and groups linker-specific options with it: isolated accepts hoist, hoisted accepts hoistingLimits, and loaded accepts excluded. Configuration sources replace the selected linker; options from a higher-priority object override the same options from lower-priority sources. PNPM_CONFIG_NODE_LINKER and --config.node-linker accept the object as JSON.
         :param node_options: (experimental) Options to pass through to Node.js via the NODE_OPTIONS environment variable.
         :param node_package_map: (experimental) Groups the package-map settings, which control node_modules/.package-map.json during isolated and hoisted installs. Replaces nodeExperimentalPackageMap and nodePackageMapType, which still work; nodePackageMap takes precedence when both are set in the same place. Added in pnpm v12.13.0.
-        :param node_package_map_type: (experimental) Controls how node_modules/.package-map.json is generated. standard - only declared dependencies are available through the package map. loose - also maps packages that are reachable through the installed node_modules layout, which can allow undeclared hoisted dependencies to resolve. Deprecated since pnpm v12.13.0: use nodePackageMap.type instead; nodePackageMap wins when both are set in the same place.
+        :param node_package_map_type: (experimental) Controls how node_modules/.package-map.json is generated. standard - only declared dependencies are available through the package map. loose - also maps packages that are reachable through the installed node_modules layout, which can allow undeclared hoisted dependencies to resolve. Deprecated since pnpm v12.13.0: use nodePackageMap.type instead; nodePackageMap wins when both are set in the same place. pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set.
         :param node_version: (experimental) The Node.js version to use when checking a package's engines setting.
         :param no_proxy: (experimental) A comma-separated string of domain extensions that a proxy should not be used for, or a boolean. A null value leaves the setting unset. Since pnpm v12.23.0, any other type fails validation.
         :param npm_path: (experimental) The location of the npm binary that pnpm uses for some actions, like publishing.
@@ -16600,7 +16600,7 @@ class PnpmWorkspaceYamlSchema:
         :param packages: (experimental) Workspace package paths. Glob patterns are supported
         :param patched_dependencies: (experimental) A list of dependencies that are patched.
         :param patches_dir: (experimental) The generated patch file will be saved to this directory.
-        :param peer_dependency_rules: 
+        :param peer_dependency_rules: (experimental) Rules for handling peer dependencies. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param peers_suffix_max_length: (experimental) Max length of the peer IDs suffix added to dependency keys in the lockfile. If the suffix is longer, it is replaced with a hash.
         :param pipeline_base: (experimental) The git ref the affected selection of ``pnpm pipeline`` resolves its merge base against. Overridden by the ``--base <ref>`` option.
         :param pipelines: (experimental) Named sets of task names, keyed by pipeline name, run by ``pnpm pipeline [name]``. A pipeline is a set, not a sequence: the order in which its tasks run comes from ``tasks.<name>.dependsOn``. The pipeline named ``default`` runs when no name is given. Added in pnpm v12.4.0 (experimental, pnpm v12 only).
@@ -16622,7 +16622,7 @@ class PnpmWorkspaceYamlSchema:
         :param reference_time: (experimental) The reference time, as an RFC 3339 timestamp, used to evaluate time-dependent settings. minimumReleaseAge and trustPolicyIgnoreAfter count back from this time during resolution and lockfile verification. When unset, pnpm uses the current time. Set it in pnpm-workspace.yaml or with PNPM_CONFIG_REFERENCE_TIME; the global config.yaml does not apply it. A value that is not a timestamp, or is more than 10 minutes in the future, fails the command. Added in pnpm v12.23.0.
         :param registries: (experimental) Configures the registries packages resolve from, in one of two shapes. The declaration shape keys each registry by its URL and states everything about it in one place: which scopes and bare-specifier prefix are routed to it, how it lays out tarball URLs, and whether its abbreviated metadata carries the ``time`` field. The older shape maps the ``default`` registry and ``@``-prefixed scopes straight to registry URLs. The two shapes cannot be mixed. https://pnpm.io/settings#registries
         :param registry: (experimental) The base URL of the npm package registry (trailing slash included).
-        :param registry_supports_time_field: (experimental) Set this to true if the registry that you are using returns the "time" field in the abbreviated metadata.
+        :param registry_supports_time_field: (experimental) Set this to true if the registry that you are using returns the "time" field in the abbreviated metadata. Deprecated: pnpm 13 will not read this setting; declare the registry in registries with supportsTimeField instead. pnpm v12.28.0 warns when it is set.
         :param remote_cache: (experimental) The server that shares task results and dependency builds between machines, and the keys every shared artifact is signed and verified with. Read by both sideEffectsCache.remote and the task cache of pnpm pipeline. Only org may be set in pnpm-workspace.yaml; the fields naming the server and its trust material (url, team, trustedKeys, publish, privateKey, keyId, builderId, imageDigest, architectureBaseline, buildEnv) are read from the global configuration file or the PNPM_REMOTE_CACHE_* environment variables instead, and setting them here fails with ERR_PNPM_WORKSPACE_REMOTE_CACHE_TRUST. Added in pnpm v12.12.0.
         :param reporter: (experimental) Allows you to customize the output style of the logs. https://pnpm.io/cli/install#--reportername
         :param required_scripts: (experimental) A list of scripts that must exist in each project.
@@ -16639,7 +16639,7 @@ class PnpmWorkspaceYamlSchema:
         :param shared_workspace_lockfile: (experimental) If this is enabled, pnpm creates a single pnpm-lock.yaml file in the root of the workspace.
         :param shell_emulator: (experimental) When true, pnpm will use a JavaScript implementation of a bash-like shell to execute scripts.
         :param side_effects_cache: (experimental) Use and cache the results of (pre/post)install hooks. When a pre/post install script modify the contents of a package (e.g. build output), pnpm saves the modified package in the global store. On future installs on the same machine, pnpm reuses this cached, prebuilt version. An object is the canonical way to declare the remote tier; ``sideEffectsCache: true`` is the shorthand for reading and writing.
-        :param side_effects_cache_readonly: (experimental) Only use the side effects cache if present, do not create it for new packages. The older spelling of sideEffectsCache: { read: true, write: false }.
+        :param side_effects_cache_readonly: (experimental) Only use the side effects cache if present, do not create it for new packages. The older spelling of sideEffectsCache: { read: true, write: false }. Deprecated: pnpm 13 will not read this setting; use sideEffectsCache.read and sideEffectsCache.write instead. pnpm v12.28.0 warns when it is set.
         :param skills: (experimental) Agent skills that approved dependencies ship. Added in pnpm v12.11.0.
         :param state_dir: (experimental) The location where all the packages are saved on the disk.
         :param store_dir: (experimental) The location where all the packages are saved on the disk.
@@ -16661,7 +16661,7 @@ class PnpmWorkspaceYamlSchema:
         :param trust_policy_ignore_after: (experimental) Allows ignoring the trust policy check for packages published more than the specified number of minutes ago. This is useful when enabling strict trust policies, as it allows older versions of packages (which may lack a process for publishing with signatures or provenance) to be installed without manual exclusion, assuming they are safe due to their age. The age is counted back from referenceTime when that setting is set.
         :param unsafe_perm: (experimental) Set to true to enable UID/GID switching when running package scripts. If set explicitly to false, then installing as a non-root user will fail.
         :param update: 
-        :param update_config: 
+        :param update_config: (experimental) Deprecated: pnpm 13 will not read this setting; use update.ignoreDeps instead. pnpm v12.28.0 warns when it is set.
         :param update_notifier: (experimental) When true, pnpm will check for updates to the installed packages and notify the user.
         :param use_beta_cli: (experimental) Experimental option that enables beta features of the CLI.
         :param use_node_version: (experimental) Specifies which exact Node.js version should be used for the project's runtime.
@@ -16674,7 +16674,7 @@ class PnpmWorkspaceYamlSchema:
         :param virtual_store_dir_max_length: (experimental) Sets the maximum allowed length of directory names inside the virtual store directory (node_modules/.pnpm).
         :param virtual_store_only: (experimental) When set to true, pnpm populates the virtual store without creating importer symlinks, hoisting, bin links, or running lifecycle scripts. This is useful for pre-populating a store (e.g., in Nix builds) without creating unnecessary project-level artifacts. pnpm fetch uses this mode internally.
         :param virtual_store_type: (experimental) Determines where the virtual store is located. When set to project, a separate virtual store is created in each project's node_modules/.pnpm. When set to global, a single store is shared by every project on the machine, with each project's node_modules holding only symlinks into it. The value may also be an environment variable placeholder such as ${PNPM_VIRTUAL_STORE_TYPE:-global}. Added in pnpm v11.23.0.
-        :param warn_unused_overrides: (experimental) When true, an install that resolves the whole dependency graph warns about every entry in overrides that matched no dependency. Only overrides declared in pnpm-workspace.yaml are checked; entries added by a config dependency or an updateConfig hook are not. Added in pnpm v12.23.0.
+        :param warn_unused_overrides: (experimental) When true, an install that resolves the whole dependency graph warns about every entry in overrides that matched no dependency. Only overrides declared in pnpm-workspace.yaml are checked; entries added by a config dependency or an updateConfig hook are not. Added in pnpm v12.23.0. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param workspace_concurrency: (experimental) Set the maximum number of tasks to run simultaneously. For unlimited concurrency use Infinity. You can set the value to <= 0 and it will use amount of CPU cores of the host minus the absolute value of the provided number as: max(1, (number of cores) - abs(workspaceConcurrency)).
 
         :stability: experimental
@@ -17405,7 +17405,10 @@ class PnpmWorkspaceYamlSchema:
 
     @builtins.property
     def audit_config(self) -> typing.Optional["PnpmWorkspaceYamlSchemaAuditConfig"]:
-        '''
+        '''(experimental) Configures pnpm audit.
+
+        Deprecated: pnpm 13 will not read this setting; use audit instead. pnpm v12.28.0 warns when it is set.
+
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#auditConfig
         '''
@@ -17416,7 +17419,7 @@ class PnpmWorkspaceYamlSchema:
     def audit_level(self) -> typing.Optional["PnpmWorkspaceYamlSchemaAuditLevel"]:
         '''(experimental) Controls the level of issues reported by ``pnpm audit``.
 
-        When set to 'low', all vulnerabilities are reported. When set to 'moderate', 'high', or 'critical', only vulnerabilities with that severity or higher are reported.
+        When set to 'low', all vulnerabilities are reported. When set to 'moderate', 'high', or 'critical', only vulnerabilities with that severity or higher are reported. Deprecated: pnpm 13 will not read this setting; use audit.level instead. pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#auditLevel
@@ -17550,7 +17553,7 @@ class PnpmWorkspaceYamlSchema:
     def catalog_prune(self) -> typing.Optional[builtins.bool]:
         '''(experimental) When set to true, pnpm will remove unused catalog entries during installation.
 
-        ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting.
+        ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting. Deprecated: pnpm 13 will not read this setting; use catalog.unused instead. pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#catalogPrune
@@ -17617,6 +17620,8 @@ class PnpmWorkspaceYamlSchema:
     @builtins.property
     def cleanup_unused_catalogs(self) -> typing.Optional[builtins.bool]:
         '''(experimental) When set to ``true``, pnpm will remove unused catalog entries during installation.
+
+        Deprecated: pnpm 13 will not read this setting; use catalog.unused instead. pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#cleanupUnusedCatalogs
@@ -17704,6 +17709,8 @@ class PnpmWorkspaceYamlSchema:
     def dedupe_peer_dependents(self) -> typing.Optional[builtins.bool]:
         '''(experimental) When this setting is set to true, packages with peer dependencies will be deduplicated after peers resolution.
 
+        Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
+
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#dedupePeerDependents
         '''
@@ -17712,7 +17719,7 @@ class PnpmWorkspaceYamlSchema:
 
     @builtins.property
     def dedupe_peers(self) -> typing.Optional[builtins.bool]:
-        '''(experimental) When enabled, peer dependency suffixes use version-only identifiers (``name@version``) instead of full dep paths, eliminating nested suffixes like ``(foo@1.0.0(bar@2.0.0))``. This dramatically reduces the number of package instances in projects with many recursive peer dependencies.
+        '''(experimental) When enabled, peer dependency suffixes use version-only identifiers (``name@version``) instead of full dep paths, eliminating nested suffixes like ``(foo@1.0.0(bar@2.0.0))``. This dramatically reduces the number of package instances in projects with many recursive peer dependencies. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#dedupePeers
@@ -17764,7 +17771,7 @@ class PnpmWorkspaceYamlSchema:
 
     @builtins.property
     def enable_global_virtual_store(self) -> typing.Optional[builtins.bool]:
-        '''(experimental) When enabled, node_modules contains only symlinks to a central virtual store, rather than to node_modules/.pnpm.
+        '''(experimental) When enabled, node_modules contains only symlinks to a central virtual store, rather than to node_modules/.pnpm. Deprecated: pnpm 13 will not read this setting; use virtualStoreType: global instead. pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#enableGlobalVirtualStore
@@ -18147,6 +18154,8 @@ class PnpmWorkspaceYamlSchema:
     ) -> typing.Optional[typing.List[builtins.str]]:
         '''(experimental) A list of optional dependencies that the install should be skipped.
 
+        Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
+
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#ignoredOptionalDependencies
         '''
@@ -18461,7 +18470,7 @@ class PnpmWorkspaceYamlSchema:
     def named_registries(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''(experimental) Defines named registry aliases that can be used as a prefix when installing packages, e.g. ``pnpm add work:@corp/lib@^2.0.0`` resolves ``@corp/lib@^2.0.0`` against the configured URL. Built-in aliases ``gh:`` (https://npm.pkg.github.com/) and ``npmjs:`` (https://registry.npmjs.org/) work without any configuration and can be overridden. An alias must start with a letter and contain only letters, digits, ``.``, ``_``, and ``-``. Added in pnpm 11.1.0.
+        '''(experimental) Defines named registry aliases that can be used as a prefix when installing packages, e.g. ``pnpm add work:@corp/lib@^2.0.0`` resolves ``@corp/lib@^2.0.0`` against the configured URL. Built-in aliases ``gh:`` (https://npm.pkg.github.com/) and ``npmjs:`` (https://registry.npmjs.org/) work without any configuration and can be overridden. An alias must start with a letter and contain only letters, digits, ``.``, ``_``, and ``-``. Added in pnpm 11.1.0. Deprecated: pnpm 13 will not read this setting; declare the registry in registries with a prefix instead. pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#namedRegistries
@@ -18503,7 +18512,7 @@ class PnpmWorkspaceYamlSchema:
 
     @builtins.property
     def node_experimental_package_map(self) -> typing.Optional[builtins.bool]:
-        '''(experimental) When true, pnpm injects the generated node_modules/.package-map.json into pnpm-managed Node.js script environments by adding Node's --experimental-package-map option to NODE_OPTIONS. see https://pnpm.io/settings/node-modules#nodeexperimentalpackagemap. Deprecated since pnpm v12.13.0: use nodePackageMap.mode instead. true is the same as mode: load and false the same as mode: off; nodePackageMap wins when both are set in the same place.
+        '''(experimental) When true, pnpm injects the generated node_modules/.package-map.json into pnpm-managed Node.js script environments by adding Node's --experimental-package-map option to NODE_OPTIONS. see https://pnpm.io/settings/node-modules#nodeexperimentalpackagemap. Deprecated since pnpm v12.13.0: use nodePackageMap.mode instead. true is the same as mode: load and false the same as mode: off; nodePackageMap wins when both are set in the same place. pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#nodeExperimentalPackageMap
@@ -18549,7 +18558,7 @@ class PnpmWorkspaceYamlSchema:
     def node_package_map_type(
         self,
     ) -> typing.Optional["PnpmWorkspaceYamlSchemaNodePackageMapType"]:
-        '''(experimental) Controls how node_modules/.package-map.json is generated. standard - only declared dependencies are available through the package map. loose - also maps packages that are reachable through the installed node_modules layout, which can allow undeclared hoisted dependencies to resolve. Deprecated since pnpm v12.13.0: use nodePackageMap.type instead; nodePackageMap wins when both are set in the same place.
+        '''(experimental) Controls how node_modules/.package-map.json is generated. standard - only declared dependencies are available through the package map. loose - also maps packages that are reachable through the installed node_modules layout, which can allow undeclared hoisted dependencies to resolve. Deprecated since pnpm v12.13.0: use nodePackageMap.type instead; nodePackageMap wins when both are set in the same place. pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#nodePackageMapType
@@ -18733,7 +18742,10 @@ class PnpmWorkspaceYamlSchema:
     def peer_dependency_rules(
         self,
     ) -> typing.Optional["PnpmWorkspaceYamlSchemaPeerDependencyRules"]:
-        '''
+        '''(experimental) Rules for handling peer dependencies.
+
+        Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
+
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#peerDependencyRules
         '''
@@ -18981,6 +18993,8 @@ class PnpmWorkspaceYamlSchema:
     def registry_supports_time_field(self) -> typing.Optional[builtins.bool]:
         '''(experimental) Set this to true if the registry that you are using returns the "time" field in the abbreviated metadata.
 
+        Deprecated: pnpm 13 will not read this setting; declare the registry in registries with supportsTimeField instead. pnpm v12.28.0 warns when it is set.
+
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#registrySupportsTimeField
         '''
@@ -19165,7 +19179,7 @@ class PnpmWorkspaceYamlSchema:
     def side_effects_cache_readonly(self) -> typing.Optional[builtins.bool]:
         '''(experimental) Only use the side effects cache if present, do not create it for new packages.
 
-        The older spelling of sideEffectsCache: { read: true, write: false }.
+        The older spelling of sideEffectsCache: { read: true, write: false }. Deprecated: pnpm 13 will not read this setting; use sideEffectsCache.read and sideEffectsCache.write instead. pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#sideEffectsCacheReadonly
@@ -19414,7 +19428,10 @@ class PnpmWorkspaceYamlSchema:
 
     @builtins.property
     def update_config(self) -> typing.Optional["PnpmWorkspaceYamlSchemaUpdateConfig"]:
-        '''
+        '''(experimental) Deprecated: pnpm 13 will not read this setting;
+
+        use update.ignoreDeps instead. pnpm v12.28.0 warns when it is set.
+
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#updateConfig
         '''
@@ -19555,7 +19572,7 @@ class PnpmWorkspaceYamlSchema:
     def warn_unused_overrides(self) -> typing.Optional[builtins.bool]:
         '''(experimental) When true, an install that resolves the whole dependency graph warns about every entry in overrides that matched no dependency.
 
-        Only overrides declared in pnpm-workspace.yaml are checked; entries added by a config dependency or an updateConfig hook are not. Added in pnpm v12.23.0.
+        Only overrides declared in pnpm-workspace.yaml are checked; entries added by a config dependency or an updateConfig hook are not. Added in pnpm v12.23.0. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#warnUnusedOverrides
@@ -19697,7 +19714,10 @@ class PnpmWorkspaceYamlSchemaAuditConfig:
         ignore_cves: typing.Optional[typing.Sequence[builtins.str]] = None,
         ignore_ghsas: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
-        '''
+        '''(experimental) Configures pnpm audit.
+
+        Deprecated: pnpm 13 will not read this setting; use audit instead. pnpm v12.28.0 warns when it is set.
+
         :param ignore_cves: (experimental) A list of CVE IDs that will be ignored by "pnpm audit".
         :param ignore_ghsas: (experimental) A list of GHSA Codes that will be ignored by "pnpm audit".
 
@@ -20981,7 +21001,7 @@ class PnpmWorkspaceYamlSchemaNodePackageMapMode(enum.Enum):
 
 @jsii.enum(jsii_type="projen.javascript.PnpmWorkspaceYamlSchemaNodePackageMapType")
 class PnpmWorkspaceYamlSchemaNodePackageMapType(enum.Enum):
-    '''(experimental) Controls how node_modules/.package-map.json is generated. standard - only declared dependencies are available through the package map. loose - also maps packages that are reachable through the installed node_modules layout, which can allow undeclared hoisted dependencies to resolve. Deprecated since pnpm v12.13.0: use nodePackageMap.type instead; nodePackageMap wins when both are set in the same place.
+    '''(experimental) Controls how node_modules/.package-map.json is generated. standard - only declared dependencies are available through the package map. loose - also maps packages that are reachable through the installed node_modules layout, which can allow undeclared hoisted dependencies to resolve. Deprecated since pnpm v12.13.0: use nodePackageMap.type instead; nodePackageMap wins when both are set in the same place. pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set.
 
     :stability: experimental
     :schema: PnpmWorkspaceYamlSchemaNodePackageMapType
@@ -21051,7 +21071,10 @@ class PnpmWorkspaceYamlSchemaPeerDependencyRules:
         allowed_versions: typing.Any = None,
         ignore_missing: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
-        '''
+        '''(experimental) Rules for handling peer dependencies.
+
+        Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
+
         :param allow_any: (experimental) Any peer dependency matching the pattern will be resolved from any version, regardless of the range specified in "peerDependencies".
         :param allowed_versions: (experimental) Unmet peer dependency warnings will not be printed for peer dependencies of the specified range.
         :param ignore_missing: (experimental) pnpm will not print warnings about missing peer dependencies from this list.
@@ -21750,7 +21773,10 @@ class PnpmWorkspaceYamlSchemaUpdateConfig:
         *,
         ignore_dependencies: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
-        '''
+        '''(experimental) Deprecated: pnpm 13 will not read this setting;
+
+        use update.ignoreDeps instead. pnpm v12.28.0 warns when it is set.
+
         :param ignore_dependencies: (experimental) A list of packages that should be ignored when running "pnpm outdated" or "pnpm update --latest".
 
         :stability: experimental
@@ -21847,6 +21873,7 @@ class PnpmWorkspaceYamlSchemaVerifyDepsBeforeRun(
         "include_private_packages": "includePrivatePackages",
         "lanes": "lanes",
         "max_bump": "maxBump",
+        "published_private_packages": "publishedPrivatePackages",
     },
 )
 class PnpmWorkspaceYamlSchemaVersioning:
@@ -21860,6 +21887,7 @@ class PnpmWorkspaceYamlSchemaVersioning:
         include_private_packages: typing.Optional[builtins.bool] = None,
         lanes: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
         max_bump: typing.Optional["PnpmWorkspaceYamlSchemaVersioningMaxBump"] = None,
+        published_private_packages: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''(experimental) Versioning settings for pnpm's native workspace release management, used by ``pnpm change`` and recursive ``pnpm version``.
 
@@ -21870,6 +21898,7 @@ class PnpmWorkspaceYamlSchemaVersioning:
         :param include_private_packages: (experimental) When false, pnpm change leaves private packages out of the packages it offers, and naming one on the command line fails. A private package can still be bumped as a dependent. Added in pnpm v12.23.0.
         :param lanes: (experimental) Maps a workspace project to a release lane. Unlisted projects are on the reserved ``main`` lane and release stable versions.
         :param max_bump: (experimental) Caps the bump that a release from the current checkout may apply, after dependent propagation and fixed-group resolution.
+        :param published_private_packages: (experimental) pnpm version -r treats the private packages in this list as published: it checks the registry for their first release and stores their changelog sections according to versioning.changelog.storage. Added in pnpm v12.28.0.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchemaVersioning
@@ -21885,6 +21914,7 @@ class PnpmWorkspaceYamlSchemaVersioning:
             check_type(argname="argument include_private_packages", value=include_private_packages, expected_type=type_hints["include_private_packages"])
             check_type(argname="argument lanes", value=lanes, expected_type=type_hints["lanes"])
             check_type(argname="argument max_bump", value=max_bump, expected_type=type_hints["max_bump"])
+            check_type(argname="argument published_private_packages", value=published_private_packages, expected_type=type_hints["published_private_packages"])
         self._values: typing.Dict[builtins.str, typing.Any] = {}
         if changelog is not None:
             self._values["changelog"] = changelog
@@ -21900,6 +21930,8 @@ class PnpmWorkspaceYamlSchemaVersioning:
             self._values["lanes"] = lanes
         if max_bump is not None:
             self._values["max_bump"] = max_bump
+        if published_private_packages is not None:
+            self._values["published_private_packages"] = published_private_packages
 
     @builtins.property
     def changelog(
@@ -21980,6 +22012,16 @@ class PnpmWorkspaceYamlSchemaVersioning:
         '''
         result = self._values.get("max_bump")
         return typing.cast(typing.Optional["PnpmWorkspaceYamlSchemaVersioningMaxBump"], result)
+
+    @builtins.property
+    def published_private_packages(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) pnpm version -r treats the private packages in this list as published: it checks the registry for their first release and stores their changelog sections according to versioning.changelog.storage. Added in pnpm v12.28.0.
+
+        :stability: experimental
+        :schema: PnpmWorkspaceYamlSchemaVersioning#publishedPrivatePackages
+        '''
+        result = self._values.get("published_private_packages")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     def __eq__(self, rhs: typing.Any) -> builtins.bool:
         return isinstance(rhs, self.__class__) and rhs._values == self._values
@@ -30237,8 +30279,8 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param allow_non_applied_patches: (experimental) When true, installation won't fail if some of the patches from the "patchedDependencies" field were not applied.
         :param allow_unused_patches: (experimental) When true, installation won't fail if some of the patches from the "patchedDependencies" field were not applied. (Previously named "allowNonAppliedPatches")
         :param audit: 
-        :param audit_config: 
-        :param audit_level: (experimental) Controls the level of issues reported by ``pnpm audit``. When set to 'low', all vulnerabilities are reported. When set to 'moderate', 'high', or 'critical', only vulnerabilities with that severity or higher are reported.
+        :param audit_config: (experimental) Configures pnpm audit. Deprecated: pnpm 13 will not read this setting; use audit instead. pnpm v12.28.0 warns when it is set.
+        :param audit_level: (experimental) Controls the level of issues reported by ``pnpm audit``. When set to 'low', all vulnerabilities are reported. When set to 'moderate', 'high', or 'critical', only vulnerabilities with that severity or higher are reported. Deprecated: pnpm 13 will not read this setting; use audit.level instead. pnpm v12.28.0 warns when it is set.
         :param auto_dedupe: (experimental) When set to true, pnpm install and pnpm add deduplicate compatible dependency versions during installation. If a dependency appears at multiple versions and one version satisfies every range in the workspace, pnpm picks that version for all of them. Frozen installs (--frozen-lockfile) leave the lockfile unchanged; deduplication only runs when the lockfile is being written. Added in pnpm v12.6.0.
         :param auto_install_peers: (experimental) When true, any missing non-optional peer dependencies are automatically installed.
         :param auto_install_peers_from_highest_match: (experimental) When set to true, pnpm joins conflicting peer dependency ranges with || and installs the highest version that satisfies any of them. For example, if one dependency requires react@^16.0.0 and another requires react@^17.0.0, pnpm installs the highest react@17. Only semver ranges can be joined; conflicting paths, aliases, or tags leave the peer dependency missing, and identical non-semver specifiers are preserved.
@@ -30250,13 +30292,13 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param cargo: (experimental) Cargo (Rust) dependencies support: when enabled, ``pnpm install`` resolves and installs the workspace's Cargo dependencies next to the npm packages. Multi-ecosystem support is experimental. Added in: v12.4.0 (pnpm v12 only).
         :param catalog: (experimental) Define dependency version ranges as reusable constants, for later reference in package.json files. This (singular) field creates a catalog named default. The packages may also be nested under catalog.entries to configure cleanup and pnpm add behavior alongside them; without entries, a key named unused refers to a package.
         :param catalog_mode: (experimental) Controlling if and how dependencies are added to the default catalog. When the catalog field uses the object form and sets catalog.mode, catalog.mode wins.
-        :param catalog_prune: (experimental) When set to true, pnpm will remove unused catalog entries during installation. ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting.
+        :param catalog_prune: (experimental) When set to true, pnpm will remove unused catalog entries during installation. ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting. Deprecated: pnpm 13 will not read this setting; use catalog.unused instead. pnpm v12.28.0 warns when it is set.
         :param catalogs: (experimental) Define arbitrarily named catalogs.
         :param cert: (experimental) A client certificate to pass when accessing the registry.
         :param changed_files_ignore_pattern: (experimental) Glob patterns of changed files to ignore when filtering for the projects changed since a commit or branch.
         :param child_concurrency: (experimental) The maximum number of child processes to allocate simultaneously to build node_modules.
         :param ci: (experimental) Explicitly tells pnpm whether the current environment is a Continuous Integration system, overriding pnpm's automatic CI detection. Added in pnpm v10.12.1.
-        :param cleanup_unused_catalogs: (experimental) When set to ``true``, pnpm will remove unused catalog entries during installation.
+        :param cleanup_unused_catalogs: (experimental) When set to ``true``, pnpm will remove unused catalog entries during installation. Deprecated: pnpm 13 will not read this setting; use catalog.unused instead. pnpm v12.28.0 warns when it is set.
         :param color: (experimental) Controls colors in the output.
         :param concurrency_groups: (experimental) Machine-wide concurrency limits for named groups of tasks (assigned via ``tasks.<name>.concurrencyGroup``). At most the given number of tasks in a group run at once across pnpm processes sharing the same stateDir, including pnpm pipeline. A missing or zero group limit does not restrict execution. Added in pnpm v12.5.0.
         :param config_dependencies: (experimental) Config dependencies allow you to share and centralize configuration files, settings, and hooks across multiple projects. They are installed before all regular dependencies ('dependencies', 'devDependencies', 'optionalDependencies'), making them ideal for setting up custom hooks, patches, and catalog entries.
@@ -30264,13 +30306,13 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param dangerously_allow_all_builds: (experimental) If set to true, all build scripts (e.g. preinstall, install, postinstall) from dependencies will run automatically, without requiring approval.
         :param dedupe_direct_deps: (experimental) When set to true, dependencies that are already symlinked to the root node_modules directory of the workspace will not be symlinked to subproject node_modules directories.
         :param dedupe_injected_deps: (experimental) When this setting is enabled, dependencies that are injected will be symlinked from the workspace whenever possible.
-        :param dedupe_peer_dependents: (experimental) When this setting is set to true, packages with peer dependencies will be deduplicated after peers resolution.
-        :param dedupe_peers: (experimental) When enabled, peer dependency suffixes use version-only identifiers (``name@version``) instead of full dep paths, eliminating nested suffixes like ``(foo@1.0.0(bar@2.0.0))``. This dramatically reduces the number of package instances in projects with many recursive peer dependencies.
+        :param dedupe_peer_dependents: (experimental) When this setting is set to true, packages with peer dependencies will be deduplicated after peers resolution. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
+        :param dedupe_peers: (experimental) When enabled, peer dependency suffixes use version-only identifiers (``name@version``) instead of full dep paths, eliminating nested suffixes like ``(foo@1.0.0(bar@2.0.0))``. This dramatically reduces the number of package instances in projects with many recursive peer dependencies. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param deploy_all_files: (experimental) When deploying a package or installing a local package, all files of the package are copied.
         :param disallow_workspace_cycles: (experimental) When set to true, installation will fail if the workspace has cycles.
         :param dlx_cache_max_age: (experimental) The time in minutes after which dlx cache expires.
         :param embed_readme: (experimental) UNDOCUMENTED. When ``true``, ``pnpm publish`` writes the README file's content into the published package.json (the ``readme`` field), so registries such as npmjs.com render the package's README. Added in pnpm 6.28.0; pnpm does not embed the README unless this is enabled. It also won't override a ``readme`` field already set in the package.json
-        :param enable_global_virtual_store: (experimental) When enabled, node_modules contains only symlinks to a central virtual store, rather than to node_modules/.pnpm.
+        :param enable_global_virtual_store: (experimental) When enabled, node_modules contains only symlinks to a central virtual store, rather than to node_modules/.pnpm. Deprecated: pnpm 13 will not read this setting; use virtualStoreType: global instead. pnpm v12.28.0 warns when it is set.
         :param enable_modules_dir: (experimental) When false, pnpm will not write any files to the modules directory (node_modules).
         :param enable_pre_post_scripts: (experimental) When true, pnpm will run any pre/post scripts automatically.
         :param engine_strict: (experimental) If this is enabled, pnpm will not install any package that claims to not be compatible with the current Node version.
@@ -30305,7 +30347,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param ignore_compatibility_db: (experimental) During installation the dependencies of some packages are automatically patched. If you want to disable this, set this config to false.
         :param ignored_built_dependencies: (experimental) A list of package names that should not be built during installation.
         :param ignore_dep_scripts: (experimental) Do not execute any scripts of the installed packages. Scripts of the projects are executed.
-        :param ignored_optional_dependencies: (experimental) A list of optional dependencies that the install should be skipped.
+        :param ignored_optional_dependencies: (experimental) A list of optional dependencies that the install should be skipped. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param ignore_patch_failures: (experimental) Default is undefined. Errors out when a patch with an exact version or version range fails. Ignores failures from name-only patches. When true, prints a warning instead of failing when any patch cannot be applied. When false, errors out for any patch failure. Default: undefined. Errors out when a patch with an exact version or version range fails. Ignores failures from name-only patches. When true, prints a warning instead of failing when any patch cannot be applied. When false, errors out for any patch failure.
         :param ignore_pnpmfile: (experimental) .pnpmfile.cjs will be ignored. Useful together with --ignore-scripts when you want to make sure that no script gets executed during install.
         :param ignore_scripts: (experimental) Do not execute any scripts defined in the project package.json and its dependencies.
@@ -30334,15 +30376,15 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param minimum_release_age_strict: (experimental) Controls how pnpm behaves when no version of a dependency satisfies the minimumReleaseAge constraint within the requested range. https://pnpm.io/settings#minimumreleaseagestrict
         :param modules_cache_max_age: (experimental) The time in minutes after which orphan packages from the modules directory should be removed.
         :param modules_dir: (experimental) The directory in which dependencies will be installed (instead of node_modules).
-        :param named_registries: (experimental) Defines named registry aliases that can be used as a prefix when installing packages, e.g. ``pnpm add work:@corp/lib@^2.0.0`` resolves ``@corp/lib@^2.0.0`` against the configured URL. Built-in aliases ``gh:`` (https://npm.pkg.github.com/) and ``npmjs:`` (https://registry.npmjs.org/) work without any configuration and can be overridden. An alias must start with a letter and contain only letters, digits, ``.``, ``_``, and ``-``. Added in pnpm 11.1.0.
+        :param named_registries: (experimental) Defines named registry aliases that can be used as a prefix when installing packages, e.g. ``pnpm add work:@corp/lib@^2.0.0`` resolves ``@corp/lib@^2.0.0`` against the configured URL. Built-in aliases ``gh:`` (https://npm.pkg.github.com/) and ``npmjs:`` (https://registry.npmjs.org/) work without any configuration and can be overridden. An alias must start with a letter and contain only letters, digits, ``.``, ``_``, and ``-``. Added in pnpm 11.1.0. Deprecated: pnpm 13 will not read this setting; declare the registry in registries with a prefix instead. pnpm v12.28.0 warns when it is set.
         :param network_concurrency: (experimental) Controls the maximum number of HTTP(S) requests to process simultaneously.
         :param never_built_dependencies: (experimental) A list of dependencies to run builds for.
         :param node_download_mirrors: (experimental) Configure custom Node.js download mirrors in ``pnpm-workspace.yaml``. The keys are release channels (``release``, ``rc``, ``nightly``, ``v8-canary``, etc.) and the values are base URLs.
-        :param node_experimental_package_map: (experimental) When true, pnpm injects the generated node_modules/.package-map.json into pnpm-managed Node.js script environments by adding Node's --experimental-package-map option to NODE_OPTIONS. see https://pnpm.io/settings/node-modules#nodeexperimentalpackagemap. Deprecated since pnpm v12.13.0: use nodePackageMap.mode instead. true is the same as mode: load and false the same as mode: off; nodePackageMap wins when both are set in the same place.
+        :param node_experimental_package_map: (experimental) When true, pnpm injects the generated node_modules/.package-map.json into pnpm-managed Node.js script environments by adding Node's --experimental-package-map option to NODE_OPTIONS. see https://pnpm.io/settings/node-modules#nodeexperimentalpackagemap. Deprecated since pnpm v12.13.0: use nodePackageMap.mode instead. true is the same as mode: load and false the same as mode: off; nodePackageMap wins when both are set in the same place. pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set.
         :param node_linker: (experimental) Defines what linker should be used for installing Node packages. Scalar values remain supported. The object form selects a linker with type and groups linker-specific options with it: isolated accepts hoist, hoisted accepts hoistingLimits, and loaded accepts excluded. Configuration sources replace the selected linker; options from a higher-priority object override the same options from lower-priority sources. PNPM_CONFIG_NODE_LINKER and --config.node-linker accept the object as JSON.
         :param node_options: (experimental) Options to pass through to Node.js via the NODE_OPTIONS environment variable.
         :param node_package_map: (experimental) Groups the package-map settings, which control node_modules/.package-map.json during isolated and hoisted installs. Replaces nodeExperimentalPackageMap and nodePackageMapType, which still work; nodePackageMap takes precedence when both are set in the same place. Added in pnpm v12.13.0.
-        :param node_package_map_type: (experimental) Controls how node_modules/.package-map.json is generated. standard - only declared dependencies are available through the package map. loose - also maps packages that are reachable through the installed node_modules layout, which can allow undeclared hoisted dependencies to resolve. Deprecated since pnpm v12.13.0: use nodePackageMap.type instead; nodePackageMap wins when both are set in the same place.
+        :param node_package_map_type: (experimental) Controls how node_modules/.package-map.json is generated. standard - only declared dependencies are available through the package map. loose - also maps packages that are reachable through the installed node_modules layout, which can allow undeclared hoisted dependencies to resolve. Deprecated since pnpm v12.13.0: use nodePackageMap.type instead; nodePackageMap wins when both are set in the same place. pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set.
         :param node_version: (experimental) The Node.js version to use when checking a package's engines setting.
         :param no_proxy: (experimental) A comma-separated string of domain extensions that a proxy should not be used for, or a boolean. A null value leaves the setting unset. Since pnpm v12.23.0, any other type fails validation.
         :param npm_path: (experimental) The location of the npm binary that pnpm uses for some actions, like publishing.
@@ -30359,7 +30401,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param packages: (experimental) Workspace package paths. Glob patterns are supported
         :param patched_dependencies: (experimental) A list of dependencies that are patched.
         :param patches_dir: (experimental) The generated patch file will be saved to this directory.
-        :param peer_dependency_rules: 
+        :param peer_dependency_rules: (experimental) Rules for handling peer dependencies. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param peers_suffix_max_length: (experimental) Max length of the peer IDs suffix added to dependency keys in the lockfile. If the suffix is longer, it is replaced with a hash.
         :param pipeline_base: (experimental) The git ref the affected selection of ``pnpm pipeline`` resolves its merge base against. Overridden by the ``--base <ref>`` option.
         :param pipelines: (experimental) Named sets of task names, keyed by pipeline name, run by ``pnpm pipeline [name]``. A pipeline is a set, not a sequence: the order in which its tasks run comes from ``tasks.<name>.dependsOn``. The pipeline named ``default`` runs when no name is given. Added in pnpm v12.4.0 (experimental, pnpm v12 only).
@@ -30381,7 +30423,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param reference_time: (experimental) The reference time, as an RFC 3339 timestamp, used to evaluate time-dependent settings. minimumReleaseAge and trustPolicyIgnoreAfter count back from this time during resolution and lockfile verification. When unset, pnpm uses the current time. Set it in pnpm-workspace.yaml or with PNPM_CONFIG_REFERENCE_TIME; the global config.yaml does not apply it. A value that is not a timestamp, or is more than 10 minutes in the future, fails the command. Added in pnpm v12.23.0.
         :param registries: (experimental) Configures the registries packages resolve from, in one of two shapes. The declaration shape keys each registry by its URL and states everything about it in one place: which scopes and bare-specifier prefix are routed to it, how it lays out tarball URLs, and whether its abbreviated metadata carries the ``time`` field. The older shape maps the ``default`` registry and ``@``-prefixed scopes straight to registry URLs. The two shapes cannot be mixed. https://pnpm.io/settings#registries
         :param registry: (experimental) The base URL of the npm package registry (trailing slash included).
-        :param registry_supports_time_field: (experimental) Set this to true if the registry that you are using returns the "time" field in the abbreviated metadata.
+        :param registry_supports_time_field: (experimental) Set this to true if the registry that you are using returns the "time" field in the abbreviated metadata. Deprecated: pnpm 13 will not read this setting; declare the registry in registries with supportsTimeField instead. pnpm v12.28.0 warns when it is set.
         :param remote_cache: (experimental) The server that shares task results and dependency builds between machines, and the keys every shared artifact is signed and verified with. Read by both sideEffectsCache.remote and the task cache of pnpm pipeline. Only org may be set in pnpm-workspace.yaml; the fields naming the server and its trust material (url, team, trustedKeys, publish, privateKey, keyId, builderId, imageDigest, architectureBaseline, buildEnv) are read from the global configuration file or the PNPM_REMOTE_CACHE_* environment variables instead, and setting them here fails with ERR_PNPM_WORKSPACE_REMOTE_CACHE_TRUST. Added in pnpm v12.12.0.
         :param reporter: (experimental) Allows you to customize the output style of the logs. https://pnpm.io/cli/install#--reportername
         :param required_scripts: (experimental) A list of scripts that must exist in each project.
@@ -30398,7 +30440,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param shared_workspace_lockfile: (experimental) If this is enabled, pnpm creates a single pnpm-lock.yaml file in the root of the workspace.
         :param shell_emulator: (experimental) When true, pnpm will use a JavaScript implementation of a bash-like shell to execute scripts.
         :param side_effects_cache: (experimental) Use and cache the results of (pre/post)install hooks. When a pre/post install script modify the contents of a package (e.g. build output), pnpm saves the modified package in the global store. On future installs on the same machine, pnpm reuses this cached, prebuilt version. An object is the canonical way to declare the remote tier; ``sideEffectsCache: true`` is the shorthand for reading and writing.
-        :param side_effects_cache_readonly: (experimental) Only use the side effects cache if present, do not create it for new packages. The older spelling of sideEffectsCache: { read: true, write: false }.
+        :param side_effects_cache_readonly: (experimental) Only use the side effects cache if present, do not create it for new packages. The older spelling of sideEffectsCache: { read: true, write: false }. Deprecated: pnpm 13 will not read this setting; use sideEffectsCache.read and sideEffectsCache.write instead. pnpm v12.28.0 warns when it is set.
         :param skills: (experimental) Agent skills that approved dependencies ship. Added in pnpm v12.11.0.
         :param state_dir: (experimental) The location where all the packages are saved on the disk.
         :param store_dir: (experimental) The location where all the packages are saved on the disk.
@@ -30420,7 +30462,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param trust_policy_ignore_after: (experimental) Allows ignoring the trust policy check for packages published more than the specified number of minutes ago. This is useful when enabling strict trust policies, as it allows older versions of packages (which may lack a process for publishing with signatures or provenance) to be installed without manual exclusion, assuming they are safe due to their age. The age is counted back from referenceTime when that setting is set.
         :param unsafe_perm: (experimental) Set to true to enable UID/GID switching when running package scripts. If set explicitly to false, then installing as a non-root user will fail.
         :param update: 
-        :param update_config: 
+        :param update_config: (experimental) Deprecated: pnpm 13 will not read this setting; use update.ignoreDeps instead. pnpm v12.28.0 warns when it is set.
         :param update_notifier: (experimental) When true, pnpm will check for updates to the installed packages and notify the user.
         :param use_beta_cli: (experimental) Experimental option that enables beta features of the CLI.
         :param use_node_version: (experimental) Specifies which exact Node.js version should be used for the project's runtime.
@@ -30433,7 +30475,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param virtual_store_dir_max_length: (experimental) Sets the maximum allowed length of directory names inside the virtual store directory (node_modules/.pnpm).
         :param virtual_store_only: (experimental) When set to true, pnpm populates the virtual store without creating importer symlinks, hoisting, bin links, or running lifecycle scripts. This is useful for pre-populating a store (e.g., in Nix builds) without creating unnecessary project-level artifacts. pnpm fetch uses this mode internally.
         :param virtual_store_type: (experimental) Determines where the virtual store is located. When set to project, a separate virtual store is created in each project's node_modules/.pnpm. When set to global, a single store is shared by every project on the machine, with each project's node_modules holding only symlinks into it. The value may also be an environment variable placeholder such as ${PNPM_VIRTUAL_STORE_TYPE:-global}. Added in pnpm v11.23.0.
-        :param warn_unused_overrides: (experimental) When true, an install that resolves the whole dependency graph warns about every entry in overrides that matched no dependency. Only overrides declared in pnpm-workspace.yaml are checked; entries added by a config dependency or an updateConfig hook are not. Added in pnpm v12.23.0.
+        :param warn_unused_overrides: (experimental) When true, an install that resolves the whole dependency graph warns about every entry in overrides that matched no dependency. Only overrides declared in pnpm-workspace.yaml are checked; entries added by a config dependency or an updateConfig hook are not. Added in pnpm v12.23.0. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
         :param workspace_concurrency: (experimental) Set the maximum number of tasks to run simultaneously. For unlimited concurrency use Infinity. You can set the value to <= 0 and it will use amount of CPU cores of the host minus the absolute value of the provided number as: max(1, (number of cores) - abs(workspaceConcurrency)).
 
         :see: https://pnpm.io/pnpm-workspace_yaml
@@ -31164,7 +31206,10 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
 
     @builtins.property
     def audit_config(self) -> typing.Optional["PnpmWorkspaceYamlSchemaAuditConfig"]:
-        '''
+        '''(experimental) Configures pnpm audit.
+
+        Deprecated: pnpm 13 will not read this setting; use audit instead. pnpm v12.28.0 warns when it is set.
+
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#auditConfig
         '''
@@ -31175,7 +31220,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     def audit_level(self) -> typing.Optional["PnpmWorkspaceYamlSchemaAuditLevel"]:
         '''(experimental) Controls the level of issues reported by ``pnpm audit``.
 
-        When set to 'low', all vulnerabilities are reported. When set to 'moderate', 'high', or 'critical', only vulnerabilities with that severity or higher are reported.
+        When set to 'low', all vulnerabilities are reported. When set to 'moderate', 'high', or 'critical', only vulnerabilities with that severity or higher are reported. Deprecated: pnpm 13 will not read this setting; use audit.level instead. pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#auditLevel
@@ -31309,7 +31354,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     def catalog_prune(self) -> typing.Optional[builtins.bool]:
         '''(experimental) When set to true, pnpm will remove unused catalog entries during installation.
 
-        ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting.
+        ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting. Deprecated: pnpm 13 will not read this setting; use catalog.unused instead. pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#catalogPrune
@@ -31376,6 +31421,8 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     @builtins.property
     def cleanup_unused_catalogs(self) -> typing.Optional[builtins.bool]:
         '''(experimental) When set to ``true``, pnpm will remove unused catalog entries during installation.
+
+        Deprecated: pnpm 13 will not read this setting; use catalog.unused instead. pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#cleanupUnusedCatalogs
@@ -31463,6 +31510,8 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     def dedupe_peer_dependents(self) -> typing.Optional[builtins.bool]:
         '''(experimental) When this setting is set to true, packages with peer dependencies will be deduplicated after peers resolution.
 
+        Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
+
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#dedupePeerDependents
         '''
@@ -31471,7 +31520,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
 
     @builtins.property
     def dedupe_peers(self) -> typing.Optional[builtins.bool]:
-        '''(experimental) When enabled, peer dependency suffixes use version-only identifiers (``name@version``) instead of full dep paths, eliminating nested suffixes like ``(foo@1.0.0(bar@2.0.0))``. This dramatically reduces the number of package instances in projects with many recursive peer dependencies.
+        '''(experimental) When enabled, peer dependency suffixes use version-only identifiers (``name@version``) instead of full dep paths, eliminating nested suffixes like ``(foo@1.0.0(bar@2.0.0))``. This dramatically reduces the number of package instances in projects with many recursive peer dependencies. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#dedupePeers
@@ -31523,7 +31572,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
 
     @builtins.property
     def enable_global_virtual_store(self) -> typing.Optional[builtins.bool]:
-        '''(experimental) When enabled, node_modules contains only symlinks to a central virtual store, rather than to node_modules/.pnpm.
+        '''(experimental) When enabled, node_modules contains only symlinks to a central virtual store, rather than to node_modules/.pnpm. Deprecated: pnpm 13 will not read this setting; use virtualStoreType: global instead. pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#enableGlobalVirtualStore
@@ -31906,6 +31955,8 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     ) -> typing.Optional[typing.List[builtins.str]]:
         '''(experimental) A list of optional dependencies that the install should be skipped.
 
+        Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
+
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#ignoredOptionalDependencies
         '''
@@ -32220,7 +32271,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     def named_registries(
         self,
     ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''(experimental) Defines named registry aliases that can be used as a prefix when installing packages, e.g. ``pnpm add work:@corp/lib@^2.0.0`` resolves ``@corp/lib@^2.0.0`` against the configured URL. Built-in aliases ``gh:`` (https://npm.pkg.github.com/) and ``npmjs:`` (https://registry.npmjs.org/) work without any configuration and can be overridden. An alias must start with a letter and contain only letters, digits, ``.``, ``_``, and ``-``. Added in pnpm 11.1.0.
+        '''(experimental) Defines named registry aliases that can be used as a prefix when installing packages, e.g. ``pnpm add work:@corp/lib@^2.0.0`` resolves ``@corp/lib@^2.0.0`` against the configured URL. Built-in aliases ``gh:`` (https://npm.pkg.github.com/) and ``npmjs:`` (https://registry.npmjs.org/) work without any configuration and can be overridden. An alias must start with a letter and contain only letters, digits, ``.``, ``_``, and ``-``. Added in pnpm 11.1.0. Deprecated: pnpm 13 will not read this setting; declare the registry in registries with a prefix instead. pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#namedRegistries
@@ -32262,7 +32313,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
 
     @builtins.property
     def node_experimental_package_map(self) -> typing.Optional[builtins.bool]:
-        '''(experimental) When true, pnpm injects the generated node_modules/.package-map.json into pnpm-managed Node.js script environments by adding Node's --experimental-package-map option to NODE_OPTIONS. see https://pnpm.io/settings/node-modules#nodeexperimentalpackagemap. Deprecated since pnpm v12.13.0: use nodePackageMap.mode instead. true is the same as mode: load and false the same as mode: off; nodePackageMap wins when both are set in the same place.
+        '''(experimental) When true, pnpm injects the generated node_modules/.package-map.json into pnpm-managed Node.js script environments by adding Node's --experimental-package-map option to NODE_OPTIONS. see https://pnpm.io/settings/node-modules#nodeexperimentalpackagemap. Deprecated since pnpm v12.13.0: use nodePackageMap.mode instead. true is the same as mode: load and false the same as mode: off; nodePackageMap wins when both are set in the same place. pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#nodeExperimentalPackageMap
@@ -32308,7 +32359,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     def node_package_map_type(
         self,
     ) -> typing.Optional["PnpmWorkspaceYamlSchemaNodePackageMapType"]:
-        '''(experimental) Controls how node_modules/.package-map.json is generated. standard - only declared dependencies are available through the package map. loose - also maps packages that are reachable through the installed node_modules layout, which can allow undeclared hoisted dependencies to resolve. Deprecated since pnpm v12.13.0: use nodePackageMap.type instead; nodePackageMap wins when both are set in the same place.
+        '''(experimental) Controls how node_modules/.package-map.json is generated. standard - only declared dependencies are available through the package map. loose - also maps packages that are reachable through the installed node_modules layout, which can allow undeclared hoisted dependencies to resolve. Deprecated since pnpm v12.13.0: use nodePackageMap.type instead; nodePackageMap wins when both are set in the same place. pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#nodePackageMapType
@@ -32492,7 +32543,10 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     def peer_dependency_rules(
         self,
     ) -> typing.Optional["PnpmWorkspaceYamlSchemaPeerDependencyRules"]:
-        '''
+        '''(experimental) Rules for handling peer dependencies.
+
+        Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
+
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#peerDependencyRules
         '''
@@ -32740,6 +32794,8 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     def registry_supports_time_field(self) -> typing.Optional[builtins.bool]:
         '''(experimental) Set this to true if the registry that you are using returns the "time" field in the abbreviated metadata.
 
+        Deprecated: pnpm 13 will not read this setting; declare the registry in registries with supportsTimeField instead. pnpm v12.28.0 warns when it is set.
+
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#registrySupportsTimeField
         '''
@@ -32924,7 +32980,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     def side_effects_cache_readonly(self) -> typing.Optional[builtins.bool]:
         '''(experimental) Only use the side effects cache if present, do not create it for new packages.
 
-        The older spelling of sideEffectsCache: { read: true, write: false }.
+        The older spelling of sideEffectsCache: { read: true, write: false }. Deprecated: pnpm 13 will not read this setting; use sideEffectsCache.read and sideEffectsCache.write instead. pnpm v12.28.0 warns when it is set.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#sideEffectsCacheReadonly
@@ -33173,7 +33229,10 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
 
     @builtins.property
     def update_config(self) -> typing.Optional["PnpmWorkspaceYamlSchemaUpdateConfig"]:
-        '''
+        '''(experimental) Deprecated: pnpm 13 will not read this setting;
+
+        use update.ignoreDeps instead. pnpm v12.28.0 warns when it is set.
+
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#updateConfig
         '''
@@ -33314,7 +33373,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     def warn_unused_overrides(self) -> typing.Optional[builtins.bool]:
         '''(experimental) When true, an install that resolves the whole dependency graph warns about every entry in overrides that matched no dependency.
 
-        Only overrides declared in pnpm-workspace.yaml are checked; entries added by a config dependency or an updateConfig hook are not. Added in pnpm v12.23.0.
+        Only overrides declared in pnpm-workspace.yaml are checked; entries added by a config dependency or an updateConfig hook are not. Added in pnpm v12.23.0. Deprecated: pnpm 13 will not read this setting; pnpm v12.28.0 warns when it is set and names what to use instead.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#warnUnusedOverrides
@@ -35588,6 +35647,7 @@ def _typecheckingstub__149f6027f3a228276cd846dc3770266da96ad423c18d297ec44c40f4b
     include_private_packages: typing.Optional[builtins.bool] = None,
     lanes: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     max_bump: typing.Optional[PnpmWorkspaceYamlSchemaVersioningMaxBump] = None,
+    published_private_packages: typing.Optional[typing.Sequence[builtins.str]] = None,
 ) -> None:
     """Type checking stubs"""
     pass

@@ -1,9 +1,22 @@
 """Nemotron checkpoint templates, XML function calls, and Super VL image spans."""
 
+from __future__ import annotations
+
+import math
+from typing import cast
+
+from river_client.images import Image
 from river_client.renderers.base import (
+    ImageChunk,
+    ImageFormat,
     ParsedResponse,
     SamplePrompt,
     ToolSpec,
+    TrainingExample,
+    _ChunkBuilder,
+    _truncate_chunks_to_length,
+    image_part,
+    image_part_size,
     parsed_text_content,
 )
 from river_client.renderers.checkpoint_text import CheckpointTextRenderer
@@ -103,6 +116,36 @@ class NemotronSuperVLRenderer(Nemotron35Renderer):
             if part["type"] == "image"
         ]
 
+    def image_chunk(
+        self,
+        data: Image,
+        *,
+        format: str = "png",
+        height: int | None = None,
+        width: int | None = None,
+    ) -> ImageChunk:
+        """Build an unwrapped image chunk aligned to server ``<img>...</img>`` expansion."""
+        resolved_height, resolved_width = image_part_size(
+            image_part(
+                data,
+                format=cast("ImageFormat", format),
+                height=height,
+                width=width,
+            )
+        )
+        start = self.tokenizer.encode("<img>", add_special_tokens=False)
+        end = self.tokenizer.encode("</img>", add_special_tokens=False)
+        return ImageChunk(
+            type="image",
+            data=data,
+            format=cast("ImageFormat", format),
+            expected_tokens=(
+                nemotron_image_tokens(resolved_height, resolved_width)
+                + len(start)
+                + len(end)
+            ),
+        )
+
     def build_sample_prompt(self, messages, *, tools=None):
         images = self._images(messages)
         return SamplePrompt(
@@ -119,13 +162,6 @@ class NemotronSuperVLRenderer(Nemotron35Renderer):
         )
 
     def build_training_example(self, messages, *, max_length=None, **kwargs):
-        from river_client.renderers.base import (
-            TrainingExample,
-            _ChunkBuilder,
-            _truncate_chunks_to_length,
-            image_part_size,
-        )
-
         images = self._images(messages)
         if not images:
             return super().build_training_example(
@@ -172,8 +208,6 @@ def nemotron_image_tokens(
     max_num_patches=13312,
 ):
     """RADIO image token accounting, without importing a training runtime."""
-    import math
-
     if height <= 0 or width <= 0:
         raise ValueError("Nemotron images must have positive dimensions")
     h, w = round(height / patch_size + 0.5), round(width / patch_size + 0.5)

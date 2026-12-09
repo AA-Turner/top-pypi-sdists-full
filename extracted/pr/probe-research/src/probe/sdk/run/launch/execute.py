@@ -38,7 +38,7 @@ class ExecuteMixin:
         argv: list[str],
         *,
         cwd: str | None = None,
-        env: dict[str, str] | None = None,
+        env: dict[str, str | None] | None = None,
         finalize: bool = True,
         outputs: str | os.PathLike | None = None,
         capture_outputs: bool | None = None,
@@ -61,7 +61,8 @@ class ExecuteMixin:
         does, wherever it runs. The child is told what this host captures
         (``PROBE_CAPTURE_OWNER``/``_ROOT`` for the folder,
         ``PROBE_CAPTURE_LOG_OWNER`` for its output) so a ``probe.init()`` inside
-        it does not capture the same thing twice.
+        it does not capture the same thing twice. ``env`` sets variables in the
+        child's environment; a None value removes one.
         """
         if not argv:
             raise ValueError("argv must not be empty")
@@ -78,7 +79,8 @@ class ExecuteMixin:
         # decision 2026-08-06) -- it only ever warns.
         if os.environ.get("PROBE_AUTO_SNAPSHOT", "1") != "0":
             try:
-                self.snapshot(cwd=cwd, venv=venv, detect_venv=True, argv=argv)
+                # A venv that cannot list its packages costs the environment only, never the code.
+                self.snapshot(cwd=cwd, venv=venv, detect_venv=True, argv=argv, is_env_optional=True)
             except Exception as exc:
                 warnings.warn(
                     f"auto-snapshot failed; run continues uncaptured: {exc}",
@@ -146,6 +148,9 @@ class ExecuteMixin:
             # inherit an outer `probe exec`'s value.
             EXEC_FINALIZES_ENV: self.id if finalize else "",
         }
+        # A None in ``env`` removes that variable: an empty one would still be set, and ssh forwards it as set.
+        for name in [name for name, value in process_env.items() if value is None]:
+            del process_env[name]
         # A run token for another run (an outer `probe exec`'s, left in the shell) or anything that is not one
         # never reaches this job: ssh would forward it beside this run's id (D19).
         from ...settings.settings import RUN_TOKEN_ENV, run_token_run_id
@@ -275,6 +280,8 @@ class ExecuteMixin:
                 except Exception:  # noqa: BLE001 -- the interrupt must still propagate
                     pass
             raise
+        # The job's end, stamped as it exits: a close queued for Probe lands later (`OfflineRun.set_status`).
+        self._job_ended_at = job_ended_at = _now()
         verdict = _read_exit_verdict(result.returncode, note_folder, oom)
         _remove_folder(note_folder)
         stopped = verdict == "canceled" and result.returncode < 0
@@ -295,7 +302,7 @@ class ExecuteMixin:
             name=os.path.basename(argv[0]),
             status="completed" if result.returncode == 0 else "failed",
             started_at=started_at,
-            ended_at=_now(),
+            ended_at=job_ended_at,
             attributes=attributes,
         )
         # 0205. The launcher is the DESIGNATED FINALIZER for a wrapped run: it

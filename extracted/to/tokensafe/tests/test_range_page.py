@@ -82,6 +82,17 @@ class RangePageTest(unittest.TestCase):
         self.assertEqual(numbers, list(range(1, last + 1)))
         self.assertIn(f"re-read with start_line={last + 1}, end_line=600", text)
 
+    def test_continuation_stashes_the_omitted_tail_for_expand(self):
+        text = self._read(1, 600)
+        last = self._last_line_of(text)
+        self.assertIn('run_helper(action="expand", hash="', text)
+        hash8 = text.split('hash="', 1)[1].split('"', 1)[0]
+        from tokensafe.stash import retrieve_block
+        stashed = retrieve_block(hash8)
+        self.assertIsNotNone(stashed)
+        self.assertIn(f"func handler{last + 1:03d}", stashed)
+        self.assertIn("func handler600", stashed)
+
     def test_following_the_continuation_reads_the_rest_in_order(self):
         first = self._read(1, 600)
         last = self._last_line_of(first)
@@ -123,6 +134,29 @@ class RangePageTest(unittest.TestCase):
         last = self._last_line_of(text)
         self.assertEqual(self._numbers(text), list(range(first, last + 1)))
         self.assertIn(f"re-read with start_line={last + 1}, end_line=600", text)
+
+    def test_gap_lines_are_remembered(self):
+        first = self._read(1, 600)
+        last = self._last_line_of(first)
+        gap = self._read(1, last + 20)
+        self.assertIn("returning only the uncovered lines", gap)
+        self.assertEqual(self._numbers(gap), list(range(last + 1, last + 21)))
+        # The gap response is a delivery too: the merged window now covers the
+        # whole request, so an immediate repeat is a pure pointer.
+        repeat = self._read(1, last + 20)
+        self.assertIn("were already delivered", repeat)
+        covered, requested = mcp._slice_coverage(self.path, 1, last + 20)
+        self.assertEqual(sum(hi - lo + 1 for lo, hi in covered), requested)
+
+    def test_a_truncated_range_is_never_a_pure_pointer(self):
+        first = self._read(1, 600)
+        last = self._last_line_of(first)
+        # 1..last+20 is >80% covered but not fully: it must return the 20-line
+        # gap, never "lines 1-last+20 were already delivered" (the paidz replay
+        # got exactly that pointer for 750-760 after paging stopped at 749).
+        text = self._read(1, last + 20)
+        self.assertNotIn("were already delivered this session", text)
+        self.assertIn("returning only the uncovered lines", text)
 
     def test_the_fold_keeps_the_order_of_a_raw_slice(self):
         # Safety net for a slice that still reaches the fold oversized.

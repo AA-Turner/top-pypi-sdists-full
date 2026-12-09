@@ -246,7 +246,7 @@ def _capture_rows(driver, total_rows):
         page_source = _settle(driver, _Deadline())
         if page_source is None:
             page_source = driver.page_source
-        width, height = _screen.window_size(driver)
+        width, height = _screen.window_size_for(driver, page_source)
         rows = perception.parse_tree(page_source, width, height)
     except Exception as exc:
         raise ViewportCaptureError(f"viewport capture failed: {exc}") from exc
@@ -336,6 +336,29 @@ def _selection_drifts(rows, selection):
         if matched > 0 and fresh_matches == 0:
             failed.append({"where": dict(predicates), "matched": matched})
     return failed
+
+
+_PRESENCE_CONTRACTS = ("present", "absent")
+
+
+def _is_presence_check(baseline):
+    """Whether the recorded read answers "is the subject on screen".
+
+    ``capture_baseline["must_be"]`` is the analyzer's polarity contract for a
+    yes/no check. Such a read returns ``'true'``/``'false'`` for the subject's
+    presence whatever the contract's polarity.
+    """
+    return baseline.get("must_be") in _PRESENCE_CONTRACTS
+
+
+def _presence_not_found(extraction_description, detail):
+    """A presence check whose recorded element is gone and that heal could not
+    find again: the subject is not on screen."""
+    _log.info(
+        "[textual_analyzer] presence check: recorded element not found (%s) -> 'false' | %s",
+        detail, extraction_description,
+    )
+    return "false"
 
 
 def _handle_selection_drift(predicates, matched):
@@ -730,7 +753,12 @@ def textual_analyzer(
         ViewportScriptRuntimeError,
         ViewportScriptTimeoutError,
     ) as trigger:
+        presence_drift = (
+            isinstance(trigger, ViewportSelectionDriftError) and _is_presence_check(baseline)
+        )
         if not _config.heal_enabled():
+            if presence_drift:
+                return _presence_not_found(extraction_description, "heal disabled")
             raise
         outcome = _heal_extraction(
             code=code,
@@ -745,6 +773,8 @@ def textual_analyzer(
                 outcome.reasoning,
             )
             return _as_recorded(outcome.value)
+        if presence_drift:
+            return _presence_not_found(extraction_description, type(outcome).__name__)
         _raise_unrecovered_viewport_heal(trigger, outcome)
 
 

@@ -259,7 +259,11 @@ async def resolve_suite_evaluators(
             else entry.evaluator
         )
         validate_threshold(evaluator.output, entry.threshold)
-        entries.append(Evaluator(evaluator=evaluator, threshold=entry.threshold))
+        entries.append(
+            Evaluator(
+                evaluator=evaluator, threshold=entry.threshold, criteria=entry.criteria
+            )
+        )
     return definition.model_copy(update={"evaluators": entries})
 
 

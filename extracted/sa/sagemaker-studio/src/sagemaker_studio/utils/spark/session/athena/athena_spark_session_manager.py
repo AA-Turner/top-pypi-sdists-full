@@ -71,29 +71,10 @@ class AthenaSparkSessionManager(SparkSessionManager):
         self._spark_session = None
         self.athena_client = None
         self.sts_client = None
+        self.region = None
 
     def _lazy_init(self):
         _utils = InternalUtils()
-        region = _utils._get_domain_region()
-
-        athena_override_config = self.config.overrides.get("athena", {})
-        athena_endpoint_url = athena_override_config.get("endpoint_url")
-
-        if athena_endpoint_url:
-            self.athena_client = boto3.client(
-                "athena",
-                region_name=region,
-                endpoint_url=athena_endpoint_url,
-                config=self._client_retry_config(),
-            )
-        else:
-            self.athena_client = boto3.client(
-                "athena", region_name=region, config=self._client_retry_config()
-            )
-
-        self.sts_client = boto3.client(
-            "sts", region_name=region, config=self._client_retry_config()
-        )
         self.project = Project()
 
         # Use pre-resolved connection if available, otherwise look up
@@ -113,6 +94,29 @@ class AthenaSparkSessionManager(SparkSessionManager):
             f"Resolved workgroup_name={self.workgroup_name} for connection type={getattr(connection, 'type', 'unknown')}"
         )
         self.connection_spark_configs = extract_connection_spark_configs(connection)
+
+        region = self._resolve_connection_region(connection, _utils._get_domain_region())
+        self.region = region
+        logger.info(f"Using region={region} for Athena Spark clients")
+
+        athena_override_config = self.config.overrides.get("athena", {})
+        athena_endpoint_url = athena_override_config.get("endpoint_url")
+
+        if athena_endpoint_url:
+            self.athena_client = boto3.client(
+                "athena",
+                region_name=region,
+                endpoint_url=athena_endpoint_url,
+                config=self._client_retry_config(),
+            )
+        else:
+            self.athena_client = boto3.client(
+                "athena", region_name=region, config=self._client_retry_config()
+            )
+
+        self.sts_client = boto3.client(
+            "sts", region_name=region, config=self._client_retry_config()
+        )
         logger.debug("Successfully created Athena client")
 
     def create(self):
@@ -139,6 +143,7 @@ class AthenaSparkSessionManager(SparkSessionManager):
                 service_configs=service_configs,
                 connection_configs=self.connection_spark_configs,
                 user_configs=self._user_spark_conf,
+                region=self.region,
             )
 
             # Get Athena session and Spark Connect URL

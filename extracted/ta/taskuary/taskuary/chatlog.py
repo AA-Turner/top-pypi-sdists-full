@@ -1572,7 +1572,7 @@ def _advance(store, tid: int) -> None:
     with store.lock:        # ...each card that is not over, its body read once (`b`)
         rows = {r['Key']: {**dict(r), 'b': json.loads(r['Body'] or '{}')} for r in store.cx.execute("SELECT * FROM chatlog WHERE TaskId=? AND Kind='card' AND View IS NULL", (tid,))}
         keys = {r['Key'] for r in store.cx.execute("SELECT Key FROM chatlog WHERE TaskId=? AND Kind='card'", (tid,))}
-    by = {r['ReviewId']: r for r in store._rows(f'SELECT * FROM review WHERE TaskId=? AND ReviewId NOT IN ({SETTLED_RIDS}) ORDER BY ReviewId', (tid, tid))}
+    by = {r['ReviewId']: r for r in store.card_reviews(f'rv.TaskId=? AND rv.ReviewId NOT IN ({SETTLED_RIDS}) ORDER BY rv.ReviewId', (tid, tid))}
     # ...A CALL WITH ITEMS IS ONE CARD (bulkcard.py, locked rule 8): its first row's card, in its bulk form - `batch` and how many it holds
     # (the deleted reader drew it so; the log drew the first row as a card of its own)
     def _card(rv):
@@ -1907,6 +1907,15 @@ def rest(store, tid: int) -> None:
     left_note(store, tid, False)
 
 
+def _unput(store, tid: int) -> bool:
+    "Does a card on his screen on task `tid` (cardqueue's head, as advance puts it) have no row in the log yet?"
+    from . import cardqueue
+    q = cardqueue.state(store, tid)
+    if not (rids := [u['rids'][0] for u in q['units'] if u['rids'] != [cardqueue.LAND] and not set(u['rids']) & q['queued']]): return False
+    with store.lock: keys = {r['Key'] for r in store.cx.execute("SELECT Key FROM chatlog WHERE TaskId=? AND Kind='card'", (int(tid),))}
+    return any(f'r:{r}' not in keys for r in rids)
+
+
 def _serve(store, tid: int, level: str = None, known: str = '', catch: bool = True) -> dict:
     """What the page draws for task `tid`: the log's items, in its one order, each turn at its level, and beside them what waits by the box,
     what the agent asks, the line of cards and the hold. A task with nothing in the log yet shows what the log has; what waits is never also
@@ -1919,7 +1928,10 @@ def _serve(store, tid: int, level: str = None, known: str = '', catch: bool = Tr
     hold_ = origin.hold(store, tid)
     at_work, ending, handed, w = _at_work(store, tid, hold_)
     advance_soon(store, tid, whole=True if at_work else REST)
-    if catch: written(store, tid)
+    # ...AND A POLL THAT FINDS A CARD ON HIS SCREEN WITH NO ROW YET WAITS FOR IT (the real-data walk, 2026-12-08: a held step's card raised after
+    # its turn ended - the poll its write woke read "waiting for your input" from the review and no card from the log, and the worker's own
+    # write after it was the page's news it never read): the read that says it waits on him draws what he waits on
+    if catch or _unput(store, tid): written(store, tid)
     # ...and what the log holds is drawn as it is: a turn it holds at work while nothing works has either not begun yet (nothing of it drawn until
     # it has) or was left by a process that is gone - over (rest writes it so)
     # ...named BEFORE it is read: a write between the two leaves the page a name older than what it holds, and its next poll reads again
@@ -1967,10 +1979,10 @@ def _serve(store, tid: int, level: str = None, known: str = '', catch: bool = Tr
         # ...A SET OR A LIST (one call's rows, one Batch) is one card of all its rows, each with its tab's name (cardqueue.sets), never a post alone
         own = ks[c['review']].get('row') if c['review'] in ks else store.get_review(c['review'])
         if (batch := c.get('batch') or (own or {}).get('Batch')):
-            every = store._rows('SELECT * FROM review WHERE Batch=? ORDER BY ReviewId', (batch,)); rids = [r['ReviewId'] for r in every]
+            every = store.card_reviews('rv.Batch=? ORDER BY rv.ReviewId', (batch,)); rids = [r['ReviewId'] for r in every]
             if tabs is None: tabs = {t['rid']: t['name'] for ts in cardqueue.sets(store, tid).values() for t in ts}
             if (rs := [r for r in every if r['ReviewId'] not in ks]): c['views'] = {str(k): v for k, v in view_set(store, rs)['rows'].items()}
-        else: every = [r for r in (store.get_review(i) for i in rids if i not in ks) if r]
+        else: every = store.card_reviews(f"rv.ReviewId IN ({','.join('?' * len(o))})", o) if (o := [i for i in rids if i not in ks]) else []
         # ...each said once: its own review (`row`), the others of a card of many beside it (`rows`), and a field with nothing in it (none, '', 0) not at all
         tab = lambda i: {'Tab': tabs[i]} if batch and i in tabs else {}
         live = {r['ReviewId']: {**bare(r), **tab(r['ReviewId']), 'view': view(store, r)} for r in every if r['ReviewId'] not in ks}
@@ -2204,6 +2216,9 @@ def beside(store, tid: int, out: list, at_work: bool, hold_, ending: bool = Fals
             'started': general.turn_started(tid) if at_work else None, 'asking': ask, 'asked': asked_in(store, tid, turns), 'live': codingchat.live_of(lv),
             # ...each card that is a set under tabs (cardqueue.sets) - none on a task a stranger's words hold: no card waits there
             'letters': letters, 'idle': idle, 'queue': {'sets': {} if hold_ and origin.keeps_him(store, tid) else cardqueue.sets(store, tid)},
-            'hold': hold_ and {**{k: hold_[k] for k in ('line', 'person', 'org')},
-                               **({'line': origin.JOINED_LINE.format(who=hold_['who'])} if turns else {})},
+            # ...AND A HOLD IS NEVER SAID UNDER A TURN AT WORK (the owner's live task, 2026-12-08: "working" and its dots, and under them "You have
+            # not trusted ... until you do" - a read begun before his Trust judged the hold, and found the turn his press started at work): the turn
+            # is the foot of the chat while it works; a hold that still stands is said once it ends
+            'hold': {**{k: hold_[k] for k in ('line', 'person', 'org')}, **({'line': origin.JOINED_LINE.format(who=hold_['who'])} if turns else {})}
+                    if hold_ and not at_work else None,
             'ran': bool(turns)}

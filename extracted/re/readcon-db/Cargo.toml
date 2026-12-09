@@ -1,6 +1,6 @@
 [package]
 name = "readcon-db"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "Mmap-backed CON frame corpus (Heed/LMDB), xxHash exact match, multi-language FFI"
 license = "MIT"
@@ -35,7 +35,7 @@ heed = "0.21"
 # does not register its own global allocator, so the process keeps the
 # system allocator. A direct mimalloc dependency would link another copy
 # without installing it.
-readcon-core = "=0.25.0"
+readcon-core = "=0.26.0"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

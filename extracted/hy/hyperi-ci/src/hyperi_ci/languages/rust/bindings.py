@@ -19,7 +19,6 @@ Windows and macOS legs build natively.
 
 import re
 import tempfile
-import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +27,8 @@ from packaging.version import InvalidVersion, Version
 
 from hyperi_ci.common import error, group, info, run_cmd, success, warn
 from hyperi_ci.config import CIConfig
+from hyperi_ci.crate_shape import maturin_pyproject
+from hyperi_ci.languages.python.parallel import parallel_args
 from hyperi_ci.languages.rust import cpu_floor
 from hyperi_ci.stamp import StampError, replace_toml_table_version, repo_paths
 from hyperi_ci.versions import tool_version
@@ -36,6 +37,9 @@ ENABLED_KEY = "build.python_bindings.enabled"
 PATHS_KEY = "build.python_bindings.paths"
 PUBLISH_KEY = "build.python_bindings.publish"
 TEST_PYTHONS_KEY = "build.python_bindings.test_pythons"
+
+# The PEP 735 dependency group whose requirements join the binding's test env.
+TEST_GROUP = "test"
 
 WHEEL_DIR = Path("dist") / "wheels"
 
@@ -76,11 +80,8 @@ class WheelSpec:
 
 def _maturin_binding(pyproject: Path) -> Binding | None:
     """Return the binding ``pyproject`` declares, or None unless maturin builds it."""
-    try:
-        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return None
-    if data.get("build-system", {}).get("build-backend") != "maturin":
+    data = maturin_pyproject(pyproject)
+    if data is None:
         return None
     requires = data.get("project", {}).get("requires-python", "")
     return Binding(pyproject.parent, requires if isinstance(requires, str) else "")
@@ -260,11 +261,70 @@ def test_bindings(config: CIConfig, root: Path, target: str) -> int:
         for python in pythons or [""]:
             label = f"{binding.path.name} on {python}" if python else binding.path.name
             with group(f"Python binding tests: {label}"):
-                rc = _test_one(binding, root, target, python)
+                rc = _test_one(config, binding, root, target, python)
                 if rc != 0:
                     error(f"Python binding tests failed: {label}")
                     return rc
     return 0
+
+
+def _group_name(name: str) -> str:
+    """Normalise a dependency group name the way PEP 735 compares them."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def test_requirements(binding: Binding) -> list[str]:
+    """Return the requirements of the binding's ``test`` dependency group.
+
+    Reads ``[dependency-groups] test`` (PEP 735) from the binding's
+    pyproject.toml and expands ``{include-group = ...}`` entries.
+
+    Args:
+        binding: The binding whose pyproject.toml to read.
+
+    Returns:
+        The requirement strings in order, empty when there is no such group.
+
+    Raises:
+        ValueError: The group or a group it includes is malformed, missing or
+            includes itself.
+
+    """
+    data = maturin_pyproject(binding.path / "pyproject.toml") or {}
+    raw = data.get("dependency-groups", {})
+    if not isinstance(raw, dict):
+        raise ValueError(f"{binding.path.name}: [dependency-groups] must be a table")
+    groups = {_group_name(str(name)): entries for name, entries in raw.items()}
+    if TEST_GROUP not in groups:
+        return []
+
+    def expand(name: str, seen: tuple[str, ...]) -> list[str]:
+        if name in seen:
+            raise ValueError(
+                f"{binding.path.name}: dependency group {name} includes itself"
+            )
+        entries = groups.get(name)
+        if not isinstance(entries, list):
+            raise ValueError(
+                f"{binding.path.name}: dependency group {name} must be a list"
+            )
+        requirements: list[str] = []
+        for entry in entries:
+            if isinstance(entry, str):
+                requirements.append(entry)
+            elif isinstance(entry, dict) and isinstance(
+                entry.get("include-group"), str
+            ):
+                included = _group_name(entry["include-group"])
+                requirements.extend(expand(included, (*seen, name)))
+            else:
+                raise ValueError(
+                    f"{binding.path.name}: dependency group {name} has an entry "
+                    f"that is neither a requirement nor an include-group: {entry!r}"
+                )
+        return requirements
+
+    return expand(TEST_GROUP, ())
 
 
 def _interpreter(python: str) -> str | None:
@@ -280,16 +340,25 @@ def _interpreter(python: str) -> str | None:
     return path
 
 
-def _test_one(binding: Binding, root: Path, target: str, python: str = "") -> int:
+def _test_one(
+    config: CIConfig, binding: Binding, root: Path, target: str, python: str = ""
+) -> int:
     """Build one binding's debug wheel into a temp dir and pytest its tests/.
 
     ``python`` names the interpreter to build and test on. Empty leaves the
-    build to maturin and the test to ``requires-python``.
+    build to maturin and the test to ``requires-python``. Workers follow
+    ``test.python.parallel`` and the binding's own pytest config. The
+    binding's ``test`` dependency group joins pytest in the test env.
     """
     tests = binding.path / "tests"
     if not tests.is_dir():
         warn(f"{binding.path.name}: no tests/ directory, nothing to run")
         return 0
+    try:
+        extras = test_requirements(binding)
+    except ValueError as exc:
+        error(str(exc))
+        return 1
     interpreter = ""
     if python:
         found = _interpreter(python)
@@ -318,7 +387,7 @@ def _test_one(binding: Binding, root: Path, target: str, python: str = "") -> in
             selector = ["--python", binding.requires_python]
         else:
             selector = []
-        argv = [
+        pytest_cmd = [
             "uv",
             "run",
             "--isolated",
@@ -327,11 +396,15 @@ def _test_one(binding: Binding, root: Path, target: str, python: str = "") -> in
             "--with",
             "pytest",
             "--with",
+            "pytest-xdist",
+            *(arg for extra in extras for arg in ("--with", extra)),
+            "--with",
             str(wheels[0]),
             "pytest",
-            str(tests),
         ]
-        rc = run_cmd(argv, check=False, cwd=root).returncode
+        args = [str(tests)]
+        args.extend(parallel_args(config, args, pytest_cmd, root=binding.path))
+        rc = run_cmd([*pytest_cmd, *args], check=False, cwd=root).returncode
     if rc == 0:
         success(f"Python binding tests passed: {binding.path.name}")
     return rc

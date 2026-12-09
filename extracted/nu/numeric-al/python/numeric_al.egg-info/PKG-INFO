@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: numeric-al
-Version: 2026.12.3
+Version: 2026.12.4
 Summary: NumericAL — a generic, header-only numerical library: tensors, Einstein summation and dense linear algebra without BLAS
 Author-email: René Chenard <rene.chenard.1@ulaval.ca>
 License-Expression: MIT

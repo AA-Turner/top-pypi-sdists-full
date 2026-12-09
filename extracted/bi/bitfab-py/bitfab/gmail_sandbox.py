@@ -18,7 +18,7 @@ from bitfab.sandbox import (
     sandbox_elapsed_ms,
     sandbox_state,
 )
-from bitfab.service_calls import ServiceCallHeldBackError
+from bitfab.service_calls import ServiceCallHeldBackError, refuse
 
 GMAIL_SANDBOX_NAME = "Gmail"
 GET_METHOD = "gmail.users.messages.get"
@@ -1540,6 +1540,10 @@ HANDLERS: dict[str, Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]] 
 }
 
 
+class GmailMethodRefusedError(ServiceCallHeldBackError, NotImplementedError):
+    pass
+
+
 class GmailAccountError(LookupError):
     pass
 
@@ -1622,9 +1626,11 @@ def answer_gmail_call(
     method = call.node.trace_function_key
     handler = HANDLERS.get(method)
     if handler is None:
-        raise NotImplementedError(
-            f"The Gmail sandbox does not answer {method} yet. It answers "
-            f"{', '.join(sorted(HANDLERS))}."
+        raise refuse(
+            GmailMethodRefusedError(
+                f"The Gmail sandbox does not answer {method} yet, and never sends "
+                f"it to Google. It answers {', '.join(sorted(HANDLERS))}."
+            )
         )
     params = dict(call.kwargs)
     return handler(choose_mailbox(state, params, account), params)
@@ -1646,10 +1652,12 @@ class GoogleSandboxHttp:
         self.credentials = SandboxGoogleCredentials(account)
 
     def request(self, uri: str, *args: Any, **kwargs: Any) -> Any:
-        raise ServiceCallHeldBackError(
-            f"{uri} was sent through bitfab.google_sandbox_http, which never "
-            "reaches Google; only a replay item with a sandbox for this service "
-            "can answer it."
+        raise refuse(
+            ServiceCallHeldBackError(
+                f"{uri} was sent through bitfab.google_sandbox_http, which never "
+                "reaches Google; only a replay item with a sandbox for this "
+                "service can answer it."
+            )
         )
 
 

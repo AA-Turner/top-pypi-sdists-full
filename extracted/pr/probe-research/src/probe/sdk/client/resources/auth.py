@@ -8,6 +8,7 @@ from ..resource import Resource
 import os
 import sys
 import warnings
+from urllib.parse import quote
 
 
 class AuthMixin:
@@ -145,6 +146,30 @@ class AuthMixin:
         """The team's live API keys (``GET /v1/service-tokens``): names and prefixes, never secrets."""
         return self.transport.get("/v1/service-tokens")
 
+    def create_project_token(self, project_id: str, *, name: str, ttl_seconds: int) -> dict:
+        """``POST /v1/projects/{project_id}/tokens`` -- an SDK key: a ``probe_pat_`` that writes to this project
+        only, reads what its maker reads and expires ``ttl_seconds`` from now (60 s to 365 days). Minted with this
+        CLI's own key, no browser; revoking that key also revokes this one. Returns ``{id, name, token,
+        project_id, expires_at, ...}``; ``["token"]`` exists this once. Not retried: a lost reply mints nothing
+        anyone sees, a retry would mint a second key."""
+        return self.transport.post(
+            f"/v1/projects/{quote(project_id, safe='')}/tokens",
+            json_body={"name": name, "ttl_seconds": int(ttl_seconds)},
+        )
+
+    def extend_token(self, token_id: str, *, ttl_seconds: int) -> dict:
+        """``POST /v1/tokens/{id}/extend`` -- one of my SDK keys now expires ``ttl_seconds`` from now, even if it
+        had expired: the same key, so what a job queued under it still sends. Returns the key as listed. A
+        ``token_id`` that is no uuid raises ValueError before any request, without repeating it (a secret pasted
+        there by mistake would otherwise land in the URL and the server's access log)."""
+        from uuid import UUID
+
+        try:
+            canonical = str(UUID(token_id))
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError("token_id is not an SDK key's id (a uuid)") from None
+        return self.transport.post(f"/v1/tokens/{canonical}/extend", json_body={"ttl_seconds": int(ttl_seconds)})
+
     def revoke_token(self, token_id: str) -> None:
         """Revoke a token by id. Your own: any writer. A teammate's: needs a
         browser session AND owner/admin, so it 403s from the CLI (by design)."""
@@ -155,9 +180,11 @@ class AuthMixin:
         """``POST /v1/runs/{id}/tokens`` -- a ``probe_run_`` token that records this
         run and nothing else, for a job on another machine. ``ttl_seconds`` is its
         life (the server's default when None); minting again never shortens an
-        earlier token's. Returns ``{token, run_id, expires_at, ttl_seconds, gen}``."""
+        earlier token's. A 5xx or lost reply is sent again (A18: one failed mint left a Ray
+        launch's workers recording nothing); a token minted by a lost reply is seen by nobody.
+        Returns ``{token, run_id, expires_at, ttl_seconds, gen}``."""
         body = {} if ttl_seconds is None else {"ttl_seconds": int(ttl_seconds)}
-        return self.transport.post(f"/v1/runs/{run_id}/tokens", json_body=body)
+        return self.transport.post(f"/v1/runs/{run_id}/tokens", json_body=body, idempotent=True)
 
     def extend_run_tokens(self, run_id: str, *, ttl_seconds: int) -> dict:
         """``POST /v1/runs/{id}/tokens/extend`` -- every token of this run now

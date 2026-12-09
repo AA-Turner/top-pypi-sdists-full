@@ -13,6 +13,8 @@ from numba import njit, prange
 from numba import types as nb_types
 from sklearn.utils import check_array
 
+from pyts.utils._utils import _ceil_size
+
 _Dist = Callable[[float, float], float]
 
 # ``dist`` is a first-class numba function: ``cost_matrix``'s docstring
@@ -226,7 +228,7 @@ def cost_matrix(
         as input two numbers (two arguments) and returns a number.
 
     region : None or array-like, shape = (2, n_timestamps_1) (default = None)
-        Constraint region. If None, there is no contraint region.
+        Constraint region. If None, there is no constraint region.
         If array-like, the first row indicates the starting indices (included)
         and the second row the ending indices (excluded) of the valid rows
         for each column.
@@ -327,7 +329,7 @@ def accumulated_cost_matrix(
         Cost matrix.
 
     region : None or tuple, shape = (2, n_timestamps_1) (default = None)
-        Constraint region. If None, there is no contraint region.
+        Constraint region. If None, there is no constraint region.
         If array-like, the first row indicates the starting indices (included)
         and the second row the ending indices (excluded) of the valid rows
         for each column.
@@ -553,7 +555,7 @@ def _check_sakoe_chiba_params(
                 "0. and 1. To set the size of the sakoe-chiba "
                 "manually, 'window_size' must be an integer."
             )
-        window_size = ceil(window_size * (n_timestamps - 1))
+        window_size = _ceil_size(window_size * (n_timestamps - 1))
     else:
         if not 0 <= window_size <= (n_timestamps - 1):
             raise ValueError(
@@ -595,12 +597,12 @@ def sakoe_chiba_band(
         The size of the second time series. If None, set to `n_timestamps_1`.
 
     window_size : float or int (default = 0.1)
-        The window size above and below the diagonale.
+        The window size above and below the diagonal.
         If float, `window_size must be between 0 and
         1, and the actual window size will be computed as:
         ``ceil(window_size * max((n_timestamps_1, n_timestamps_2) - 1))``.
         If int, `window_size` must be the largest temporal shift allowed.
-        Each cell whose distance with the diagonale is lower than or equal to
+        Each cell whose distance with the diagonal is lower than or equal to
         'window_size' becomes a valid cell for the path.
 
     Returns
@@ -658,7 +660,7 @@ def _dtw_sakoechiba(
     """Dynamic Time Warping (DTW) distance with Sakoe-Chiba band constraint.
 
     The Sakoe-Chiba constraint region is a band centered around the main
-    diagonal. Any cell whose distance to the diagonale is lower than a
+    diagonal. Any cell whose distance to the diagonal is lower than a
     given value is valid for the path.
 
     Options
@@ -1122,7 +1124,7 @@ def _dtw_multiscale(
     series are downsampled, with the sizes of the original times series being
     divided by ``resolution``. Then the optimal path between the two
     downsampled time series is computed. Finally this optimal path is
-    projected on the orginal scale and used as the constraint region.
+    projected on the original scale and used as the constraint region.
 
     Options
     -------
@@ -1195,7 +1197,7 @@ def _dtw_fast(
 
     References
     ----------
-    .. [1] S. Salvador ans P. Chan, "FastDTW: Toward Accurate Dynamic Time
+    .. [1] S. Salvador and P. Chan, "FastDTW: Toward Accurate Dynamic Time
            Warping in Linear Time and Space". KDD Workshop on Mining Temporal
            and Sequential Data, 70–80 (2004).
 
@@ -1369,7 +1371,7 @@ def dtw(
            to audio synchronization". International Conference on Music
            Information Retrieval, 6(1), 192-197 (2006).
 
-    .. [4] S. Salvador ans P. Chan, "FastDTW: Toward Accurate Dynamic Time
+    .. [4] S. Salvador and P. Chan, "FastDTW: Toward Accurate Dynamic Time
            Warping in Linear Time and Space". KDD Workshop on Mining Temporal
            and Sequential Data, 70–80 (2004).
 

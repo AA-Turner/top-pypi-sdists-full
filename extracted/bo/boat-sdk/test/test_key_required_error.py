@@ -50,7 +50,8 @@ class TestKeyRequiredError(unittest.TestCase):
                     boat_sdk.models.customer_key_wrap.CustomerKeyWrap(
                         id = '', 
                         key_id = '', 
-                        wrapped = '', )
+                        wrapped = '', 
+                        local_only = True, )
                     ]
             )
         else:
@@ -70,7 +71,8 @@ class TestKeyRequiredError(unittest.TestCase):
                     boat_sdk.models.customer_key_wrap.CustomerKeyWrap(
                         id = '', 
                         key_id = '', 
-                        wrapped = '', )
+                        wrapped = '', 
+                        local_only = True, )
                     ],
         )
         """

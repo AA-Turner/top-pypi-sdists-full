@@ -1026,6 +1026,18 @@ def resolve_auto_verify(
             note = "; ".join(
                 part for part in ("pytest is not installed for the project interpreter: ran unittest", note) if part
             )
+    if _is_unittest_argv(argv) and edited:
+        # A unittest project resolves to whole-suite discovery; run only the
+        # tests mapped from the edited files instead of the whole suite.
+        targets, _target_note = _select_python_test_targets(base_dir, edited)
+        if targets:
+            interpreter = argv[0] if os.path.basename(argv[0]).lower().startswith("python") else "python3"
+            mapped = _unittest_argv(base_dir, targets, interpreter)
+            if mapped:
+                argv = mapped
+                note = "; ".join(
+                    part for part in ("mapped to the edited files' tests", note) if part
+                )
     return (argv, note, source) if with_source else (argv, note)
 
 
@@ -1221,7 +1233,9 @@ def execute_batch_edits(
     verify: Optional[str] = None,
     verify_timeout_sec: int = 120,
     strict_verify: bool = False,
-    cwd: Optional[str] = None
+    cwd: Optional[str] = None,
+    read_coverage: Optional[Any] = None,
+    allow_unread_range: bool = False,
 ) -> Dict[str, Any]:
     """Applies a batch under TokenSafe's per-file write locks.
 
@@ -1235,7 +1249,9 @@ def execute_batch_edits(
     """
     if dry_run:
         return _execute_batch_edits_impl(edits, best_effort, dry_run, verify, verify_timeout_sec,
-                                         strict_verify, cwd, release_locks=None)
+                                         strict_verify, cwd, release_locks=None,
+                                         read_coverage=read_coverage,
+                                         allow_unread_range=allow_unread_range)
     from contextlib import ExitStack
     from tokensafe import oumv_home
     with ExitStack() as stack:
@@ -1252,7 +1268,9 @@ def execute_batch_edits(
                 "dry_run": dry_run,
             }
         return _execute_batch_edits_impl(edits, best_effort, dry_run, verify, verify_timeout_sec,
-                                         strict_verify, cwd, release_locks=stack.close)
+                                         strict_verify, cwd, release_locks=stack.close,
+                                         read_coverage=read_coverage,
+                                         allow_unread_range=allow_unread_range)
 
 
 def _execute_batch_edits_impl(
@@ -1264,6 +1282,8 @@ def _execute_batch_edits_impl(
     strict_verify: bool,
     cwd: Optional[str],
     release_locks: Optional[Any] = None,
+    read_coverage: Optional[Any] = None,
+    allow_unread_range: bool = False,
 ) -> Dict[str, Any]:
     """
     Applies multi-file, multi-hunk edits in memory, writes atomically or best-effort,
@@ -1624,6 +1644,37 @@ def _execute_batch_edits_impl(
                 e_val = original_line_count
                 hunk_clamped = True
 
+            # A target-less hunk addresses raw line numbers. Refuse to replace a
+            # region the model never received: the 2026-12-08 paidz replay edited
+            # lines 785-792 after response-budget paging had stopped at 749, and
+            # the repair cost an hour. `allow_unread_range` is the explicit exit.
+            if (
+                target is None
+                and read_coverage is not None
+                and not allow_unread_range
+                and s_val is not None
+                and e_val is not None
+                # A small file is cheap enough that a blind range edit cannot
+                # hide a 250-line hole; the guard targets bot.ts-sized files.
+                and original_line_count > 80
+            ):
+                try:
+                    covered, requested = read_coverage(abs_path, s_val, e_val)
+                except Exception:
+                    covered, requested = [], 0
+                covered_lines = sum(int(hi) - int(lo) + 1 for lo, hi in (covered or []))
+                if requested and covered_lines < int(requested):
+                    failed_files.append({
+                        "path": rel_path,
+                        "error": (
+                            f"Hunk #{hunk_idx+1} replaces lines {s_val}-{e_val}, but only "
+                            f"{covered_lines} of {requested} were delivered this session. "
+                            "Read the range first (smart_read_file) or pass allow_unread_range=true."
+                        ),
+                    })
+                    file_failed = True
+                    break
+
             # Earlier hunks above this range changed the line count; rebase the
             # original coordinates so the target is searched where the agent saw it.
             shift = 0
@@ -1738,6 +1789,45 @@ def _execute_batch_edits_impl(
             "dry_run": dry_run
         }
 
+    # Syntax gate: a range hunk can be syntactically complete per-file math and
+    # still leave unbalanced braces/JSX (2026-12-08 paidz: 23 TS/TSX errors and
+    # 12 repair edits). Parse the new content before any byte is written.
+    _syntax_failures: List[Dict[str, str]] = []
+    _syntax_enabled = os.environ.get("TOKENSAFE_SYNTAX_CHECK", "1").strip().lower() not in (
+        "0", "false", "off", "no", "disabled",
+    )
+    if _syntax_enabled:
+        try:
+            from tokensafe.syntax_guard import check_syntax as _check_syntax
+        except Exception:
+            _check_syntax = None
+        if _check_syntax is not None:
+            for _syntax_path, _syntax_info in prepared_files.items():
+                if int(_syntax_info.get("hunk_count") or 0) == 0 and not _syntax_info.get("is_create"):
+                    continue
+                _syntax_result = _check_syntax(
+                    _syntax_path, str(_syntax_info.get("new_content") or "")
+                )
+                _syntax_info["syntax"] = _syntax_result
+                if _syntax_result.get("status") == "failed":
+                    _syntax_failures.append({
+                        "path": _syntax_info.get("rel_path") or _syntax_path,
+                        "error": (
+                            f"Syntax check failed ({_syntax_result.get('tool')}): "
+                            f"{_syntax_result.get('error')}"
+                        ),
+                    })
+    if _syntax_failures:
+        return {
+            "success": False,
+            "error": f"Syntax check failed on {len(_syntax_failures)} file(s). 0 files modified.",
+            "applied_count": 0,
+            "applied_files": [],
+            "failed_count": len(_syntax_failures),
+            "failed_files": _syntax_failures,
+            "dry_run": dry_run,
+        }
+
     applied_files_info: List[Dict[str, Any]] = []
     # Restore points for atomic rollback: registered BEFORE a file can be truncated.
     backups: List[Tuple[str, Optional[bytes], Optional[bytes]]] = []
@@ -1828,6 +1918,7 @@ def _execute_batch_edits_impl(
                     # Post-write content hash: the next read/call can use it as
                     # the version instead of guessing from mtime.
                     "version": hashlib.sha256(p_info["new_content"].encode("utf-8")).hexdigest(),
+                    "syntax": p_info.get("syntax"),
                 }
                 if p_info.get("line_shifts"):
                     written_info["line_shifts"] = p_info["line_shifts"]
@@ -1854,6 +1945,7 @@ def _execute_batch_edits_impl(
                 "clamped_hunks": p_info.get("clamped_hunks", 0),
                 "is_create": p_info["is_create"],
                 "version": hashlib.sha256(p_info["new_content"].encode("utf-8")).hexdigest(),
+                "syntax": p_info.get("syntax"),
                 "dry_run": True
             }
             if p_info.get("line_shifts"):
@@ -2065,3 +2157,107 @@ def _verify_runner_missing(argv: Optional[List[str]], returncode: int, output: s
     if returncode == 127 or "is not recognized as an internal or external command" in head:
         return "the test runner is not installed (command not found)"
     return ""
+
+
+# --- Structural edit planners -------------------------------------------------
+# delete_range / move_range / rename_symbol carry no source text from the client:
+# the server reads the file, plans plain range hunks, and hands them to
+# execute_batch_edits. That removes quote/tab/backslash escaping from the JSON
+# payload for the three most common refactors (2026-12-09 JSON-parse audit).
+
+_IDENTIFIER_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*\Z")
+_STRUCTURAL_MAX_HUNKS = 150
+
+
+def _structural_lines(text: str) -> List[str]:
+    return text.splitlines()
+
+
+def plan_delete_range(text: str, start: Any, end: Any):
+    """Return (hunks, error). Deletes 1-based inclusive lines [start, end]."""
+    total = len(_structural_lines(text))
+    if total == 0:
+        return None, "file is empty; nothing to delete"
+    try:
+        s_val, e_val = int(start), int(end)
+    except (TypeError, ValueError):
+        return None, "start and end must be integers"
+    if s_val < 1 or e_val < 1:
+        return None, "start and end are 1-based positive line numbers"
+    if e_val < s_val:
+        return None, f"Inverted line range: start {s_val} must be <= end {e_val}"
+    if s_val > total:
+        return None, f"start_line {s_val} is outside file length ({total} lines)"
+    if e_val > total:
+        e_val = total
+    if s_val == 1 and e_val >= total:
+        return None, ("refusing to delete every line of the file; use apply_edits with "
+                      "overwrite/create, or a narrower range")
+    return [{"start_line": s_val, "end_line": e_val, "replacement": ""}], None
+
+
+def plan_move_range(text: str, from_line: Any, to_line: Any, dest: Any):
+    """Return (hunks, error). Moves 1-based [from, to] before `dest`.
+
+    Coordinates are the ORIGINAL file: the engine rebases later hunks by the
+    line delta of earlier ones, so the delete comes first and the insert second.
+    """
+    lines = _structural_lines(text)
+    total = len(lines)
+    if total == 0:
+        return None, "file is empty; nothing to move"
+    try:
+        f_val, t_val, d_val = int(from_line), int(to_line), int(dest)
+    except (TypeError, ValueError):
+        return None, "from, to and dest must be integers"
+    if f_val < 1 or t_val < 1 or d_val < 1:
+        return None, "from, to and dest are 1-based positive line numbers"
+    if t_val < f_val:
+        return None, f"Inverted line range: from {f_val} must be <= to {t_val}"
+    if t_val > total:
+        return None, f"to {t_val} is outside file length ({total} lines)"
+    if d_val > total + 1:
+        return None, f"dest {d_val} is outside 1..{total + 1}"
+    if f_val <= d_val <= t_val + 1:
+        return None, (f"dest must point outside the moved block (block is {f_val}-{t_val}; "
+                      f"dest {d_val} would be a no-op or land inside it)")
+    block = lines[f_val - 1:t_val]
+    if d_val <= total:
+        # Insert before line dest by re-emitting that line after the block: the
+        # engine rejects start_line > end_line, so an empty-span hunk is not an option.
+        insert = {"start_line": d_val, "end_line": d_val,
+                  "replacement": "\n".join(block + [lines[d_val - 1]])}
+    else:
+        insert = {"start_line": total, "end_line": total,
+                  "replacement": "\n".join([lines[total - 1]] + block)}
+    return [{"start_line": f_val, "end_line": t_val, "replacement": ""}, insert], None
+
+
+def plan_rename_symbol(text: str, old: Any, new: Any):
+    """Return (hunks, error). Identifier-boundary rename inside one file."""
+    old_s, new_s = str(old or ""), str(new or "")
+    if not _IDENTIFIER_RE.match(old_s) or not _IDENTIFIER_RE.match(new_s):
+        return None, "old and new must be identifier-shaped ([A-Za-z_$][A-Za-z0-9_$]*)"
+    if old_s == new_s:
+        return None, "new must differ from old"
+    pattern = re.compile(r"(?<![\w$])" + re.escape(old_s) + r"(?![\w$])")
+    lines = _structural_lines(text)
+    changed = []
+    occurrences = 0
+    for index, line in enumerate(lines):
+        matches = pattern.findall(line)
+        if not matches:
+            continue
+        occurrences += len(matches)
+        changed.append((index, pattern.sub(lambda _m: new_s, line)))
+    if not changed:
+        return None, f"no identifier-boundary occurrences of '{old_s}'"
+    if len(changed) <= _STRUCTURAL_MAX_HUNKS:
+        hunks = [{"start_line": i + 1, "end_line": i + 1, "replacement": line}
+                 for i, line in changed]
+    else:
+        first, last = changed[0][0], changed[-1][0]
+        replaced = {i: line for i, line in changed}
+        block = [replaced.get(i, lines[i]) for i in range(first, last + 1)]
+        hunks = [{"start_line": first + 1, "end_line": last + 1, "replacement": "\n".join(block)}]
+    return hunks, None

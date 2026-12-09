@@ -6,6 +6,7 @@ Kept separate from the test module to avoid sandbox import issues.
 from __future__ import annotations
 
 from mistralai.workflows import activity, workflow
+from mistralai.workflows.core._registration.search_key_ingestion import discard_search_keys_strict
 
 
 @activity()
@@ -34,4 +35,12 @@ class DeleteInvalidSearchKeysWorkflow:
     @workflow.entrypoint
     async def run(self) -> str:
         await workflow.delete_search_keys(["bad:key"])
+        return "ok"
+
+
+@workflow.define(name="test-delete-search-keys-strict-from-workflow")
+class StrictDeleteSearchKeysWorkflow:
+    @workflow.entrypoint
+    async def run(self) -> str:
+        await discard_search_keys_strict(["customer.tier"])
         return "ok"

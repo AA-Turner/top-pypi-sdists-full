@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: tenki
-Version: 1.10.0
+Version: 1.11.0
 Summary: Luxor AI Python SDK: cloud sandboxes (microVMs) for AI agents and code execution on Luxor Agent Cloud
 Project-URL: Homepage, https://luxor.ai
 Project-URL: Documentation, https://luxor.ai/docs/sandbox/sdk
@@ -148,6 +148,13 @@ Its wait accepts an `asyncio.Event` or `threading.Event`, and normal task cancel
 A `LOCAL_READY` pause snapshot resumes on the host that captured it.
 `DURABLE_CEPH` snapshots can resume on a capability-matched host in the same datacenter while R2 replication continues.
 `DURABLE` snapshots are portable to eligible hosts.
+
+`snapshot.durability_state` reports which of these a snapshot has reached, and `snapshot.propagation_error` holds the last upload error.
+`client.snapshots.wait_durable(snapshot_id)` returns once it is `DURABLE`.
+It raises `SnapshotNotDurableError` if the upload ends without getting there, such as a `DURABLE_CEPH` snapshot with a `propagation_error`.
+It raises `SnapshotFailedError` if the snapshot itself failed, and `SnapshotNotFoundError` if it was deleted.
+If `timeout` (300 seconds by default) passes first, it raises `SnapshotWaitTimeoutError`; the upload is not cancelled, so call `wait_durable` again to keep waiting.
+`SnapshotFailedError` is also a `RuntimeError`, and `SnapshotWaitTimeoutError` is also a `TimeoutError`, the types that earlier versions raised.
 
 `allow_inbound` and `allow_outbound` both default to `True` on `create()`, so a new sandbox reaches the
 internet and can expose ports without passing either argument. Both are create-time settings and cannot be
@@ -600,6 +607,18 @@ logger = logging.getLogger(__name__)
 client = Client(warning_handler=lambda warning: logger.warning(warning.message))
 sb = client.create(sticky=True, max_duration=8 * 3600)
 assert sb.warnings[0].code == SandboxWarningCode.STICKY_OVERRIDES_MAX_DURATION
+```
+
+## Snapshotting a sandbox
+
+`sb.snapshot()` snapshots a running sandbox and returns the snapshot once it is `READY`.
+`timeout` (300 seconds by default) bounds the wait: when it passes, `SnapshotWaitTimeoutError` is raised and the snapshot keeps being created.
+`wait=False` makes one synchronous create call instead of polling. That call also returns once the snapshot is `READY`, and `timeout` does not bound it.
+`AsyncSandbox.snapshot()` takes the same arguments.
+
+```python
+snapshot = sb.snapshot(name="after-setup")
+restored = client.create(snapshot_id=snapshot.id)
 ```
 
 ## Forking a sandbox

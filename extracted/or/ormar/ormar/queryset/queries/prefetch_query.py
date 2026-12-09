@@ -4,6 +4,7 @@ import logging
 from abc import abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional, Sequence, Union, cast
+from weakref import proxy as weak_proxy
 
 import ormar_rust_utils
 
@@ -33,10 +34,11 @@ class Node(abc.ABC):
     """
 
     def __init__(self, relation_field: "ForeignKeyField", parent: "Node") -> None:
-        self.parent = parent
+        # weak, as the parent holds its children: the tree is freed by
+        # reference counting when the query is done
+        self.parent: "Node" = weak_proxy(parent)
         self.children: list["Node"] = []
-        if self.parent:
-            self.parent.children.append(self)
+        parent.children.append(self)
         self.relation_field = relation_field
         self.table_prefix = ""
         self.rows: list = []
@@ -530,7 +532,7 @@ def validate_prefetch_queryset(
     Check that a ``Prefetch`` queryset can be applied to its relation.
 
     :raises QueryDefinitionError: if the queryset is of another model or uses
-        limit, offset, prefetch_related or select_for_update
+        limit, offset, prefetch_related, select_for_update or annotate
     :param relation_field: prefetched relation
     :type relation_field: ForeignKeyField
     :param queryset: queryset passed with ``Prefetch``
@@ -546,11 +548,12 @@ def validate_prefetch_queryset(
         or queryset.query_offset is not None
         or queryset._prefetch_related
         or queryset.row_lock
+        or queryset._annotations
     ):
         raise QueryDefinitionError(
             "A Prefetch queryset cannot use limit, offset, paginate, "
-            "prefetch_related or select_for_update; prefetch nested relations "
-            "with their own paths."
+            "prefetch_related, select_for_update or annotate; prefetch nested "
+            "relations with their own paths."
         )
 
 

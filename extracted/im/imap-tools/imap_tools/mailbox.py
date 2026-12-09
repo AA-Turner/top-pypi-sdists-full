@@ -106,6 +106,8 @@ class BaseMailBox:
         if initial_folder is not None:
             self.folder.set(initial_folder)
         self.login_result = login_result
+        # update capabilities, server may have different sets of capabilities before and after authentication
+        getattr(self.client, '_get_capabilities', lambda: None)()
         return self  # return self in favor of context manager
 
     def login_utf8(self: Self, username: str, password: str, initial_folder: Optional[str] = 'INBOX') -> Self:
@@ -118,6 +120,8 @@ class BaseMailBox:
         if initial_folder is not None:
             self.folder.set(initial_folder)
         self.login_result = login_result
+        # update capabilities, server may have different sets of capabilities before and after authentication
+        getattr(self.client, '_get_capabilities', lambda: None)()
         return self
 
     def xoauth2(self: Self, username: str, access_token: str, initial_folder: Optional[str] = 'INBOX') -> Self:
@@ -128,6 +132,8 @@ class BaseMailBox:
         if initial_folder is not None:
             self.folder.set(initial_folder)
         self.login_result = result
+        # update capabilities, server may have different sets of capabilities before and after authentication
+        getattr(self.client, '_get_capabilities', lambda: None)()
         return self
 
     def logout(self) -> tuple:
@@ -246,7 +252,8 @@ class BaseMailBox:
             True  - fetch all messages per 1 command - high memory consumption, fast. Fails on big bulk at server
             int - fetch messages by bulks of the specified size
         :param sort: criteria for sort messages on server, use SortCriteria constants. Charset arg is important for sort
-        :param uid_list: UIDs for fetch. If set: (criteria, charset, sort) will be ignored, SEARCH will not be used.
+        :param uid_list: UIDs for fetch. If not None: (criteria, charset, sort) are ignored and SEARCH is not used.
+                         An empty iterable fetches no messages.
         :return generator: MailMessage
         """
         message_parts = \
@@ -254,8 +261,10 @@ class BaseMailBox:
         limit_range = slice(0, limit) if type(limit) is int else limit or slice(None)
         if not isinstance(limit_range, slice):
             raise TypeError(f"slice expected, but received: {type(limit_range).__name__}")
-        if uid_list:
-            uids = clean_uids(uid_list)
+        if uid_list is not None:
+            uids = tuple(clean_uids(uid_list))
+            if not bulk and any(':' in i for i in uids):
+                raise ValueError('UID ranges in uid_list require bulk=True')
         else:
             uids = self.uids(criteria, charset, sort)
         uids = tuple((reversed if reverse else iter)(uids))[limit_range]
@@ -271,23 +280,43 @@ class BaseMailBox:
         check_command_status(result, MailboxExpungeError)
         return result
 
-    def delete(self, uid_list: Union[str, Iterable[str]], chunks: Optional[int] = None) \
+    def delete(self, uid_list: Union[str, Iterable[str]], chunks: Optional[int] = None, *, uid_expunge: bool = False) \
             -> Optional[List[Tuple[tuple, tuple]]]:
-        """
+        r"""
         Delete email messages
         Do nothing on empty uid_list
         :param uid_list: UIDs for delete
         :param chunks: Number of UIDs to process at once, to avoid server errors on large set. Proc all at once if None.
+        :param uid_expunge:
+            False - use plain EXPUNGE, removes all "\Deleted" messages in folder, even not in uid_list
+            True - use UID EXPUNGE, removes only uid_list messages in folder. Require UIDPLUS in capabilities (RFC 4315)
         :return: None on empty uid_list, command results otherwise
+        :raises ValueError: if uid_expunge=True and server does not support UIDPLUS
         """
+        if uid_expunge and 'UIDPLUS' not in self.client.capabilities:
+            raise ValueError(
+                'UIDPLUS is required for uid_expunge=True, but the server does not support it. '
+                'Use uid_expunge=False or update the server.'
+            )
+
         cleaned_uid_list = clean_uids(uid_list)
         if not cleaned_uid_list:
             return None
+
         results = []
         for cleaned_uid_list_i in chunked_crop(cleaned_uid_list, chunks):
-            store_result = self.client.uid('STORE', ','.join(cleaned_uid_list_i), '+FLAGS', r'(\Deleted)')
+            uids_str = ','.join(cleaned_uid_list_i)
+            # mark
+            store_result = self.client.uid('STORE', uids_str, '+FLAGS', r'(\Deleted)')
+            # expunge
             check_command_status(store_result, MailboxDeleteError)
-            expunge_result = self.expunge()
+            if uid_expunge:
+                expunge_result = self.client.uid('EXPUNGE', uids_str)
+                # expunge_result = self.client._simple_command('UID', 'EXPUNGE', uids_str)
+                check_command_status(expunge_result, MailboxDeleteError)
+            else:
+                expunge_result = self.expunge()
+            # save result
             results.append((store_result, expunge_result))
         return results
 
@@ -312,15 +341,23 @@ class BaseMailBox:
             results.append(copy_result)
         return results
 
-    def move(self, uid_list: Union[str, Iterable[str]], destination_folder: StrOrBytes, chunks: Optional[int] = None) \
+    def move(self, uid_list: Union[str, Iterable[str]], destination_folder: StrOrBytes, chunks: Optional[int] = None,
+             *, uid_expunge: bool = False) \
             -> Optional[List[Tuple[tuple, tuple]]]:
-        """
+        r"""
         Move email messages into the specified folder.
         Do nothing on empty uid_list.
+        Variants of work:
+            * "server side move" - MOVE imap command, used when MOVE in capabilities.
+            * "client side move" - copy()+delete(), used when MOVE not in capabilities.
         :param uid_list: UIDs for move
         :param destination_folder: Folder for move to
         :param chunks: Number of UIDs to process at once, to avoid server errors on large set. Proc all at once if None.
+        :param uid_expunge: works for "client side move" only
+            False - use plain EXPUNGE, removes all "\Deleted" messages in folder, even not in uid_list
+            True - use UID EXPUNGE, removes only uid_list messages in folder. Require UIDPLUS in capabilities (RFC 4315)
         :return: None on empty uid_list, command results otherwise
+        :raises ValueError: if uid_expunge=True and server does not support UIDPLUS
         """
         cleaned_uid_list = clean_uids(uid_list)
         if not cleaned_uid_list:
@@ -336,10 +373,15 @@ class BaseMailBox:
             return results
         else:
             # client side move
+            if uid_expunge and 'UIDPLUS' not in self.client.capabilities:  # avoid .copy() before raise
+                raise ValueError(
+                    'UIDPLUS is required for uid_expunge=True, but the server does not support it. '
+                    'Use uid_expunge=False or update the server.'
+                )
             results = []
             for cleaned_uid_list_i in chunked_crop(cleaned_uid_list, chunks):
                 copy_result = self.copy(cleaned_uid_list_i, destination_folder)
-                delete_result = self.delete(cleaned_uid_list_i)
+                delete_result = self.delete(cleaned_uid_list_i, uid_expunge=uid_expunge)
                 results.append((copy_result, delete_result))
             return results
 

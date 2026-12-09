@@ -24,6 +24,7 @@ from ...app_server.session.models.configuration import (
     SandboxAccess,
     ToolAnnotations,
 )
+from ...app_server.session.models.history import NoticeLevel
 from ...core import protocol as core_protocol
 from ...session_values import UnknownValue
 from ..content import to_core_content
@@ -157,6 +158,9 @@ class McpHostSourceConfiguration(RuntimeModel):
     source_ref: Annotated[str, Field(min_length=1)]
     model_access: ModelAccess = "programmatic"
     disabled_tools: list[str] = Field(default_factory=list)
+    enabled_tools: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    """The only tools the source mounts, when set: a connector a plugin added mounts only the
+    tools its `connectors.json` declares. Left out when unset, so every source reads as before."""
     mcp_app_connector_id: Annotated[str | None, Field(min_length=1)] = None
     integration: McpIntegrationMetadata | None = None
     startup_timeout_seconds: Annotated[float, Field(gt=0)] = 30.0
@@ -174,6 +178,14 @@ the SDK's skills are, so nothing the model does in its workspace changes a plugi
 
 PLUGIN_DATA_ROOT = "/plugin-data"
 """Sandbox path of the folders plugins may write to, one per plugin name, kept across versions."""
+
+PLUGIN_VARIABLES: frozenset[str] = frozenset({"PLUGIN_ROOT", "PLUGIN_DATA"})
+"""The `${VARIABLE}`s the Runtime expands in a plugin server's configuration, and sets in its
+environment: the plugin's mounted root and its data folder."""
+
+STREAMABLE_HTTP_BRIDGE_INTERPRETER = "python3"
+"""What runs the bridge of a plugin's Streamable HTTP server in the sandbox: the bridge needs only
+Python 3's standard library."""
 
 PLUGIN_SERVER_IDLE_SECONDS = 300.0
 """How long a Session stays idle before its plugins' stdio servers stop. A server starts again at
@@ -229,6 +241,13 @@ class McpStdioSourceConfiguration(RuntimeModel):
     # The plugin whose server this is: the Host mounts it before it starts the process. Left
     # out when unset, so a source without it keeps the shape an older reader accepts.
     plugin: PluginMountTarget | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Set for a plugin's Streamable HTTP server: the process is the Runtime's bridge, run by
+    # `command` (a Python 3 interpreter), which relays each line to the URL in `args[0]` with
+    # the headers in `env`. The Host adds the bridge's source when it starts the process, so the
+    # configuration, which activity inputs carry, holds only this mark.
+    bridge: Literal["streamable-http"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @property
     def namespace_owner_key(self) -> str:
@@ -246,9 +265,12 @@ class McpStdioSourceConfiguration(RuntimeModel):
         `env` changes the process, so it is in the key, but not in the namespace owner key:
         the tools keep their names. Tool selection and timeouts are not in it.
         """
-        return json.dumps(
-            [self.command, self.args, self.cwd, sorted(self.env.items())], separators=(",", ":")
-        )
+        key: list[object] = [self.command, self.args, self.cwd, sorted(self.env.items())]
+        if self.bridge is not None:
+            # Left out when unset, so a stdio server keeps its key, and its process, across a
+            # deploy.
+            key.append(self.bridge)
+        return json.dumps(key, separators=(",", ":"))
 
 
 type McpSourceConfiguration = Annotated[
@@ -319,6 +341,15 @@ class MistralConnectorConfiguration(RuntimeModel):
     credential_names: dict[str, str] = Field(default_factory=dict)
     authentication: Literal["interactive", "existing_only"] = "interactive"
     execution_identity: Literal["auto", "deployment"] = "auto"
+    plugin_connectors: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    """The connector ids the Session's plugins declare (`connectors.json`), each once. The host
+    adds the user's matching connectors to the selection, and marks their descriptors
+    `declared_by_plugin`. Left out when empty, so a Session without them reads as before."""
+    plugin_connector_tools: dict[str, list[str]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+    """The tools the Session's plugins declare for each id of `plugin_connectors`: the union
+    across plugins. A connector the host adds for a plugin mounts only those tools."""
 
 
 type MistralConnectorStatus = Literal[
@@ -344,6 +375,9 @@ class MistralConnectorDescriptor(RuntimeModel):
     """The MCP source's tools, when the host learned them while listing the connector. The
     Runtime prepares the source from it instead of asking the host to list its tools again,
     and keeps it out of the connector snapshot: the source's own snapshot holds the tools."""
+    declared_by_plugin: bool = Field(default=False, exclude_if=lambda value: not value)
+    """The host listed the connector because a plugin of the Session declares it
+    (`MistralConnectorConfiguration.plugin_connectors`), not because the selection names it."""
 
     @property
     def mcp_failed(self) -> bool:
@@ -426,6 +460,13 @@ class PluginCapabilityConfiguration(RuntimeModel):
     # Where the sandbox's commands find the plugin's files, once the Runtime located them: a
     # sandbox may move every files root, as a managed sandbox does. Unset, `target.root`.
     located_root: str | None = None
+    # The connector ids its `connectors.json` declares. Left out when empty, so a
+    # materialization saved before connectors reads the same.
+    connectors: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    # The tools it declares for each of `connectors`. Left out when empty, as `connectors`.
+    connector_tools: dict[str, list[str]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
     @property
     def name(self) -> str:
@@ -624,6 +665,11 @@ class CapabilitySourceNotice(RuntimeModel):
 TOOL_SCHEMA_NOT_OBJECT = "tool_schema_not_object"
 """The reason of the notice for a listed source whose tools the Runtime left out because their
 input schema's type is not ``object``. The source works, so it is not listed again."""
+
+DECLARED_TOOLS_NOT_FOUND = "declared_tools_not_found"
+"""The reason of the notice for a listed source whose `enabled_tools` name tools its catalog does
+not list, such as a plugin's `connectors.json` after a rename. The source works, so it is not
+listed again."""
 
 
 class McpSourceSnapshot(RuntimeModel):
@@ -853,6 +899,15 @@ class CapabilityAbandonment(RuntimeModel):
     action_id: str
     turn_id: str
     binding_id: str
+
+
+class HookNotice(RuntimeModel):
+    """A display-only notice emitted by a Harness Hook."""
+
+    level: NoticeLevel = "info"
+    message: str
+    details: JsonValue = None
+    annotations: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 class HookInvocationBase(RuntimeModel):
@@ -1218,6 +1273,7 @@ __all__ = [
     "HarnessHookMatcher",
     "HookExecutionRoute",
     "HookInvocationBase",
+    "HookNotice",
     "ModelAccess",
     "McpHostSourceConfiguration",
     "McpHttpSourceConfiguration",

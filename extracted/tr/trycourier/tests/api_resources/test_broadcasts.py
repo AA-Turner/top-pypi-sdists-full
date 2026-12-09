@@ -316,7 +316,7 @@ class TestBroadcasts:
         broadcast = client.broadcasts.put_content(
             broadcast_id="broadcastId",
             content={
-                "elements": [{}, {}],
+                "elements": [{"type": "meta"}, {"type": "text"}],
                 "version": "2022-01-01",
             },
         )
@@ -342,8 +342,9 @@ class TestBroadcasts:
                         "loop": "loop",
                         "ref": "ref",
                         "align": "left",
-                        "bold": "bold",
-                        "color": "color",
+                        "background_color": "background_color",
+                        "border_color": "border_color",
+                        "border_size": "border_size",
                         "content": "Hello! Check out our spring sale.",
                         "elements": [
                             {
@@ -365,7 +366,6 @@ class TestBroadcasts:
                         ],
                         "font_size": "font_size",
                         "format": "markdown",
-                        "italic": "italic",
                         "line_height": "line_height",
                         "locales": {
                             "foo": {
@@ -377,9 +377,8 @@ class TestBroadcasts:
                                 "title": "title",
                             }
                         },
-                        "strikethrough": "strikethrough",
+                        "padding": "padding",
                         "text_style": "text",
-                        "underline": "underline",
                         "type": "text",
                     },
                 ],
@@ -395,7 +394,7 @@ class TestBroadcasts:
         response = client.broadcasts.with_raw_response.put_content(
             broadcast_id="broadcastId",
             content={
-                "elements": [{}, {}],
+                "elements": [{"type": "meta"}, {"type": "text"}],
                 "version": "2022-01-01",
             },
         )
@@ -411,7 +410,7 @@ class TestBroadcasts:
         with client.broadcasts.with_streaming_response.put_content(
             broadcast_id="broadcastId",
             content={
-                "elements": [{}, {}],
+                "elements": [{"type": "meta"}, {"type": "text"}],
                 "version": "2022-01-01",
             },
         ) as response:
@@ -430,7 +429,7 @@ class TestBroadcasts:
             client.broadcasts.with_raw_response.put_content(
                 broadcast_id="",
                 content={
-                    "elements": [{}, {}],
+                    "elements": [{"type": "meta"}, {"type": "text"}],
                     "version": "2022-01-01",
                 },
             )
@@ -902,7 +901,7 @@ class TestAsyncBroadcasts:
         broadcast = await async_client.broadcasts.put_content(
             broadcast_id="broadcastId",
             content={
-                "elements": [{}, {}],
+                "elements": [{"type": "meta"}, {"type": "text"}],
                 "version": "2022-01-01",
             },
         )
@@ -928,8 +927,9 @@ class TestAsyncBroadcasts:
                         "loop": "loop",
                         "ref": "ref",
                         "align": "left",
-                        "bold": "bold",
-                        "color": "color",
+                        "background_color": "background_color",
+                        "border_color": "border_color",
+                        "border_size": "border_size",
                         "content": "Hello! Check out our spring sale.",
                         "elements": [
                             {
@@ -951,7 +951,6 @@ class TestAsyncBroadcasts:
                         ],
                         "font_size": "font_size",
                         "format": "markdown",
-                        "italic": "italic",
                         "line_height": "line_height",
                         "locales": {
                             "foo": {
@@ -963,9 +962,8 @@ class TestAsyncBroadcasts:
                                 "title": "title",
                             }
                         },
-                        "strikethrough": "strikethrough",
+                        "padding": "padding",
                         "text_style": "text",
-                        "underline": "underline",
                         "type": "text",
                     },
                 ],
@@ -981,7 +979,7 @@ class TestAsyncBroadcasts:
         response = await async_client.broadcasts.with_raw_response.put_content(
             broadcast_id="broadcastId",
             content={
-                "elements": [{}, {}],
+                "elements": [{"type": "meta"}, {"type": "text"}],
                 "version": "2022-01-01",
             },
         )
@@ -997,7 +995,7 @@ class TestAsyncBroadcasts:
         async with async_client.broadcasts.with_streaming_response.put_content(
             broadcast_id="broadcastId",
             content={
-                "elements": [{}, {}],
+                "elements": [{"type": "meta"}, {"type": "text"}],
                 "version": "2022-01-01",
             },
         ) as response:
@@ -1016,7 +1014,7 @@ class TestAsyncBroadcasts:
             await async_client.broadcasts.with_raw_response.put_content(
                 broadcast_id="",
                 content={
-                    "elements": [{}, {}],
+                    "elements": [{"type": "meta"}, {"type": "text"}],
                     "version": "2022-01-01",
                 },
             )

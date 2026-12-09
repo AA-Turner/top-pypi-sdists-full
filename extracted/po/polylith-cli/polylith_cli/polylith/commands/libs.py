@@ -1,6 +1,5 @@
 from functools import reduce
 from pathlib import Path
-from typing import List, Set
 from polylith_cli.polylith import distributions
 from polylith_cli.polylith.libs import is_from_lock_file, report
 
@@ -19,12 +18,12 @@ def flatten_imports(acc: dict, item: dict) -> dict:
     components = item.get('components', {})
     return {'bases': {**acc.get('bases', {}), **bases}, 'components': {**acc.get('components', {}), **components}}
 
-def run_library_versions(projects_data: List[dict], all_projects_data: List[dict], options: dict) -> None:
+def run_library_versions(projects_data: list[dict], all_projects_data: list[dict], options: dict) -> None:
     development_data = next((p for p in all_projects_data if p['type'] == 'development'))
     filtered_projects_data = [p for p in projects_data if p['type'] != 'development']
     report.print_libs_in_projects(development_data, filtered_projects_data, options)
 
-def run(root: Path, ns: str, projects_data: List[dict], options: dict) -> Set[bool]:
+def run(root: Path, ns: str, projects_data: list[dict], options: dict) -> set[bool]:
     imports = {p['name']: report.get_third_party_imports(root, ns, p) for p in projects_data}
     flattened: dict = reduce(flatten_imports, imports.values(), {})
     report.print_libs_summary()

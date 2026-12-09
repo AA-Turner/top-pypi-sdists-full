@@ -1,20 +1,20 @@
 Metadata-Version: 2.4
 Name: pySigma-backend-opensearch
-Version: 2.0.3
+Version: 2.1.0
 Summary: pySigma OpenSearch backend
 License-Expression: LGPL-3.0-only
 License-File: LICENSE
 Author: Hendrik Baecker
 Author-email: hb@process-zero.de
-Requires-Python: >=3.10,<4.0
+Requires-Python: >=3.11,<4.0
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Dist: pysigma (>=1.0.0,<2.0.0)
-Requires-Dist: pysigma-backend-elasticsearch (>=2.0.0)
+Classifier: Programming Language :: Python :: 3.15
+Requires-Dist: pysigma (>=2.4.0,<3.0.0)
+Requires-Dist: pysigma-backend-elasticsearch (>=2.2.1)
 Description-Content-Type: text/markdown
 
 ![Tests](https://github.com/SigmaHQ/pySigma-backend-opensearch/actions/workflows/test.yml/badge.svg)

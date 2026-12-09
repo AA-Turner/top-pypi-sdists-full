@@ -7,6 +7,7 @@ use crate::core::hooks::{
 };
 use crate::core::step_protocol::{Action, Observation};
 use crate::core::tools::external::ExternalToolCall;
+use crate::core::tools::result::hook_keeps_error_in_front;
 use crate::core::wire::tool::ToolResult;
 
 /// An external tool call that Core has not committed yet: a direct call from
@@ -227,6 +228,16 @@ impl PendingExternalCall {
             ExternalCallStage::AwaitingPostHook { duration_ms, .. } => duration_ms,
             _ => None,
         }
+    }
+
+    /// Whether the model reads the error of `hooked`, the result the awaited
+    /// post-tool-call hook returned, in front of its blocks: see
+    /// [`hook_keeps_error_in_front`].
+    pub(crate) fn post_hook_keeps_error_in_front(&self, hooked: &ToolResult) -> bool {
+        let ExternalCallStage::AwaitingPostHook { result, .. } = &self.stage else {
+            return false;
+        };
+        hook_keeps_error_in_front(result, hooked)
     }
 
     pub(crate) fn awaits_tool(&self, action_id: &str) -> bool {

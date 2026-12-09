@@ -66,6 +66,15 @@ def test_large_box_small_cutoff(full_list, device):
     assert len(i) == len(S)
     assert len(i) == (8 if full_list else 4)
 
+    if not full_list:
+        # Half-list pair ordering is not guaranteed to be stable, only the
+        # underlying set of physical pairs; canonicalize (i, j) to have i < j
+        # (and correspondingly negate the shift/vector) before comparing.
+        swap = i > j
+        i, j = torch.where(swap, j, i), torch.where(swap, i, j)
+        S = torch.where(swap.unsqueeze(-1), -S, S)
+        D = torch.where(swap.unsqueeze(-1), -D, D)
+
     pairs = torch.stack((i, j), axis=1)
     sort_idx = torch.argsort(pairs[:, 0] * (i.max() + 1) + pairs[:, 1])
 
@@ -289,8 +298,8 @@ def test_dtype(dtype, device):
     calculator = NeighborList(cutoff=1, full_list=True)
     i, j, s, D, d = calculator.compute(points, box, True, "ijSDd")
 
-    assert i.dtype == torch.uint64
-    assert j.dtype == torch.uint64
+    assert i.dtype == torch.int64
+    assert j.dtype == torch.int64
     assert s.dtype == torch.int32
     assert D.dtype == dtype
     assert d.dtype == dtype
@@ -304,11 +313,74 @@ def test_integer_input_float_outputs(device):
     calculator = NeighborList(cutoff=2, full_list=True)
     i, j, D, d = calculator.compute(points, box, False, "ijDd")
 
-    assert i.dtype == torch.uint64
-    assert j.dtype == torch.uint64
+    assert i.dtype == torch.int64
+    assert j.dtype == torch.int64
     assert D.dtype == torch.float64
     assert d.dtype == torch.float64
     assert d.cpu().tolist() == pytest.approx([1.0, 1.0])
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_fixed_n_pairs(device):
+    points = torch.tensor(
+        [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+        dtype=torch.float64,
+        device=device,
+    )
+    box = torch.eye(3, dtype=torch.float64, device=device)
+
+    calculator = NeighborList(cutoff=1.5, full_list=True, fixed_n_pairs=10)
+    P, S, D, d = calculator.compute(points, box, False, "PSDd")
+
+    assert P.dtype == torch.int64
+    assert P.shape == (10, 2)
+    assert P.device == points.device
+
+    # the 6 actual pairs come first, followed by padding
+    assert torch.all(P[:6] >= 0)
+    assert torch.all(P[6:] == -1)
+    assert torch.all(S[6:] == 0)
+    assert torch.all(D[6:] == 0)
+    assert torch.all(d[6:] == 0)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_n_pairs(device):
+    # each point has 2 neighbors, for 6 pairs in total
+    points = torch.tensor(
+        [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+        dtype=torch.float64,
+        device=device,
+    )
+    box = torch.eye(3, dtype=torch.float64, device=device)
+
+    def check_n_pairs(n, expected):
+        assert isinstance(n, torch.Tensor)
+        assert n.device == points.device
+        assert n.shape == ()
+        assert n.dtype == torch.int64
+        assert n.item() == expected
+
+    nl = NeighborList(cutoff=1.5, full_list=True)
+    _, n = nl.compute(points, box, False, "in")
+    check_n_pairs(n, 6)
+
+    nl = NeighborList(cutoff=1.5, full_list=True, fixed_n_pairs=10)
+    _, n = nl.compute(points, box, False, "in")
+    check_n_pairs(n, 6)
+
+    # without enough room, the calculation does not fail and only returns padding
+    nl = NeighborList(cutoff=1.5, full_list=True, fixed_n_pairs=4)
+    P, d, n = nl.compute(points, box, False, "Pdn")
+    check_n_pairs(n, 6)
+    assert torch.all(P == -1)
+    assert torch.all(d == 0)
+
+    nl = NeighborList(cutoff=1.5, full_list=True, padded_to=1)
+    P, n = nl.compute(points, box, False, "Pn")
+    check_n_pairs(n, 6)
+    assert P.shape == (3, 2)
+    assert torch.all(P == -1)
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
@@ -321,8 +393,80 @@ def test_dtype_empty_neighbors(dtype, device):
     )
 
     calculator = NeighborList(cutoff=0.1, full_list=True)
-    i, j, s, D, d = calculator.compute(points, box, False, "ijSDd")
+    i, D, d = calculator.compute(points, box, False, "iDd")
 
     assert len(i) == 0
     assert D.dtype == dtype
     assert d.dtype == dtype
+
+
+def random_system(device, scale=1.0):
+    generator = torch.Generator().manual_seed(0xDEADBEEF)
+    points = 5.0 * torch.rand((100, 3), dtype=torch.float64, generator=generator)
+    box = 5.0 * torch.eye(3, dtype=torch.float64)
+    return scale * points.to(device), box.to(device)
+
+
+def sort_pairs(i, j, S):
+    return sorted(zip(i.tolist(), j.tolist(), map(tuple, S.tolist()), strict=True))
+
+
+def delayed_copy(points):
+    """
+    Copy ``points`` into a new zero-initialized tensor, after making the current
+    stream wait for a while. Any code running on another stream will see the zeros
+    instead of the points.
+    """
+    lazy_points = torch.zeros_like(points)
+    torch.cuda.current_stream(points.device).wait_stream(
+        torch.cuda.default_stream(points.device)
+    )
+
+    # This should be long enough for the kernels to run on the wrong stream before the
+    # data is ready, if it ignores the current stream.
+    torch.cuda._sleep(200_000_000)
+    lazy_points.copy_(points)
+    return lazy_points
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")
+@pytest.mark.parametrize("algorithm", ["brute_force", "cell_list"])
+def test_cuda_stream(algorithm):
+    points, box = random_system("cuda")
+    calculator = NeighborList(cutoff=2.0, full_list=True, algorithm=algorithm)
+    expected = sort_pairs(*calculator.compute(points, box, True, "ijS"))
+
+    stream = torch.cuda.Stream()
+    with torch.cuda.stream(stream):
+        lazy_points = delayed_copy(points)
+        i, j, S = calculator.compute(lazy_points, box, True, "ijS")
+        # use the outputs on the same stream, without explicit synchronization
+        actual = sort_pairs(i, j, S)
+
+    assert actual == expected
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")
+@pytest.mark.parametrize("skin", [0.0, 0.5])
+def test_cuda_multiple_streams(skin):
+    reference = NeighborList(cutoff=2.0, full_list=True)
+    calculator = NeighborList(cutoff=2.0, full_list=True, skin=skin)
+
+    # use the same calculator on different streams, one after the other. The
+    # points move a bit between calls, to check the Verlet cache when skin > 0.
+    for step in range(4):
+        points, box = random_system("cuda", scale=1.0 + 0.02 * step)
+        expected = sort_pairs(*reference.compute(points, box, True, "ijS"))
+
+        stream = torch.cuda.Stream()
+        with torch.cuda.stream(stream):
+            lazy_points = delayed_copy(points)
+            actual = sort_pairs(*calculator.compute(lazy_points, box, True, "ijS"))
+
+        assert actual == expected
+
+    # back on the default stream
+    points, box = random_system("cuda")
+    expected = sort_pairs(*reference.compute(points, box, True, "ijS"))
+    actual = sort_pairs(*calculator.compute(points, box, True, "ijS"))
+    assert actual == expected

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: lintro
-Version: 0.184.0
+Version: 0.184.2
 Summary: A unified CLI tool for code formatting, linting, and quality assurance
 Author-email: lgtm-hq <turbocoder13@gmail.com>
 License-Expression: MIT
@@ -16,6 +16,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Quality Assurance
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: Utilities
@@ -41,7 +42,7 @@ Provides-Extra: full
 Requires-Dist: ruff>=0.15.9; extra == "full"
 Requires-Dist: black>=26.10.1; extra == "full"
 Requires-Dist: bandit>=1.9.4; extra == "full"
-Requires-Dist: import-linter>=2.15; extra == "full"
+Requires-Dist: import-linter>=2.17; extra == "full"
 Requires-Dist: mypy>=1.19.1; extra == "full"
 Requires-Dist: pydoclint>=0.8.3; extra == "full"
 Requires-Dist: pylint>=4.0.8; extra == "full"

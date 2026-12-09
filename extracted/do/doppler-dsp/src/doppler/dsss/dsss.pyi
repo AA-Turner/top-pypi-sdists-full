@@ -2289,7 +2289,10 @@ class AsyncDsssReceiver:
         number of samples (dp_correlator_search_period()); a fractional period
         is resampled, for the search alone, to a power of two.
     m : int, default 2
-        PSK order, 2/4/8; default 2 (BPSK).
+        PSK order, 2 (BPSK, the default) or 4 (QPSK). 8 is refused (returns
+        NULL): the demodulator's timing loop is decision-directed (DTTL), which
+        decides each rail by its sign, the nearest decision for BPSK and QPSK
+        but not for 8PSK.
     cn0_dbhz : float, default 55.0
         Design C/N0, dB-Hz; default 55.0 -- feeds BOTH the embedded search's
         own sizing AND (derated by `refine_design_margin_db`)
@@ -2840,6 +2843,74 @@ class AsyncDsssReceiver:
 
         """
 
+    def configure_reference(self, window_len: int) -> None:
+        """Resolve the 180 degree ambiguity from a known code-only window.
+
+        A frame opens with `window_len` code-only symbols (the code alone, data
+        bit 0), whose truth the receiver knows. The carrier can lock at either
+        0 or pi, so the demodulated payload may arrive inverted. This finds the
+        window in the output: the decisions of the most recent `min(window_len,
+        126)` symbols are counted for transitions, and a count below the
+        threshold sized by dp_det_transition_threshold() at a decision error of
+        0.019 and a 5e-4 target declares a window. The polarity is the sign of
+        the summed real parts over that same span, and the receiver's outputs
+        from there on are multiplied by it. The window is data bit 0, which the
+        library's 1 - 2b map reads +1, so a window that sums negative is an
+        inverted lock. It is recomputed at every detection and held in between,
+        so `polarity_known` is false, and outputs unflipped, until the first
+        window is found.
+
+        A decision is one output of the receiver, which emits one output per
+        symbol.
+
+        The bound. The receiver knows only "a data-free window of N symbols",
+        so it cannot tell a code window from payload with the same run, and it
+        does not try: any run of identical decisions at least `span` long is
+        taken as a window. Three cases follow from that.
+
+        - A run of zeros is harmless: it reads as the gap does, so the polarity
+          it sets is the one the frame had.
+        - A run of ones of at least `span` decisions inverts the output until
+          the next window is declared.
+        - Random payload has about half its pairs transitioning, far above the
+          threshold, and never declares.
+
+        The span is the design choice that sets how long a run it takes, so it
+        is measured, not argued. Gating the declaration on the frame position
+        was considered and refused: it needs the frame period, which varies
+        with the data length and the user's framing, and it would tie the
+        receiver to one frame layout.
+
+        Parameters
+        ----------
+        window_len : int
+            Code-only symbols at a frame's start: 0 switches the reference off
+            (the default). Otherwise the window is refused when no transition
+            count meets the target at its span, min(window_len, 126). Every
+            window of 43 or more is taken, and 1 is always refused; the windows
+            below 43 are the threshold's answer and are not a contract. The 415
+            frame passes DP_CCSDS_415_CODE_ONLY_SYM (275).
+
+        Raises
+        ------
+        ValueError
+            If the C call returns a non-zero status. The exception message is
+            ``configure_reference failed``, with the return code appended
+            (gh-869).
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.dsss import AsyncDsssReceiver
+        >>> from doppler.wfm import Gold
+        >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
+        >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        >>> rx.configure_reference(window_len=275)  # the 415 frame's window
+        >>> rx.configure_reference(window_len=0)    # and off again
+
+        """
+
     def configure_lock_raw(
         self,
         up_thresh: float,
@@ -3073,6 +3144,22 @@ class AsyncDsssReceiver:
           on, once per emitted symbol; "<prefix>.sym.num" and
           "<prefix>.sym.den", the metric's two EMAs (their ratio is
           ".sym.lock"), on the same symbols;
+        - "<prefix>.sym.t" -- where each emitted symbol's strobe sits on the
+          INPUT clock, once per emitted symbol beside ".sym.lock": the record's
+          stamp is the call's first sample (as every once-a-call probe here),
+          and the value the samples past it, so the time is `n + value` and
+          reads negative by the chain's delay. It names the symbol's CONTENT --
+          an I&D symbol's centre -- through the demodulator's strobe, the rate
+          converter's group delay and the code loop's partials placed between
+          its NCO's wraps, so it follows everything the code and timing loops
+          steer. On a noiseless scene it is on the sent symbols to under 0.002
+          symbol rms and its mean to one input sample
+          (test_async_dsss_receiver_core.c, `_test_sym_t_on_the_truth`).
+          Read-only: the symbols and every other record are the same attached
+          or not. Not in the blob: after dp_async_dsss_receiver_set_state() it
+          reads NaN until the next seed rebuilds the chain, as does a symbol
+          from the first code period after a build, before the code NCO has
+          wrapped twice to place its partials between;
         - "<prefix>.ref" -- the refine's estimator, the data template's
           (dp_carrier_acq_set_telemetry(): ".stat", ".thr", ".hz", ".n",
           ".ready"), once per tested block while refining.
@@ -3150,7 +3237,7 @@ class AsyncDsssReceiver:
         ['rx.car.e', 'rx.car.freq', 'rx.car.lock', 'rx.car.locked', 'rx.car.nco', 'rx.code.e', 'rx.code.lock', 'rx.code.locked', 'rx.code.nco', 'rx.code.offset_pwr', 'rx.code.prompt_amp', 'rx.code.rate', 'rx.code.steer.aid', 'rx.code.steer.ctrl', 'rx.code.steer.e', 'rx.code.steer.integ', 'rx.code.steer.prop']
         >>> sorted(p for p in tlm.probe_names if p.startswith(("rx.s", "rx.h",
         ...                                                    "rx.refu")))
-        ['rx.had_lock', 'rx.handover_hz', 'rx.ho_src', 'rx.hold', 'rx.refused', 'rx.state', 'rx.sym.den', 'rx.sym.lock', 'rx.sym.locked', 'rx.sym.num']
+        ['rx.had_lock', 'rx.handover_hz', 'rx.ho_src', 'rx.hold', 'rx.refused', 'rx.state', 'rx.sym.den', 'rx.sym.lock', 'rx.sym.locked', 'rx.sym.num', 'rx.sym.t']
         >>> sorted(p for p in tlm.probe_names if p.startswith(("rx.ph", "rx.cn")))
         ['rx.cn0', 'rx.phase.car', 'rx.phase.code']
         >>> sorted(p for p in tlm.probe_names if p.startswith("rx.ref"))
@@ -3378,6 +3465,24 @@ class AsyncDsssReceiver:
     def consumed(self) -> int:
         """Inputs the last dp_async_dsss_receiver_steps() call took: its x_len,
         or 0 when it held its input back.
+        """
+
+    @property
+    def window_len(self) -> int:
+        """The code-only reference's window: the `window_len` the last
+        dp_async_dsss_receiver_configure_reference() took, 0 when off.
+        """
+
+    @property
+    def polarity_known(self) -> int:
+        """Whether the code-only reference has found its window, so the outputs
+        are polarity-corrected.
+        """
+
+    @property
+    def polarity(self) -> int:
+        """The polarity the outputs are flipped by: +1, or -1 when the window
+        summed negative.
         """
 
     @property
@@ -4013,6 +4118,74 @@ class Ccsds415Receiver:
 
         """
 
+    def configure_reference(self, window_len: int) -> None:
+        """Resolve the 180 degree ambiguity from a known code-only window.
+
+        A frame opens with `window_len` code-only symbols (the code alone, data
+        bit 0), whose truth the receiver knows. The carrier can lock at either
+        0 or pi, so the demodulated payload may arrive inverted. This finds the
+        window in the output: the decisions of the most recent `min(window_len,
+        126)` symbols are counted for transitions, and a count below the
+        threshold sized by dp_det_transition_threshold() at a decision error of
+        0.019 and a 5e-4 target declares a window. The polarity is the sign of
+        the summed real parts over that same span, and the receiver's outputs
+        from there on are multiplied by it. The window is data bit 0, which the
+        library's 1 - 2b map reads +1, so a window that sums negative is an
+        inverted lock. It is recomputed at every detection and held in between,
+        so `polarity_known` is false, and outputs unflipped, until the first
+        window is found.
+
+        A decision is one output of the receiver, which emits one output per
+        symbol.
+
+        The bound. The receiver knows only "a data-free window of N symbols",
+        so it cannot tell a code window from payload with the same run, and it
+        does not try: any run of identical decisions at least `span` long is
+        taken as a window. Three cases follow from that.
+
+        - A run of zeros is harmless: it reads as the gap does, so the polarity
+          it sets is the one the frame had.
+        - A run of ones of at least `span` decisions inverts the output until
+          the next window is declared.
+        - Random payload has about half its pairs transitioning, far above the
+          threshold, and never declares.
+
+        The span is the design choice that sets how long a run it takes, so it
+        is measured, not argued. Gating the declaration on the frame position
+        was considered and refused: it needs the frame period, which varies
+        with the data length and the user's framing, and it would tie the
+        receiver to one frame layout.
+
+        Parameters
+        ----------
+        window_len : int
+            Code-only symbols at a frame's start: 0 switches the reference off
+            (the default). Otherwise the window is refused when no transition
+            count meets the target at its span, min(window_len, 126). Every
+            window of 43 or more is taken, and 1 is always refused; the windows
+            below 43 are the threshold's answer and are not a contract. The 415
+            frame passes DP_CCSDS_415_CODE_ONLY_SYM (275).
+
+        Raises
+        ------
+        ValueError
+            If the C call returns a non-zero status. The exception message is
+            ``configure_reference failed``, with the return code appended
+            (gh-869).
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.dsss import AsyncDsssReceiver
+        >>> from doppler.wfm import Gold
+        >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
+        >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        >>> rx.configure_reference(window_len=275)  # the 415 frame's window
+        >>> rx.configure_reference(window_len=0)    # and off again
+
+        """
+
     def configure_lock_raw(
         self,
         up_thresh: float,
@@ -4246,6 +4419,22 @@ class Ccsds415Receiver:
           on, once per emitted symbol; "<prefix>.sym.num" and
           "<prefix>.sym.den", the metric's two EMAs (their ratio is
           ".sym.lock"), on the same symbols;
+        - "<prefix>.sym.t" -- where each emitted symbol's strobe sits on the
+          INPUT clock, once per emitted symbol beside ".sym.lock": the record's
+          stamp is the call's first sample (as every once-a-call probe here),
+          and the value the samples past it, so the time is `n + value` and
+          reads negative by the chain's delay. It names the symbol's CONTENT --
+          an I&D symbol's centre -- through the demodulator's strobe, the rate
+          converter's group delay and the code loop's partials placed between
+          its NCO's wraps, so it follows everything the code and timing loops
+          steer. On a noiseless scene it is on the sent symbols to under 0.002
+          symbol rms and its mean to one input sample
+          (test_async_dsss_receiver_core.c, `_test_sym_t_on_the_truth`).
+          Read-only: the symbols and every other record are the same attached
+          or not. Not in the blob: after dp_async_dsss_receiver_set_state() it
+          reads NaN until the next seed rebuilds the chain, as does a symbol
+          from the first code period after a build, before the code NCO has
+          wrapped twice to place its partials between;
         - "<prefix>.ref" -- the refine's estimator, the data template's
           (dp_carrier_acq_set_telemetry(): ".stat", ".thr", ".hz", ".n",
           ".ready"), once per tested block while refining.
@@ -4323,7 +4512,7 @@ class Ccsds415Receiver:
         ['rx.car.e', 'rx.car.freq', 'rx.car.lock', 'rx.car.locked', 'rx.car.nco', 'rx.code.e', 'rx.code.lock', 'rx.code.locked', 'rx.code.nco', 'rx.code.offset_pwr', 'rx.code.prompt_amp', 'rx.code.rate', 'rx.code.steer.aid', 'rx.code.steer.ctrl', 'rx.code.steer.e', 'rx.code.steer.integ', 'rx.code.steer.prop']
         >>> sorted(p for p in tlm.probe_names if p.startswith(("rx.s", "rx.h",
         ...                                                    "rx.refu")))
-        ['rx.had_lock', 'rx.handover_hz', 'rx.ho_src', 'rx.hold', 'rx.refused', 'rx.state', 'rx.sym.den', 'rx.sym.lock', 'rx.sym.locked', 'rx.sym.num']
+        ['rx.had_lock', 'rx.handover_hz', 'rx.ho_src', 'rx.hold', 'rx.refused', 'rx.state', 'rx.sym.den', 'rx.sym.lock', 'rx.sym.locked', 'rx.sym.num', 'rx.sym.t']
         >>> sorted(p for p in tlm.probe_names if p.startswith(("rx.ph", "rx.cn")))
         ['rx.cn0', 'rx.phase.car', 'rx.phase.code']
         >>> sorted(p for p in tlm.probe_names if p.startswith("rx.ref"))
@@ -4551,6 +4740,24 @@ class Ccsds415Receiver:
     def consumed(self) -> int:
         """Inputs the last dp_async_dsss_receiver_steps() call took: its x_len,
         or 0 when it held its input back.
+        """
+
+    @property
+    def window_len(self) -> int:
+        """The code-only reference's window: the `window_len` the last
+        dp_async_dsss_receiver_configure_reference() took, 0 when off.
+        """
+
+    @property
+    def polarity_known(self) -> int:
+        """Whether the code-only reference has found its window, so the outputs
+        are polarity-corrected.
+        """
+
+    @property
+    def polarity(self) -> int:
+        """The polarity the outputs are flipped by: +1, or -1 when the window
+        summed negative.
         """
 
     @property
@@ -4798,7 +5005,9 @@ class AsyncDsssPool:
         The rate of the samples pushed, Hz: any ratio to chip_rate of at least
         one, or 0 for two samples a chip (AsyncDsssReceiver's).
     m : int, default 2
-        PSK order.
+        PSK order: 2 or 4. 8 is refused, as by dp_async_dsss_receiver_create():
+        its DTTL timing decides each rail by its sign, which is not the 8PSK
+        decision.
     cn0_dbhz : float, default 55.0
         Design C/N0, dB-Hz.
     pfa : float, default 1e-3

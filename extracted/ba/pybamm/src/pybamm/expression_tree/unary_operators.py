@@ -12,7 +12,7 @@ from scipy.sparse import csr_matrix, issparse
 
 import pybamm
 from pybamm.expression_tree.symbol import _EMPTY_DOMAINS
-from pybamm.type_definitions import ChildSymbol, DomainsType
+from pybamm.type_definitions import DomainsType
 from pybamm.util import import_optional_dependency
 
 
@@ -51,17 +51,6 @@ class UnaryOperator(pybamm.Symbol):
     def child(self) -> pybamm.Symbol:
         return self._children[0]
 
-    @child.setter
-    def child(self, value: ChildSymbol) -> None:
-        pybamm.expression_tree.symbol._warn_mutation(
-            "child", "Use symbol.create_copy(new_children=...) to replace children."
-        )
-        children = list(self._children)
-        children[0] = pybamm.convert_to_symbol(value)
-        object.__setattr__(
-            self, "_children", pybamm.expression_tree.symbol.SymbolChildren(children)
-        )
-
     def to_json(self):
         """See :meth:`pybamm.Symbol.to_json()`; extra symbol fields go in children."""
         json_dict = super().to_json()
@@ -92,7 +81,7 @@ class UnaryOperator(pybamm.Symbol):
         new_children: list[pybamm.Symbol] | None = None,
         perform_simplifications: bool = True,
     ):
-        """See :meth:`pybamm.Symbol.new_copy()`."""
+        """See :meth:`pybamm.Symbol.create_copy()`."""
         if new_children and len(new_children) > 1:
             raise ValueError(
                 f"Unary operator of type {type(self)} must have exactly one child."
@@ -1236,6 +1225,16 @@ class DeltaFunction(SpatialOperator):
         return np.outer(child_eval, vec).reshape(-1, 1)
 
 
+def _add_superscript(latex, superscript):
+    """
+    Add a superscript to a LaTeX expression, grouping the expression first if it
+    already has a superscript, since e.g. ``a^{b}^{c}`` is invalid LaTeX.
+    """
+    if "^" in latex:
+        latex = "{" + latex + "}"
+    return latex + "^{" + superscript + "}"
+
+
 class BoundaryOperator(SpatialOperator):
     """
     A node in the expression tree which gets the boundary value of a variable on its
@@ -1333,15 +1332,15 @@ class BoundaryValue(BoundaryOperator):
             if str(child) == "1":
                 return child
             else:
-                latex_child = sympy.latex(child) + r"^{surf}"
-                return sympy.Symbol(latex_child)
+                return sympy.Symbol(_add_superscript(sympy.latex(child), "surf"))
 
         elif self.side == "positive tab":
             return child
 
         else:
-            latex_child = sympy.latex(child) + r"^{" + sympy.latex(self.side) + r"}"
-            return sympy.Symbol(latex_child)
+            return sympy.Symbol(
+                _add_superscript(sympy.latex(child), sympy.latex(self.side))
+            )
 
 
 class BoundaryMeshSize(BoundaryOperator):
@@ -1424,10 +1423,9 @@ class BoundaryGradient(BoundaryOperator):
         """Override :meth:`pybamm.UnaryOperator._sympy_operator`"""
         import sympy
 
-        latex_child = (
-            r"\nabla " + sympy.latex(child) + r"^{" + sympy.latex(self.side) + r"}"
+        return sympy.Symbol(
+            r"\nabla " + _add_superscript(sympy.latex(child), sympy.latex(self.side))
         )
-        return sympy.Symbol(latex_child)
 
 
 class EvaluateAt(SpatialOperator):

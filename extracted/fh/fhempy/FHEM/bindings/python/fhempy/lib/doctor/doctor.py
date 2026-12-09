@@ -14,12 +14,14 @@ import base64
 import binascii
 import datetime
 import functools
+import hashlib
 import json
 import os
 import re
 import time
 
 from .. import fhem, generic, utils
+from ..core import notify
 from . import checks, history
 
 CHECK_INTERVAL = 3600
@@ -37,6 +39,7 @@ TOOL_FHEMPY = {
     "autodiscovery",
     "remote_access",
     "push",
+    "notifications",
     "mcp_server",
     "system_update",
     "github_backup",
@@ -47,6 +50,8 @@ TOOL_FHEMPY = {
     "xiaomi_tokens",
 }
 LEVELS = ("error", "warning", "info")
+# errors listed in the notification
+NOTIFY_TITLES = 5
 HISTORY_SAVE_DELAY = 60
 
 
@@ -74,12 +79,17 @@ class doctor(generic.FhemModule):
         self.read = set()
         self.log_groups = {}
         self.findings = []
+        # error ids of the last notification (None: not sent since start)
+        self._notified = None
         self.history = history.new()
         self._history_task = None
         self.checked = None
         self.logfile = ""
         self.version = 0
         self._global_task = None
+        # devices of the last check and names changed since (global events)
+        self._devices = None
+        self._changed = set()
         self._stopping = False
         self._lock = asyncio.Lock()
         self._log_lock = asyncio.Lock()
@@ -256,7 +266,7 @@ class doctor(generic.FhemModule):
             await self.log_hook(True)
             await self.add_log(await self.log_tail())
         await self.check()
-        self.create_async_task(self.check_loop())
+        self.create_async_task(self.check_loop, restart=True)
 
     async def check_loop(self):
         while not self._stopping:
@@ -358,14 +368,26 @@ class doctor(generic.FhemModule):
             return
         words = str(value).split(" ")
         if words[0] in ("DEFINED", "DELETED", "RENAMED", "MODIFIED", "ATTR"):
-            if len(words) > 1 and words[1].endswith("_doif_editor_check"):
+            if len(words) < 2 or words[1].endswith("_doif_editor_check"):
                 return
-            self.schedule_check()
+            # RENAMED old new
+            names = words[1:3] if words[0] == "RENAMED" else words[1:2]
+            self.schedule_check(names)
         elif words[0] in ("SAVE", "UNDEFINED"):
             self.schedule_check()
 
-    def schedule_check(self):
-        self._global_task = self.later(self._global_task, GLOBAL_DELAY, self.check)
+    def schedule_check(self, names=()):
+        """check after GLOBAL_DELAY, reading only the devices of names again
+        (all devices: ~0.3s for FHEM on a Raspberry Pi 2, after every
+        modified DOIF)"""
+        self._changed.update(names)
+        self._global_task = self.later(
+            self._global_task, GLOBAL_DELAY, self.check_changed
+        )
+
+    async def check_changed(self):
+        changed, self._changed = self._changed, set()
+        await self.check(changed)
 
     # --- checks -------------------------------------------------------------
 
@@ -376,13 +398,20 @@ class doctor(generic.FhemModule):
             self.logger.error(f"Unexpected answer of FHEM: {str(answer)[:300]}")
             return default
 
-    async def fetch(self):
+    async def fetch(self, devices=None):
+        """devices: names to read (None: all)"""
         wanted = set(checks.BATTERY_READINGS) | set(checks.REACH_READINGS)
         wanted |= {"error"}
         names = ",".join(fhem.perlString(r) for r in sorted(wanted))
+        if devices is None:
+            selection = "(keys %defs)"
+        else:
+            # "foreach my $d ()" is a syntax error in Perl, an empty list
+            # (SAVE, UNDEFINED: only the global values) must be written so
+            selection = "(@{[" + ",".join(fhem.perlString(d) for d in devices) + "]})"
         cmd = (
             "my %w = map { $_ => 1 } (" + names + "); my %r;"
-            " foreach my $d (keys %defs) { my $h = $defs{$d};"
+            " foreach my $d " + selection + " { my $h = $defs{$d};"
             " next if (!$h || $h->{TEMPORARY} || defined($h->{SNIPPET}));"
             " my (%rd, $last); $last = '';"
             " foreach my $k (keys %{$h->{READINGS} // {}}) { next if ($k =~ /^\\./);"
@@ -405,11 +434,28 @@ class doctor(generic.FhemModule):
         )
         return self._json(await fhem.sendCommandHash(self.hash, cmd), None)
 
-    async def check(self):
+    async def check(self, changed=None):
+        """changed: names of the devices which changed since the last check,
+        None: read all devices"""
         async with self._lock:
-            data = await self.fetch()
-            if data is None:
-                return
+            if changed is None or self._devices is None:
+                data = await self.fetch()
+                if data is None:
+                    return
+                self._devices = data.get("devices", {})
+            else:
+                data = await self.fetch(sorted(changed))
+                if data is None:
+                    return
+                fresh = data.get("devices", {})
+                devices = dict(self._devices)
+                for name in changed:
+                    if name in fresh:
+                        devices[name] = fresh[name]
+                    else:
+                        devices.pop(name, None)
+                self._devices = devices
+            data["devices"] = self._devices
             lang = await self.language()
             infos = data.get("devices", {})
             for info in infos.values():
@@ -458,10 +504,46 @@ class doctor(generic.FhemModule):
             )
         await fhem.readingsBulkUpdateIfChanged(self.hash, "state", state)
         await fhem.readingsEndUpdate(self.hash, 1)
+        await self.notify_errors([f for f in items if f["level"] == "error"], lang)
         # the page waits for a new version after a set: FHEM answers a set
         # empty when fhempy needs longer than 50 ms
         self.version += 1
         return items
+
+    async def notify_errors(self, errors, lang):
+        """open errors as one notification in the notification center; a new
+        error brings it back after it was dismissed"""
+        ids = sorted(f["id"] for f in errors)
+        if ids == self._notified:
+            return
+        self._notified = ids
+        if not ids:
+            await notify.withdraw(self.hash, "errors")
+            return
+        n = len(ids)
+        de = lang == "DE"
+        if de:
+            title = "1 Fehler in FHEM" if n == 1 else f"{n} Fehler in FHEM"
+        else:
+            title = "1 error in FHEM" if n == 1 else f"{n} errors in FHEM"
+        lines = [f"- {f['title']}" for f in errors[:NOTIFY_TITLES]]
+        if n > NOTIFY_TITLES:
+            more = n - NOTIFY_TITLES
+            lines.append(f"- … {more} weitere" if de else f"- … {more} more")
+        revision = hashlib.sha256("\n".join(ids).encode()).hexdigest()[:12]
+        await notify.publish(
+            self.hash,
+            "errors",
+            title,
+            "\n".join(lines),
+            level="error",
+            revision=revision,
+            actions=[
+                notify.link(
+                    {"DE": "Ansehen", "EN": "Show"}, f"?detail={self.hash['NAME']}"
+                )
+            ],
+        )
 
     # --- commands -----------------------------------------------------------
 

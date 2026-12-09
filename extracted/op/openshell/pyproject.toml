@@ -50,7 +50,7 @@ dev = [
     "ruff>=0.4",
     "ty>=0.0.94",
     "grpcio-tools>=1.60",
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.4",
     "types-pyyaml>=6.0.12.20260518",
     "mypy-protobuf>=5.1",
     "types-grpcio>=1.0.0.20251009",

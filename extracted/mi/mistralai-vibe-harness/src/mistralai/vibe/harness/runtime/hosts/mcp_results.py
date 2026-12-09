@@ -8,7 +8,7 @@ survive.
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import cast
+from typing import Literal, cast
 
 from mcp import types as mcp_types
 from pydantic import BaseModel, JsonValue, TypeAdapter
@@ -21,8 +21,14 @@ from ..content import (
     to_model_json_text,
     tool_error_message,
 )
+from ..logging import get_logger
+
+TOOL_CONTENT_REPLACED_EVENT = "harness.tool_content_replaced"
+
+type ReplacedContentKind = Literal["image", "binary_resource", "audio"]
 
 _JSON_VALUE_ADAPTER: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
+_logger = get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +85,19 @@ def unreadable_content_note(what: str, why: str) -> str:
         f"[The tool returned {what}, which {why}; a new call cannot show it to you either, "
         "so answer with what you have.]"
     )
+
+
+def log_replaced_content(kind: ReplacedContentKind, blocks: int) -> None:
+    """Log the blocks of one tool result that a host replaced with a note the model reads.
+
+    The lines show how often models meet content a host cannot pass on, and which tools send
+    it. The ids on the line come from the caller's bound log context: the Workflow host binds
+    the tool, Turn and Action ids around each call; on other hosts the MCP capability adapter
+    binds the tool and the Session's Action scheduler the Turn and Action ids.
+    """
+
+    if blocks:
+        _logger.info(TOOL_CONTENT_REPLACED_EVENT, kind=kind, blocks=blocks)
 
 
 def with_structured_content_from_text(parts: McpResultParts) -> McpResultParts:
@@ -245,10 +264,13 @@ def _structured_content_from_text(text: str) -> JsonValue:
 
 
 __all__ = [
+    "TOOL_CONTENT_REPLACED_EVENT",
     "McpResultParts",
+    "ReplacedContentKind",
     "from_mcp_content",
     "from_mcp_content_block",
     "from_mcp_result",
+    "log_replaced_content",
     "unreadable_content_note",
     "with_structured_content_from_text",
 ]

@@ -189,7 +189,10 @@ pub fn pair(tokens: &[Token], allowed: SyntaxSet) -> (Matches, RangeTree) {
 			if index == opener.token + 1 && tokens[opener.token].leaves == token.leaves {
 				break;
 			}
+			// A run followed by whitespace, like the `***` ending `**a *b.***`, closes what it can:
+			// anything it opened would begin with that whitespace.
 			if flanking.opens
+				&& !token.next.is_whitespace()
 				&& ch.opens_instead(remaining, opener.remaining, closer_after[index], allowed)
 			{
 				break;

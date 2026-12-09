@@ -24,7 +24,7 @@ use {
             StreamProducer, StreamReader, StreamResult, VecBuffer,
         },
     },
-    wasmtime_wasi::{DirPerms, FilePerms, WasiCtxBuilder, WasiView},
+    wasmtime_wasi::{FsPerms, WasiCtxBuilder, WasiView},
 };
 
 wasmtime::component::bindgen!({
@@ -81,6 +81,20 @@ impl TestsImports for Ctx {
     async fn get_bytes(&mut self, count: u32) -> wasmtime::Result<Vec<u8>> {
         Ok(vec![42u8; usize::try_from(count).unwrap()])
     }
+
+    async fn take_thing(&mut self, thing: Resource<ThingString>) -> wasmtime::Result<()> {
+        Ok(self.ctx().table.delete(thing).map(|_| ())?)
+    }
+
+    async fn take_future(&mut self, future: FutureReader<()>) -> wasmtime::Result<()> {
+        _ = future;
+        Ok(())
+    }
+
+    async fn take_stream(&mut self, stream: StreamReader<()>) -> wasmtime::Result<()> {
+        _ = stream;
+        Ok(())
+    }
 }
 
 impl<T> TestsImportsWithStore<T> for HasSelf<Ctx> {
@@ -118,7 +132,7 @@ impl super::Host for Host {
     type World = Tests;
 
     fn add_to_linker(linker: &mut Linker<Ctx>) -> Result<()> {
-        wasmtime_wasi::p2::add_to_linker_async(linker)?;
+        wasmtime_wasi::p3::add_to_linker(linker)?;
         Tests::add_to_linker::<_, HasSelf<_>>(linker, |ctx| ctx)?;
         foo_sdk::FooWorldUnion::add_to_linker::<_, HasSelf<_>>(linker, |ctx| ctx)?;
         Ok(())
@@ -134,8 +148,10 @@ struct FooHost;
 impl super::Host for FooHost {
     type World = foo_sdk::FooWorldUnion;
 
-    fn add_to_linker(_linker: &mut Linker<Ctx>) -> Result<()> {
-        unreachable!()
+    fn add_to_linker(linker: &mut Linker<Ctx>) -> Result<()> {
+        wasmtime_wasi::p2::add_to_linker_async(linker)?;
+        foo_sdk::FooWorldUnion::add_to_linker::<_, HasSelf<_>>(linker, |ctx| ctx)?;
+        Ok(())
     }
 
     async fn instantiate_pre(store: &mut Store<Ctx>, pre: InstancePre<Ctx>) -> Result<Self::World> {
@@ -367,6 +383,31 @@ fn resource_borrow_import() -> Result<()> {
         );
 
         Ok(())
+    })
+}
+
+#[test]
+fn resource_borrow_import_async_export() -> Result<()> {
+    // An async export that is lent a borrow of an imported resource must release
+    // it before `task.return`, or the host traps with "borrow handles still
+    // remain at the end of the call".
+    TESTER.test(|world, store, runtime| {
+        runtime.block_on(async {
+            let thing = store.data_mut().ctx().table.push(ThingU32(42))?;
+
+            assert_eq!(
+                42 + 3 + 4,
+                store
+                    .run_concurrent(async |store| {
+                        world
+                            .call_test_resource_borrow_import_async(store, thing)
+                            .await
+                    })
+                    .await??
+            );
+
+            Ok(())
+        })
     })
 }
 
@@ -889,26 +930,28 @@ fn multiworld_intersect() -> Result<()> {
         }
     }
 
-    let tester = Tester::<Host>::new(
+    let tester = Tester::<FooHost>::new(
         "package dummy:dummy;",
         &[],
         None,
         &[(
             "app.py",
             r#"
-from foo_sdk.wit import exports as foo_exports
-from foo_sdk.wit.imports.foo_interface2 import test as foo_test2
+from foo_sdk.wit.exports.foo import sdk as foo_exports
+from foo_sdk.wit.exports.foo.sdk import foo_interface as foo_iface
+from foo_sdk.wit.imports.foo.sdk.foo_interface2 import test as foo_test2
 try:
-  from foo_sdk.wit.imports.foo_interface import test as foo_test
+  from foo_sdk.wit.imports.foo.sdk.foo_interface import test as foo_test
   raise AssertionError
 except ModuleNotFoundError:
   pass
 try:
-  from bar_sdk.wit.imports.bar_interface import test as bar_test
+  from bar_sdk.wit.imports.bar.sdk.bar_interface import test as bar_test
   raise AssertionError
 except ModuleNotFoundError:
   pass
 
+@foo_iface.guest
 class FooInterface(foo_exports.FooInterface):
     def test(self, s: str) -> str:
         return foo_test2(f"{s} FooInterface.test")
@@ -962,6 +1005,222 @@ class BarSdkBarInterface:
     Ok(())
 }
 
+/// Pins each helper import to the module owning that interface.
+const HELPER_MODULE_ASSERTIONS: &str = r#"
+import poll_loop
+
+for module, expected in (
+    (poll_loop.types, "http_sdk.wit.imports.wasi.http_v0_2.types"),
+    (poll_loop.outgoing_handler, "http_sdk.wit.imports.wasi.http_v0_2.outgoing_handler"),
+    (poll_loop.streams, "http_sdk.wit.imports.wasi.io_v0_2.streams"),
+    (poll_loop.poll, "http_sdk.wit.imports.wasi.io_v0_2.poll"),
+):
+    assert module.__name__ == expected, f"{module.__name__} != {expected}"
+
+from http_sdk.wit.exports.wasi.http_v0_2 import incoming_handler, IncomingHandler
+from http_sdk.wit.imports.wasi.http_v0_2.types import IncomingRequest, ResponseOutparam
+
+@incoming_handler.guest
+class Handler(IncomingHandler):
+    def handle(self, request: IncomingRequest, response_out: ResponseOutparam) -> None:
+        raise NotImplementedError
+"#;
+
+/// Package with a `componentize-py.toml` owning `wit`, or the repo's WIT.
+fn write_sdk(root: &std::path::Path, name: &str, wit: Option<&str>) -> Result<()> {
+    fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let to = to.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                copy_dir(&entry.path(), &to)?;
+            } else {
+                std::fs::copy(entry.path(), to)?;
+            }
+        }
+        Ok(())
+    }
+
+    let dir = root.join(name);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("__init__.py"), "")?;
+    std::fs::write(
+        dir.join("componentize-py.toml"),
+        r#"wit_directory = "wit"
+bindings = "wit"
+"#,
+    )?;
+
+    if let Some(wit) = wit {
+        std::fs::create_dir_all(dir.join("wit"))?;
+        std::fs::write(dir.join("wit/world.wit"), wit)?;
+    } else {
+        copy_dir(std::path::Path::new("wit"), &dir.join("wit"))?;
+    }
+
+    Ok(())
+}
+
+fn componentize_app(
+    tempdir: &std::path::Path,
+    app_wit: &str,
+    worlds: &[&str],
+    module_worlds: &[(&str, &[&str])],
+    app: &str,
+) -> Result<()> {
+    std::fs::write(tempdir.join("app.wit"), app_wit)?;
+    std::fs::write(tempdir.join("app.py"), app)?;
+
+    tokio::runtime::Runtime::new()?.block_on(
+        crate::ComponentGenerator {
+            wit_paths: &[&tempdir.join("app.wit")],
+            worlds,
+            features: &[],
+            all_features: false,
+            bindings_module: None,
+            python_path: &[tempdir
+                .to_str()
+                .ok_or_else(|| anyhow!("unable to parse temporary directory path as UTF-8"))?],
+            module_worlds,
+            app_name: "app",
+            output_path: &tempdir.join("app.wasm"),
+            add_to_linker: None,
+            stub_wasi: false,
+            import_interface_names: &std::collections::HashMap::new(),
+            export_interface_names: &std::collections::HashMap::new(),
+            intersect_world: None,
+            registry_config: None,
+            default_registries: true,
+            target: None,
+        }
+        .generate(),
+    )
+}
+
+/// Config-owned worlds only, so there is no synthesized module and no single
+/// name to guess; `multiworld_intersect` never imports a helper.
+#[test]
+fn config_owned_worlds_resolve_bundled_helpers() -> Result<()> {
+    let tempdir = tempfile::tempdir()?;
+    write_sdk(tempdir.path(), "http_sdk", None)?;
+    write_sdk(
+        tempdir.path(),
+        "other_sdk",
+        Some(
+            "package other:sdk;
+world other-world {
+    export g: func() -> string;
+}
+",
+        ),
+    )?;
+
+    componentize_app(
+        tempdir.path(),
+        "package dummy:dummy;",
+        // No top-level world: `module_worlds` supplies both.
+        &[],
+        &[
+            ("http_sdk", &["wasi:http/proxy@0.2.0"]),
+            ("other_sdk", &["other:sdk/other-world"]),
+        ],
+        &format!(
+            r#"
+import other_sdk.wit as other
+
+@other.guest
+class OtherWorld(other.WorldExports):
+    def g(self) -> str:
+        return "g"
+{HELPER_MODULE_ASSERTIONS}"#
+        ),
+    )
+}
+
+/// The synthesized module is the tempting answer and the wrong one: only the
+/// config-owned module holds the interfaces the helpers import.
+#[test]
+fn synthesized_world_alongside_config_owned_helpers() -> Result<()> {
+    let tempdir = tempfile::tempdir()?;
+    write_sdk(tempdir.path(), "http_sdk", None)?;
+
+    componentize_app(
+        tempdir.path(),
+        "package dummy:dummy;
+world dummy-world {
+    export f: func() -> string;
+}
+",
+        &["dummy:dummy/dummy-world"],
+        &[("http_sdk", &["wasi:http/proxy@0.2.0"])],
+        &format!(
+            r#"
+import wit
+
+@wit.guest
+class DummyWorld(wit.WorldExports):
+    def f(self) -> str:
+        return "f"
+{HELPER_MODULE_ASSERTIONS}"#
+        ),
+    )
+}
+
+/// Two shapes `tests.wit` never produces: a shared two-way type with no
+/// resource, and a resource-free exported interface reached via its package.
+#[test]
+fn exports_namespace_without_resources() -> Result<()> {
+    let tempdir = tempfile::tempdir()?;
+
+    componentize_app(
+        tempdir.path(),
+        "package my:root;
+
+interface shared {
+    record point { x: u32, y: u32 }
+    swap: func(p: point) -> point;
+}
+
+interface plain {
+    f: func() -> u32;
+}
+
+world w {
+    import shared;
+    export shared;
+    export plain;
+}
+",
+        &["my:root/w"],
+        &[],
+        r#"
+import typing
+from wit.exports.my import root as root_exports
+from wit.exports.my.root import shared
+from wit.imports.my.root.shared import Point
+
+# `Point` has no two-way resource, so it exists only in the imports tree and
+# both trees must name it there.
+annotation = typing.get_type_hints(root_exports.Shared.swap)["p"]
+assert annotation is Point, annotation
+assert annotation.__module__ == "wit.imports.my.root.shared", annotation.__module__
+
+@shared.guest
+class Shared(root_exports.Shared):
+    def swap(self, p: Point) -> Point:
+        return Point(p.y, p.x)
+
+# `plain` has no resources, so nothing else pulls its submodule into the
+# package; reaching it as an attribute is what the app is told to do.
+@root_exports.plain.guest
+class Plain(root_exports.Plain):
+    def f(self) -> int:
+        return 1
+"#,
+    )
+}
+
 #[test]
 fn filesystem() -> Result<()> {
     let filename = "foo.txt";
@@ -972,17 +1231,81 @@ fn filesystem() -> Result<()> {
     let wasi = WasiCtxBuilder::new()
         .inherit_stdout()
         .inherit_stderr()
-        .preopened_dir(dir.path(), "/", DirPerms::all(), FilePerms::all())?
+        .preopened_dir(dir.path(), "/", FsPerms::ReadWrite)?
         .build();
 
     TESTER.test_with_wasi::<Host>(wasi, |world, store, runtime| {
         runtime.block_on(async {
-            let value = world
-                .call_read_file(store, filename)
-                .await?
-                .map_err(|s| anyhow!("{s}"))?;
+            store
+                .run_concurrent(async |store| {
+                    let value = world
+                        .call_read_file(store, filename.to_string())
+                        .await?
+                        .map_err(|s| anyhow!("{s}"))?;
 
-            assert_eq!(&value, message);
+                    assert_eq!(&value, message);
+
+                    Ok(())
+                })
+                .await?
+        })
+    })
+}
+
+#[test]
+fn trap_on_empty_resource() -> Result<()> {
+    TESTER.test(|world, store, runtime| {
+        runtime.block_on(async {
+            let thing = store
+                .data_mut()
+                .ctx()
+                .table
+                .push(ThingString("Ni Hao".to_string()))?;
+
+            let error = world
+                .call_trap_on_empty_resource(store, thing)
+                .await
+                .unwrap_err();
+
+            let expected = "unknown handle index 0";
+            assert!(
+                format!("{error:?}").contains(expected),
+                "expected error message to contain `{expected}`; got {error:?}"
+            );
+
+            Ok(())
+        })
+    })
+}
+
+#[test]
+fn trap_on_empty_future() -> Result<()> {
+    TESTER.test(|world, store, runtime| {
+        runtime.block_on(async {
+            let error = world.call_trap_on_empty_future(store).await.unwrap_err();
+
+            let expected = "unknown handle index 0";
+            assert!(
+                format!("{error:?}").contains(expected),
+                "expected error message to contain `{expected}`; got {error:?}"
+            );
+
+            Ok(())
+        })
+    })
+}
+
+#[test]
+fn trap_on_empty_stream() -> Result<()> {
+    TESTER.test(|world, store, runtime| {
+        runtime.block_on(async {
+            let error = world.call_trap_on_empty_stream(store).await.unwrap_err();
+
+            let expected = "unknown handle index 0";
+            assert!(
+                format!("{error:?}").contains(expected),
+                "expected error message to contain `{expected}`; got {error:?}"
+            );
 
             Ok(())
         })
@@ -1607,4 +1930,327 @@ fn test_dropped_future_reader_host(delay: bool) -> Result<()> {
 
         Ok(())
     })
+}
+
+/// Return `GUEST_CODE` with `app.py` patched via `edit`.
+fn patched_guest_code(edit: impl Fn(&str) -> String) -> Vec<(&'static str, String)> {
+    GUEST_CODE
+        .iter()
+        .map(|&(name, content)| {
+            (
+                name,
+                if name == "app.py" {
+                    // Each patch matches on `\n`, which a CRLF checkout lacks.
+                    let content = content.replace("\r\n", "\n");
+                    let patched = edit(&content);
+                    assert_ne!(patched, content, "patch had no effect");
+                    patched
+                } else {
+                    content.to_owned()
+                },
+            )
+        })
+        .collect()
+}
+
+fn patched_tester(edit: impl Fn(&str) -> String) -> Result<Tester<Host>> {
+    let code = patched_guest_code(edit);
+    let code = code
+        .iter()
+        .map(|(name, content)| (*name, content.as_str()))
+        .collect::<Vec<_>>();
+
+    Tester::<Host>::new(
+        include_str!("wit/tests.wit"),
+        &["componentize-py:test/tests"],
+        Some("tests"),
+        &code,
+        &["src/test"],
+        &[
+            ("foo_sdk", &["foo:sdk/foo-world"]),
+            ("bar_sdk", &["bar:sdk/bar-world"]),
+        ],
+        None,
+        *SEED,
+    )
+}
+
+#[test]
+fn missing_guest_registration() {
+    let result = patched_tester(|code| {
+        code.replace(
+            r#"@exports.simple_export.guest
+"#,
+            "",
+        )
+    });
+
+    assert!(matches!(result, Err(error) if format!("{error}").contains(
+        "no implementation registered for `componentize-py:test/simple-export`"
+    )));
+}
+
+#[test]
+fn duplicate_guest_registration() {
+    let result = patched_tester(|code| {
+        format!(
+            "{code}
+@exports.simple_export.guest
+class AnotherSimpleExport:
+    def foo(self, v: int) -> int:
+        return v
+"
+        )
+    });
+
+    assert!(matches!(result, Err(error) if format!("{error}").contains(
+        "multiple implementations registered for `componentize-py:test/simple-export`"
+    )));
+}
+
+#[test]
+fn missing_resource_attribute() {
+    let result = patched_tester(|code| {
+        code.replace(
+            r#"class ResourceAggregates(exports.ResourceAggregates):
+    thing = resource_aggregates.Thing
+"#,
+            r#"class ResourceAggregates(exports.ResourceAggregates):
+"#,
+        )
+    });
+
+    assert!(matches!(result, Err(error) if format!("{error}").contains(
+        "must declare a class attribute `thing`"
+    )));
+}
+
+#[test]
+fn guest_without_abc_subclass() -> Result<()> {
+    // Subclassing the generated abstract base class is optional; the `guest`
+    // decorator alone is enough.
+    let tester = patched_tester(|code| {
+        code.replace(
+            "class SimpleExport(exports.SimpleExport):",
+            "class SimpleExport:",
+        )
+    })?;
+
+    tester.test(|world, store, runtime| {
+        assert_eq!(
+            42 + 3,
+            runtime.block_on(
+                world
+                    .componentize_py_test_simple_export()
+                    .call_foo(store, 42)
+            )?
+        );
+
+        Ok(())
+    })
+}
+
+#[test]
+fn guest_instance_shared_across_functions() -> Result<()> {
+    // All functions of an interface (or world) dispatch to one shared instance
+    // of the registered class.
+    let tester = patched_tester(|code| {
+        code.replace(
+            r#"    def test_resource_borrow_import(self, v: int) -> int:
+"#,
+            r#"    def __init__(self) -> None:
+        self.stash = b"unset"
+
+    def test_resource_borrow_import(self, v: int) -> int:
+        self.stash = str(v).encode()
+"#,
+        )
+        .replace(
+            r#"    async def read_file(self, path: str) -> bytes:
+        try:
+            with open(file=path, mode="rb") as f:
+                return f.read()
+        except:
+            raise Err(traceback.format_exc())
+"#,
+            r#"    async def read_file(self, path: str) -> bytes:
+        return self.stash
+"#,
+        )
+    })?;
+
+    tester.test(|world, store, runtime| {
+        runtime.block_on(async {
+            world
+                .call_test_resource_borrow_import(&mut *store, 42)
+                .await?;
+
+            store
+                .run_concurrent(async |store| {
+                    let value = world
+                        .call_read_file(store, "unused".into())
+                        .await?
+                        .map_err(|s| anyhow!("{s}"))?;
+
+                    assert_eq!(b"42".as_slice(), &value);
+
+                    Ok(())
+                })
+                .await?
+        })
+    })
+}
+
+#[test]
+fn guest_resource_attribute_inherited() -> Result<()> {
+    // Resource declarations may come from a base class.
+    patched_tester(|code| {
+        code.replace(
+            r#"@exports.resource_aggregates.guest
+class ResourceAggregates(exports.ResourceAggregates):
+    thing = resource_aggregates.Thing
+"#,
+            r#"class _AggregatesBase:
+    thing = resource_aggregates.Thing
+
+@exports.resource_aggregates.guest
+class ResourceAggregates(_AggregatesBase, exports.ResourceAggregates):
+"#,
+        )
+    })?;
+
+    Ok(())
+}
+
+#[test]
+fn pure_wasip3_sync_world_and_stub_wasi() -> Result<()> {
+    use std::{fs, path::Path};
+
+    let tempdir = tempfile::tempdir()?;
+    fs::write(
+        tempdir.path().join("app.py"),
+        r#"import wit
+from wit.imports.wasi.random_v0_3 import random as wasi_random
+
+@wit.guest
+class App(wit.WorldExports):
+    def run(self) -> int:
+        return len(wasi_random.get_random_bytes(4))
+"#,
+    )?;
+    fs::write(
+        tempdir.path().join("stub_app.py"),
+        r#"import wit
+
+@wit.guest
+class App(wit.WorldExports):
+    def run(self) -> int:
+        return 42
+"#,
+    )?;
+
+    let wit_dir = Path::new("wit");
+    fs::write(
+        tempdir.path().join("test.wit"),
+        r#"package test:pure-p3;
+
+world sync-p3 {
+    import wasi:random/random@0.3.0;
+    export run: func() -> u32;
+}
+
+world stub-p3 {
+    export run: func() -> u32;
+}
+"#,
+    )?;
+    fs::create_dir_all(tempdir.path().join("deps"))?;
+    fs_extra::dir::copy(
+        wit_dir.join("deps/random-0.3.0"),
+        tempdir.path().join("deps"),
+        &fs_extra::dir::CopyOptions::new(),
+    )?;
+
+    let runtime = tokio::runtime::Runtime::new()?;
+    let py_dir = tempdir.path().to_str().unwrap();
+
+    // 1. Sync world importing a WASI 0.3 interface auto-selects `wasip3` and
+    // instantiates against a pure WASIp3 linker (no WASIp2 bindings registered).
+    let sync_wasm = tempdir.path().join("sync.wasm");
+    runtime.block_on(
+        crate::ComponentGenerator {
+            wit_paths: &[tempdir.path()],
+            worlds: &["sync-p3"],
+            features: &[],
+            all_features: false,
+            bindings_module: None,
+            python_path: &[py_dir],
+            module_worlds: &[],
+            app_name: "app",
+            output_path: &sync_wasm,
+            add_to_linker: None,
+            stub_wasi: false,
+            import_interface_names: &std::collections::HashMap::new(),
+            export_interface_names: &std::collections::HashMap::new(),
+            intersect_world: None,
+            registry_config: None,
+            default_registries: false,
+            target: None,
+        }
+        .generate(),
+    )?;
+
+    let mut p3_linker = Linker::<Ctx>::new(&super::ENGINE);
+    wasmtime_wasi::p3::add_to_linker(&mut p3_linker)?;
+    let component = wasmtime::component::Component::new(&super::ENGINE, fs::read(&sync_wasm)?)?;
+    let mut store = Store::new(
+        &super::ENGINE,
+        Ctx {
+            wasi: WasiCtxBuilder::new().build(),
+            table: wasmtime::component::ResourceTable::new(),
+        },
+    );
+    let instance = runtime.block_on(p3_linker.instantiate_async(&mut store, &component))?;
+    let func = instance.get_typed_func::<(), (u32,)>(&mut store, "run")?;
+    let (len,) = runtime
+        .block_on(store.run_concurrent(async |store| func.call_concurrent(store, ()).await))??;
+    assert_eq!(len, 4);
+
+    // 2. `--stub-wasi` with `--target=wasm32-wasip3` builds and instantiates on an empty linker.
+    let stub_wasm = tempdir.path().join("stub.wasm");
+    runtime.block_on(
+        crate::ComponentGenerator {
+            wit_paths: &[tempdir.path()],
+            worlds: &["stub-p3"],
+            features: &[],
+            all_features: false,
+            bindings_module: None,
+            python_path: &[py_dir],
+            module_worlds: &[],
+            app_name: "stub_app",
+            output_path: &stub_wasm,
+            add_to_linker: None,
+            stub_wasi: true,
+            import_interface_names: &std::collections::HashMap::new(),
+            export_interface_names: &std::collections::HashMap::new(),
+            intersect_world: None,
+            registry_config: None,
+            default_registries: false,
+            target: Some(crate::Target::Wasip3(crate::Multithreading::Disabled)),
+        }
+        .generate(),
+    )?;
+
+    let empty_linker = Linker::<Ctx>::new(&super::ENGINE);
+    let stub_component =
+        wasmtime::component::Component::new(&super::ENGINE, fs::read(&stub_wasm)?)?;
+    let stub_instance =
+        runtime.block_on(empty_linker.instantiate_async(&mut store, &stub_component))?;
+    let stub_func = stub_instance.get_typed_func::<(), (u32,)>(&mut store, "run")?;
+    let (ans,) = runtime.block_on(
+        store.run_concurrent(async |store| stub_func.call_concurrent(store, ()).await),
+    )??;
+    assert_eq!(ans, 42);
+
+    Ok(())
 }

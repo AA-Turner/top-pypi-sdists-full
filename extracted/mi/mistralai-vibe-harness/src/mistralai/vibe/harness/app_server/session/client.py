@@ -698,18 +698,23 @@ class SessionClient:
         `context_window`, `max_output_tokens`, `input_modalities`), `auto_compact_threshold`,
         `tools`, `hooks`, `mcps`, `connectors` and `subagents`, and the same keys in
         `compaction_completion`. To add `compaction_completion`, copy `completion` from
-        `read_config()` and change only those keys; a write cannot remove it. Any other change
-        raises `SessionConfigRejectedError` with `code="immutable_field"`, naming a refused
-        key as a dotted field such as `completion.base_url`.
+        `read_config()` and change only those keys; a write cannot remove it. Between Turns, a
+        write can also move the Session to another model provider: a new value for any of
+        `type`, `base_url` or `api_key_env_var` in `completion`, with `compaction_completion`,
+        when set, naming the same three; during a Turn the move raises
+        `SessionTurnActiveError`. Any other change raises `SessionConfigRejectedError` with
+        `code="immutable_field"`, naming a refused key as a dotted field such as
+        `completion.api_timeout`.
 
-        A `LocalSessionManager` created with `binds_workdir=True` also moves an idle root
-        Session to another folder: a write whose `workdir` names another folder is a move,
-        and may also change `instructions`, `skills`, `skill_catalog_fingerprint` and
-        `skill_sources`. It adds a `relocation` checkpoint, and the
-        model reads before its next message that the working directory changed. A move is
-        refused while the Session or its tree has work (`SessionTurnActiveError`,
-        `SessionBusyError`), and a `workdir` that is not an absolute path to a directory
-        with `code="invalid_workdir"`.
+        A `LocalSessionManager` created with `binds_workdir=True` also moves a root Session
+        to another folder: a write whose `workdir` names another folder is a move, and may
+        also change `instructions`. It adds a `relocation` checkpoint, and the
+        model reads before its next message that the working directory changed. A move
+        written during a Turn lands between two of its steps: the next model call's tool
+        calls run in the new folder. A move is refused while a background process or a
+        subagent of the tree runs (`SessionBusyError`), during a Turn when the Session's
+        binding holds resources of its own (`SessionTurnActiveError`), and to a `workdir`
+        that is not an absolute path to a directory with `code="invalid_workdir"`.
         """
         return await self.request(
             "app_server/session/config/write",

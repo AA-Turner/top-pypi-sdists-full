@@ -10,6 +10,12 @@ from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
 from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
+from .._pagination import (
+    AsyncPaginator,
+    Paginator,
+    apaginate,
+    paginate,
+)
 
 if TYPE_CHECKING:
     from .._async_client import AsyncAnyAPI
@@ -110,6 +116,57 @@ class WalmartSearchInput(TypedDict, total=False):
     """Result sort order; omit for Walmart's Best Match (e.g. price_low sorts by lowest price first)."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
+class WalmartSellerInput(TypedDict, total=False):
+    """Input for Walmart Seller."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    requireFields: NotRequired[list[Literal["address2", "email", "phone"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `email`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
+    sellerId: Required[str]
+    """Walmart seller id: the number in the storefront address https://www.walmart.com/seller/<sellerId>, e.g. 101074895."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
+class WalmartSellerProductsInput(TypedDict, total=False):
+    """Input for Walmart Seller Products."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Pagination cursor: pass the previous response's nextCursor; omit for the first page."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    sellerId: Required[str]
+    """Walmart seller id: the number in the storefront address https://www.walmart.com/seller/<sellerId>, e.g. 101074895. Walmart Seller returns it."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
+class WalmartStoreInput(TypedDict, total=False):
+    """Input for Walmart Store."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    requireFields: NotRequired[list[Literal["hours"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `hours`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    storeId: Required[str]
+    """Walmart store number, as in https://www.walmart.com/store/<storeId>, e.g. 2280."""
 
 
 class WalmartProductData(BaseModel):
@@ -366,6 +423,186 @@ class WalmartSearchItem(BaseModel):
     )
 
 
+class WalmartSellerData(BaseModel):
+    items: list[WalmartSellerItem] = Field(
+        description="Seller records (one per requested seller id). Populated whenever the provider has data for the entity."
+    )
+
+
+class WalmartSellerItem(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    about: str | None = Field(
+        default=None, description="What the seller writes about itself."
+    )
+    address: str | None = Field(
+        default=None, description="First line of the business's street address."
+    )
+    address2: str | None = Field(
+        default=None,
+        description="Second line of the business's street address (building, district), or null when it has none or the source does not report it.",
+    )
+    city: str | None = Field(default=None, description="City of the business.")
+    country: str | None = Field(
+        default=None, description="Two-letter country code of the business."
+    )
+    email: str | None = Field(
+        default=None,
+        description="The business's email as the storefront publishes it, or null when the serving source does not report it.",
+    )
+    image: str | None = Field(default=None, description="The seller's logo.")
+    legal_name: str | None = Field(
+        default=None,
+        alias="legalName",
+        description="The business's registered name, as Walmart publishes it.",
+    )
+    name: str = Field(
+        description="The name the seller trades under on Walmart. Populated whenever the provider has data for the entity."
+    )
+    phone: str | None = Field(
+        default=None,
+        description="The business's phone number as the storefront publishes it, or null when the serving source does not report it.",
+    )
+    postal_code: str | None = Field(
+        default=None, alias="postalCode", description="Postal code of the business."
+    )
+    rating: float | None = Field(
+        default=None, description="The seller's average rating, out of 5."
+    )
+    ratings_count: int | None = Field(
+        default=None,
+        alias="ratingsCount",
+        description="Ratings the seller has received.",
+    )
+    seller_id: str = Field(
+        alias="sellerId",
+        description="Walmart's id of the seller: the number in its storefront address. Populated whenever the provider has data for the entity.",
+    )
+    seller_key: str | None = Field(
+        default=None,
+        alias="sellerKey",
+        description="Walmart's other id of the seller, the one Walmart Product returns as the seller id.",
+    )
+    state: str | None = Field(
+        default=None, description="State or region of the business."
+    )
+    status: str | None = Field(
+        default=None,
+        description="Walmart's status for the seller account (e.g. ACTIVE).",
+    )
+    url: str = Field(
+        description="The seller's storefront on walmart.com. Populated whenever the provider has data for the entity."
+    )
+
+
+class WalmartSellerProductsData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    items: list[WalmartSellerProductsItem] = Field(
+        description="Products the seller sells on Walmart. Populated whenever the provider has data for the entity."
+    )
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Opaque cursor for the next page of products, or null when this is the last page. Pass it back as cursor to continue.",
+    )
+
+
+class WalmartSellerProductsItem(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    currency: str | None = Field(
+        default=None, description="ISO currency code of the price."
+    )
+    image: str | None = Field(default=None, description="Main product image.")
+    in_stock: bool | None = Field(
+        default=None,
+        alias="inStock",
+        description="True when the product can be bought now.",
+    )
+    item_id: str = Field(
+        alias="itemId",
+        description="Walmart item id (the number in the product URL). Populated whenever the provider has data for the entity.",
+    )
+    price: float | None = Field(default=None, description="Current price.")
+    rating: float | None = Field(
+        default=None, description="Average star rating, out of 5."
+    )
+    reviews_count: int | None = Field(
+        default=None, alias="reviewsCount", description="Reviews the product has."
+    )
+    seller_name: str | None = Field(
+        default=None,
+        alias="sellerName",
+        description="The seller's name as Walmart shows it.",
+    )
+    title: str = Field(
+        description="Product title. Populated whenever the provider has data for the entity."
+    )
+    url: str = Field(
+        description="Product page URL. Populated whenever the provider has data for the entity."
+    )
+    was_price: float | None = Field(
+        default=None,
+        alias="wasPrice",
+        description="Struck-through earlier price, when shown.",
+    )
+
+
+class WalmartStoreData(BaseModel):
+    items: list[WalmartStoreItem] = Field(
+        description="Store records (one per requested store number). Populated whenever the provider has data for the entity."
+    )
+
+
+class WalmartStoreItem(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    address: str | None = Field(default=None, description="Street address.")
+    city: str | None = Field(default=None, description="City.")
+    country: str | None = Field(default=None, description="Two-letter country code.")
+    format: str | None = Field(
+        default=None,
+        description="The store format (e.g. Walmart Supercenter, Neighborhood Market).",
+    )
+    hours: list[WalmartStoreHour] | None = Field(
+        default=None,
+        description="Regular opening hours by day of the week, or null when the serving source does not report them.",
+    )
+    latitude: float | None = Field(default=None, description="Latitude.")
+    longitude: float | None = Field(default=None, description="Longitude.")
+    name: str = Field(
+        description="The store's name (e.g. Mountain View Supercenter). Populated whenever the provider has data for the entity."
+    )
+    phone: str | None = Field(default=None, description="The store's phone number.")
+    postal_code: str | None = Field(
+        default=None, alias="postalCode", description="ZIP code."
+    )
+    state: str | None = Field(default=None, description="Two-letter state code.")
+    store_id: str = Field(
+        alias="storeId",
+        description="Walmart's store number. Populated whenever the provider has data for the entity.",
+    )
+    url: str = Field(
+        description="The store's page on walmart.com. Populated whenever the provider has data for the entity."
+    )
+
+
+class WalmartStoreHour(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    close: str | None = Field(
+        default=None, description="Closing time, 24-hour HH:MM local."
+    )
+    closed: bool | None = Field(
+        default=None, description="True when the store is closed that day."
+    )
+    day: str | None = Field(default=None, description="Day of the week.")
+    open: str | None = Field(
+        default=None, description="Opening time, 24-hour HH:MM local."
+    )
+
+
 class WalmartNamespace:
     """Typed methods for this platform. Attached lazily to the client."""
 
@@ -431,6 +668,90 @@ class WalmartNamespace:
             "walmart.search", dict(input), options
         )
         return parse_run_result(raw, WalmartSearchData)
+
+    def seller(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[WalmartSellerInput],
+    ) -> RunResult[WalmartSellerData]:
+        """Walmart Seller
+
+        Look up one Walmart Marketplace seller by its seller id and get the business
+        name, registered name, about text, logo, the email, phone and address its
+        storefront publishes, its rating and rating count, in one normalized
+        response.
+
+        Example:
+            res = client.walmart.seller(sellerId="101074895")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "walmart.seller", dict(input), options
+        )
+        return parse_run_result(raw, WalmartSellerData)
+
+    def seller_products(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[WalmartSellerProductsInput],
+    ) -> RunResult[WalmartSellerProductsData]:
+        """Walmart Seller Products
+
+        List the products one Walmart Marketplace seller sells, by seller id, about
+        40 a page: each product's item id, title, link, price and earlier price,
+        rating, reviews count, stock and image.
+
+        Example:
+            res = client.walmart.seller_products(sellerId="101074895")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "walmart.seller_products", dict(input), options
+        )
+        return parse_run_result(raw, WalmartSellerProductsData)
+
+    def iter_seller_products(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[WalmartSellerProductsInput],
+    ) -> Paginator[WalmartSellerProductsItem, WalmartSellerProductsData]:
+        """Iterate Walmart Seller Products results, following pagination cursors.
+
+        Yields validated `WalmartSellerProductsItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "walmart.seller_products",
+            dict(input),
+            "items",
+            item_model=WalmartSellerProductsItem,
+            data_model=WalmartSellerProductsData,
+            bare=False,
+            options=options,
+        )
+
+    def store(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[WalmartStoreInput],
+    ) -> RunResult[WalmartStoreData]:
+        """Walmart Store
+
+        Look up one physical Walmart store by its store number and get its name,
+        format, phone, street address, coordinates and weekly opening hours, in one
+        normalized response.
+
+        Example:
+            res = client.walmart.store(storeId="2280")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "walmart.store", dict(input), options
+        )
+        return parse_run_result(raw, WalmartStoreData)
 
 
 class AsyncWalmartNamespace:
@@ -498,3 +819,87 @@ class AsyncWalmartNamespace:
             "walmart.search", dict(input), options
         )
         return parse_run_result(raw, WalmartSearchData)
+
+    async def seller(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[WalmartSellerInput],
+    ) -> RunResult[WalmartSellerData]:
+        """Walmart Seller
+
+        Look up one Walmart Marketplace seller by its seller id and get the business
+        name, registered name, about text, logo, the email, phone and address its
+        storefront publishes, its rating and rating count, in one normalized
+        response.
+
+        Example:
+            res = client.walmart.seller(sellerId="101074895")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "walmart.seller", dict(input), options
+        )
+        return parse_run_result(raw, WalmartSellerData)
+
+    async def seller_products(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[WalmartSellerProductsInput],
+    ) -> RunResult[WalmartSellerProductsData]:
+        """Walmart Seller Products
+
+        List the products one Walmart Marketplace seller sells, by seller id, about
+        40 a page: each product's item id, title, link, price and earlier price,
+        rating, reviews count, stock and image.
+
+        Example:
+            res = client.walmart.seller_products(sellerId="101074895")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "walmart.seller_products", dict(input), options
+        )
+        return parse_run_result(raw, WalmartSellerProductsData)
+
+    def iter_seller_products(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[WalmartSellerProductsInput],
+    ) -> AsyncPaginator[WalmartSellerProductsItem, WalmartSellerProductsData]:
+        """Iterate Walmart Seller Products results, following pagination cursors.
+
+        Yields validated `WalmartSellerProductsItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "walmart.seller_products",
+            dict(input),
+            "items",
+            item_model=WalmartSellerProductsItem,
+            data_model=WalmartSellerProductsData,
+            bare=False,
+            options=options,
+        )
+
+    async def store(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[WalmartStoreInput],
+    ) -> RunResult[WalmartStoreData]:
+        """Walmart Store
+
+        Look up one physical Walmart store by its store number and get its name,
+        format, phone, street address, coordinates and weekly opening hours, in one
+        normalized response.
+
+        Example:
+            res = client.walmart.store(storeId="2280")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "walmart.store", dict(input), options
+        )
+        return parse_run_result(raw, WalmartStoreData)

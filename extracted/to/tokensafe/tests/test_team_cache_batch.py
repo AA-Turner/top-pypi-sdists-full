@@ -5,11 +5,13 @@ timeout before a prompt could proceed. The batch now gives every request only
 the time left in a single deadline.
 """
 
+import os
 import time
 import unittest
 from unittest import mock
 
 from tokensafe.team_cache import TeamCache
+from tokensafe.team_cloud import TeamCloudPolicy
 
 
 class TeamCacheBatchTest(unittest.TestCase):
@@ -17,8 +19,22 @@ class TeamCacheBatchTest(unittest.TestCase):
         # The class-level `get` cooldown survives across test modules: an
         # earlier test that trips it would otherwise make the cloud-answers
         # test skip the batch path, so this suite is order-dependent.
-        TeamCache._cooldowns.clear()
-        TeamCache._cooldown_until = 0.0
+        self._orig_consent = os.environ.get("TOKENSAFE_TEAM_CACHE")
+        os.environ["TOKENSAFE_TEAM_CACHE"] = "1"
+        # Serial discovery shares one process; a leaked owner policy from
+        # another module must not turn this legacy-consent suite off.
+        self._policy_patch = mock.patch.object(
+            TeamCloudPolicy, "get", return_value={"supported": False}
+        )
+        self._policy_patch.start()
+        self.addCleanup(self._policy_patch.stop)
+        self.addCleanup(self._restore_consent)
+
+    def _restore_consent(self):
+        if self._orig_consent is None:
+            os.environ.pop("TOKENSAFE_TEAM_CACHE", None)
+        else:
+            os.environ["TOKENSAFE_TEAM_CACHE"] = self._orig_consent
 
     def test_lookups_run_in_parallel_under_one_budget(self):
         seen_timeouts = []

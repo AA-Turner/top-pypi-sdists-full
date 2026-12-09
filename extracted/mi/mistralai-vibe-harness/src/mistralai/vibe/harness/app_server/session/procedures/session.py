@@ -461,10 +461,11 @@ class SessionForkParams(SessionModel):
     or `invalid_config`), and `ChildSessionProcedureRefusedError` when the source is a
     subagent's Session.
 
-    On a durable host, a fork is served for Sessions that serve subagents, the ones whose
-    runs get their history back when they restart. The fork starts with a new sandbox: the
-    source's files are not copied, so the copied context can name files the fork does not
-    have. Its model context is rebuilt from the stored history, as a restarted run's is:
+    On a durable host, a fork is served for Sessions whose runs get their history back when
+    they restart: those that serve subagents, and any Session of an agent whose own workers run
+    `mistralai-agents` 1.3.0rc1 or later (not the shared worker). The fork starts with a new
+    sandbox: the source's files are not copied, so the copied context can name files the fork
+    does not have. Its model context is rebuilt from the stored history, as a restarted run's is:
     reasoning is kept as text, and injected context, notices and keyed instruction changes
     are not carried. When the history is over a restarted run's caps, the model context
     starts from the latest entries and a notice says how many were left out. A patched model

@@ -502,7 +502,14 @@ class LinkedinProfileInput(TypedDict, total=False):
     requireFields: NotRequired[
         list[
             Literal[
-                "endorsements", "positions", "schoolId", "topSkills", "workplaceType"
+                "endorsements",
+                "industry",
+                "memberSince",
+                "positions",
+                "schoolId",
+                "topSkills",
+                "websites",
+                "workplaceType",
             ]
             | str
         ]
@@ -4212,6 +4219,10 @@ class LinkedinProfileData(BaseModel):
         default=None, alias="honorsAndAwards", description="Honors and awards."
     )
     id: str | None = Field(default=None, description="LinkedIn member identifier.")
+    industry: str | None = Field(
+        default=None,
+        description='Industry the member lists on their profile, for example "Research". Sources name some industries differently ("Research" or "Research Services"). Null when the member lists none or the serving source does not report it.',
+    )
     influencer: bool | None = Field(
         default=None, description="Whether LinkedIn marks the member as an influencer."
     )
@@ -4223,6 +4234,11 @@ class LinkedinProfileData(BaseModel):
     )
     location: str | None = Field(
         default=None, description="Location of the profile owner."
+    )
+    member_since: LinkedinProfileMemberSince | None = Field(
+        default=None,
+        alias="memberSince",
+        description="Year and month the member joined LinkedIn. Null when the serving source does not report it.",
     )
     open_to_work: bool | None = Field(
         default=None,
@@ -4259,6 +4275,10 @@ class LinkedinProfileData(BaseModel):
     url: str = Field(description="Canonical LinkedIn profile URL.")
     verified: bool | None = Field(
         default=None, description="Whether the profile is identity-verified."
+    )
+    websites: list[str] | None = Field(
+        default=None,
+        description="Websites the member lists on their profile. Null when the member lists none or the serving source does not report them.",
     )
 
 
@@ -4373,6 +4393,18 @@ class LinkedinProfileHonorsAndAward(BaseModel):
         default=None, alias="issuedBy", description="Issuing organization."
     )
     title: str | None = Field(default=None, description="Award title.")
+
+
+class LinkedinProfileMemberSince(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    month: int | None = Field(
+        default=None,
+        description="Month the member joined LinkedIn, 1 for January. Range: 1 to 12.",
+    )
+    year: int | None = Field(
+        default=None, description="Year the member joined LinkedIn."
+    )
 
 
 class LinkedinProfilePublication(BaseModel):

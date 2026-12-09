@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 from setuptools import setup, Command, Extension
+from setuptools.command.sdist import sdist
 import os
 
 
@@ -26,7 +27,7 @@ researchers wishing to reproduce results of earlier experiments.
 
 """.strip()
 
-version_str = '3.1.0'
+version_str = '3.2.1'
 # libstemmer_c versions have 3 components but pystemmer versions may have more
 # (so we can address a pystemmer-specific issue without having to wait for the
 # next libstemmer_c release) so take the first 3 components from version_str.
@@ -40,7 +41,7 @@ class LibrarySourceCode:
     DEFAULT_URI = 'https://snowballstem.org/dist/libstemmer_c-%s.tar.gz' % \
         libstemmer_c_version
     DEFAULT_CHECKSUM = \
-        '321d582f88b07101378596ad65c2e0b9c60cfab406cc736484799854d09eaa09'
+        '15f082325f4a9aa5402eaa4af4a97edcac2b5afe96267dde42797de3fc2949e3'
 
     def __init__(self, directory='libstemmer_c-%s' % libstemmer_c_version):
         """ Constructor.
@@ -150,6 +151,14 @@ class BootstrapCommand(Command):
             self.libstemmer_url, self.libstemmer_sha256)
 
 
+class SDistCommand(sdist):
+    def run(self):
+        # Ensure the sdist is self-contained even when building with a system
+        # libstemmer, where the extension setup does not need these sources.
+        LIBRARY_SOURCE_CODE.download()
+        sdist.run(self)
+
+
 setup(name='PyStemmer',
       version=version_str,
       author='Richard Boulton',
@@ -199,6 +208,7 @@ setup(name='PyStemmer',
           "Natural Language :: Persian",
           "Natural Language :: Polish",
           "Natural Language :: Portuguese",
+          "Natural Language :: Portuguese (Brazilian)",
           "Natural Language :: Romanian",
           "Natural Language :: Russian",
           "Natural Language :: Serbian",
@@ -208,6 +218,7 @@ setup(name='PyStemmer',
           "Natural Language :: Swedish",
           "Natural Language :: Tamil",
           "Natural Language :: Turkish",
+          "Natural Language :: Ukrainian",
           "Natural Language :: Yiddish",
           "Operating System :: OS Independent",
           "Programming Language :: C",
@@ -226,14 +237,23 @@ setup(name='PyStemmer',
           "Programming Language :: Python :: 3.12",
           "Programming Language :: Python :: 3.13",
           "Programming Language :: Python :: 3.14",
+          "Programming Language :: Python :: 3.15",
           "Topic :: Database",
           "Topic :: Internet :: WWW/HTTP :: Indexing/Search",
           "Topic :: Text Processing :: Indexing",
           "Topic :: Text Processing :: Linguistic",
       ],
-      setup_requires=['Cython>=0.28.5', 'setuptools>=18.0'],
+      setup_requires=[
+          'Cython>=0.28.5; python_version < "3.15"',
+          'Cython>=3.3; python_version >= "3.15"',
+          'setuptools>=18.0; python_version < "3.15"',
+          'setuptools>=75.7; python_version >= "3.15"',
+      ],
       ext_modules=[
           C_EXTENSION
       ],
-      cmdclass={'bootstrap': BootstrapCommand}
+      cmdclass={
+          'bootstrap': BootstrapCommand,
+          'sdist': SDistCommand,
+      }
       )

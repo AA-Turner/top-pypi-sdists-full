@@ -16,8 +16,10 @@
 
 # pylint: disable=unused-argument
 
+from datetime import UTC, datetime, timedelta
 from itertools import chain
 from logging import DEBUG, ERROR, INFO
+from uuid import UUID
 
 from flwr.common.constant import SUPERLINK_NODE_ID
 from flwr.common.serde import (
@@ -32,6 +34,7 @@ from flwr.proto.control_pb2 import (  # pylint: disable=E0611
     Connector,
     StartAutomationRequest,
     StartAutomationResponse,
+    StartRunRequest,
 )
 from flwr.proto.message_pb2 import (  # pylint: disable=E0611
     ConfirmMessageReceivedRequest,
@@ -65,21 +68,18 @@ from flwr.proto.task_pb2 import Task  # pylint: disable=E0611
 from flwr.server.superlink.linkstate import LinkState
 from flwr.server.superlink.linkstate.utils import create_run_context
 from flwr.supercore import log
-from flwr.supercore.auth.typing import AuthenticatedUser
 from flwr.supercore.constant import AUTOMATION_BATCH_LIMIT, TaskType
+from flwr.supercore.date import now
 from flwr.supercore.error import ApiErrorCode, FlowerError
 from flwr.supercore.object_store import NoObjectInStoreError
+from flwr.supercore.servicer.connector_credentials import load_connector_credentials
 from flwr.supercore.servicer.runtime import runtime_handlers as core_runtime_handlers
 from flwr.supercore.task_process.connector import registry as connector_registry
 from flwr.supercore.task_process.connector.json_utils import connector_display_name
-from flwr.supercore.task_process.connector.oauth import OAuthFlow
-from flwr.supercore.utils import strict_json_dumps, strict_json_loads_object
+from flwr.supercore.utils import strict_json_dumps
 from flwr.superlink.servicer.control.control_handlers import (
     process_due_automations,
     process_pending_agent_runs,
-)
-from flwr.superlink.servicer.control.control_handlers import (
-    start_automation as start_control_automation,
 )
 
 
@@ -229,7 +229,7 @@ def list_agent_connectors(
     """Return connection metadata for the primary Space AgentApp."""
     _, participant = core_runtime_handlers.authenticate_space_agent(state, task)
     connectors = []
-    for connector in state.get_agent_connectors(participant.agent_id):
+    for connector in state.get_agent_connectors(UUID(participant.agent_id)):
         flow = connector_registry.OAUTH_FLOWS.get(connector.connector_ref)
         connectors.append(
             Connector(
@@ -279,30 +279,9 @@ def get_connector(
     if not authorized:
         raise FlowerError(ApiErrorCode.CONNECTOR_NOT_FOUND, "Connector not found.")
 
-    credentials_json = connector.credentials_json
-    try:
-        credentials = strict_json_loads_object(credentials_json)
-        if OAuthFlow.credentials_need_refresh(credentials):
-
-            def refresh() -> str:
-                flow = connector_registry.get_oauth_flow(connector.connector_ref)
-                return strict_json_dumps(
-                    flow.refresh_credentials(credentials), compact=True
-                )
-
-            stored_credentials = state.update_connector_credentials(
-                connector.connector_id, credentials_json, refresh
-            )
-            if stored_credentials is None:
-                raise ValueError("Connector no longer exists.")
-            credentials = strict_json_loads_object(stored_credentials)
-        credentials.pop("refresh_token", None)
-        credentials_json = strict_json_dumps(credentials, compact=True)
-    except Exception:  # pylint: disable=broad-exception-caught
-        raise FlowerError(
-            ApiErrorCode.CONNECTOR_FAILURE,
-            "Connector credentials could not be refreshed.",
-        ) from None
+    # Share the same atomic refresh and secret sanitization used by Control API.
+    credentials = load_connector_credentials(connector, state)
+    credentials_json = strict_json_dumps(credentials, compact=True)
 
     return GetConnectorResponse(
         connector_id=connector.connector_id,
@@ -389,36 +368,131 @@ def push_task_output(
     return PushTaskOutputResponse()
 
 
+def _resolve_agent_automation_schedule(
+    request: StartAutomationRequest,
+) -> tuple[str, int | None, int | None]:
+    """Validate and normalize an agent automation's schedule."""
+    try:
+        start_at = (
+            datetime.fromisoformat(request.start_at)
+            if request.HasField("start_at")
+            else now()
+        )
+        if start_at.tzinfo is None:
+            raise ValueError("Timezone is required.")
+    except ValueError as exc:
+        raise FlowerError(
+            ApiErrorCode.INVALID_AUTOMATION_REQUEST,
+            f"Invalid automation start_at value: {request.start_at}",
+            public_details=(
+                "The automation start_at value must be a valid ISO 8601 "
+                "timestamp with a timezone."
+            ),
+        ) from exc
+
+    fixed_interval = (
+        request.fixed_interval if request.HasField("fixed_interval") else None
+    )
+    max_runs = (
+        request.max_runs
+        if request.HasField("max_runs")
+        else 1 if fixed_interval is None else None
+    )
+    if max_runs is not None and max_runs < 1:
+        error = "`max_runs` must be greater than zero."
+    elif fixed_interval is not None and fixed_interval < 1:
+        error = "`fixed_interval` must be greater than zero."
+    elif fixed_interval is not None and fixed_interval >= 2**63:
+        error = "`fixed_interval` must be less than 2**63."
+    elif fixed_interval is None and (max_runs is None or max_runs > 1):
+        error = "`fixed_interval` is required for automations with multiple runs."
+    else:
+        error = None
+    if error is not None:
+        raise FlowerError(
+            ApiErrorCode.INVALID_AUTOMATION_REQUEST,
+            error,
+            public_details=error,
+        )
+
+    if max_runs == 1:
+        fixed_interval = None
+    try:
+        start_at = start_at.astimezone(UTC)
+        if fixed_interval is not None:
+            occurrences = max_runs - 1 if max_runs is not None else 1
+            _ = start_at + timedelta(seconds=fixed_interval * occurrences)
+    except OverflowError as exc:
+        # Explain the date limit and how to repair an intended ongoing schedule.
+        error = (
+            "The automation start time or recurrence exceeds the supported UTC "
+            "date range (years 1 through 9999). `fixed_interval` is measured in "
+            "seconds. For a finite schedule, the last run is "
+            "`start_at + fixed_interval * (max_runs - 1)`. If the user requested "
+            "ongoing recurrence, omit `max_runs` instead of using a large number "
+            "to mean forever, then retry. If the user explicitly requested a "
+            "finite schedule that cannot fit, ask them to revise it."
+        )
+        raise FlowerError(
+            ApiErrorCode.INVALID_AUTOMATION_REQUEST, error, public_details=error
+        ) from exc
+    return start_at.isoformat(), fixed_interval, max_runs
+
+
 def start_automation(
     request: StartAutomationRequest,
     state: LinkState,
     task: Task,
 ) -> StartAutomationResponse:
     """Start an automation."""
-    if task.type not in (TaskType.AGENT_APP, TaskType.SERVER_APP):
+    # Only Space AgentApps have an agent owner for the new schedule.
+    if task.type != TaskType.AGENT_APP:
         raise FlowerError(
             ApiErrorCode.RUNTIME_AUTOMATION_CREATION_NOT_ALLOWED,
-            "Only AgentApp and ServerApp tasks can create automations.",
+            "Only Space AgentApps can create automations.",
         )
 
     run = state.get_run(run_ids=[task.run_id])[0]
-    if not run.federation_id:
+    request.title = request.title.strip()
+    if not request.title:
         raise FlowerError(
-            ApiErrorCode.RUNTIME_AUTOMATION_CREATION_NOT_ALLOWED,
-            "Space runs do not support federation automations.",
+            ApiErrorCode.INVALID_AUTOMATION_REQUEST,
+            "Automation title must be nonempty.",
+            public_details="The automation title must be nonempty.",
         )
-    del request.start_run_request.connector_refs[:]
-    del request.start_run_request.connector_ids[:]
-    request.start_run_request.connector_ids.extend(
-        state.get_run_connector_ids(run_id=run.run_id)
-    )
-    return start_control_automation(
-        request,
-        AuthenticatedUser(
-            user_id=run.flwr_aid,
-            handle=run.account_name,
-        ),
-        state,
+    if run.space_id is not None and run.agent_id is not None:
+        prompt = request.start_run_request.user_prompt.strip()
+        if not prompt:
+            raise FlowerError(
+                ApiErrorCode.INVALID_AUTOMATION_REQUEST,
+                "Agent automation prompt must be nonempty.",
+                public_details="The automation prompt must be nonempty.",
+            )
+        next_run_at, fixed_interval, max_runs = _resolve_agent_automation_schedule(
+            request
+        )
+        try:
+            automation = state.store_automation(
+                title=request.title,
+                flwr_aid=run.flwr_aid,
+                agent_id=run.agent_id,
+                start_run_request=StartRunRequest(user_prompt=prompt),
+                next_run_at=next_run_at,
+                fixed_interval=fixed_interval,
+                max_runs=max_runs,
+            )
+        except ValueError as exc:
+            raise FlowerError(
+                ApiErrorCode.FAILED_TO_CREATE_RUN,
+                f"Failed to create automation for agent_id={run.agent_id}.",
+            ) from exc
+        return StartAutomationResponse(
+            automation_id=automation.automation_id,
+            next_run_at=automation.next_run_at,
+        )
+    raise FlowerError(
+        ApiErrorCode.RUNTIME_AUTOMATION_CREATION_NOT_ALLOWED,
+        "Only Space AgentApps can create automations.",
     )
 
 

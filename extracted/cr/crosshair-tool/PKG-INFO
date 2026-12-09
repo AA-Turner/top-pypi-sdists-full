@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: crosshair-tool
-Version: 0.0.116
+Version: 0.0.117
 Summary: Analyze Python code for correctness using symbolic execution.
 Author-email: Phillip Schanely <pschanely+vE7F@gmail.com>
 License: MIT
@@ -29,7 +29,7 @@ Requires-Dist: typing-inspect>=0.7.1
 Requires-Dist: typing_extensions>=4.11.0
 Requires-Dist: z3-solver>=4.13.0.0
 Requires-Dist: importlib_metadata>=4.0.0; python_version < "3.10"
-Requires-Dist: pygls>=1.0.0
+Requires-Dist: pygls>=2.0.0
 Requires-Dist: typeshed-client>=2.0.5
 Provides-Extra: dev
 Requires-Dist: autodocsumm<1,>=0.2.2; extra == "dev"

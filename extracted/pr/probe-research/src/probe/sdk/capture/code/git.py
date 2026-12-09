@@ -44,6 +44,10 @@ def _git(
         if check:
             raise SnapshotError(f"git {' '.join(args)}: timed out after {timeout}s") from None
         return ""
+    except OSError as exc:  # no git executable (a job image without it): a question git cannot answer
+        if check:
+            raise SnapshotError(f"git {' '.join(args)}: {exc}") from exc
+        return ""
     if check and proc.returncode != 0:
         raise SnapshotError(f"git {' '.join(args)}: {proc.stderr.strip()}")
     return proc.stdout.strip()

@@ -222,14 +222,17 @@ class _FakeClient:
         return self._resp
 
 
-def test_handle_show_default_returns_raw_dict():
-    """No view flag → JSON (the framework pretty-prints the returned dict),
-    matching `traces list` and the pre-CMP-260 behavior."""
+def test_handle_show_default_prints_the_document(capsys):
+    """No view flag → the trace's JSON document, which the command prints a
+    page at a time itself so it holds one page, and so returns None."""
     from cmpnd.cli.commands import traces
 
     resp = {"trace": _trace(), "spans": [_span("root", None)]}
     args = SimpleNamespace(id="x", tree=False, timeline=False)
-    assert traces.handle_show(_FakeClient(resp), args) is resp
+    assert traces.handle_show(_FakeClient(resp), args) is None
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["trace"] == resp["trace"]
+    assert printed["spans"] == resp["spans"]
 
 
 def test_handle_show_tree_prints_and_returns_none(capsys):
@@ -390,7 +393,8 @@ def _follow_args(**kw):
 
 def _resp(status, *span_ids):
     spans = [_span(sid, None, span_type="lm_call", start=f"2026-07-22T14:30:0{i}Z") for i, sid in enumerate(span_ids)]
-    return {"trace": {**_trace(status=status)}, "spans": spans}
+    # One whole page that caught up: every span its header reflects is on it.
+    return {"trace": {**_trace(status=status)}, "spans": spans, "caught_up": True}
 
 
 def test_follow_ndjson_emits_each_new_span_once_as_one_line(capsys):

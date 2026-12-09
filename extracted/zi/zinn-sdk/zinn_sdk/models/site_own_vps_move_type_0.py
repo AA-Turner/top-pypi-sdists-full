@@ -32,6 +32,8 @@ class SiteOwnVpsMoveType0:
         refunded (bool): Whether the server's money is back — asked of the ledger (the order refunded, or the line's
             Zinn® credit written), never of the move's state. A move that ended (the box removed) is refunded a little
             after, so the screen says the refund is on its way until this is true.
+        server_kept (bool): True when the move put the site on a server the customer already had (nothing was bought).
+            The screen then never says a server was refunded or that a refund is on its way, after a move back.
     """
 
     job_id: None | UUID
@@ -42,6 +44,7 @@ class SiteOwnVpsMoveType0:
     hold_until: str
     can_roll_back: bool
     refunded: bool
+    server_kept: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -65,6 +68,8 @@ class SiteOwnVpsMoveType0:
 
         refunded = self.refunded
 
+        server_kept = self.server_kept
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -77,6 +82,7 @@ class SiteOwnVpsMoveType0:
                 "hold_until": hold_until,
                 "can_roll_back": can_roll_back,
                 "refunded": refunded,
+                "server_kept": server_kept,
             }
         )
 
@@ -115,6 +121,8 @@ class SiteOwnVpsMoveType0:
 
         refunded = d.pop("refunded")
 
+        server_kept = d.pop("server_kept")
+
         site_own_vps_move_type_0 = cls(
             job_id=job_id,
             reason=reason,
@@ -124,6 +132,7 @@ class SiteOwnVpsMoveType0:
             hold_until=hold_until,
             can_roll_back=can_roll_back,
             refunded=refunded,
+            server_kept=server_kept,
         )
 
         site_own_vps_move_type_0.additional_properties = d

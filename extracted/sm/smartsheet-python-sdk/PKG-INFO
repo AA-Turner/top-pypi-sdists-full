@@ -1,7 +1,12 @@
 Metadata-Version: 2.5
 Name: smartsheet-python-sdk
-Version: 5.0.0
+Version: 5.1.0
 Summary: Library that uses Python to connect to Smartsheet services (using API 2.0).
+Project-URL: Homepage, https://github.com/smartsheet/smartsheet-python-sdk
+Project-URL: Documentation, https://smartsheet.github.io/smartsheet-python-sdk/
+Project-URL: Source, https://github.com/smartsheet/smartsheet-python-sdk
+Project-URL: Issues, https://github.com/smartsheet/smartsheet-python-sdk/issues
+Project-URL: Changelog, https://github.com/smartsheet/smartsheet-python-sdk/blob/mainline/CHANGELOG.md
 License-Expression: Apache-2.0
 License-File: LICENSE.md
 License-File: NOTICE

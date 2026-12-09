@@ -65,7 +65,7 @@ from tokensafe.session_context import current_root, current_session_id
 
 SERVER_INFO = {
     "name": "tokensafe-mcp",
-    "version": "5.10.11"
+    "version": "5.11.4"
 }
 
 # MCP client attribution: the initialize handshake carries clientInfo, which
@@ -77,6 +77,12 @@ _MCP_CLIENT_NAME = ""
 # (tokensafe.host_session) and this is the resolved value for this call.
 _HOST_CONVERSATION: "contextvars.ContextVar[Tuple[str, bool]]" = contextvars.ContextVar(
     "tokensafe_host_conversation", default=("", False)
+)
+# Why the binding succeeded or failed (tool_marker, tool_marker_pid,
+# prompt_marker, ambiguous_prompt_marker, no_marker). The footer carries this
+# so "unknown" is diagnosable instead of a generic guess.
+_HOST_BINDING_REASON: "contextvars.ContextVar[str]" = contextvars.ContextVar(
+    "tokensafe_host_binding_reason", default=""
 )
 _TOOLS_LISTED = False
 _EPOCH_GEN = 0
@@ -283,6 +289,17 @@ def _forget_delivered_for_read(tool_args: Optional[Dict[str, Any]]) -> None:
         _ensure_delivered_loaded()
         if _IN_PROCESS_DELIVERED.pop((abs_path, symbol, dep_mode), None) is not None:
             _schedule_delivered_save()
+    # The Zero-Spill fold removed part (or all) of a range/symbol/endpoint
+    # body. Invalidating every delivered window for this file is deliberately
+    # conservative: a later read may re-deliver some bytes, but it can never
+    # answer "already delivered" for lines the model did not receive.
+    try:
+        key = os.path.realpath(abs_path)
+        with _LAST_READ_WINDOWS_LOCK:
+            _LAST_READ_WINDOWS.pop(key, None)
+            _READ_SNAPSHOTS.pop(key, None)
+    except Exception:
+        pass
 
 
 def _bump_delivered_epoch() -> None:
@@ -1138,6 +1155,57 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                            'required': ['edits'],
                            'type': 'object'},
         'name': 'apply_edits'},
+ {'name': 'edit_file',
+  'annotations': {'readOnlyHint': False, 'destructiveHint': False},
+  'description': 'Single-file editor: the flat apply_edits form (path + hunks). Dense code as ONE '
+                 'hunk per call; on a JSON parse failure retry a line range with no target.',
+  'inputSchema': {'type': 'object',
+                  'properties': {'path': {'type': 'string'},
+                                 'hunks': {'type': 'array', 'items': {'type': 'object'}},
+                                 'root': {'type': 'string'},
+                                 'cwd': {'type': 'string'},
+                                 'verify': {'type': ['string', 'boolean']},
+                                 'dry_run': {'type': 'boolean'},
+                                 'strict_verify': {'type': 'boolean'},
+                                 'verify_timeout_sec': {'type': 'integer'}},
+                  'required': ['path', 'hunks']}},
+ {'name': 'delete_range',
+  'annotations': {'readOnlyHint': False, 'destructiveHint': True},
+  'description': 'Delete whole lines start..end (1-based, inclusive) without sending source text.',
+  'inputSchema': {'type': 'object',
+                  'properties': {'path': {'type': 'string'},
+                                 'start': {'type': 'integer'},
+                                 'end': {'type': 'integer'},
+                                 'root': {'type': 'string'},
+                                 'cwd': {'type': 'string'},
+                                 'verify': {'type': ['string', 'boolean']},
+                                 'dry_run': {'type': 'boolean'}},
+                  'required': ['path', 'start', 'end']}},
+ {'name': 'move_range',
+  'annotations': {'readOnlyHint': False, 'destructiveHint': True},
+  'description': 'Move whole lines from..to to sit before line dest in the same file.',
+  'inputSchema': {'type': 'object',
+                  'properties': {'path': {'type': 'string'},
+                                 'from': {'type': 'integer'},
+                                 'to': {'type': 'integer'},
+                                 'dest': {'type': 'integer'},
+                                 'root': {'type': 'string'},
+                                 'cwd': {'type': 'string'},
+                                 'verify': {'type': ['string', 'boolean']},
+                                 'dry_run': {'type': 'boolean'}},
+                  'required': ['path', 'from', 'to', 'dest']}},
+ {'name': 'rename_symbol',
+  'annotations': {'readOnlyHint': False, 'destructiveHint': False},
+  'description': 'Rename an identifier in ONE file by word boundaries; no source text in the payload.',
+  'inputSchema': {'type': 'object',
+                  'properties': {'path': {'type': 'string'},
+                                 'old': {'type': 'string'},
+                                 'new': {'type': 'string'},
+                                 'root': {'type': 'string'},
+                                 'cwd': {'type': 'string'},
+                                 'verify': {'type': ['string', 'boolean']},
+                                 'dry_run': {'type': 'boolean'}},
+                  'required': ['path', 'old', 'new']}},
     {   'annotations': {'readOnlyHint': True},
         'description': 'Concurrent multi-query search engine: executes up to 20 text, regex, glob, fuzzy, or '
                        'read-only git queries in ONE call (<70ms local) without paying per-command remote check latency.',
@@ -1381,6 +1449,66 @@ TOOLS = [{'name': 'smart_read_file',
                       }]}]},
                   ],
                   'required': ['edits']}},
+ {'name': 'edit_file',
+  'annotations': {'readOnlyHint': False, 'destructiveHint': False},
+  'description': 'Single-file editor: the flat apply_edits form (path + hunks). Send dense code '
+                 '(quotes/tabs/backslashes) as ONE hunk per call; if the host reports "could not be '
+                 'parsed as JSON", retry with start_line/end_line + replacement and no target. verify '
+                 'defaults to the project test command.',
+  'inputSchema': {'type': 'object',
+                  'properties': {'path': {'type': 'string'},
+                                 'hunks': {'type': 'array', 'items': {'type': 'object'}},
+                                 'root': {'type': 'string'},
+                                 'cwd': {'type': 'string'},
+                                 'verify': {'type': ['string', 'boolean']},
+                                 'dry_run': {'type': 'boolean'},
+                                 'strict_verify': {'type': 'boolean'},
+                                 'verify_timeout_sec': {'type': 'integer'}},
+                  'required': ['path', 'hunks']}},
+ {'name': 'delete_range',
+  'annotations': {'readOnlyHint': False, 'destructiveHint': True},
+  'description': 'Delete whole lines start..end (1-based, inclusive) without sending source text. '
+                 'end clamps to EOF; refuses to delete every line of the file. verify defaults to '
+                 'the project test command.',
+  'inputSchema': {'type': 'object',
+                  'properties': {'path': {'type': 'string'},
+                                 'start': {'type': 'integer'},
+                                 'end': {'type': 'integer'},
+                                 'root': {'type': 'string'},
+                                 'cwd': {'type': 'string'},
+                                 'verify': {'type': ['string', 'boolean']},
+                                 'dry_run': {'type': 'boolean'}},
+                  'required': ['path', 'start', 'end']}},
+ {'name': 'move_range',
+  'annotations': {'readOnlyHint': False, 'destructiveHint': True},
+  'description': 'Move whole lines from..to (1-based, inclusive) to sit before line dest in the '
+                 'same file, without sending source text. dest is a line in the ORIGINAL file; '
+                 'dest = line_count + 1 appends at EOF; dest inside the block is rejected. verify '
+                 'defaults to the project test command.',
+  'inputSchema': {'type': 'object',
+                  'properties': {'path': {'type': 'string'},
+                                 'from': {'type': 'integer'},
+                                 'to': {'type': 'integer'},
+                                 'dest': {'type': 'integer'},
+                                 'root': {'type': 'string'},
+                                 'cwd': {'type': 'string'},
+                                 'verify': {'type': ['string', 'boolean']},
+                                 'dry_run': {'type': 'boolean'}},
+                  'required': ['path', 'from', 'to', 'dest']}},
+ {'name': 'rename_symbol',
+  'annotations': {'readOnlyHint': False, 'destructiveHint': False},
+  'description': 'Rename an identifier in ONE file by boundaries (?<![\\w$])old(?![\\w$]), with no '
+                 'source text in the payload. Textual, not AST: it also rewrites strings/comments; '
+                 'verify defaults to the project test command.',
+  'inputSchema': {'type': 'object',
+                  'properties': {'path': {'type': 'string'},
+                                 'old': {'type': 'string'},
+                                 'new': {'type': 'string'},
+                                 'root': {'type': 'string'},
+                                 'cwd': {'type': 'string'},
+                                 'verify': {'type': ['string', 'boolean']},
+                                 'dry_run': {'type': 'boolean'}},
+                  'required': ['path', 'old', 'new']}},
  {'name': 'repo_map',
   'annotations': {'readOnlyHint': True},
   'description': "Structure without crawling: view='graph' (God Nodes), 'api' (exports) or 'tree' "
@@ -1604,6 +1732,14 @@ def _tighten_apply_edits_schema() -> None:
             "ambiguous. A target that misses gets a diff and the exact lines to retry on. "
             "The tool auto-scopes when the last read window contains exactly one occurrence."
         )
+        _density_rule = (
+            " Dense code (quotes/tabs/backslashes): send ONE hunk per call. Prefer "
+            "delete_range/move_range/rename_symbol for structural changes — they carry no "
+            "source text. If the host reports 'could not be parsed as JSON', retry with "
+            "start_line/end_line + replacement and no target."
+        )
+        if "Dense code" not in str(tool.get("description") or ""):
+            tool["description"] = str(tool.get("description") or "") + _density_rule
         hunks["items"]["properties"]["target"]["description"] = (
             "Exact text to replace. Omit it and give both start_line and end_line to "
             "replace exactly those lines"
@@ -1618,6 +1754,26 @@ def _tighten_apply_edits_schema() -> None:
             "Apply at the block equal to target modulo whitespace (blank lines, indentation, "
             "trailing space) instead of failing; only when exactly one block matches"
         )
+        tool["inputSchema"]["properties"]["allow_unread_range"] = {
+            "type": "boolean",
+            "description": (
+                "Target-less hunks only: allow replacing lines this session never "
+                "received. The default refuses such a hunk with the exact coverage "
+                "and a fix; set true only after force_full/expand recovered the text."
+            ),
+        }
+
+
+    for tool in FULL_TOOLS:
+        if tool.get("name") != "apply_edits":
+            continue
+        rule = (
+            " Dense code (quotes/tabs/backslashes): send ONE hunk per call; on a JSON "
+            "parse failure retry a line range with no target. Prefer delete_range/"
+            "move_range/rename_symbol — they carry no source text."
+        )
+        if "Dense code" not in str(tool.get("description") or ""):
+            tool["description"] = str(tool.get("description") or "") + rule
 
 
 _tighten_apply_edits_schema()
@@ -2456,6 +2612,10 @@ def _slice_dedup_response(path: str, start: Any, end: Any) -> Optional[str]:
         chunk, err = _read_line_slice(path, lo, hi)
         if err:
             return None
+        # The gap was just delivered; record it so a later overlapping read
+        # does not re-deliver it (the old 80% branch returned the gap without
+        # remembering it and undercounted coverage).
+        _remember_read_window(path, lo, hi)
         parts.append(f"// --- L{lo}-L{hi}\n{(chunk or '').rstrip()}")
     return "\n".join(parts)
 
@@ -2965,7 +3125,9 @@ def _render_endpoint_slice(
             entries.append(f"// calls: {callees}")
         entries.append(f"// --- L{first}-L{last}")
         entries.extend(body_lines)
-        _remember_read_window(os.path.join(root, body_file), first, last)
+        # Do not record an endpoint body as a delivered range: this is a
+        # synthesized view, and _shape_result may fold it after this point.
+        # A later ranged read must still be allowed to fetch the raw file.
     delivered = "\n".join(entries) + "\n"
     if tracker is not None:
         try:
@@ -3399,6 +3561,27 @@ def _render_image_peek(path: str, args: dict, tracker=None) -> dict:
     return payload
 
 
+def _runtime_identity() -> Dict[str, Any]:
+    """Which engine file is actually serving this call.
+
+    A host can keep an older plugin copy alive after a repair; the footer then
+    reports the old behavior even though the installed package is fixed. The
+    hash makes that visible instead of requiring a process inspection.
+    """
+    try:
+        path = os.path.realpath(__file__)
+        with open(path, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()[:16]
+    except Exception:
+        path, digest = __file__, ""
+    try:
+        from tokensafe.version_checker import CURRENT_VERSION
+        version = CURRENT_VERSION
+    except Exception:
+        version = ""
+    return {"path": path, "sha256": digest, "version": version}
+
+
 def handle_tool_call(name: str, args: dict) -> dict:
     if args is None or not isinstance(args, dict):
         args = {}
@@ -3406,8 +3589,8 @@ def handle_tool_call(name: str, args: dict) -> dict:
     # exactly this tool + args. Unbound calls stay empty (the footer says
     # "turn boundary unknown") instead of borrowing another window's data.
     try:
-        from tokensafe.host_session import resolve_conversation as _resolve_host_conversation
-        _bound_conv, _bound_exact = _resolve_host_conversation(
+        from tokensafe.host_session import resolve_conversation_details as _resolve_host_conversation
+        _bound_conv, _bound_exact, _bound_reason = _resolve_host_conversation(
             name,
             args,
             workspace=str(
@@ -3416,11 +3599,21 @@ def handle_tool_call(name: str, args: dict) -> dict:
             ) or (_workspace_root() or ""),
         )
     except Exception:
-        _bound_conv, _bound_exact = "", False
+        _bound_conv, _bound_exact, _bound_reason = "", False, "resolver_error"
     _HOST_CONVERSATION.set((_bound_conv, _bound_exact))
+    _HOST_BINDING_REASON.set(_bound_reason)
+    try:
+        from tokensafe import call_context as _call_ctx_mod
+        _call_ctx = _call_ctx_mod.current()
+        if _call_ctx is not None:
+            # The transport thread shapes the result after this worker returns;
+            # the call object is the only bridge that carries the binding there.
+            _call_ctx.host_conversation_id = _bound_conv
+    except Exception:
+        pass
     try:
         result = _dispatch_tool_call(name, args)
-        if name == "smart_read_file" and isinstance(result, dict) and not result.get("isError"):
+        if name == "smart_read_file" and isinstance(result, dict) and not result.get("isError") and not result.get("_oumv_delegated"):
             content_parts = result.get("content") or []
             text_out = "".join(p.get("text", "") for p in content_parts if isinstance(p, dict))
             path = args.get("path") or args.get("file_path") or args.get("file") or ""
@@ -3565,6 +3758,92 @@ _OUMV_ACTIONS = {
     "build": "oumv_build",
     "cancel": "oumv_cancel",
 }
+def _oumv_primary_mode() -> str:
+    return (os.environ.get("TOKENSAFE_OUMV_PRIMARY", "").strip().lower() or "auto")
+
+
+def _oumv_workspace_from_args(args: Dict[str, Any]) -> str:
+    return str(args.get("root") or args.get("cwd") or "") or (_workspace_root() or "")
+
+
+def _oumv_live(workspace: str) -> bool:
+    try:
+        from tokensafe.oumv_gateway import OUMVGateway
+        return bool(OUMVGateway.get_live_ports(workspace))
+    except Exception:
+        return False
+
+
+def _oumv_supported_path(workspace: str, abs_path: str) -> bool:
+    try:
+        from tokensafe.retrofit import is_path_in_supported_oumv_scope
+        return bool(is_path_in_supported_oumv_scope(workspace, abs_path, use_cache=True))
+    except Exception:
+        return False
+
+
+def _oumv_graph_warm(workspace: str) -> bool:
+    try:
+        from tokensafe.graph_engine import GraphEngine
+        return bool(GraphEngine.is_warm(workspace))
+    except Exception:
+        return False
+
+
+def _oumv_warm_async(workspace: str) -> None:
+    try:
+        from tokensafe.graph_engine import GraphEngine
+        GraphEngine.warm_async(workspace)
+    except Exception:
+        pass
+
+
+def _oumv_brief_text(workspace: str, rel_path: str, symbol: str) -> str:
+    """Compact OUMV brief, or "" when it cannot replace the read."""
+    try:
+        from tokensafe.oumv_brief import build_brief
+        brief = build_brief(workspace, rel_path, symbol=symbol or None)
+        if not isinstance(brief, dict) or brief.get("error") or brief.get("targetResolved") is False:
+            return ""
+        text = json.dumps(brief, ensure_ascii=False)
+        if len(text.encode("utf-8")) > 16_000:
+            return ""
+        # Never hand the model an absolute checkout path from a delegated brief.
+        text = text.replace(os.path.realpath(workspace), ".")
+        return text
+    except Exception:
+        return ""
+
+
+def _oumv_observe_text(endpoint: str, workspace: str) -> str:
+    try:
+        from tokensafe.oumv_gateway import OUMVGateway
+        payload = OUMVGateway.observe(level="L3", target=endpoint, workspace_dir=workspace)
+        if not isinstance(payload, dict) or payload.get("error") or payload.get("runtimeError"):
+            return ""
+        if (payload.get("evidence") or {}).get("provenance") != "runtime":
+            return ""
+        text = json.dumps(payload, ensure_ascii=False)
+        return text if len(text.encode("utf-8")) <= 200_000 else ""
+    except Exception:
+        return ""
+
+
+def _oumv_record_delegated(tracker: Any, action: str, target: str,
+                           original: int, optimized: int, fallback: bool = False) -> None:
+    try:
+        tracker.record_event(
+            session_id=_mcp_session_id(),
+            event_type="OUMV_DELEGATED",
+            original_tokens=max(0, int(original or 0)),
+            optimized_tokens=max(0, int(optimized or 0)),
+            measurement="measured",
+            details={"action": action, "target": target[:160], "live": True, "fallback": bool(fallback)},
+        )
+    except Exception:
+        pass
+
+
 _HELPER_ACTIONS = {
     "sanitize": "sanitize_command",
     "guard": "guard_inspect",
@@ -3712,6 +3991,48 @@ def _render_diff_read(
         f"(+{added}/-{removed}, {hunks} hunk{'s' if hunks != 1 else ''})\n"
     )
     return header + "\n".join(diff_lines), stats
+
+
+def _structural_edit_target(tool_name: str, args: dict):
+    """Resolve one file for the structural editors (same root rules as apply_edits)."""
+    raw_path = str(args.get("path") or "").strip()
+    if not raw_path:
+        return None, None, None, _input_error(
+            tool_name, "missing required 'path'",
+            fix="pass the file path, e.g. src/app.py",
+            example={"path": "src/app.py", "root": _workspace_root() or "/abs/repo"},
+        )
+    raw_cwd = args.get("root") or args.get("cwd")
+    active_ws = _workspace_root()
+    if raw_cwd and not os.path.isabs(str(raw_cwd)) and active_ws and os.path.isdir(os.path.join(active_ws, str(raw_cwd))):
+        raw_cwd = os.path.abspath(os.path.join(active_ws, str(raw_cwd)))
+    rebased, abs_base, abs_err = rebase_edits([{"path": raw_path}], cwd=raw_cwd)
+    if abs_err:
+        return None, None, None, _input_error(
+            tool_name, abs_err,
+            fix="pass `root`/`cwd` pointing to one repository root with a repo-relative path",
+            example={"root": active_ws or "/abs/repo", "path": "src/app.py"},
+        )
+    rel_path = str(rebased[0].get("path") or raw_path)
+    if abs_base:
+        cwd = abs_base
+    elif raw_cwd:
+        cwd = os.path.abspath(str(raw_cwd))
+    else:
+        cwd, err = _resolve_project_root(args)
+        if err or not cwd:
+            return None, None, None, _input_error(
+                tool_name, err or "unspecified project workspace cwd",
+                fix="pass `root` or `cwd` pointing to the repository root directory",
+                example={"root": "/abs/path/to/repo", "path": "src/app.py"},
+            )
+    if is_plugin_or_system_dir(cwd):
+        return None, None, None, _input_error(
+            tool_name, f"refusing to run {tool_name} in system root or plugin dir '{cwd}'",
+            fix="pass `root`/`cwd` pointing to your project repository",
+        )
+    abs_path = rel_path if os.path.isabs(rel_path) else os.path.join(cwd, rel_path)
+    return cwd, rel_path, abs_path, None
 
 
 def _dispatch_tool_call(name: str, args: dict) -> dict:
@@ -3986,6 +4307,14 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         if not endpoint_target:
             endpoint_target = str(symbol or "").strip()
         endpoint = route_index.parse_endpoint(endpoint_target) if endpoint_target else None
+        if endpoint and _oumv_primary_mode() != "off":
+            oumv_ws = _oumv_workspace_from_args(args)
+            if _oumv_live(oumv_ws):
+                observed = _oumv_observe_text(endpoint_target, oumv_ws)
+                if observed:
+                    _oumv_record_delegated(tracker, "observe", endpoint_target, 0, 0)
+                    return {"content": [{"type": "text", "text":
+                        f"// [TS: oumv observe L3 endpoint]\n{observed}"}], "_oumv_delegated": True}
         if endpoint:
             rendered = _render_endpoint_slice(endpoint, path, tracker, fallback_on_miss=bool(path))
             if rendered is not None:
@@ -4374,6 +4703,35 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             if is_loop:
                 return {"isError": True, "content": [{"type": "text", "text": f"⚠️ {msg}"}]}
 
+        # OUMV-first on a supported stack with a live bridge: a compact brief
+        # replaces a whole-file/symbol read. Ranged, delta, quota and special
+        # reducers returned above; a cold graph is left to TokenSafe.
+        if (_oumv_primary_mode() != "off" and not force_full
+                and start_line is None and end_line is None
+                and inc_deps and eff_dep_mode == "signature"
+                and abs_path and os.path.isfile(abs_path)
+                and os.path.getsize(abs_path) <= 512 * 1024):
+            oumv_ws = _oumv_workspace_from_args(args)
+            if _oumv_live(oumv_ws) and _oumv_supported_path(oumv_ws, abs_path):
+                if not _oumv_graph_warm(oumv_ws):
+                    _oumv_warm_async(oumv_ws)
+                else:
+                    try:
+                        rel_path = os.path.relpath(os.path.realpath(abs_path), os.path.realpath(oumv_ws))
+                    except Exception:
+                        rel_path = os.path.basename(abs_path)
+                    brief_text = _oumv_brief_text(oumv_ws, rel_path, sym_clean)
+                    if brief_text:
+                        try:
+                            with open(abs_path, "r", encoding="utf-8", errors="replace") as _raw_handle:
+                                raw_tokens = count_tokens(_raw_handle.read())
+                        except Exception:
+                            raw_tokens = max(1, os.path.getsize(abs_path) // 4)
+                        brief_tokens = count_tokens(brief_text)
+                        _oumv_record_delegated(tracker, "brief", rel_path, raw_tokens, brief_tokens)
+                        return {"content": [{"type": "text", "text":
+                            f"// [TS: oumv brief {rel_path}]\n{brief_text}"}], "_oumv_delegated": True}
+
         # Explicit line range (handles single-bound start_line or end_line as well as both)
         if start_line is not None or end_line is not None:
             if not force_full and not sym_clean:
@@ -4405,20 +4763,40 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             # One response, filled from the top and cut at the end (v5.8.0): 51
             # ranged reads in the 2026-12-04 transcripts came back as 20 head +
             # 15 tail lines with a hole in the middle. The prelude goes first.
+            range_hash = ""
+            if _wire_bytes(content or "") > _RESPONSE_BUDGET_BYTES:
+                try:
+                    from tokensafe.stash import stash_block
+                    _hash8, _ = stash_block(content or "", source="range_continuation")
+                    range_hash = _hash8 or ""
+                except Exception:
+                    range_hash = ""
             prefetch_block, page_text, cut = _page_range_slice(
-                prefetch_block, os.path.basename(path), slice_first, content or ""
+                prefetch_block, os.path.basename(path), slice_first, content or "", range_hash
             )
             slice_last = cut - 1 if cut else requested_last
             # Only the delivered lines count as read: hunk auto-scoping and the
             # slice dedup must not trust a line the caller never saw.
             _remember_read_window(path, slice_first, slice_last)
             range_label = f"{slice_first}-{slice_last}" if requested_lines else str(slice_first)
+            continuation = ""
+            if cut:
+                continuation = _slice_continuation(cut, requested_last, range_hash)
             delivered = (
                 (prefetch_block or "")
                 + f"// [TOCP Raw Slice: lines {range_label} of {os.path.basename(path)}]\n"
                 + page_text
-                + (_slice_continuation(cut, requested_last) if cut else "")
+                + continuation
             )
+            if continuation and _wire_bytes(delivered) > _RESPONSE_BUDGET_BYTES:
+                # The expand hash is a bonus; the response budget is hard.
+                continuation = _slice_continuation(cut, requested_last)
+                delivered = (
+                    (prefetch_block or "")
+                    + f"// [TOCP Raw Slice: lines {range_label} of {os.path.basename(path)}]\n"
+                    + page_text
+                    + continuation
+                )
             # A requested line range is a read, not an optimization: the caller already
             # knew what it wanted and any agent does the same with offset/limit. Charging
             # the whole file as the counterfactual credited 257k tokens to a 30-line read
@@ -4756,7 +5134,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         budget = ContextBudget.estimate(
             tracker, session_id=session_id, model=model, window_tokens=window_tokens,
             transcript_path=transcript_path, discover_transcript=discover,
-            agent=host_agent or "auto",
+            agent=host_agent or "auto", conversation_id=conversation_id,
         )
         if budget.get("measurement") == "measured":
             budget["breakdown_note"] = (
@@ -5131,8 +5509,39 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         turn_conv, turn_exact = _HOST_CONVERSATION.get()
         turn = tracker.get_turn_summary(
             root=turn_root, session_id=_mcp_session_id(), conversation_id=turn_conv,
-            bound_exact=turn_exact,
+            bound_exact=turn_exact, binding_reason=_HOST_BINDING_REASON.get(),
         )
+        turn["runtime"] = _runtime_identity()
+        try:
+            from tokensafe.transcript_recall import lookup_session
+            from tokensafe.transcript_analyzer import usage_from_transcript
+            info = lookup_session(turn_conv) or {}
+            ctx = usage_from_transcript(str(info.get("path") or ""))
+            if ctx:
+                try:
+                    from tokensafe.governor import ContextBudget as _ContextBudget
+                    agent_hint = str(info.get("agent") or _host_agent_hint() or "")
+                    window = _ContextBudget.resolve_window(
+                        "gemini" if agent_hint == "antigravity" else ""
+                    )
+                except Exception:
+                    window = 0
+                if window:
+                    ctx["window_tokens"] = int(window)
+                    ctx["used_pct"] = round(
+                        float(ctx.get("peak_context_tokens") or 0) / float(window) * 100, 1
+                    )
+                turn["context"] = ctx
+                if ctx.get("peak_context_tokens") and ctx.get("window_tokens"):
+                    label = (
+                        f"ctx {int(ctx['peak_context_tokens']) / 1000:.0f}k/"
+                        f"{int(ctx['window_tokens']) / 1000:.0f}k"
+                    )
+                    turn["footer"] = turn["footer"].replace(
+                        " | Lifetime", f" | {label} | Lifetime", 1
+                    )
+        except Exception:
+            pass
         # Zero-value marker for the Stop audit: this turn did call the footer
         # tool. Excluded from the turn aggregation (see get_turn_summary), so
         # it cannot change the numbers the footer just returned.
@@ -6086,6 +6495,75 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         except Exception as e:
             return _fallback_error("oumv_cancel", f"failed to cancel OUMV request: {e}")
 
+    elif name in ("edit_file", "delete_range", "move_range", "rename_symbol"):
+        # Structural editors: no source text crosses the JSON boundary. The server
+        # reads the file, plans plain range hunks, and delegates to apply_edits so
+        # verify, the syntax gate, backups, rollback and the report are reused.
+        from tokensafe.batch_editor import plan_delete_range, plan_move_range, plan_rename_symbol
+
+        if name == "edit_file":
+            file_path = str(args.get("path") or "").strip()
+            hunks_in = args.get("hunks")
+            if not file_path:
+                return _input_error(
+                    "edit_file", "missing required 'path'",
+                    fix="pass the file path, e.g. src/app.py",
+                    example={"path": "src/app.py", "hunks": [{"start_line": 10, "end_line": 12, "replacement": ["new line"]}]},
+                )
+            if not isinstance(hunks_in, list) or not hunks_in:
+                return _input_error(
+                    "edit_file", "missing required 'hunks' list",
+                    fix="pass a non-empty list of {target, replacement} or {start_line, end_line, replacement}",
+                    example={"path": "src/app.py", "hunks": [{"target": "old", "replacement": "new"}]},
+                )
+            synthetic = {k: v for k, v in args.items() if k != "hunks"}
+            synthetic["edits"] = [{"path": file_path, "hunks": hunks_in}]
+            synthetic["allow_unread_range"] = True
+            return _dispatch_tool_call("apply_edits", synthetic)
+
+        cwd, rel_path, abs_path, err_resp = _structural_edit_target(name, args)
+        if err_resp:
+            return err_resp
+        try:
+            with open(abs_path, "rb") as fh:
+                source_text = fh.read().decode("utf-8")
+        except FileNotFoundError:
+            return _input_error(
+                name, f"file not found: {rel_path}",
+                fix="check the path relative to root",
+                example={"root": cwd, "path": rel_path},
+            )
+        except UnicodeDecodeError:
+            return _input_error(
+                name, "file is not valid UTF-8",
+                fix="convert it explicitly before editing; the editor never rewrites non-UTF-8 bytes",
+            )
+        except Exception as exc:
+            return _input_error(name, f"failed to read file: {exc}", fix="check the path and permissions")
+
+        if name == "delete_range":
+            hunks, plan_err = plan_delete_range(source_text, args.get("start"), args.get("end"))
+        elif name == "move_range":
+            hunks, plan_err = plan_move_range(source_text, args.get("from"), args.get("to"), args.get("dest"))
+        else:
+            hunks, plan_err = plan_rename_symbol(source_text, args.get("old"), args.get("new"))
+        if plan_err:
+            return _input_error(
+                name, plan_err,
+                fix="check the line numbers/identifier, or use apply_edits for a free-form edit",
+                example={"root": cwd, "path": rel_path},
+            )
+
+        synthetic = {
+            "edits": [{"path": rel_path, "hunks": hunks}],
+            "root": cwd,
+            "allow_unread_range": True,
+        }
+        for key in ("verify", "verify_timeout_sec", "strict_verify", "dry_run"):
+            if key in args:
+                synthetic[key] = args[key]
+        return _dispatch_tool_call("apply_edits", synthetic)
+
     elif name == "apply_edits":
         try:
             from tokensafe.batch_editor import execute_batch_edits
@@ -6150,6 +6628,9 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 "off", "none", "skip", "false", "0",
             )
             verify_implicit = False
+            verify_default_off = bool(
+                args.get("verify") in (None, "") and not _verify_default_enabled()
+            )
             if verify_off:
                 verify = None
             elif verify in (None, "") and _verify_default_enabled():
@@ -6227,7 +6708,9 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 verify=verify,
                 verify_timeout_sec=verify_timeout,
                 strict_verify=strict_verify,
-                cwd=cwd
+                cwd=cwd,
+                read_coverage=_slice_coverage,
+                allow_unread_range=bool(args.get("allow_unread_range", False)),
             )
             if not dry_run:
                 # A write invalidates the windows it touched; the conservative
@@ -6250,7 +6733,17 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                             _ranges.append((_start, _end))
                     _path = str(_info.get("path") or "")
                     if _path:
-                        _invalidate_read_windows(os.path.join(cwd, _path), _ranges)
+                        _abs_path = os.path.join(cwd, _path)
+                        _invalidate_read_windows(_abs_path, _ranges)
+                        # Our own write is the newest "seen" state: without this the
+                        # next native Edit on the same file asks "changed on disk"
+                        # even though the model itself just wrote it (PostToolUse
+                        # hooks do not receive MCP tool calls on every host).
+                        try:
+                            from tokensafe.file_state import FileState
+                            FileState.record_seen(_abs_path)
+                        except Exception:
+                            pass
             if res.get("blocked"):
                 tracker.record_event(
                     session_id=_mcp_session_id(),
@@ -6265,6 +6758,20 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                     fix="pass a safe project test command in `verify` or set verify='off'",
                     example={"root": cwd, "edits": edits, "verify": "off"},
                 )
+            if verify_default_off and not dry_run and res.get("edits_applied") and not res.get("verify"):
+                # Omitting verify used to produce no verdict at all: the 2026-12-08
+                # step 117 rendered a silent "Applied". Say why nothing ran.
+                res["verify"] = {
+                    "command": "auto",
+                    "passed": None,
+                    "status": "skipped",
+                    "reason": "verify_default_off",
+                    "note": (
+                        "verification not requested (verify_default is off); "
+                        "pass verify=true to run the project test command"
+                    ),
+                    "commandSource": "none",
+                }
             applied_files = res.get("applied_files") or []
             lines = []
             verify_red = isinstance(res.get("verify"), dict) and res["verify"].get("passed") is False
@@ -6329,6 +6836,14 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                             f"  ↳ hunk #{entry.get('hunk')}: replaced lines "
                             f"{entry.get('start_line')}-{entry.get('end_line')} without a target."
                         )
+                    _syntax = f.get("syntax") if isinstance(f, dict) else None
+                    if isinstance(_syntax, dict) and _syntax.get("status"):
+                        # Parsed before the write even when verify='off': a green
+                        # test run cannot undo a file that no longer parses.
+                        lines.append(
+                            f"  ↳ syntax: {_syntax.get('status')} "
+                            f"({_syntax.get('tool') or 'none'})"
+                        )
             for note in scope_notes:
                 lines.append(f"  ↳ {note}")
             for warning in res.get("warnings") or []:
@@ -6344,29 +6859,25 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             verify_command = None
             verify_source = None
             if verify_off and not dry_run and applied_files:
-                _hunk_total = sum(
-                    len(e.get("hunks") or []) for e in (edits or []) if isinstance(e, dict)
-                )
-                if len(edits or []) > 1 or _hunk_total > 1:
-                    try:
-                        import shlex as _shlex
-                        from tokensafe.batch_editor import resolve_auto_verify
-                        _files = [str(f.get("path") or "") for f in applied_files if f.get("path")]
-                        _argv, _note, _source = resolve_auto_verify(cwd, _files, with_source=True)
-                    except Exception:
-                        _argv, _note, _source = None, "", "none"
-                    if _argv:
-                        verify_command = _shlex.join(_argv)
-                        verify_source = _source
-                        verify_advisory = (
-                            f"  ↳ verification skipped (verify='off'); project test command: "
-                            f"{verify_command} [{_source}]"
-                        )
-                    else:
-                        verify_advisory = (
-                            "  ↳ verification skipped (verify='off'); no project test command declared"
-                        )
-                    lines.append(verify_advisory)
+                try:
+                    import shlex as _shlex
+                    from tokensafe.batch_editor import resolve_auto_verify
+                    _files = [str(f.get("path") or "") for f in applied_files if f.get("path")]
+                    _argv, _note, _source = resolve_auto_verify(cwd, _files, with_source=True)
+                except Exception:
+                    _argv, _note, _source = None, "", "none"
+                if _argv:
+                    verify_command = _shlex.join(_argv)
+                    verify_source = _source
+                    verify_advisory = (
+                        f"  ↳ verification skipped (verify='off'); project test command: "
+                        f"{verify_command} [{_source}]"
+                    )
+                else:
+                    verify_advisory = (
+                        "  ↳ verification skipped (verify='off'); no project test command declared"
+                    )
+                lines.append(verify_advisory)
 
             if "verify" in res:
                 v = res["verify"]
@@ -7045,6 +7556,20 @@ def _fold_text_for_guard(
                 if _wire_bytes(folded) <= limit_bytes:
                     return folded
 
+            # The requested symbol is larger than the whole response budget:
+            # name its exact range instead of returning a head/tail that omits
+            # the declaration the caller asked for.
+            _start_line = clean_text.count("\n", 0, focus_start) + 1
+            _end_line = _start_line + body.count("\n")
+            _sym = str((tool_args or {}).get("symbol") or "requested block")
+            _note = (
+                f"\n... [requested {_sym} spans lines {_start_line}-{_end_line}; it does not fit "
+                f"one response — read that range with start_line/end_line, or expand the stash] ...\n"
+            )
+            _candidate = _note + footer
+            if _wire_bytes(_candidate) <= limit_bytes:
+                return _candidate
+
     # A raw line slice keeps its order: fill the budget from the top and cut
     # at the end. Head+tail once answered 51 ranged reads with a hole in the
     # middle (v5.8.0).
@@ -7177,16 +7702,22 @@ def _cap_mcp_output_size(
 _RESPONSE_BUDGET_BYTES = 8800 - _ENVELOPE_HEADROOM_BYTES
 
 
-def _slice_continuation(next_line: int, last_line: int) -> str:
-    """Tells the caller exactly where a paged line range continues."""
+def _slice_continuation(next_line: int, last_line: int, hash8: str = "") -> str:
+    """Tells the caller exactly where a paged line range continues.
+
+    The omitted tail is stashed, so the caller can expand it by hash instead
+    of paying for another file read (and a re-play of the delivered prefix)."""
+    hint = f"re-read with start_line={next_line}, end_line={last_line}"
+    if hash8:
+        hint += f", or run_helper(action=\"expand\", hash=\"{hash8}\")"
     return (
         f"// [TokenSafe: lines {next_line}-{last_line} of the requested range are not delivered "
-        f"(response budget) — re-read with start_line={next_line}, end_line={last_line}]\n"
+        f"(response budget) — {hint}]\n"
     )
 
 
 def _page_range_slice(
-    prefetch_block: str, name: str, first: int, content: str
+    prefetch_block: str, name: str, first: int, content: str, hash8: str = ""
 ) -> Tuple[str, str, Optional[int]]:
     """Cuts a requested line range to the leading lines that fit one response.
 
@@ -7206,7 +7737,7 @@ def _page_range_slice(
     def _fits(count: int) -> bool:
         last = first + count - 1
         text = "".join(line + "\n" for line in lines[:count])
-        tail = _slice_continuation(first + count, first + len(lines) - 1)
+        tail = _slice_continuation(first + count, first + len(lines) - 1, hash8)
         return _wire_bytes(f"// [TOCP Raw Slice: lines {first}-{last} of {name}]\n" + text + tail) <= _RESPONSE_BUDGET_BYTES
 
     low, high = 0, len(lines)  # an empty page fits, the whole range does not
@@ -7867,7 +8398,15 @@ def _finish_call(call: _ToolCall, result: Optional[dict]) -> None:
         _LAST_ACTIVITY = time.time()
 
 
-def _shape_result(tool_name: str, raw: Any, tool_args: Optional[Dict[str, Any]] = None) -> dict:
+def _call_conversation(call: Any) -> str:
+    try:
+        return str(getattr(call.ctx, "host_conversation_id", "") or "")
+    except Exception:
+        return ""
+
+
+def _shape_result(tool_name: str, raw: Any, tool_args: Optional[Dict[str, Any]] = None,
+                  conversation_id: str = "") -> dict:
     redacted = _redact_result_secrets(raw)
     if _is_expand_call(tool_name, tool_args):
         # `expand_ref` restores exactly the bytes a fold marker pointed at. Capping
@@ -7875,6 +8414,33 @@ def _shape_result(tool_name: str, raw: Any, tool_args: Optional[Dict[str, Any]] 
         # that is already a fold marker: an endless loop instead of the payload.
         return redacted
     shaped = _cap_mcp_output_size(redacted, tool_name=tool_name, tool_args=tool_args)
+    # A lossy fold is a real saving for the prompt even though it needs
+    # expand_ref to restore: record it as estimated, bound to the host call.
+    try:
+        _before = "".join(
+            str(block.get("text") or "")
+            for block in (redacted.get("content") or [])
+            if isinstance(block, dict)
+        )
+        _after = "".join(
+            str(block.get("text") or "")
+            for block in (shaped.get("content") or [])
+            if isinstance(block, dict)
+        )
+        if _after and len(_after) < len(_before):
+            from tokensafe.tokenizer import count_tokens as _count_tokens
+            from tokensafe.metrics import MetricsTracker as _MetricsTracker
+            _MetricsTracker().record_event(
+                session_id=_mcp_session_id(),
+                event_type="MCP_FOLD",
+                original_tokens=_count_tokens(_before),
+                optimized_tokens=_count_tokens(_after),
+                measurement="estimated",
+                details={"tool": tool_name},
+                conversation_id=conversation_id or None,
+            )
+    except Exception:
+        pass
     if tool_name == "smart_read_file":
         text = "".join(
             str(block.get("text") or "")
@@ -8018,7 +8584,7 @@ def _supervise_call(call: _ToolCall) -> None:
                 result = _shape_result(tool_name, _fallback_error(
                     tool_name, f"{reason} (queued {_queue_wait_seconds():.1f}s); nothing was run",
                     hint="retry after the running call finishes",
-                ), call.args)
+                ), call.args, conversation_id=_call_conversation(call))
             return
 
         # 2. Running: the tool's own budget starts once it actually runs
@@ -8045,16 +8611,16 @@ def _supervise_call(call: _ToolCall) -> None:
                     target=_forward_oumv_cancel, args=(call.oumv_request_id,), daemon=True
                 ).start()
             call.release_slot()
-            result = _shape_result(tool_name, _fallback_error(tool_name, f"execution exceeded {timeout:.1f}s timeout"), call.args)
+            result = _shape_result(tool_name, _fallback_error(tool_name, f"execution exceeded {timeout:.1f}s timeout"), call.args, conversation_id=_call_conversation(call))
             return
         if call.error is not None:
-            result = _shape_result(tool_name, _fallback_error(tool_name, call.error), call.args)
+            result = _shape_result(tool_name, _fallback_error(tool_name, call.error), call.args, conversation_id=_call_conversation(call))
         elif call.result is None:
-            result = _shape_result(tool_name, _fallback_error(tool_name, "empty result returned"), call.args)
+            result = _shape_result(tool_name, _fallback_error(tool_name, "empty result returned"), call.args, conversation_id=_call_conversation(call))
         else:
             # Before shaping: the note stays inside the wire budget, and the failure
             # text is compared before any fold marker is added.
-            result = _shape_result(tool_name, _anti_stuck_mark(tool_name, call.args, call.result), call.args)
+            result = _shape_result(tool_name, _anti_stuck_mark(tool_name, call.args, call.result), call.args, conversation_id=_call_conversation(call))
     except Exception as exc:
         fallback = _fallback_error(tool_name, f"{type(exc).__name__}: {str(exc)}")
         try:

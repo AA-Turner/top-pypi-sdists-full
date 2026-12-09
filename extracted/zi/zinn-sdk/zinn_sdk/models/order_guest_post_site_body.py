@@ -7,6 +7,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.order_guest_post_site_body_content import OrderGuestPostSiteBodyContent
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="OrderGuestPostSiteBody")
@@ -18,11 +19,19 @@ class OrderGuestPostSiteBody:
     Attributes:
         offer_index (int | Unset):  Default: 0.
         note (str | Unset): Shown on the order ticket after payment.
+        content (OrderGuestPostSiteBodyContent | Unset): Who writes the article (ANS-132): `own` (the buyer's article,
+            in `article`), `seller` (the site writes it; `topic` optional) or `ai` (an AI draft the buyer approved, in
+            `article`). Checked against the offer's `article_mode`. Omitted = note-only order.
+        article (str | Unset): The article text or a link to it; required for own and ai.
+        topic (str | Unset): The topic the article should cover.
         org_id (UUID | Unset):
     """
 
     offer_index: int | Unset = 0
     note: str | Unset = UNSET
+    content: OrderGuestPostSiteBodyContent | Unset = UNSET
+    article: str | Unset = UNSET
+    topic: str | Unset = UNSET
     org_id: UUID | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -30,6 +39,14 @@ class OrderGuestPostSiteBody:
         offer_index = self.offer_index
 
         note = self.note
+
+        content: str | Unset = UNSET
+        if not isinstance(self.content, Unset):
+            content = self.content.value
+
+        article = self.article
+
+        topic = self.topic
 
         org_id: str | Unset = UNSET
         if not isinstance(self.org_id, Unset):
@@ -42,6 +59,12 @@ class OrderGuestPostSiteBody:
             field_dict["offer_index"] = offer_index
         if note is not UNSET:
             field_dict["note"] = note
+        if content is not UNSET:
+            field_dict["content"] = content
+        if article is not UNSET:
+            field_dict["article"] = article
+        if topic is not UNSET:
+            field_dict["topic"] = topic
         if org_id is not UNSET:
             field_dict["org_id"] = org_id
 
@@ -54,6 +77,17 @@ class OrderGuestPostSiteBody:
 
         note = d.pop("note", UNSET)
 
+        _content = d.pop("content", UNSET)
+        content: OrderGuestPostSiteBodyContent | Unset
+        if isinstance(_content, Unset):
+            content = UNSET
+        else:
+            content = OrderGuestPostSiteBodyContent(_content)
+
+        article = d.pop("article", UNSET)
+
+        topic = d.pop("topic", UNSET)
+
         _org_id = d.pop("org_id", UNSET)
         org_id: UUID | Unset
         if isinstance(_org_id, Unset):
@@ -64,6 +98,9 @@ class OrderGuestPostSiteBody:
         order_guest_post_site_body = cls(
             offer_index=offer_index,
             note=note,
+            content=content,
+            article=article,
+            topic=topic,
             org_id=org_id,
         )
 

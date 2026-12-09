@@ -1467,8 +1467,16 @@ def _select_connectors(
     if isinstance(configuration.selection, ConnectorAllSelection):
         return connectors
     allowed = set(configuration.selection.connector_ids)
-    # A credentials-only descriptor is the host's own eligibility answer, not an MCP selection.
-    return [connector for connector in connectors if connector.auth_only or connector.id in allowed]
+    # A credentials-only descriptor is the host's own eligibility answer, not an MCP selection,
+    # and so is a connector the host matched to a plugin's declaration.
+    by_plugin = bool(configuration.plugin_connectors)
+    return [
+        connector
+        for connector in connectors
+        if connector.auth_only
+        or connector.id in allowed
+        or (by_plugin and connector.declared_by_plugin)
+    ]
 
 
 def _invalid_arguments(tool: str) -> ToolExecutionResult:

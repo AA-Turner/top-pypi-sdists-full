@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: numpy-groupies
-Version: 0.16.8
+Version: 0.17.0
 Summary: Optimised tools for group-indexing operations: aggregated sum and more.
 Author-email: Michael Löffler <ml@occam.com.ua>, Daniel Manson <danielmanson.uk@gmail.com>
 Maintainer-email: Deepak Cherian <dcherian@ucar.edu>
@@ -26,6 +26,10 @@ License-File: LICENSE.txt
 Requires-Dist: numpy
 Provides-Extra: fast
 Requires-Dist: numba; extra == "fast"
+Provides-Extra: pandas
+Requires-Dist: pandas; extra == "pandas"
+Provides-Extra: polars
+Requires-Dist: polars; extra == "polars"
 Provides-Extra: dev
 Requires-Dist: pytest; extra == "dev"
 Requires-Dist: pytest-xdist; extra == "dev"
@@ -78,7 +82,7 @@ Group 2 never occurs in `group_idx`, so its slot is filled with `fill_value`.
 
 ## Why numpy-groupies?
 
-- **Fast.** With Numba installed, `aggregate` is the fastest group-by aggregation for plain NumPy arrays. See [Performance](#performance).
+- **Fast.** With Numba installed, `aggregate` is the fastest group-by aggregation for plain NumPy arrays in every function we measure. See [Performance](#performance).
 - **One call, many functions.** The usual reductions plus `median`, `quantile`/`percentile`, `skew`/`kurt`, `sort` (ascending or descending), `topk` (the k largest values of each group), `mode` (the most frequent value of each group), `trapezoid`, the cumulative `cumsum`/`cumprod`/`cummin`/`cummax`, `argmin`/`argmax`, `array` (collect the members of each group) and any custom callable. Every reduction has a `nan…` variant - the `topk` and the `mode` have none, their missing values are in no selection.
 - **Array in, array out.** Plain NumPy arrays, no DataFrame and no index. The result is an array indexed by group label, with empty groups filled with the value you choose. Multi-dimensional output (N-D binning) and aggregation along an `axis` are built in.
 - **Usable inside your own jitted code.** Every Numba kernel is `@njit`-callable, so group statistics can sit inside your own compiled loops.
@@ -149,7 +153,7 @@ def zscore(group_idx, a):
     return (a - mean[group_idx]) / scale[group_idx]
 ```
 
-The same call from Python reaches the very same compiled driver — the same arguments, the same result, only no jitted caller around it:
+The same call from Python reaches the same compiled code — the same arguments, the same result, only no jitted caller around it. Called from Python a kernel takes the threads of the machine where that pays, like `aggregate()`; inside jitted code it runs on the thread of its caller:
 
 ```python
 npg.mean(group_idx, a)              # the mean of every group
@@ -193,6 +197,18 @@ npg.aggregate(group_idx, a, func="sum", fill_value=0)
 pd.Series(a).groupby(group_idx).sum().reindex(range(group_idx.max() + 1), fill_value=0).to_numpy()
 # array([ 10. ,  -8.2,   0. ,  26.6,  53.7,  92.1])
 ```
+
+## Named columns, pandas and polars
+
+`npg.groupby` groups named columns by their keys - a mapping of arrays, or a `DataFrame` or `Series` of pandas or polars, which then answers an object of the same library:
+
+```python
+npg.groupby(df, "key")["value"].mean()
+df.npg.groupby(["key", "day"])[["x", "y"]].sum()
+npg.groupby({"key": keys, "x": x}, "key").sum()   # no pandas needed
+```
+
+pandas and polars are no dependencies and are not imported by the package itself. [docs/pandas.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/pandas.md) says what is there and where the answers differ from the ones of pandas.
 
 ## Input forms
 
@@ -256,11 +272,13 @@ npg.uaggregate(group_idx, a, func="mean")
 a - npg.uaggregate(group_idx, a, func="mean")  # demean within each group
 ```
 
-The rest of the exports are small and situational: `unpack` (broadcast a per-group result back) and `unpack_into` (the same, into a preallocated array — Numba only), `step_count` and `step_indices` (runs of equal labels), `multi_arange`, `label_contiguous_1d`, `relabel_groups_unique` and `relabel_groups_masked` (close gaps in sparse labels), `default_fill_value` and `purge_cache` (remove the cached compiles of the Numba backend, see below). All of them are described in the [reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md#helper-functions).
+The rest of the exports are small and situational: `unpack` (broadcast a per-group result back) and `unpack_into` (the same, into a preallocated array — Numba only), `step_count` and `step_indices` (runs of equal labels), `multi_arange`, and the labelling of the values and of the group indices: `to_labels` (the labels of the strings, the floats, the dates, the objects of a pandas column — counted as `pandas.factorize` counts them, and reachable under that name as well), `relabel_dense` and `relabel_masked` (close gaps in sparse labels), `label_contiguous` (the labels of the contiguous blocks of equal values; the former names `label_contiguous_1d`, `relabel_groups_unique` and `relabel_groups_masked` are kept), `combine_labels` (several label vectors into one) and `label_periods` (the periods of a calendar); `default_fill_value` and `purge_cache` (remove the cached compiles of the Numba backend, see below). All of them are described in the [reference](https://github.com/ml31415/numpy-groupies/blob/master/docs/functions.md#helper-functions).
 
 ### The cache of the compiled kernels
 
 The Numba backend compiles its kernels on the first call and caches them on the disk, so that the next process starts without compiling them again. The cache lives in `$NUMBA_CACHE_DIR` if that variable is set and in `~/.cache/numba/numpy_groupies` otherwise — *not* next to the source, where the cache of Numba would put it: Numba never cleans its cache up, and the cache of an installed package would sit in the installation directory, survive the uninstallation and leave a broken installation behind ([numba #9312](https://github.com/numba/numba/issues/9312)).
+
+The names of the cached kernels carry a cache revision of the package, which goes up when a new version cannot read the files of the one before; Numba would leave those behind for good. The package removes them itself: the first import of a new revision sweeps the files of the older ones out of the directory.
 
 `npg.purge_cache()` removes the cache of the package — both the directory above and the leftovers of the versions that cached next to their source — and returns the number of the files it removed:
 
@@ -305,41 +323,37 @@ All implementations share the calling syntax and produce the same results up to 
 | **numpy**      | numpy        | Based on `np.bincount` and indexing tricks. Default without numba. |
 | **pure python** | numpy        | Plain Python loops, no Numba. Very slow; useful as a fallback or for porting. |
 | numpy ufunc    | numpy        | For benchmarking only: built on `ufunc.at` (`np.add.at`, …), in `numpy_groupies.benchmarks`. Incomplete. |
-| pandas         | numpy, pandas | For benchmarking only: wraps `groupby` (in `numpy_groupies.benchmarks`). Skips NaN even in the plain functions (except `median`, `quantile`, `cumsum`). |
+| pandas         | numpy, pandas | For benchmarking only: wraps `groupby` (in `numpy_groupies.benchmarks`) and answers what the package answers - a group that holds a NaN with the NaN in the plain functions, without the NaNs in the `nan` ones. |
 | polars         | numpy, polars | For benchmarking only: wraps `group_by` (in `numpy_groupies.benchmarks`). |
 
 > **Gotchas:** with Numba installed, custom callables must be Numba-compilable (numeric code). For the cases that are not, call the NumPy implementation: `import numpy_groupies.npg_numpy as npg`, then `npg.aggregate(group_idx, a, func=my_callable)`.
 
 ## Performance
 
-Best of ten passes, every cell measured five times and the fastest of the five counts, in milliseconds, for 500,000 values in 1,000 groups (lower is better):
+Best of ten passes, every cell measured ten times in a row and the fastest of the ten counts, in milliseconds, for 500,000 values in 1,000 groups (lower is better):
 
-| function        | numpy  |  numba  | numbagg | polars | pandas |
-| --------------- | -----: | ------: | ------: | -----: | ------: |
-| `sum`           |  0.953 |   0.223 |   0.477 |  2.407 |  6.468 |
-| `sumofsquares`  |  1.059 |   0.217 |   0.449 |    ---- |    ---- |
-| `min`           |  1.674 |   0.237 |   0.814 |  3.222 |  6.041 |
-| `max`           |  1.661 |   0.262 |   0.852 |  3.263 |  6.012 |
-| `nunique`       | 15.340 |   2.660 |    ---- | 10.575 | 55.036 |
-| `mean`          |  1.492 |   0.230 |   0.527 |  2.181 |  6.841 |
-| `median`        | 12.133 |   2.844 |    ---- |  4.129 | 15.278 |
-| `quantile`      | 15.702 |   2.989 |    ---- |  3.821 | 22.842 |
-| `mode`          | 26.024 |   2.561 |    ---- |    ---- |    ---- |
-| `std`           |  3.107 |   0.430 |   0.669 |  2.575 |  7.126 |
-| `skew`          |  7.841 |   0.980 |    ---- |  3.176 |  9.115 |
-| `kurt`          |  7.789 |   0.957 |    ---- |  3.789 | 10.056 |
-| `sort`          | 70.517 |   5.936 |    ---- |    ---- |    ---- |
-| `topk`          | 13.797 |   2.685 |    ---- |    ---- |    ---- |
-| `array`         |  6.716 |   1.927 |    ---- |    ---- |    ---- |
-| `nansum`        |  4.140 |   0.203 |   1.757 |  6.045 |  8.109 |
-| `cumsum`        | 15.499 |   0.550 |    ---- |  8.693 |  6.780 |
-| custom callable | 111.338 |   2.520 |    ---- | 78.176 | 92.887 |
-
-The `numba` column is the backend of this package, optimized as far as we could get it: it uses the threads of the machine where that pays for itself. The operations that can be reduced in chunks - the sums, the products, the counts, the extremes, the mean, the moments (the skewness and the kurtosis), the first and the last value of a group and the index of its best value (the argmax and the argmin) - split their data into chunks that are reduced separately and folded afterwards. The operations that cannot - the order statistics (the median, the quantile, the sort, the topk, the mode, the number of the distinct values) and the callables of the caller - cut their *groups* into ranges instead and let the threads work on the ranges one after another; every group belongs to one range, so nothing is folded afterwards and the result is the one of the sequential kernel bit for bit. The chunks and the ranges are more than the threads, so that a core that is busy with something else does not hold up the whole call - the threads that are done take the pieces that are left. The operations that give an output per value (the cumulatives) stay single-threaded.
-
-Every participant gets the same data, the same arguments and the same machine, and the threads of the machine are as much theirs as ours - the comparison is meant to be a fair one.
-
-Absolute numbers depend on your machine, so compare the columns against each other rather than reading a single one as the price of the operation.
+| function        |   numpy |   numba | numbagg |  polars |  pandas |
+| --------------- | ------: | ------: | ------: | ------: | ------: |
+| `sum`           |   0.873 |   0.261 |    ---- |   2.118 |   6.167 |
+| `sumofsquares`  |   0.979 |   0.213 |    ---- |   2.328 |   6.378 |
+| `min`           |   1.617 |   0.281 |    ---- |   2.255 |   5.682 |
+| `max`           |   1.656 |   0.271 |    ---- |   2.208 |   5.844 |
+| `nunique`       |  14.563 |   2.601 |    ---- |   7.900 |  33.316 |
+| `mean`          |   1.474 |   0.277 |    ---- |   2.006 |   6.665 |
+| `median`        |  11.432 |   1.517 |    ---- |   3.257 |  13.583 |
+| `quantile`      |  14.394 |   1.608 |    ---- |   3.258 |  21.759 |
+| `mode`          |  25.710 |   2.847 |    ---- |   7.993 | 141.922 |
+| `std`           |   3.030 |   0.448 |    ---- |   2.083 |   6.678 |
+| `skew`          |   7.734 |   1.097 |    ---- |   2.827 |   7.149 |
+| `kurt`          |   7.629 |   1.054 |    ---- |   2.811 |   8.611 |
+| `sort`          |  69.542 |   5.381 |    ---- |   7.789 | 144.992 |
+| `topk`          |  13.409 |   1.513 |    ---- |   9.140 |  76.607 |
+| `array`         |   6.247 |   1.851 |    ---- |   6.710 |  11.725 |
+| `nansum`        |   4.105 |   0.199 |   1.746 |   3.356 |   7.007 |
+| `nanmean`       |   4.545 |   0.619 |   1.747 |   3.742 |   7.475 |
+| `nanstd`        |   5.862 |   0.833 |   1.900 |   3.998 |   7.838 |
+| `cumsum`        |  14.551 |   0.546 |    ---- |   7.360 |   6.478 |
+| custom callable | 133.908 |   3.068 |    ---- |  77.878 |  17.107 |
 
 The complete table and the benchmark setup are in [docs/benchmarks.md](https://github.com/ml31415/numpy-groupies/blob/master/docs/benchmarks.md). To run it yourself, from the repository root — `--help` explains which columns to ask for:
 
@@ -347,7 +361,7 @@ The complete table and the benchmark setup are in [docs/benchmarks.md](https://g
 python -m numpy_groupies.benchmarks --numbagg --pandas --polars
 ```
 
-Which calls take the parallel path is decided by a cost model, and the model is fitted on the machine it runs on — `python -m numpy_groupies.benchmarks.mt` measures the parallel kernels against the sequential ones and prints the constants and the crossovers it finds.
+Which calls take the parallel path, and with how many threads, is decided by a cost model that knows the cache and the cores of the machine it runs on — `python -m numpy_groupies.benchmarks.mt` measures the parallel paths against the sequential ones and shows where the machine disagrees with the model.
 
 The `numpy` and `numba` columns above are not the whole story: NumPy 1.25 brought major [speed improvements to ufuncs](https://numpy.org/doc/stable/release/1.25.0-notes.html), which narrowed the gap between the NumPy and Numba implementations considerably. The authors hope that `ufunc.at` or an equivalent in NumPy or SciPy will eventually become fast enough to make this package redundant.
 

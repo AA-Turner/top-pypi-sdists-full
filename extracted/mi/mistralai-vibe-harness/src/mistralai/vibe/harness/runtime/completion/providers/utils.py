@@ -4,15 +4,13 @@ Provider-agnostic plumbing reused by the adapters and for the retry
 machinery.
 """
 
-import math
+import socket
 import ssl
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 from http import HTTPStatus
 from typing import Any, NoReturn
-from urllib.parse import unquote
 
 import httpx
 from pydantic import JsonValue
@@ -26,8 +24,9 @@ from tenacity import (
 )
 
 from ....core.protocol import ReasoningRedactedContent
-from ....session_values import EMBEDDED_RESOURCE_URI_PREFIX
+from ...content import embedded_file_label
 from ...errors import exception_chain
+from ...http import parse_retry_after
 from ...logging import get_logger
 from .._httpx import httpx2
 from ..first_output import active_stream_guard
@@ -293,13 +292,9 @@ def resource_link_text_fallback(
             continue
         if isinstance(part, CompletionEmbeddedResourceContentPart):
             if part.text is not None:
-                label = part.uri
-                if part.uri.startswith(EMBEDDED_RESOURCE_URI_PREFIX):
-                    # The filename segment is percent-encoded in the URI.
-                    label = unquote(part.uri.rsplit("/", 1)[-1]) or part.uri
                 fallback.append(
                     CompletionTextContentPart(
-                        text=f"File: {label}\n--- BEGIN FILE CONTENT ---\n"
+                        text=f"File: {embedded_file_label(part.uri)}\n--- BEGIN FILE CONTENT ---\n"
                         f"{part.text}\n--- END FILE CONTENT ---"
                     )
                 )
@@ -708,15 +703,46 @@ def body_error_detail(exc: BaseException) -> str | None:
 def transport_error_detail(error: BaseException) -> str | None:
     """Name a connection, timeout or TLS fault for the failure message; `None` for any other.
 
-    Only the class name, as the retry notice gives it: the error's text can quote the request,
-    such as a refused header value.
+    It gives the class name, as the retry notice does, and the cause of a connection error
+    when it is a known one, in fixed wording: the error's text can quote the request, such as
+    a refused header value.
     """
     if not isinstance(error, TRANSPORT_ERRORS):
         return None
     category, error_type = retry_notice(error)
     if category == "timed_out":
         return f"timed out ({error_type})"
-    return f"connection error ({error_type})"
+    return f"{_connection_cause(error) or 'connection error'} ({error_type})"
+
+
+# The causes of a connection error that tell a stopped server from a wrong host or endpoint.
+_CONNECTION_CAUSES: tuple[tuple[type[BaseException], str], ...] = (
+    (ConnectionRefusedError, "connection refused"),
+    (socket.gaierror, "host name not resolved"),
+)
+
+
+def _connection_cause(error: BaseException) -> str | None:
+    """The known cause in `error`'s chain, or `None`.
+
+    A host with several addresses, such as localhost, fails with a group of one error per
+    address. The addresses with a known cause must agree; the others, such as an IPv6
+    address on a machine without IPv6, say nothing about the server.
+    """
+    for cause in exception_chain(error):
+        if isinstance(cause, BaseExceptionGroup):
+            causes = {name for inner in cause.exceptions if (name := _known_cause(inner))}
+            return causes.pop() if len(causes) == 1 else None
+        if name := _known_cause(cause):
+            return name
+    return None
+
+
+def _known_cause(error: BaseException) -> str | None:
+    for cause_type, name in _CONNECTION_CAUSES:
+        if isinstance(error, cause_type):
+            return name
+    return None
 
 
 def build_stream_open_retrying(
@@ -832,21 +858,8 @@ def _retry_after_seconds(
     headers = getattr(exc, "headers", None)
     if not isinstance(headers, Mapping):
         return None
-    value = headers.get("retry-after")
-    if value is None:
-        return None
-    # Retry-After holds either delay-seconds or an HTTP-date (RFC 9110, section 10.2.3).
-    try:
-        delay = float(value)
-    except ValueError:
-        try:
-            retry_at = parsedate_to_datetime(value)
-        except (ValueError, OverflowError):
-            return None
-        if retry_at.tzinfo is None:
-            retry_at = retry_at.replace(tzinfo=UTC)
-        delay = max(0.0, (retry_at - now()).total_seconds())
-    if not math.isfinite(delay) or delay < 0:
+    delay = parse_retry_after(headers.get("retry-after"), now=now)
+    if delay is None:
         return None
     return min(max(delay, _RETRY_AFTER_MIN_SECONDS), config.retry_after_max_wait_seconds)
 

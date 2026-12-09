@@ -6,12 +6,12 @@ import string
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
-from typing_extensions import Self
-
 from ._text import BaseText, Html, Md, _latex_escape, _md_html, _md_latex
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from typing_extensions import Self
 
 FontStackName: TypeAlias = Literal[
     "system-ui",
@@ -202,26 +202,46 @@ class _StubSentinel:
 stub = _StubSentinel()
 """Sentinel for selecting the stub column(s).
 
-Use it in `~great_tables.GT.cols_width`, or in the `columns=` of methods that can target the stub
-(e.g., the `fmt_*()` methods, `~great_tables.GT.cols_align`, `~great_tables.GT.cols_hide`), as in
-`fmt_number(columns=stub(2))`. Methods that don't apply to the stub (e.g., spanners) skip it, just
-as they skip a stub column given by name.
+Use it in [`cols_width()`](`great_tables.GT.cols_width`), or in the `columns=` of methods that can
+target the stub (e.g., the `fmt_*()` methods, or [`cols_hide()`](`great_tables.GT.cols_hide`)), as
+in `fmt_number(columns=stub)`. It refers to the stub whatever its column is named, so the same code
+works for tables with different stubs. Methods that don't apply to the stub (e.g., spanners) skip
+it, just as they skip a stub column given by name.
 
-Pass this as a dictionary key to set the width of the stub column without risking a collision with a
-data column named `"stub"`:
-
-```python
-from great_tables import GT, stub, px
-
-GT(df, rowname_col="row").cols_width(cases={stub: "200px", "value": "100px"})
-```
-
-With a hierarchical stub (where `rowname_col=` is a list of columns), `stub` gives every stub column
-the width. Call it with a number to target a single level, counting from the right: `stub(1)` is the
+With a hierarchical stub (where `rowname_col=` is a list of columns), `stub` refers to every stub
+column. Call it with a number to refer to a single level, counting from the right: `stub(1)` is the
 last (row label) column, `stub(2)` the one to its left, and so on.
 
-```python
-GT(df, rowname_col=["group", "row"]).cols_width(cases={stub(1): "70px", stub(2): "200px"})
+Examples
+--------
+Pass `stub` as a dictionary key to set the width of the stub column without risking a collision
+with a data column named `"stub"`.
+
+```{python}
+from great_tables import GT, exibble, stub
+
+GT(exibble[["row", "num", "char"]], rowname_col="row").cols_width(
+    cases={stub: "150px", "num": "100px"}
+)
+```
+
+With a hierarchical stub, `stub(1)` and `stub(2)` set the widths of its two columns separately.
+
+```{python}
+GT(exibble[["group", "row", "num"]].head(4), rowname_col=["group", "row"]).cols_width(
+    cases={stub(2): "120px", stub(1): "80px"}
+)
+```
+
+The stub's values can be formatted like any column's. Here the stub holds doses, which
+[`fmt_number()`](`great_tables.GT.fmt_number`) gives one decimal place and a unit.
+
+```{python}
+import polars as pl
+
+df = pl.DataFrame({"dose": [0.5, 1, 2.5], "response": [12.1, 25.4, 47.9]})
+
+GT(df, rowname_col="dose").fmt_number(columns=stub, decimals=1, pattern="{x} mg")
 ```
 """
 
@@ -230,10 +250,16 @@ def px(x: float) -> str:
     """
     Helper for providing a CSS length value in pixels.
 
-    For certain parameters, a length value is required. Examples include the setting of font sizes
-    (e.g., in `cell_text()`) and thicknesses of lines (e.g., in `cell_borders()`). Setting a length
-    in pixels with `px()` allows for an absolute definition of size as opposed to the analogous
-    helper function `pct()`.
+    Many arguments take a CSS length as a string, like font sizes (in
+    [`style.text()`](`great_tables.style.text`)), line widths (in
+    [`style.borders()`](`great_tables.style.borders`)), or the many sizes of
+    [`tab_options()`](`great_tables.GT.tab_options`). The `px()` helper writes a number as a length
+    in pixels, so that `px(12)` is `"12px"` and `px(1.5)` is `"1.5px"`, which reads better than
+    the string when the number is worked out in code.
+
+    A length in pixels is a fixed size, whatever the size around it. For a size relative to
+    something else (like a width relative to the table's container), use the analogous
+    [`pct()`](`great_tables.pct`) helper.
 
     Parameters
     ----------
@@ -241,12 +267,36 @@ def px(x: float) -> str:
         The integer or float value to format as a string (e.g., `"12px"`) for some arguments that
         can take values as units of pixels.
 
+    Returns
+    -------
+    str
+        The value as a CSS length in pixels (e.g., `"12px"`).
+
     Examples
     --------
-        >>> from gt import *
-        >>> x = gt.px(12)
-        >>> x
-        >>> print(x)
+    The `px()` helper turns a number into a CSS length in pixels.
+
+    ```{python}
+    from great_tables import px
+
+    px(12)
+    ```
+
+    Here, `px()` gives the font size of the `num` column's values and the thickness of the line
+    under the `char` column's values.
+
+    ```{python}
+    from great_tables import GT, exibble, loc, style
+
+    (
+        GT(exibble[["num", "char"]].head(3))
+        .tab_style(style=style.text(size=px(18)), locations=loc.body(columns="num"))
+        .tab_style(
+            style=style.borders(sides="bottom", color="steelblue", weight=px(3)),
+            locations=loc.body(columns="char"),
+        )
+    )
+    ```
     """
     return f"{x}px"
 
@@ -255,12 +305,16 @@ def pct(x: float) -> str:
     """
     Helper for providing a CSS length value as a percentage.
 
-    A percentage value acts as a length value that is relative to an initial state. For instance an
-    80% value for something will size the target to 80% the size of its 'previous' value. This type
-    of sizing is useful for sizing up or down a length value with an intuitive measure. This helper
-    function can be used for the setting of font sizes (e.g., in `cell_text()`) and altering the
-    thicknesses of lines (e.g., in `cell_borders()`. Should a more exact definition of size be
-    required, the analogous helper function `pct()` will be more useful.
+    Some sizes are best given relative to something else: a table as wide as 60% of the page, or
+    text at 80% of the size it would otherwise have. The `pct()` helper writes a number as a CSS
+    percentage, so that `pct(80)` is `"80%"` and `pct(12.5)` is `"12.5%"`, for arguments that take
+    a CSS length as a string.
+
+    What a percentage is relative to depends on the property: for a font size (as in
+    [`style.text()`](`great_tables.style.text`)) it's the size of the surrounding text, and for a
+    width (as in `table_width=` of [`tab_options()`](`great_tables.GT.tab_options`)) it's the
+    width of the container. For a fixed size, use the analogous [`px()`](`great_tables.px`)
+    helper.
 
     Parameters
     ----------
@@ -268,12 +322,33 @@ def pct(x: float) -> str:
         The integer or float value to format as a string-based percentage value for some arguments
         that can take percentage values.
 
+    Returns
+    -------
+    str
+        The value as a CSS percentage (e.g., `"80%"`).
+
     Examples
     --------
-        >>> from gt import *
-        >>> x = gt.pct(80)
-        >>> x
-        >>> print(x)
+    The `pct()` helper turns a number into a CSS percentage.
+
+    ```{python}
+    from great_tables import pct
+
+    pct(80)
+    ```
+
+    Here, `pct()` sets the table's width to 60% of the width of its container, and the font size of
+    the `char` column's values to 80% of the size they'd otherwise have.
+
+    ```{python}
+    from great_tables import GT, exibble, loc, style
+
+    (
+        GT(exibble[["num", "char"]].head(3))
+        .tab_options(table_width=pct(60))
+        .tab_style(style=style.text(size=pct(80)), locations=loc.body(columns="char"))
+    )
+    ```
     """
     return f"{x}%"
 
@@ -281,18 +356,52 @@ def pct(x: float) -> str:
 def md(text: str) -> Md:
     """Interpret input text as Markdown-formatted text.
 
-    Markdown can be used in certain places (e.g., source notes, table title/subtitle, etc.) and we
-    can expect it to render to HTML. There is also the [`html()`](`great_tables.html`) helper
-    function that allows you to use raw HTML text.
+    Text in a table often needs a little formatting: a word in bold in the title, a link in a
+    source note, a column label in italics. Text given as a plain string is shown as it is, with
+    any `*` or `<` in it shown as such. Wrapping it in `md()` marks it as Markdown, so that
+    `md("A **small** table")` has "small" in bold.
+
+    Markdown text can be given wherever a method takes text for the table's parts: the title and
+    subtitle ([`tab_header()`](`great_tables.GT.tab_header`)), column labels
+    ([`cols_label()`](`great_tables.GT.cols_label`)), spanners, the stubhead, footnotes and source
+    notes. In HTML output it becomes HTML (with any HTML in it kept), and in LaTeX output it becomes
+    the matching LaTeX, so that bold text is `\\textbf{}` and code is `\\texttt{}`.
+
+    For text with HTML of your own, use [`html()`](`great_tables.html`) instead. For Markdown in
+    the cells of the table body, use [`fmt_markdown()`](`great_tables.GT.fmt_markdown`) on the
+    columns that have it.
 
     Parameters
     ----------
     text
         The text that is understood to contain Markdown formatting.
 
+    Returns
+    -------
+    Md
+        The text, marked as Markdown. It can be given wherever a method takes text that may be
+        formatted (a title, a column label, a source note, and so on).
+
     Examples
-    ------
-    See [`GT.tab_header()`](`great_tables.GT.tab_header`).
+    --------
+    Here, `md()` gives the table's title some bold text, its subtitle a link, and one of its
+    column labels some italic text.
+
+    ```{python}
+    from great_tables import GT, exibble, md
+
+    (
+        GT(exibble[["num", "char"]].head(3))
+        .tab_header(
+            title=md("A **small** table"),
+            subtitle=md("From [Great Tables](https://posit-dev.github.io/great-tables/)"),
+        )
+        .cols_label(char=md("*char*"))
+    )
+    ```
+
+    See [`tab_header()`](`great_tables.GT.tab_header`) and
+    [`tab_source_note()`](`great_tables.GT.tab_source_note`) for more examples.
     """
     return Md(text=text)
 
@@ -300,25 +409,59 @@ def md(text: str) -> Md:
 def html(text: str) -> Html:
     """Interpret input text as HTML-formatted text.
 
-    For certain pieces of text (like in column labels or table headings) we may want to express them
-    as raw HTML. In fact, with HTML, anything goes so it can be much more than just text. The
-    `html()` function will guard the input HTML against escaping, so, your HTML tags will come
-    through as HTML when rendered.
+    Some text needs more than Markdown can give: a colored word, a subscript, an image, or an
+    element with attributes of its own. Text given as a plain string is shown as it is, with any
+    `<` in it escaped. Wrapping it in `html()` marks it as HTML, so that it goes into the table's
+    HTML as it is, tags and all.
+
+    HTML text can be given wherever a method takes text for the table's parts: the title and
+    subtitle ([`tab_header()`](`great_tables.GT.tab_header`)), column labels
+    ([`cols_label()`](`great_tables.GT.cols_label`)), spanners, the stubhead, footnotes and source
+    notes. It isn't checked, so an unclosed tag can spill into the rest of the table. In LaTeX
+    output the tags are dropped and the text that's left is escaped.
+
+    For bold, italics, code and links, [`md()`](`great_tables.md`) is simpler and also works in
+    LaTeX output. In the cells of the table body, HTML in the values is escaped, but
+    [`fmt_markdown()`](`great_tables.GT.fmt_markdown`) keeps it (along with rendering any
+    Markdown), as does a [`fmt()`](`great_tables.GT.fmt`) function that returns `html()` text.
 
     Parameters
     ----------
     text
         The text that is understood to contain HTML formatting.
 
+    Returns
+    -------
+    Html
+        The text, marked as HTML. It can be given wherever a method takes text that may be
+        formatted (a title, a column label, a source note, and so on).
+
     Examples
-    ------
-    See [`GT.tab_header()`](`great_tables.GT.tab_header`).
+    --------
+    Here, `html()` gives the table's title some colored text, and one of its column labels a
+    subscript.
+
+    ```{python}
+    from great_tables import GT, exibble, html
+
+    (
+        GT(exibble[["num", "char"]].head(3))
+        .tab_header(title=html("A <span style='color: steelblue;'>small</span> table"))
+        .cols_label(num=html("num<sub>1</sub>"))
+    )
+    ```
+
+    See [`tab_header()`](`great_tables.GT.tab_header`) for more examples.
     """
     return Html(text=text)
 
 
 def random_id(n: int = 10) -> str:
-    """Helper for creating a random `id` for an output table
+    """Helper for creating a random `id` for an output table.
+
+    A table's `id` is the `id=` attribute of the HTML element that holds it, which CSS (as in
+    [`opt_css()`](`great_tables.GT.opt_css`)) can use to target that table alone. Give one with
+    `GT(id=)` or [`with_id()`](`great_tables.GT.with_id`).
 
     Parameters
     ----------
@@ -329,24 +472,48 @@ def random_id(n: int = 10) -> str:
     -------
     str
         A string that constitutes a random ID value.
+
+    Examples
+    --------
+    Each call gives a new string of random lowercase letters.
+
+    ```{python}
+    from great_tables import random_id
+
+    random_id(), random_id(n=5)
+    ```
+
+    Here, the table gets a random ID, which its CSS is then scoped to.
+
+    ```{python}
+    from great_tables import GT, exibble
+
+    GT(exibble[["num", "char"]].head(3)).with_id(random_id())
+    ```
     """
     return "".join(random.choices(letters(), k=n))
 
 
 def letters() -> list[str]:
-    """Lowercase letters of the Roman alphabet
+    """
+    Lowercase letters of the Roman alphabet.
 
-    Returns:
-        list[str]: the 26 lowercase letters of the Roman alphabet
+    Returns
+    -------
+    list[str]
+        The 26 lowercase letters of the Roman alphabet.
     """
     return list(string.ascii_lowercase)
 
 
 def LETTERS() -> list[str]:
-    """Uppercase letters of the Roman alphabet
+    """
+    Uppercase letters of the Roman alphabet.
 
-    Returns:
-        list[str]: the 26 uppercase letters of the Roman alphabet
+    Returns
+    -------
+    list[str]
+        The 26 uppercase letters of the Roman alphabet.
     """
     return list(string.ascii_uppercase)
 
@@ -368,11 +535,22 @@ class GoogleFont:
 def google_font(name: str) -> GoogleFont:
     """Specify a font from the *Google Fonts* service.
 
-    The `google_font()` helper function can be used wherever a font name might be specified. There
-    are two instances where this helper can be used:
+    The fonts that a table can count on are those of the reader's system, which vary from one
+    system to the next. Google Fonts serves many free fonts over the web, so that a table can have
+    the same distinctive font wherever it's shown. The `google_font()` helper names one of these
+    fonts, as in `google_font("IBM Plex Mono")`, for use where a font is given.
 
-    1. `opt_table_font(font=...)` (for setting a table font)
-    2. `style.text(font=...)` (itself used in [`tab_style()`](`great_tables.GT.tab_style`))
+    There are two such places: `font=` in [`opt_table_font()`](`great_tables.GT.opt_table_font`),
+    for the font of the whole table, and `font=` in [`style.text()`](`great_tables.style.text`)
+    (used with [`tab_style()`](`great_tables.GT.tab_style`)), for the font of some cells. Either
+    way, the table's CSS gets an `@import` rule that loads the font from Google Fonts, so the font
+    is shown only where the reader is online. Give fallback fonts after it (as a list in
+    `opt_table_font()`) for when it isn't. The name must be that of a font on Google Fonts, as it
+    isn't checked.
+
+    Fonts only reach HTML output (and images made from it), so a Google Font has no effect in
+    LaTeX output. For fonts that need no download, see the stacks of
+    [`system_fonts()`](`great_tables.system_fonts`).
 
     Parameters
     ----------
@@ -444,10 +622,22 @@ class GoogleFontImports:
 def system_fonts(name: FontStackName = "system-ui") -> list[str]:
     """Get a themed font stack that works well across systems.
 
-    A font stack can be obtained from `system_fonts()` using one of various keywords such as
-    `"system-ui"`, `"old-style"`, and `"humanist"` (there are 15 in total) representing a themed set
-    of fonts. These sets comprise a font family that has been tested to work across a wide range of
-    computer systems.
+    A font named in CSS is used only if the reader's system has it, so a table's font is given as
+    a stack: a list of fonts, of which the first one the system has is used. Choosing fonts that
+    look alike across Windows, macOS, Linux, Android and iOS takes some research, which
+    `system_fonts()` has done. It gives a stack by name, as a list of font names, so that
+    `system_fonts("old-style")` starts with `'Iowan Old Style'` and `'Palatino Linotype'`.
+
+    There are 15 stacks, each with a theme (described below): `"system-ui"` (the default),
+    `"transitional"`, `"old-style"` and so on. Each ends with a generic family (like `serif` or
+    `monospace`) and emoji fonts, so that some font is always found, and the fonts are ones that
+    systems come with, with nothing to download. Any other name raises a `ValueError`.
+
+    The stack is for `stack=` in [`opt_table_font()`](`great_tables.GT.opt_table_font`), where it
+    becomes the table's fonts (and `font=` there can put another font in front of it). To see
+    every stack drawn with the fonts on your own
+    device, along with an example table in each one, see the [*Themed Font
+    Stacks*](../user-guide/table-options.qmd#themed-font-stacks) section of the **User Guide**.
 
     Parameters
     ----------
@@ -1328,9 +1518,25 @@ UNITS_SYMBOLS_LATEX = {
 
 def define_units(units_notation: str) -> UnitDefinitionList:
     """
-    With `define_units()` you can work with a specially-crafted units notation string and emit the
-    units as HTML (with the `.to_html()` method). This function is useful as a standalone utility
-    and it powers the `fmt_units()` method in **Great Tables**.
+    Turn a string of units notation into units for HTML or LaTeX.
+
+    Units of measure need typesetting of their own: the 2 in m² is a superscript, the minus sign in
+    s⁻¹ isn't a hyphen, and µg has a Greek letter. Great Tables has a short notation for units, in
+    which `"m s^-1"` is meters per second and `"x10^3 kg"` is a thousand kilograms (see the table
+    below). The `define_units()` function reads that notation and gives the units, which its
+    `.to_html()` and `.to_latex()` methods write out for HTML and LaTeX output.
+
+    The notation is used in several places without `define_units()`:
+    [`fmt_units()`](`great_tables.GT.fmt_units`) for units in the cells of a column, and the
+    labels of [`cols_label()`](`great_tables.GT.cols_label`) and
+    [`tab_spanner()`](`great_tables.GT.tab_spanner`) for units between double braces (as in
+    `"Speed ({{m s^-1}})"`). The `define_units()` function is for units anywhere else, like a
+    title or a source note, where its HTML can be given with [`html()`](`great_tables.html`).
+
+    The units are separated by spaces, and each can have a subscript, an exponent, a Greek letter
+    or a symbol (as `:mu:` or `:permille:`), or a chemical formula (between `%` signs). An empty
+    string gives no units. The User Guide has more on this in [Scientific
+    Units](../user-guide/more-formatting.qmd#scientific-units).
 
     Parameters
     ----------
@@ -1534,12 +1740,28 @@ def nanoplot_options(
     """
     Helper for setting the options for a nanoplot.
 
-    When using `cols_nanoplot()`, the defaults for the generated nanoplots can be modified with
-    `nanoplot_options()` within the `options=` argument.
+    The nanoplots of [`fmt_nanoplot()`](`great_tables.GT.fmt_nanoplot`) come with a look of their
+    own: a thick, curved, steel blue line, red data points with a white outline, a shaded area
+    under the line, and blue bars. That look may not suit every table, as when the plots should
+    take the colors of the rest of the page, or when many small plots need thinner lines. The
+    `nanoplot_options()` helper sets the look, for the `options=` argument of `fmt_nanoplot()`.
+
+    Its options are of a few kinds: the colors and widths of each layer (the data points, the data
+    line, the area, the bars, the reference line and area, and the vertical guides), whether each
+    layer is shown at all (`show_*=`), whether hovering over a plot shows its values
+    (`interactive_data_values=`), and how values are formatted (`y_val_fmt_fn=`, `y_axis_fmt_fn=`,
+    `y_ref_line_fmt_fn=` and `currency=`). The options for data points and bars can take a list,
+    with a value for each point or bar, in order from left to right. Only the options given are
+    changed, and the others keep their defaults.
+
+    The widths and radii are in the plot's own units, in which a plot is 130 units high (and a
+    line plot about 300 wide) before it's scaled to a height of `2em`, twice the size of the text.
+    The User Guide has more on this in [Using the
+    nanoplot_options() Helper
+    Function](../user-guide/nanoplots.qmd#using-the-nanoplot_options-helper-function).
 
     Parameters
     ----------
-
     data_point_radius
         The `data_point_radius=` option lets you set the radius for each of the data points. By
         default this is set to `10`. Individual radius values can be set by using a list of numeric
@@ -1567,7 +1789,7 @@ def nanoplot_options(
         color by supplying a color to the `data_line_stroke_color=` option.
     data_line_stroke_width
         The width of the connecting data line can be modified with `data_line_stroke_width=`. By
-        default, a value of `4` (as in '4px') is used.
+        default, a value of `8` (as in '8px') is used.
     data_area_fill_color
         The fill color for the area that bounds the data points in line plot. The default is
         `"#FF0000"` (`"red"`) but can be changed by providing a color value to
@@ -1627,7 +1849,7 @@ def nanoplot_options(
         `show_reference_line=` to `False`.
     show_reference_area
         The reference area appears at the very bottom of the layer stack, if it is available (i.e.,
-        defined in `cols_nanoplot()`). It will be shown in the default case but can be hidden by
+        defined in `fmt_nanoplot()`). It will be shown in the default case but can be hidden by
         using `show_reference_area=False`.
     show_vertical_guides
         Vertical guides appear when hovering over data points. This hidden layer is active by
@@ -1659,9 +1881,47 @@ def nanoplot_options(
         code (e.g., `"USD"` for U.S. Dollars, `"EUR"` for the Euro currency), or (2) a common
         currency name (e.g., `"dollar"`, `"pound"`, `"yen"`, etc.).
 
+    Returns
+    -------
+    dict[str, Any]
+        The nanoplot options, as a dictionary for the `options=` argument of
+        [`fmt_nanoplot()`](`great_tables.GT.fmt_nanoplot`). The options not set keep their
+        defaults.
+
     Examples
     --------
-    See [`fmt_nanoplot()`](`great_tables.GT.fmt_nanoplot`).
+    Here, `nanoplot_options()` gives the line plots straight lines, in a different color, and
+    smaller, white data points with a dark outline.
+
+    ```{python}
+    import polars as pl
+    from great_tables import GT, nanoplot_options
+
+    df = pl.DataFrame(
+        {
+            "series": ["a", "b", "c"],
+            "values": ["20 23 6 7 37 23 21 4 7 16", "2 6 9 2 3 12 5 3 7 3", "-12 -5 6 3 0 8 -7"],
+        }
+    )
+
+    (
+        GT(df, rowname_col="series")
+        .fmt_nanoplot(
+            columns="values",
+            options=nanoplot_options(
+                data_line_type="straight",
+                data_line_stroke_color="darkslategray",
+                data_point_radius=6,
+                data_point_fill_color="white",
+                data_point_stroke_color="black",
+                data_point_stroke_width=2,
+                show_data_area=False,
+            ),
+        )
+    )
+    ```
+
+    See [`fmt_nanoplot()`](`great_tables.GT.fmt_nanoplot`) for more examples, with bar plots.
     """
 
     data_point_radius = _normalize_listable_nanoplot_options(

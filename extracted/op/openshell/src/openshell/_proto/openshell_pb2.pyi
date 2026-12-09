@@ -2310,6 +2310,22 @@ class RevealSecretResponse(_message.Message):
     value_update_time: _timestamp_pb2.Timestamp
     def __init__(self, value: _Optional[str] = ..., value_update_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
+class SetSecretRefreshUseRequest(_message.Message):
+    __slots__ = ("workspace_scope", "name", "expected_id", "expected_resource_version", "refresh_use", "request_id")
+    WORKSPACE_SCOPE_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_ID_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_RESOURCE_VERSION_FIELD_NUMBER: _ClassVar[int]
+    REFRESH_USE_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    workspace_scope: _datamodel_pb2.WorkspaceSelector
+    name: str
+    expected_id: str
+    expected_resource_version: int
+    refresh_use: SecretRefreshUse
+    request_id: str
+    def __init__(self, workspace_scope: _Optional[_Union[_datamodel_pb2.WorkspaceSelector, _Mapping]] = ..., name: _Optional[str] = ..., expected_id: _Optional[str] = ..., expected_resource_version: _Optional[int] = ..., refresh_use: _Optional[_Union[SecretRefreshUse, _Mapping]] = ..., request_id: _Optional[str] = ...) -> None: ...
+
 class GetSandboxProviderEnvironmentRequest(_message.Message):
     __slots__ = ("sandbox_id", "supports_static_credential_bindings", "supports_stable_placeholder_environment_keys")
     SANDBOX_ID_FIELD_NUMBER: _ClassVar[int]
@@ -2790,7 +2806,7 @@ class SupervisorMessage(_message.Message):
     def __init__(self, hello: _Optional[_Union[SupervisorHello, _Mapping]] = ..., heartbeat: _Optional[_Union[SupervisorHeartbeat, _Mapping]] = ..., relay_open_result: _Optional[_Union[RelayOpenResult, _Mapping]] = ..., relay_close: _Optional[_Union[RelayClose, _Mapping]] = ..., config_update_result: _Optional[_Union[ConfigUpdateResult, _Mapping]] = ..., service_advertisement: _Optional[_Union[SupervisorServiceAdvertisement, _Mapping]] = ...) -> None: ...
 
 class GatewayMessage(_message.Message):
-    __slots__ = ("session_accepted", "session_rejected", "heartbeat", "relay_open", "relay_close", "session_redirect", "config_update", "service_route_lease")
+    __slots__ = ("session_accepted", "session_rejected", "heartbeat", "relay_open", "relay_close", "session_redirect", "config_update", "service_route_lease", "service_advertisement_ack")
     SESSION_ACCEPTED_FIELD_NUMBER: _ClassVar[int]
     SESSION_REJECTED_FIELD_NUMBER: _ClassVar[int]
     HEARTBEAT_FIELD_NUMBER: _ClassVar[int]
@@ -2799,6 +2815,7 @@ class GatewayMessage(_message.Message):
     SESSION_REDIRECT_FIELD_NUMBER: _ClassVar[int]
     CONFIG_UPDATE_FIELD_NUMBER: _ClassVar[int]
     SERVICE_ROUTE_LEASE_FIELD_NUMBER: _ClassVar[int]
+    SERVICE_ADVERTISEMENT_ACK_FIELD_NUMBER: _ClassVar[int]
     session_accepted: SessionAccepted
     session_rejected: SessionRejected
     heartbeat: GatewayHeartbeat
@@ -2807,7 +2824,8 @@ class GatewayMessage(_message.Message):
     session_redirect: SessionRedirect
     config_update: ConfigUpdate
     service_route_lease: ServiceRouteLease
-    def __init__(self, session_accepted: _Optional[_Union[SessionAccepted, _Mapping]] = ..., session_rejected: _Optional[_Union[SessionRejected, _Mapping]] = ..., heartbeat: _Optional[_Union[GatewayHeartbeat, _Mapping]] = ..., relay_open: _Optional[_Union[RelayOpen, _Mapping]] = ..., relay_close: _Optional[_Union[RelayClose, _Mapping]] = ..., session_redirect: _Optional[_Union[SessionRedirect, _Mapping]] = ..., config_update: _Optional[_Union[ConfigUpdate, _Mapping]] = ..., service_route_lease: _Optional[_Union[ServiceRouteLease, _Mapping]] = ...) -> None: ...
+    service_advertisement_ack: ServiceAdvertisementAck
+    def __init__(self, session_accepted: _Optional[_Union[SessionAccepted, _Mapping]] = ..., session_rejected: _Optional[_Union[SessionRejected, _Mapping]] = ..., heartbeat: _Optional[_Union[GatewayHeartbeat, _Mapping]] = ..., relay_open: _Optional[_Union[RelayOpen, _Mapping]] = ..., relay_close: _Optional[_Union[RelayClose, _Mapping]] = ..., session_redirect: _Optional[_Union[SessionRedirect, _Mapping]] = ..., config_update: _Optional[_Union[ConfigUpdate, _Mapping]] = ..., service_route_lease: _Optional[_Union[ServiceRouteLease, _Mapping]] = ..., service_advertisement_ack: _Optional[_Union[ServiceAdvertisementAck, _Mapping]] = ...) -> None: ...
 
 class SupervisorHello(_message.Message):
     __slots__ = ("sandbox_id", "instance_id", "connection_epoch", "supports_provider_readiness", "redirected", "supports_session_redirect", "supports_config_push", "supports_service_advertisements", "supported_capabilities")
@@ -3008,16 +3026,18 @@ class PeerConfigProviderTarget(_message.Message):
     def __init__(self, workspace: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
 
 class PeerNotifyConfigUpdateRequest(_message.Message):
-    __slots__ = ("sandbox", "workspace", "all_connected", "provider")
+    __slots__ = ("sandbox", "workspace", "all_connected", "provider", "discovery")
     SANDBOX_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     ALL_CONNECTED_FIELD_NUMBER: _ClassVar[int]
     PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    DISCOVERY_FIELD_NUMBER: _ClassVar[int]
     sandbox: PeerConfigSandboxTarget
     workspace: str
     all_connected: bool
     provider: PeerConfigProviderTarget
-    def __init__(self, sandbox: _Optional[_Union[PeerConfigSandboxTarget, _Mapping]] = ..., workspace: _Optional[str] = ..., all_connected: bool = ..., provider: _Optional[_Union[PeerConfigProviderTarget, _Mapping]] = ...) -> None: ...
+    discovery: _datamodel_pb2.WorkspaceSelector
+    def __init__(self, sandbox: _Optional[_Union[PeerConfigSandboxTarget, _Mapping]] = ..., workspace: _Optional[str] = ..., all_connected: bool = ..., provider: _Optional[_Union[PeerConfigProviderTarget, _Mapping]] = ..., discovery: _Optional[_Union[_datamodel_pb2.WorkspaceSelector, _Mapping]] = ...) -> None: ...
 
 class PeerNotifyConfigUpdateResponse(_message.Message):
     __slots__ = ("stale_owner",)
@@ -3677,6 +3697,12 @@ class SupervisorServiceAdvertisement(_message.Message):
     routes: _containers.RepeatedCompositeFieldContainer[_sandbox_pb2.SandboxServiceRoute]
     service_domain: str
     def __init__(self, lease_sequence: _Optional[int] = ..., configuration_instance_id: _Optional[str] = ..., config_revision: _Optional[int] = ..., routes: _Optional[_Iterable[_Union[_sandbox_pb2.SandboxServiceRoute, _Mapping]]] = ..., service_domain: _Optional[str] = ...) -> None: ...
+
+class ServiceAdvertisementAck(_message.Message):
+    __slots__ = ("sequence",)
+    SEQUENCE_FIELD_NUMBER: _ClassVar[int]
+    sequence: int
+    def __init__(self, sequence: _Optional[int] = ...) -> None: ...
 
 class GetServiceRouteSnapshotRequest(_message.Message):
     __slots__ = ("workspace_scope",)

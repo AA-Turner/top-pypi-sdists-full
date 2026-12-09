@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.offer_limit_detail_type_0 import OfferLimitDetailType0
+    from ..models.offer_price_from_type_0 import OfferPriceFromType0
 
 
 T = TypeVar("T", bound="Offer")
@@ -40,6 +41,10 @@ class Offer:
                 numbers, so the card can say which one is nearly full ("Team member seats: 9 of 10 used"). Present only on an
                 offer whose signal is `near_plan_limit`; null on every other offer. `allowance` is the entitlement code the
                 dashboard labels.
+            price_from (None | OfferPriceFromType0 | Unset): The live cheapest monthly price of the product line (or CDN
+                Enterprise rung) a product-line offer sells, read from the catalogue at request time, in the reader's billing
+                currency when the catalogue prices it there, else USD. Integer minor units (never a float). Null on every other
+                offer. A line that is off sale earns no offer at all, so a card never shows a price for something not sold.
     """
 
     key: str
@@ -50,9 +55,11 @@ class Offer:
     cta_label: str
     cta_url: str
     limit_detail: None | OfferLimitDetailType0 | Unset = UNSET
+    price_from: None | OfferPriceFromType0 | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.offer_limit_detail_type_0 import OfferLimitDetailType0  # noqa: PLC0415
+        from ..models.offer_price_from_type_0 import OfferPriceFromType0  # noqa: PLC0415
 
         key = self.key
 
@@ -76,6 +83,14 @@ class Offer:
         else:
             limit_detail = self.limit_detail
 
+        price_from: dict[str, Any] | None | Unset
+        if isinstance(self.price_from, Unset):
+            price_from = UNSET
+        elif isinstance(self.price_from, OfferPriceFromType0):
+            price_from = self.price_from.to_dict()
+        else:
+            price_from = self.price_from
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -91,12 +106,15 @@ class Offer:
         )
         if limit_detail is not UNSET:
             field_dict["limit_detail"] = limit_detail
+        if price_from is not UNSET:
+            field_dict["price_from"] = price_from
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.offer_limit_detail_type_0 import OfferLimitDetailType0  # noqa: PLC0415
+        from ..models.offer_price_from_type_0 import OfferPriceFromType0  # noqa: PLC0415
 
         d = dict(src_dict)
         key = d.pop("key")
@@ -130,6 +148,23 @@ class Offer:
 
         limit_detail = _parse_limit_detail(d.pop("limit_detail", UNSET))
 
+        def _parse_price_from(data: object) -> None | OfferPriceFromType0 | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                price_from_type_0 = OfferPriceFromType0.from_dict(data)
+
+                return price_from_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | OfferPriceFromType0 | Unset, data)
+
+        price_from = _parse_price_from(d.pop("price_from", UNSET))
+
         offer = cls(
             key=key,
             tone=tone,
@@ -139,6 +174,7 @@ class Offer:
             cta_label=cta_label,
             cta_url=cta_url,
             limit_detail=limit_detail,
+            price_from=price_from,
         )
 
         return offer

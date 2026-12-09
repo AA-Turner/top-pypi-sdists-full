@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: polylith-cli
-Version: 1.57.0
+Version: 1.57.2
 Summary: Python tooling support for the Polylith Architecture
 License-Expression: MIT
 Author: David Vujic
@@ -16,7 +16,6 @@ Requires-Dist: pyyaml
 Requires-Dist: rich
 Requires-Dist: tomlkit
 Requires-Dist: typer
-Requires-Dist: typing_extensions
 Project-URL: Documentation, https://davidvujic.github.io/python-polylith-docs
 Project-URL: Repository, https://github.com/davidvujic/python-polylith
 Description-Content-Type: text/markdown

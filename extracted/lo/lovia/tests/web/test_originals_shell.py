@@ -452,6 +452,45 @@ async def test_only_the_commands_own_end_drops_its_versions(
     assert (left == {}) is (ended == "failed")
 
 
+@pytest.mark.parametrize("interrupted", [False, True])
+@pytest.mark.parametrize("changed", [False, True])
+async def test_a_command_stopped_midway_is_judged_when_the_run_ends(
+    tmp_path: Path, changed: bool, interrupted: bool
+) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / "a.txt").write_text("a")
+    store = Originals(tmp_path / "o")
+
+    async def facts(_ctx: Any) -> RunFacts:
+        return RUN
+
+    session = await Workspace.local(str(root)).open()
+    ctx = _Ctx(session).ctx
+    instance = await FileOriginals(store, facts).setup(ctx)
+    cmd = ToolCall(
+        id="c1", name="shell", arguments='{"command": "python app.py a.txt"}'
+    )
+    try:
+        await dispatch(instance.hooks, ToolCallStarted(call=cmd), ctx)
+        assert await store.entries(CHAT)  # kept while it runs
+        if interrupted:
+            # Mailbox.interrupt(): the call completes, cut, but its command
+            # may still write (a remote one is not waited for).
+            done = ToolCallCompleted(
+                call=cmd, result="cut", is_error=True, interrupted=True
+            )
+            await dispatch(instance.hooks, done, ctx)
+            assert await store.entries(CHAT)
+        if changed:
+            (root / "a.txt").write_text("b")
+        # A stop: the call never completes, and the run ends.
+        await instance.aclose()
+    finally:
+        await session.close()
+    assert bool(await store.entries(CHAT)) is changed
+
+
 # --------------------------------------------------------------------------- #
 # what a capture looks at
 # --------------------------------------------------------------------------- #

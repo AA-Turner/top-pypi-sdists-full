@@ -32,7 +32,9 @@ def get_timeout_parts(parts: dict) -> dict:
 def get_failure_kind(exc: Exception) -> str:
     import httpx
 
-    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.UnsupportedProtocol)):
+    # The transport's `_CONNECT_ERRORS` (a refused proxy tunnel included), plus a URL httpx cannot send.
+    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError,
+                        httpx.UnsupportedProtocol)):
         return RelayFailure.CONNECT
     if isinstance(exc, httpx.TimeoutException):
         return RelayFailure.TIMEOUT

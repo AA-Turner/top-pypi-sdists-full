@@ -3,7 +3,6 @@
 # Author: Johann Faouzi <johann.faouzi@gmail.com>
 # License: BSD-3-Clause
 
-from math import ceil
 from typing import Any, Literal, Self, cast
 
 import numpy as np
@@ -12,6 +11,7 @@ from numba import njit
 from scipy.sparse import csr_matrix
 from sklearn.base import BaseEstimator
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.preprocessing import StandardScaler
 from sklearn.utils.validation import (
     check_array,
     check_is_fitted,
@@ -20,6 +20,7 @@ from sklearn.utils.validation import (
 )
 
 from pyts._base import UnivariateClassifierMixin, UnivariateTransformerMixin
+from pyts.utils._utils import _ceil_size
 
 
 @njit(
@@ -112,7 +113,7 @@ class IntervalFeatureExtractor(BaseEstimator, UnivariateTransformerMixin):
     min_subsequence_size : int or float (default = 0.5)
         The minimum length of the subsequences. If float, it represents a
         percentage of the size of each time series. Note that the actual
-        minimum length of the subsequences may be slighty lower due to the use
+        minimum length of the subsequences may be slightly lower due to the use
         of the floor function.
 
     min_interval_size : int or float (default = 0.1)
@@ -125,12 +126,6 @@ class IntervalFeatureExtractor(BaseEstimator, UnivariateTransformerMixin):
         calculated given the size of the time series and the values of the
         parameters. If float, it represents a percentage of the size of each
         time series.
-
-    bins : int or array-like (default = 10)
-        If bins is an int, it defines the number of equal-width bins in range
-        [0, 1]. If bins is array-like, it defines a monotonically increasing
-        array of bin edges, including the rightmost edge, allowing for
-        non-uniform bin widths.
 
     random_state : None, int or RandomState instance (default = None)
         The seed of the pseudo random number generator to use when shuffling
@@ -213,6 +208,7 @@ class IntervalFeatureExtractor(BaseEstimator, UnivariateTransformerMixin):
         # Save the relevant parameters as attributes
         self.interval_indices_ = interval_indices
         self.min_subsequence_size_ = min_subsequence_size
+        self._n_timestamps_fit = n_timestamps
 
         return self
 
@@ -234,6 +230,17 @@ class IntervalFeatureExtractor(BaseEstimator, UnivariateTransformerMixin):
 
         """
         X = cast(npt.NDArray[np.float64], check_array(X, dtype=np.float64))
+        check_is_fitted(self, 'interval_indices_')
+        # The intervals are positions in the series seen in ``fit``: series of
+        # another length would give other features (or out-of-range indices).
+        # (``_n_timestamps_fit`` is missing if the indices were set by hand.)
+        n_timestamps_fit = getattr(self, '_n_timestamps_fit', X.shape[1])
+        if X.shape[1] != n_timestamps_fit:
+            raise ValueError(
+                "The number of timestamps in X must be the same as "
+                "the number of timestamps when `fit` was called "
+                f"({n_timestamps_fit} != {X.shape[1]})."
+            )
         n_samples = X.shape[0]
 
         # Extract the features from each interval
@@ -270,7 +277,7 @@ class IntervalFeatureExtractor(BaseEstimator, UnivariateTransformerMixin):
                     "greater than 0 and lower than or equal to 1 "
                     f"(got {self.min_subsequence_size})."
                 )
-            min_subsequence_size = ceil(self.min_subsequence_size * n_timestamps)
+            min_subsequence_size = _ceil_size(self.min_subsequence_size * n_timestamps)
 
         if not isinstance(
             self.min_interval_size, (int, np.integer, float, np.floating)
@@ -289,7 +296,7 @@ class IntervalFeatureExtractor(BaseEstimator, UnivariateTransformerMixin):
                     "If 'min_interval_size' is a float, it must be greater "
                     f"than 0 (got {self.min_interval_size})."
                 )
-            min_interval_size = ceil(self.min_interval_size * n_timestamps)
+            min_interval_size = _ceil_size(self.min_interval_size * n_timestamps)
 
         if min_interval_size > min_subsequence_size:
             raise ValueError(
@@ -322,7 +329,7 @@ class IntervalFeatureExtractor(BaseEstimator, UnivariateTransformerMixin):
                     "If 'n_subsequences' is a float, it must be greater "
                     f"than 0 (got {self.n_subsequences})."
                 )
-            n_subsequences = ceil(self.n_subsequences * n_timestamps)
+            n_subsequences = _ceil_size(self.n_subsequences * n_timestamps)
 
         rng = check_random_state(self.random_state)
 
@@ -340,7 +347,7 @@ class TSBF(UnivariateClassifierMixin, BaseEstimator):
     min_subsequence_size : int or float (default = 0.5)
         The minimum length of the subsequences. If float, it represents a
         percentage of the size of each time series. Note that the actual
-        minimum length of the subsequences may be slighty lower due to the use
+        minimum length of the subsequences may be slightly lower due to the use
         of the floor function.
 
     min_interval_size : int or float (default = 0.1)
@@ -423,7 +430,7 @@ class TSBF(UnivariateClassifierMixin, BaseEstimator):
 
     bootstrap : bool (default = True)
         Whether bootstrap samples are used when building trees. If False, the
-        whole datset is used to build each tree.
+        whole dataset is used to build each tree.
 
     oob_score : bool (default = False)
         Whether to use out-of-bag samples to estimate
@@ -717,7 +724,11 @@ class TSBF(UnivariateClassifierMixin, BaseEstimator):
         )
 
         # Fit the random forest and get out-of-bag probabilities
-        X_features = feature_extractor.fit_transform(X)
+        # Each feature is standardized: an increasing affine transformation
+        # does not change the trees, but the trees convert their input to
+        # float32 and treat features with a range below 1e-7 as constant.
+        scaler = StandardScaler()
+        X_features = scaler.fit_transform(feature_extractor.fit_transform(X))
         n_subsequences = feature_extractor.interval_indices_.shape[0]
         y_features = np.repeat(y, n_subsequences)
         rfc.fit(X_features, y_features)
@@ -757,6 +768,7 @@ class TSBF(UnivariateClassifierMixin, BaseEstimator):
         self.oob_score_ = getattr(clf, 'oob_score_', None)
 
         self._feature_extractor = feature_extractor
+        self._scaler = scaler
         self._rfc = rfc
         self._clf = clf
 
@@ -832,7 +844,7 @@ class TSBF(UnivariateClassifierMixin, BaseEstimator):
         n_classes = len(self.classes_)
 
         # Predict probabilities using the inner random forest
-        X_features = self._feature_extractor.transform(X)
+        X_features = self._scaler.transform(self._feature_extractor.transform(X))
         X_proba = self._rfc.predict_proba(X_features).reshape(
             n_samples, n_subsequences, n_classes
         )

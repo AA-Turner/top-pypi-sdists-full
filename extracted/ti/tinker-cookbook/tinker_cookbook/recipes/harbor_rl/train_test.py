@@ -1,0 +1,811 @@
+import asyncio
+import pickle
+import runpy
+import sys
+import types
+from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import chz
+import pytest
+import tinker
+
+from tinker_cookbook.capture import capture
+from tinker_cookbook.completers import TinkerTokenCompleter
+from tinker_cookbook.recipes.harbor_rl import harbor_env
+from tinker_cookbook.recipes.harbor_rl import train as harbor_train
+from tinker_cookbook.recipes.harbor_rl.harbor_env import (
+    HarborDatasetBuilder,
+    HarborTask,
+    default_sandbox_factory,
+    hold_out_eval_tasks,
+)
+from tinker_cookbook.recipes.harbor_rl.relay import RelayError, RelayKey
+from tinker_cookbook.recipes.harbor_rl.relay_test import (
+    _FakeRelay,
+    _install_fake_relay,
+    _sample_response,
+)
+from tinker_cookbook.recipes.harbor_rl.scripts import train_terminal_bench
+from tinker_cookbook.recipes.harbor_rl.train import (
+    CLIConfig,
+    HarborRelayDatasetBuilder,
+    HarborRelayGroupBuilder,
+    cli_main,
+)
+from tinker_cookbook.rl.data_processing import assemble_training_data, compute_advantages
+from tinker_cookbook.rl.rollouts import do_group_rollout
+from tinker_cookbook.rl.train import Config, _check_provenance
+
+
+@pytest.mark.asyncio
+async def test_cli_main_async_config_enables_stable_reinforce_and_inflight_weights(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    captured_configs: list[Config] = []
+
+    async def fake_main(config: Config) -> None:
+        captured_configs.append(config)
+
+    monkeypatch.setattr(harbor_train, "main", fake_main)
+    monkeypatch.setattr(
+        "tinker_cookbook.capture.store.capture_to_store", lambda *a, **kw: nullcontext()
+    )
+    task = HarborTask(task_name="task-0", instruction="Solve it", task_dir=tmp_path)
+    eval_task = HarborTask(task_name="eval-task-0", instruction="Check it", task_dir=tmp_path)
+
+    await cli_main(
+        CLIConfig(
+            model_name="Qwen/Qwen3.5-4B",
+            renderer_name="qwen3_5",
+            harbor_server_url="http://127.0.0.1:8390",
+            group_size=2,
+            groups_per_batch=2,
+            sampling_steps_ahead=1,
+            max_steps=2,
+            eval_every=0,
+            save_every=0,
+            log_path=str(tmp_path / "async_run"),
+            behavior_if_log_dir_exists="delete",
+        ),
+        tasks=[task],
+        eval_tasks=[eval_task],
+    )
+    await cli_main(
+        CLIConfig(
+            model_name="Qwen/Qwen3.5-4B",
+            renderer_name="qwen3_5",
+            harbor_server_url="http://127.0.0.1:8390",
+            group_size=2,
+            groups_per_batch=2,
+            eval_every=0,
+            save_every=0,
+            log_path=str(tmp_path / "sync_run"),
+            behavior_if_log_dir_exists="delete",
+        ),
+        tasks=[task],
+    )
+
+    async_cfg, sync_cfg = captured_configs
+    assert async_cfg.async_config is not None
+    assert async_cfg.async_config.sampling_steps_ahead == 1
+    assert async_cfg.async_config.groups_per_batch == 2
+    assert async_cfg.training_loss_fn() == "stable_reinforce"
+    assert async_cfg.records_stability_info() is True
+    assert async_cfg.sampling_client_kind() == "inflight"
+    assert isinstance(async_cfg.dataset_builder, HarborRelayDatasetBuilder)
+    train_dataset, eval_dataset = await async_cfg.dataset_builder()
+    assert eval_dataset is not None
+    (group_builder,) = train_dataset.get_batch(0)
+    (eval_group_builder,) = eval_dataset.get_batch(0)
+    expected_group_builder = HarborRelayGroupBuilder(
+        task=task,
+        model_name="Qwen/Qwen3.5-4B",
+        renderer_name="qwen3_5",
+        max_turns=10,
+        group_size=2,
+        harbor_server_url="http://127.0.0.1:8390",
+    )
+    assert group_builder == expected_group_builder
+    assert eval_group_builder == replace(expected_group_builder, task=eval_task, group_size=1)
+    # Rollout loops are pickled for cross-process rollout dispatch.
+    assert pickle.loads(pickle.dumps(group_builder)) == group_builder
+
+    assert sync_cfg.async_config is None
+    assert sync_cfg.training_loss_fn() == "importance_sampling"
+    assert sync_cfg.records_stability_info() is False
+    assert sync_cfg.sampling_client_kind() == "snapshot"
+
+
+@pytest.mark.asyncio
+async def test_harbor_relay_group_builder_async_session_sharing_concurrency_and_cancellation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake_relay = _install_fake_relay(monkeypatch)
+    job2_submitted = asyncio.Event()
+    release_job2 = asyncio.Event()
+    job3_started = asyncio.Event()
+    job4_submitted = asyncio.Event()
+    cancelled_jobs: list[str] = []
+    submitted: list[tuple[str, str]] = []
+    jobs: dict[str, dict[str, Any]] = {}
+
+    class _FakeJobs:
+        async def submit(
+            self, payload: dict[str, Any], *, relay_inference: bool = False, session_id: str
+        ) -> types.SimpleNamespace:
+            assert relay_inference is True
+            job_id = f"job-{len(submitted) + 1}"
+            submitted.append((job_id, session_id))
+            rollout_ids = [str(uuid4()) for _ in range(int(payload["n_attempts"]))]
+            jobs[job_id] = {
+                "state": "running",
+                "session_id": session_id,
+                "rollout_ids": rollout_ids,
+            }
+            if job_id == "job-2":
+                job2_submitted.set()
+            if job_id == "job-3":
+                job3_started.set()
+            if job_id == "job-4":
+                job4_submitted.set()
+            return types.SimpleNamespace(job_id=job_id)
+
+        async def get(self, job_id: str) -> types.SimpleNamespace:
+            job = jobs[job_id]
+            if job_id == "job-2":
+                await release_job2.wait()
+            if job_id == "job-4":
+                return types.SimpleNamespace(state="running")
+            session = fake_relay.sessions[job["session_id"]]
+            for idx, rid in enumerate(job["rollout_ids"]):
+                if not session.turns[rid]:
+                    with capture(rollout_id=rid):
+                        await session.sample(
+                            tinker.ModelInput.from_ints([1, idx + 2]), 1, tinker.SamplingParams()
+                        )
+            job["state"] = "finished"
+            return types.SimpleNamespace(state="finished")
+
+        async def cancel(self, job_id: str) -> None:
+            cancelled_jobs.append(job_id)
+            jobs[job_id]["state"] = "cancelled"
+
+    class _FakeRollouts:
+        async def list(self, *, job_ids: list[str], page_token: str = "") -> types.SimpleNamespace:
+            del page_token
+            job = jobs[job_ids[0]]
+            items = [
+                Mock(id=rid, rewards={"reward": float(i)}, error_type=None)
+                for i, rid in enumerate(job["rollout_ids"])
+            ]
+            return types.SimpleNamespace(items=items, next_page_token="")
+
+    class _FakeAsyncHarbor:
+        def __init__(self, base_url: str) -> None:
+            self.base_url = base_url
+            self.jobs = _FakeJobs()
+            self.rollouts = _FakeRollouts()
+
+        async def __aenter__(self) -> "_FakeAsyncHarbor":
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    fake_harbor_mod = types.ModuleType("harbor")
+    monkeypatch.setattr(fake_harbor_mod, "AsyncHarbor", _FakeAsyncHarbor, raising=False)
+    monkeypatch.setitem(sys.modules, "harbor", fake_harbor_mod)
+
+    def _make_sampler(prefix: str) -> Mock:
+        counter = 0
+
+        async def _sample(
+            prompt: tinker.ModelInput, num_samples: int, params: tinker.SamplingParams
+        ) -> tinker.SampleResponse:
+            nonlocal counter
+            del prompt, num_samples, params
+            counter += 1
+            return _sample_response([100 + counter], f"{prefix}-{counter}")
+
+        return Mock(sample=AsyncMock(side_effect=_sample))
+
+    client_v0 = _make_sampler("v0")
+    client_v1 = _make_sampler("v1")
+    group = HarborRelayGroupBuilder(
+        task=HarborTask(task_name="t", instruction="do it", task_dir=tmp_path),
+        model_name="Qwen/Qwen3.5-4B",
+        renderer_name="qwen3_5",
+        max_turns=2,
+        group_size=2,
+        harbor_server_url="http://127.0.0.1:8390",
+    )
+
+    # Job 1 and Job 2 share client_v0 -> must reuse one RelaySession.
+    t1 = asyncio.create_task(do_group_rollout(group, TinkerTokenCompleter(client_v0, max_tokens=8)))
+    t2 = asyncio.create_task(do_group_rollout(group, TinkerTokenCompleter(client_v0, max_tokens=8)))
+    res1 = await t1
+    await job2_submitted.wait()
+    assert len(res1.trajectories_G) == 2
+    (connector_v0,) = fake_relay.connectors.values()
+    # Job 2 is still running, so its session stays open.
+    assert connector_v0.running
+
+    # Job 3 starts on updated client_v1 while Job 2 is still active -> second concurrent RelaySession.
+    t3 = asyncio.create_task(do_group_rollout(group, TinkerTokenCompleter(client_v1, max_tokens=8)))
+    await job3_started.wait()
+    _, connector_v1 = fake_relay.connectors.values()
+    assert connector_v0.running and connector_v1.running
+
+    # Let Job 2 and Job 3 finish; both sessions should close cleanly.
+    release_job2.set()
+    res2, res3 = await asyncio.gather(t2, t3)
+    assert len(res2.trajectories_G) == 2
+    assert len(res3.trajectories_G) == 2
+    assert not connector_v0.running and not connector_v1.running
+
+    # Verify provenance on all collected trajectories passes stable_reinforce checks.
+    for tg in (res1, res2, res3):
+        assert tg.final_rewards_G == tg.get_total_rewards() == [0.0, 1.0]
+        assert all(t.reward == 0 for traj in tg.trajectories_G for t in traj.transitions)
+        data_D, _ = assemble_training_data([tg], compute_advantages([tg]))
+        _check_provenance(data_D, "stable_reinforce")
+
+    # Job 4 cancelled mid-flight (like async training reaching max_steps) cancels Harbor job & closes session.
+    t4 = asyncio.create_task(do_group_rollout(group, TinkerTokenCompleter(client_v1, max_tokens=8)))
+    await job4_submitted.wait()
+    t4.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t4
+    assert cancelled_jobs == ["job-4"]
+
+    # Job 1 and Job 2 shared session_v0; Job 3 used session_v1; Job 4 started a third.
+    session_by_job = dict(submitted)
+    assert session_by_job["job-1"] == session_by_job["job-2"]
+    assert len(set(session_by_job.values())) == 3
+    assert not any(connector.running for connector in fake_relay.connectors.values())
+
+
+@pytest.mark.asyncio
+async def test_cli_main_renderer_name_reaches_rl_config_through_dataset_builder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    captured_configs: list[Config] = []
+
+    async def fake_main(config: Config) -> None:
+        captured_configs.append(config)
+
+    monkeypatch.setattr(harbor_train, "main", fake_main)
+    monkeypatch.setattr(
+        "tinker_cookbook.capture.store.capture_to_store", lambda *a, **kw: nullcontext()
+    )
+    task = HarborTask(task_name="task-0", instruction="Solve it", task_dir=tmp_path)
+
+    # (renderer_name, harbor_server_url): explicit and model-default renderers in relay
+    # mode, then an explicit renderer in direct sandbox mode.
+    for i, (renderer_name, harbor_server_url) in enumerate(
+        [
+            ("qwen3_5_disable_thinking", "http://127.0.0.1:8390"),
+            (None, "http://127.0.0.1:8390"),
+            ("qwen3_5_disable_thinking", None),
+        ]
+    ):
+        await cli_main(
+            CLIConfig(
+                model_name="Qwen/Qwen3.5-4B",
+                renderer_name=renderer_name,
+                harbor_server_url=harbor_server_url,
+                log_path=str(tmp_path / f"run_{i}"),
+                behavior_if_log_dir_exists="delete",
+            ),
+            tasks=[task],
+        )
+
+    relay_explicit_cfg, relay_default_cfg, direct_cfg = captured_configs
+    assert isinstance(relay_explicit_cfg.dataset_builder, HarborRelayDatasetBuilder)
+    assert isinstance(direct_cfg.dataset_builder, HarborDatasetBuilder)
+    # cli_main leaves Config.renderer_name unset; the dataset builder is the single source.
+    assert [cfg.renderer_name for cfg in captured_configs] == [None, None, None]
+    assert relay_explicit_cfg.effective_renderer_name() == "qwen3_5_disable_thinking"
+    assert relay_default_cfg.effective_renderer_name() == "qwen3_5"
+    assert direct_cfg.effective_renderer_name() == "qwen3_5_disable_thinking"
+
+
+class _FakeHarborJob:
+    """Fake Harbor client for one job whose rollouts each sample a turn on the first poll."""
+
+    relay: _FakeRelay  # Set by _install_fake_harbor.
+
+    def __init__(
+        self,
+        summaries: list[Mock],
+        poll: Callable[[], Awaitable[str]],
+        cancel_error: Exception | None = None,
+    ) -> None:
+        self.summaries = summaries
+        self.poll = poll
+        self.cancel_error = cancel_error
+        self.submitted: list[dict[str, Any]] = []
+        self.cancelled: list[str] = []
+        self.session_ids: list[str] = []
+        self.jobs = self.rollouts = self
+
+    async def __aenter__(self) -> "_FakeHarborJob":
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+    async def submit(
+        self, payload: dict[str, Any], *, relay_inference: bool, session_id: str
+    ) -> types.SimpleNamespace:
+        del relay_inference
+        self.submitted.append(payload)
+        self.session_ids.append(session_id)
+        return types.SimpleNamespace(job_id="job-1")
+
+    async def get(self, job_id: str) -> types.SimpleNamespace:
+        del job_id
+        session = self.relay.sessions[self.session_ids[-1]]
+        for summary in self.summaries:
+            if str(summary.id) not in session.turns:
+                with capture(rollout_id=str(summary.id)):
+                    await session.sample(
+                        tinker.ModelInput.from_ints([1]), 1, tinker.SamplingParams()
+                    )
+        return types.SimpleNamespace(state=await self.poll())
+
+    async def cancel(self, job_id: str) -> None:
+        self.cancelled.append(job_id)
+        if self.cancel_error is not None:
+            raise self.cancel_error
+
+    async def list(self, *, job_ids: list[str], page_token: str) -> types.SimpleNamespace:
+        del job_ids
+        # One summary per page, so every caller has to follow next_page_token.
+        index = int(page_token or 0)
+        next_token = str(index + 1) if index + 1 < len(self.summaries) else ""
+        return types.SimpleNamespace(items=[self.summaries[index]], next_page_token=next_token)
+
+
+def _install_fake_harbor(
+    monkeypatch: pytest.MonkeyPatch, harbor: _FakeHarborJob
+) -> TinkerTokenCompleter:
+    """Send relay groups to ``harbor`` and return a policy their rollouts can sample from."""
+    harbor.relay = _install_fake_relay(monkeypatch)
+    harbor_mod = types.ModuleType("harbor")
+    monkeypatch.setattr(harbor_mod, "AsyncHarbor", lambda base_url: harbor, raising=False)
+    monkeypatch.setitem(sys.modules, "harbor", harbor_mod)
+    sampler = Mock(sample=AsyncMock(return_value=_sample_response([7], "seq")))
+    return TinkerTokenCompleter(sampler, max_tokens=8)
+
+
+def _relay_group(tmp_path: Path) -> HarborRelayGroupBuilder:
+    return HarborRelayGroupBuilder(
+        task=HarborTask(task_name="t", instruction="do it", task_dir=tmp_path),
+        model_name="Qwen/Qwen3.5-4B",
+        renderer_name="qwen3_5",
+        max_turns=2,
+        group_size=2,
+        harbor_server_url="http://127.0.0.1:8390",
+    )
+
+
+def _summaries(rewards: list[float | None]) -> list[Mock]:
+    return [Mock(id=uuid4(), rewards={"reward": reward}, error_type=None) for reward in rewards]
+
+
+@pytest.mark.asyncio
+async def test_incomplete_rollout_discards_the_whole_groups_turns(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def poll() -> str:
+        return "finished"
+
+    # The rollout without a reward is listed first, so the complete one is never finished.
+    harbor = _FakeHarborJob(_summaries([None, 1.0]), poll)
+    policy = _install_fake_harbor(monkeypatch, harbor)
+    group = _relay_group(tmp_path)
+
+    with pytest.raises(ValueError, match="Incomplete Harbor rollout"):
+        await group.run(policy)
+
+    (session,) = harbor.relay.sessions.values()
+    assert session.turns == {}
+    assert harbor.cancelled == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_error", [None, RuntimeError("cancel failed")])
+async def test_poll_failure_cancels_the_job_and_propagates_the_poll_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    cancel_error: Exception | None,
+) -> None:
+    async def poll() -> str:
+        raise ConnectionError("harbor unavailable")
+
+    harbor = _FakeHarborJob(_summaries([1.0, 0.0]), poll, cancel_error)
+    policy = _install_fake_harbor(monkeypatch, harbor)
+    group = _relay_group(tmp_path)
+
+    with pytest.raises(ConnectionError, match="harbor unavailable"):
+        await group.run(policy)
+
+    assert harbor.cancelled == ["job-1"]
+    (session,) = harbor.relay.sessions.values()
+    cancel_failures = [r for r in caplog.records if "Failed to cancel Harbor job" in r.message]
+    if cancel_error is None:
+        assert session.turns == {}
+        assert cancel_failures == []
+    else:
+        (record,) = cancel_failures
+        assert "job-1" in record.message
+        assert record.exc_info is not None and record.exc_info[1] is cancel_error
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_error", [None, RuntimeError("cancel failed")])
+async def test_cancelled_group_cancels_the_job_and_stays_cancelled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cancel_error: Exception | None
+) -> None:
+    polled = asyncio.Event()
+
+    async def poll() -> str:
+        polled.set()
+        return "running"
+
+    harbor = _FakeHarborJob(_summaries([1.0, 0.0]), poll, cancel_error)
+    policy = _install_fake_harbor(monkeypatch, harbor)
+    group = _relay_group(tmp_path)
+
+    run = asyncio.create_task(group.run(policy))
+    await polled.wait()
+    (session,) = harbor.relay.sessions.values()
+    assert len(session.turns) == 2
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+
+    assert harbor.cancelled == ["job-1"]
+    if cancel_error is None:
+        assert session.turns == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("renderer_name", "relay_renderer_name"),
+    [("qwen3_5_disable_thinking", "qwen3_5_disable_thinking"), (None, "qwen3_5")],
+)
+async def test_group_runs_without_cli_main_and_closes_the_relay_session_it_opened(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    renderer_name: str | None,
+    relay_renderer_name: str,
+) -> None:
+    async def poll() -> str:
+        return "finished"
+
+    harbor = _FakeHarborJob(_summaries([1.0, 0.0]), poll)
+    policy = _install_fake_harbor(monkeypatch, harbor)
+    group = replace(_relay_group(tmp_path), renderer_name=renderer_name)
+
+    trajectory_group = await group.run(policy)
+
+    assert trajectory_group.final_rewards_G == [1.0, 0.0]
+    (session,) = harbor.relay.sessions.values()
+    assert session.key == RelayKey(
+        sampling_client=policy.sampling_client,
+        max_tokens=8,
+        temperature=1.0,
+        harbor_server_url="http://127.0.0.1:8390",
+        model_name="Qwen/Qwen3.5-4B",
+        renderer_name=relay_renderer_name,
+    )
+    (connector,) = harbor.relay.connectors.values()
+    assert connector.ready.is_set()
+    assert not connector.running
+
+
+@pytest.mark.asyncio
+async def test_connector_failure_fails_the_running_group_and_the_next_group_reconnects(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    polled = asyncio.Event()
+    job_state = "running"
+
+    async def poll() -> str:
+        polled.set()
+        return job_state
+
+    harbor = _FakeHarborJob(_summaries([1.0, 0.0]), poll)
+    policy = _install_fake_harbor(monkeypatch, harbor)
+    group = _relay_group(tmp_path)
+    protocol_error = ValueError("Relay closed the connection due to a protocol error.")
+
+    run = asyncio.create_task(group.run(policy))
+    await polled.wait()
+    (session,) = harbor.relay.sessions.values()
+    harbor.relay.connectors[session.session_id].fail(protocol_error)
+    async with asyncio.timeout(5):
+        with pytest.raises(RelayError, match="stopped while jobs were running") as exc:
+            await run
+
+    assert exc.value.__cause__ is protocol_error
+    assert harbor.cancelled == ["job-1"]
+    assert session.turns == {}
+
+    job_state = "finished"
+    trajectory_group = await group.run(policy)
+
+    assert trajectory_group.final_rewards_G == [1.0, 0.0]
+    first_session_id, second_session_id = harbor.session_ids
+    assert first_session_id == session.session_id != second_session_id
+
+
+_DIRECT_MODE_OVERRIDES: dict[str, int | float] = {
+    "sandbox_timeout": 600,
+    "command_timeout": 30,
+    "grader_timeout": 120,
+    "max_trajectory_tokens": 64 * 1024,
+    "max_generation_tokens": 1024,
+    "context_overflow_reward": 0.0,
+}
+
+
+def _relay_cli_config(tmp_path: Path) -> CLIConfig:
+    return CLIConfig(
+        model_name="Qwen/Qwen3.5-4B",
+        renderer_name="qwen3_5",
+        harbor_server_url="http://127.0.0.1:8390",
+        log_path=str(tmp_path / "run"),
+        behavior_if_log_dir_exists="delete",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("option", "value"), list(_DIRECT_MODE_OVERRIDES.items()))
+async def test_relay_mode_rejects_each_direct_mode_option(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, option: str, value: int | float
+) -> None:
+    main = AsyncMock()
+    monkeypatch.setattr(harbor_train, "main", main)
+    task = HarborTask(task_name="task-0", instruction="Solve it", task_dir=tmp_path)
+
+    with pytest.raises(
+        ValueError, match=f"^{option} cannot be set together with harbor_server_url"
+    ):
+        await cli_main(chz.replace(_relay_cli_config(tmp_path), **{option: value}), tasks=[task])
+
+    main.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_relay_mode_names_every_direct_mode_option_that_was_set(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    main = AsyncMock()
+    monkeypatch.setattr(harbor_train, "main", main)
+    task = HarborTask(task_name="task-0", instruction="Solve it", task_dir=tmp_path)
+
+    with pytest.raises(ValueError) as exc:
+        await cli_main(
+            chz.replace(_relay_cli_config(tmp_path), **_DIRECT_MODE_OVERRIDES),
+            tasks=[task],
+            sandbox_factory=default_sandbox_factory,
+        )
+
+    assert str(exc.value).startswith(
+        "sandbox_timeout, command_timeout, grader_timeout, max_trajectory_tokens, "
+        "max_generation_tokens, context_overflow_reward, sandbox_factory cannot be set "
+        "together with harbor_server_url"
+    )
+    main.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_direct_mode_options_apply_without_a_harbor_server_and_relay_defaults_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    main = AsyncMock()
+    monkeypatch.setattr(harbor_train, "main", main)
+    monkeypatch.setattr(
+        "tinker_cookbook.capture.store.capture_to_store", lambda *a, **kw: nullcontext()
+    )
+    task = HarborTask(task_name="task-0", instruction="Solve it", task_dir=tmp_path)
+    relay_config = _relay_cli_config(tmp_path)
+
+    await cli_main(
+        chz.replace(relay_config, harbor_server_url=None, **_DIRECT_MODE_OVERRIDES),
+        tasks=[task],
+        sandbox_factory=default_sandbox_factory,
+    )
+    await cli_main(relay_config, tasks=[task])
+
+    (direct_call, relay_call) = main.await_args_list
+    direct_builder = direct_call.args[0].dataset_builder
+    assert isinstance(direct_builder, HarborDatasetBuilder)
+    assert {
+        name: getattr(direct_builder, name) for name in _DIRECT_MODE_OVERRIDES
+    } == _DIRECT_MODE_OVERRIDES
+    assert direct_builder.sandbox_factory is default_sandbox_factory
+    assert isinstance(relay_call.args[0].dataset_builder, HarborRelayDatasetBuilder)
+
+
+async def _submitted_jobs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cli_overrides: dict[str, str]
+) -> list[dict[str, Any]]:
+    """Run one training group and one eval group through cli_main and return their jobs."""
+    main = AsyncMock()
+    monkeypatch.setattr(harbor_train, "main", main)
+    monkeypatch.setattr(
+        "tinker_cookbook.capture.store.capture_to_store", lambda *a, **kw: nullcontext()
+    )
+    task = HarborTask(task_name="task-0", instruction="Solve it", task_dir=tmp_path / "train")
+    eval_task = HarborTask(
+        task_name="eval-task-0", instruction="Check it", task_dir=tmp_path / "eval"
+    )
+
+    await cli_main(
+        chz.replace(_relay_cli_config(tmp_path), group_size=2, **cli_overrides),
+        tasks=[task],
+        eval_tasks=[eval_task],
+    )
+    (call,) = main.await_args_list
+    train_dataset, eval_dataset = await call.args[0].dataset_builder()
+    assert eval_dataset is not None
+
+    async def poll() -> str:
+        return "finished"
+
+    payloads = []
+    for dataset, job_task, group_size in [(train_dataset, task, 2), (eval_dataset, eval_task, 1)]:
+        harbor = _FakeHarborJob(_summaries([1.0] * group_size), poll)
+        policy = _install_fake_harbor(monkeypatch, harbor)
+        (group,) = dataset.get_batch(0)
+        await group.run(policy)
+        (payload,) = harbor.submitted
+        assert payload["tasks"] == [{"path": str(job_task.task_dir.resolve())}]
+        assert payload["n_attempts"] == group_size
+        payloads.append(payload)
+    return payloads
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cli_overrides", "environment"),
+    [({}, "modal"), ({"harbor_environment": "daytona"}, "daytona")],
+)
+async def test_harbor_environment_reaches_the_submitted_job(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cli_overrides: dict[str, str],
+    environment: str,
+) -> None:
+    for payload in await _submitted_jobs(monkeypatch, tmp_path, cli_overrides):
+        assert payload["environment"] == {"type": environment, "delete": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cli_overrides", "agent"),
+    [({}, "pi"), ({"harbor_agent": "claude-code"}, "claude-code")],
+)
+async def test_harbor_agent_reaches_the_submitted_job(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cli_overrides: dict[str, str],
+    agent: str,
+) -> None:
+    config = _relay_cli_config(tmp_path)
+
+    for payload in await _submitted_jobs(monkeypatch, tmp_path, cli_overrides):
+        assert payload["agents"] == [
+            {
+                "name": agent,
+                "model_name": config.model_name,
+                "model_api_format": "anthropic_messages",
+                "skip_model_parsing": True,
+                "kwargs": {"max_turns": config.max_turns},
+            }
+        ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("option", "value"), [("harbor_environment", "daytona"), ("harbor_agent", "claude-code")]
+)
+async def test_harbor_job_options_require_a_harbor_server(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, option: str, value: str
+) -> None:
+    main = AsyncMock()
+    monkeypatch.setattr(harbor_train, "main", main)
+    task = HarborTask(task_name="task-0", instruction="Solve it", task_dir=tmp_path)
+    direct_config = chz.replace(
+        _relay_cli_config(tmp_path), harbor_server_url=None, **{option: value}
+    )
+
+    with pytest.raises(
+        ValueError, match=rf"^{option} only applies together with harbor_server_url"
+    ):
+        await cli_main(direct_config, tasks=[task])
+
+    main.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("harbor_server_url", "builder_type"),
+    [("http://127.0.0.1:8390", HarborRelayDatasetBuilder), (None, HarborDatasetBuilder)],
+    ids=["relay", "direct"],
+)
+async def test_cli_main_passes_seed_and_eval_tasks_to_the_dataset_builder(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    harbor_server_url: str | None,
+    builder_type: type[HarborRelayDatasetBuilder] | type[HarborDatasetBuilder],
+) -> None:
+    main = AsyncMock()
+    monkeypatch.setattr(harbor_train, "main", main)
+    monkeypatch.setattr(
+        "tinker_cookbook.capture.store.capture_to_store", lambda *a, **kw: nullcontext()
+    )
+    tasks = [
+        HarborTask(task_name=f"task-{i}", instruction="Solve it", task_dir=tmp_path)
+        for i in range(3)
+    ]
+    eval_tasks = [
+        HarborTask(task_name=f"eval-task-{i}", instruction="Check it", task_dir=tmp_path)
+        for i in range(2)
+    ]
+    cli_config = chz.replace(_relay_cli_config(tmp_path), harbor_server_url=harbor_server_url)
+
+    await cli_main(cli_config, tasks=tasks)
+    await cli_main(chz.replace(cli_config, seed=7), tasks=tasks, eval_tasks=eval_tasks)
+
+    default_config, config = [call.args[0] for call in main.await_args_list]
+    default_builder, builder = default_config.dataset_builder, config.dataset_builder
+    assert isinstance(default_builder, builder_type)
+    assert isinstance(builder, builder_type)
+    assert (default_builder.tasks, default_builder.eval_tasks, default_builder.seed) == (
+        tasks,
+        None,
+        0,
+    )
+    assert (builder.tasks, builder.eval_tasks, builder.seed) == (tasks, eval_tasks, 7)
+    # Periodic eval stays on by default, with nothing to evaluate unless eval_tasks is given.
+    assert default_config.eval_every == 5
+    assert (await default_builder())[1] is None
+    assert (await builder())[1] is not None
+
+
+@pytest.mark.parametrize(("args", "num_eval_tasks"), [([], 0), (["num_eval_tasks=3"], 3)])
+def test_terminal_bench_script_holds_out_num_eval_tasks_for_eval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, args: list[str], num_eval_tasks: int
+) -> None:
+    tasks = [
+        HarborTask(task_name=f"task-{i}", instruction="Solve it", task_dir=tmp_path)
+        for i in range(10)
+    ]
+    load_harbor_tasks = Mock(return_value=tasks)
+    script_cli_main = AsyncMock()
+    monkeypatch.setattr(harbor_env, "load_harbor_tasks", load_harbor_tasks)
+    monkeypatch.setattr(harbor_train, "cli_main", script_cli_main)
+    assert train_terminal_bench.__file__ is not None
+    monkeypatch.setattr(sys, "argv", [train_terminal_bench.__file__, "seed=7", *args])
+
+    runpy.run_path(train_terminal_bench.__file__, run_name="__main__")
+
+    load_harbor_tasks.assert_called_once_with("terminal-bench-2.0/terminal-bench")
+    (call,) = script_cli_main.await_args_list
+    cli_config, train_tasks = call.args
+    eval_tasks = call.kwargs["eval_tasks"]
+    assert cli_config.seed == 7
+    assert (len(train_tasks), len(eval_tasks)) == (10 - num_eval_tasks, num_eval_tasks)
+    assert (train_tasks, eval_tasks) == hold_out_eval_tasks(tasks, num_eval_tasks)

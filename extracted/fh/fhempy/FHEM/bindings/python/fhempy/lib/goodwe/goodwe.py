@@ -15,6 +15,7 @@ class goodwe(generic.FhemModule):
     # FHEM FUNCTION
     async def Define(self, hash, args, argsh):
         await super().Define(hash, args, argsh)
+        self._errors.track_connection(hash)
 
         attr_config = {
             "interval": {
@@ -39,7 +40,7 @@ class goodwe(generic.FhemModule):
 
         self.ip = args[3]
 
-        self.create_async_task(self.update_loop())
+        self.create_async_task(self.update_loop, restart=True)
 
     # FHEM FUNCTION
     async def Set(self, hash, args, argsh):

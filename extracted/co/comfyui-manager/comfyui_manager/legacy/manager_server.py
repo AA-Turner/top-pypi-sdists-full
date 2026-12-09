@@ -168,12 +168,12 @@ class ManagerFuncsInComfyUI(core.ManagerFuncs):
             'NodeVersionStatusFlagged', core.get_config()['allow_flagged_nodepack_install'], args.listen,
             node_id=node_id, manager_files_path=context.manager_files_path)
 
-    def run_script(self, cmd, cwd='.'):
+    def run_script(self, cmd, cwd='.', env=None):
         if len(cmd) > 0 and cmd[0].startswith("#"):
             logging.error(f"[ComfyUI-Manager] Unexpected behavior: `{cmd}`")
             return 0
 
-        process = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, env=core.get_script_env())
+        process = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, env={**core.get_script_env(), **(env or {})})
 
         stdout_thread = threading.Thread(target=handle_stream, args=(process.stdout, ""))
         stderr_thread = threading.Thread(target=handle_stream, args=(process.stderr, "[!]"))
@@ -392,6 +392,7 @@ class TaskBatch:
         self.stats = {}
         self.failed = failed if failed is not None else set()
         self.is_aborted = False
+        self.restart_required = False
 
     def is_done(self):
         return len(self.tasks) <= self.current_index
@@ -463,7 +464,7 @@ async def task_worker():
     await core.unified_manager.reload('cache')
 
     async def do_install(item, operation) -> str:
-        ui_id, node_spec_str, channel, mode, skip_post_install = item
+        ui_id, node_spec_str, channel, mode, skip_post_install, nightly_url = item
 
         try:
             node_spec = core.unified_manager.resolve_node_spec(node_spec_str)
@@ -478,9 +479,9 @@ async def task_worker():
                 logging.error(SECURITY_MESSAGE_MIDDLE_P if level == 'middle+' else SECURITY_MESSAGE_MIDDLE)
                 return 'Installation blocked by security policy'
             if operation == 'reinstall':
-                res = await core.unified_manager.reinstall_by_id(node_name, version_spec, channel, mode)
+                res = await core.unified_manager.reinstall_by_id(node_name, version_spec, channel, mode, repo_url=nightly_url)
             else:
-                res = await core.unified_manager.install_by_id(node_name, version_spec, channel, mode, return_postinstall=skip_post_install)
+                res = await core.unified_manager.install_by_id(node_name, version_spec, channel, mode, return_postinstall=skip_post_install, repo_url=nightly_url)
 
             if res.action not in ['skip', 'enable', 'install-git', 'install-cnr', 'switch-cnr']:
                 logging.error(f"[ComfyUI-Manager] Installation failed:\n{res.msg}")
@@ -680,6 +681,13 @@ async def task_worker():
 
         return f"Model installation error: {model_url}"
 
+    def installed_folders():
+        try:
+            return dict(core.installed_pack_entries())
+        except Exception:
+            traceback.print_exc()
+            return None
+
     while True:
         with task_worker_lock:
             if len(task_batch_queue) > 0:
@@ -700,6 +708,7 @@ async def task_worker():
             res = {'status': 'batch-done',
                    'nodepack_result': cur_batch.nodepack_result,
                    'model_result': cur_batch.model_result,
+                   'restart_required': cur_batch.restart_required,
                    'total_count': cur_batch.total_count(),
                    'done_count': cur_batch.done_count(),
                    'batch_id': cur_batch.batch_id,
@@ -717,6 +726,9 @@ async def task_worker():
         # a check fetches the repositories of the nodepacks, which a model download and an update of ComfyUI do not touch
         if kind not in ('install-model', 'update-comfyui'):
             update_check_done.wait()
+
+        failure_shows_in_installed = kind in ('install', 'enable', 'disable')
+        installed = installed_folders() if failure_shows_in_installed else None
 
         try:
             if kind in ('install', 'reinstall'):
@@ -763,6 +775,12 @@ async def task_worker():
             cur_batch.nodepack_result[ui_id] = msg
             ui_target = "nodepack_manager"
 
+        if installed is not None and cur_batch.nodepack_result[ui_id] != 'success':
+            restart_required = installed_folders() != installed
+        else:
+            restart_required = ui_target == "nodepack_manager"
+
+        cur_batch.restart_required = cur_batch.restart_required or restart_required
         cur_batch.stats[kind] = cur_batch.stats.get(kind, 0) + 1
 
         PromptServer.instance.send_sync("cm-queue-status",
@@ -770,6 +788,7 @@ async def task_worker():
                                          'target': item[0],
                                          'batch_id': cur_batch.batch_id,
                                          'ui_target': ui_target,
+                                         'restart_required': restart_required,
                                          'total_count': cur_batch.total_count(),
                                          'done_count': cur_batch.done_count()})
 
@@ -875,7 +894,7 @@ async def fetch_customnode_mappings(request):
     """
     provide unified (node -> node pack) mapping list
     """
-    mode = request.rel_url.query["mode"]
+    mode = request.rel_url.query.get("mode", "cache")
 
     nickname_mode = False
     if mode == "nickname":
@@ -1134,14 +1153,20 @@ async def fetch_customnode_list(request):
     """
     provide unified custom node list
     """
-    if request.rel_url.query["mode"] == "local":
+    mode = request.rel_url.query.get("mode", "cache")
+
+    if mode == "local":
         channel = 'local'
     else:
         channel = core.get_config()['channel_url']
 
-    node_packs = await core.get_unified_total_nodes(channel, request.rel_url.query["mode"], 'cache')
-    json_obj_github = core.get_data_by_mode(request.rel_url.query["mode"], 'github-stats.json', 'default')
-    json_obj_extras = core.get_data_by_mode(request.rel_url.query["mode"], 'extras.json', 'default')
+    try:
+        node_packs = await core.get_unified_total_nodes(channel, mode, 'cache')
+    except core.InvalidChannel as e:
+        logging.warning(f"[ComfyUI-Manager] {e.reason}")
+        return web.Response(status=403, text=e.reason)
+    json_obj_github = core.get_data_by_mode(mode, 'github-stats.json', 'default')
+    json_obj_extras = core.get_data_by_mode(mode, 'extras.json', 'default')
 
     core.populate_github_stats(node_packs, await json_obj_github)
     core.populate_favorites(node_packs, await json_obj_extras)
@@ -1224,8 +1249,10 @@ def check_model_installed(json_obj):
                     filename = item['filename']
 
                 fullpath = os.path.join(folder_paths.models_dir, item['save_path'], filename)
+                subpath = os.path.join(item['save_path'].partition('/')[2], filename)
+                found = os.path.exists(fullpath) or folder_paths.get_full_path(model_dir_name, subpath)
 
-                item['installed'] = 'True' if os.path.exists(fullpath) else 'False'
+                item['installed'] = 'True' if found else 'False'
 
     with concurrent.futures.ThreadPoolExecutor(8) as executor:
         for item in json_obj['models']:
@@ -1235,7 +1262,7 @@ def check_model_installed(json_obj):
 @routes.get("/v2/externalmodel/getlist")
 async def fetch_externalmodel_list(request):
     # The model list is only allowed in the default channel, yet.
-    json_obj = await core.get_data_by_mode(request.rel_url.query["mode"], 'model-list.json')
+    json_obj = await core.get_data_by_mode(request.rel_url.query.get("mode", "cache"), 'model-list.json')
 
     check_model_installed(json_obj)
 
@@ -1521,6 +1548,7 @@ async def _queue_node_install(json_data, operation):
     skip_post_install = False if operation == 'reinstall' else json_data.get('skip_post_install')
 
     git_url = None
+    nightly_url = None
 
     selected_version = json_data.get('selected_version')
     if json_data['version'] != 'unknown' and selected_version != 'unknown':
@@ -1539,7 +1567,8 @@ async def _queue_node_install(json_data, operation):
         else:
             node_spec_str = f"{cnr_id}@nightly"
             try:
-                git_url = [await core.unified_manager.get_git_install_url(cnr_id, 'nightly', json_data['channel'], json_data['mode'])]
+                nightly_url = await core.unified_manager.get_git_install_url(cnr_id, 'nightly', json_data['channel'], json_data['mode'])
+                git_url = [nightly_url]
             except (LookupError, core.InvalidChannel):
                 logging.error(f"[ComfyUI-Manager] Following nodepack doesn't provide `nightly` version: {cnr_id}")
                 return web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: {cnr_id}")
@@ -1575,7 +1604,7 @@ async def _queue_node_install(json_data, operation):
         logging.error(SECURITY_MESSAGE_GENERAL)
         return web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
 
-    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install
+    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install, nightly_url
     temp_queue_batch.append((operation, install_item))
 
     return web.Response(status=200)
@@ -2078,7 +2107,10 @@ async def default_cache_update():
         else:
             # load at least once
             await core.unified_manager.reload('remote', dont_wait=False)
-            await core.unified_manager.get_custom_nodes(channel_url, 'remote')
+            try:
+                await core.unified_manager.get_custom_nodes(channel_url, 'remote')
+            except core.InvalidChannel as e:
+                logging.warning(f"[ComfyUI-Manager] {e.reason}")
     else:
         await core.unified_manager.reload('remote', dont_wait=False, update_cnr_map=False)
 

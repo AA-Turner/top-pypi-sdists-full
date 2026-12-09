@@ -10,6 +10,7 @@ from typing import Annotated, Literal, Self
 from pydantic import ConfigDict, Field, JsonValue, model_validator
 
 from ...core import protocol as core_protocol
+from ...session_values import EXPERIMENTAL
 from ..model import RuntimeModel
 from .profile import RequestReasoning
 
@@ -36,6 +37,12 @@ class CompletionImageURL(RuntimeModel):
 class CompletionImageContentPart(RuntimeModel):
     type: Literal["image_url"] = "image_url"
     image_url: CompletionImageURL
+    source: str | None = Field(
+        default=None, exclude_if=lambda source: source is None, json_schema_extra=EXPERIMENTAL
+    )
+    """The URI of a source image, whose bytes the platform holds: its ``image_url`` holds no data
+    until ``image_source_resolution`` puts them in and drops this field. A provider never gets
+    a part that still has one."""
 
 
 class CompletionAudioURL(RuntimeModel):

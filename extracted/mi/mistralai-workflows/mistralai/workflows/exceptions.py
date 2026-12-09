@@ -13,6 +13,7 @@ from temporalio.exceptions import (
     ApplicationError as TemporalApplicationError,
 )
 from temporalio.exceptions import (
+    ChildWorkflowError,
     TemporalError,
     WorkflowAlreadyStartedError,
 )
@@ -30,6 +31,15 @@ _HTTP_CONNECTION_ERRORS = (
 )
 _HTTP_POOL_TIMEOUTS = (httpx.PoolTimeout, MISTRAL_HTTP.PoolTimeout)
 _CLIENT_POOL_EXHAUSTED_TYPE = "client_pool_exhausted"
+
+__all__ = [
+    "ErrorCode",
+    "WorkflowsException",
+    "WorkflowError",
+    "NotInTemporalContextError",
+    "ChildWorkflowSpendDeniedError",
+    "ActivityError",
+]
 
 _TERMINAL_CODES: dict[str, str] = {
     # WF_1104 = WorkflowsErrorCode.WORKFLOW_REGISTRATION_FAILED (abraxas). It covers several refusals,
@@ -302,6 +312,29 @@ class WorkflowError(TemporalApplicationError):
     """Base exception for all Mistral Workflows errors."""
 
     pass
+
+
+class ChildWorkflowSpendDeniedError(ChildWorkflowError):
+    """Raised when Billing denied a child workflow before any worker ran it.
+
+    Billing denies a run when its workspace may not spend: for example, it is out of credits, has reached a spending
+    limit, or has a failed payment. It is a ``ChildWorkflowError``, so code handling a child's failure handles it too.
+    ``billing_reason`` is Billing's reason, such as ``wallet_depleted``.
+    """
+
+    def __init__(self, child_error: ChildWorkflowError, billing_reason: str) -> None:
+        super().__init__(
+            f"Billing denied child workflow '{child_error.workflow_type}' ({child_error.workflow_id}) before it ran: "
+            f"{billing_reason}. Check the workspace's credits, spending limits and payment, then start it again.",
+            namespace=child_error.namespace,
+            workflow_id=child_error.workflow_id,
+            run_id=child_error.run_id,
+            workflow_type=child_error.workflow_type,
+            initiated_event_id=child_error.initiated_event_id,
+            started_event_id=child_error.started_event_id,
+            retry_state=child_error.retry_state,
+        )
+        self.billing_reason = billing_reason
 
 
 class NotInTemporalContextError(WorkflowError):

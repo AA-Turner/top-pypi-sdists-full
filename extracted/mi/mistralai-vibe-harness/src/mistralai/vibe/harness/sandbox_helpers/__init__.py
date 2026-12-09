@@ -7,6 +7,7 @@ digest or execute one of the supported Harness built-ins.
 import argparse
 import base64
 import contextlib
+import errno
 import json
 import os
 import secrets
@@ -18,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Literal, Required, TypedDict, cast
@@ -44,6 +45,7 @@ from .results import (
     build_sandbox_tool_response,
 )
 from .shell import (
+    COMMAND_MARKER_ENV,
     WindowsCommandShell,
     windows_command_args,
 )
@@ -57,7 +59,7 @@ from .workspace import (
 if TYPE_CHECKING:
     from .processes.windows import ProcessTreeJob
 
-BUNDLE_DIGEST = "sha256:b061adb6e8b2286f39df76827818c1ec4f00e8e75ed746bd796101cc14ac2312"
+BUNDLE_DIGEST = "sha256:f6c86f265d1ad3550f60c5340aaa0bd087289dd047419955fb24e6d2b6176aad"
 FILE_DIFF_PREVIEW_BLOCKS_ANNOTATION_KEY = "mistralai.vibe.harness.file_diff_preview_blocks"
 # The exact text a write or an edit replaced, so a reader can restore the file.
 # Not exact on hosts that redact secrets from tool output: the mask replaces them.
@@ -170,6 +172,22 @@ def _file_change_annotations(
     return annotations or None
 
 
+COMMAND_NOT_STARTED_EXIT_CODE = 4
+"""How a `bash` run exits when the sandbox ran out of a resource before the command started, so
+the command did not run. Its last stderr line is `COMMAND_NOT_STARTED_MESSAGE`, then the error's
+name (``ENFILE``, ``EMFILE``, ``ENOMEM`` or ``EAGAIN``), for ``EMFILE`` ``limit=`` and the open
+file limit of a process, and the system's message, such as ``ENFILE: Too many open files in
+system``. It holds no text of the request."""
+
+COMMAND_NOT_STARTED_MESSAGE = "sandbox helper did not start the command"
+
+_EXHAUSTION_ERRNOS = frozenset({errno.ENFILE, errno.EMFILE, errno.ENOMEM, errno.EAGAIN})
+
+
+class CommandNotStartedError(OSError):
+    """The sandbox ran out of a resource before a `bash` command started: it did not run."""
+
+
 PROCESS_OPERATIONS = (
     "process_start",
     "process_output",
@@ -221,9 +239,22 @@ def main(argv: list[str] | None = None) -> int:
     else:
         if os.name != "nt":
             signal.signal(signal.SIGTERM, _raise_terminated)
-        response = execute(arguments.operation, cast(SandboxToolRequest, request))
+        try:
+            response = execute(arguments.operation, cast(SandboxToolRequest, request))
+        except CommandNotStartedError as error:
+            sys.stderr.write(f"{COMMAND_NOT_STARTED_MESSAGE}: {_not_started_reason(error)}\n")
+            return COMMAND_NOT_STARTED_EXIT_CODE
     print(json.dumps(response, ensure_ascii=False, separators=(",", ":")))
     return 0
+
+
+def _not_started_reason(error: OSError) -> str:
+    name = errno.errorcode.get(error.errno or 0, "")
+    if error.errno == errno.EMFILE and os.name != "nt":
+        import resource  # noqa: PLC0415
+
+        name += f" limit={resource.getrlimit(resource.RLIMIT_NOFILE)[0]}"
+    return f"{name}: {error.strerror}"
 
 
 def _read_request_file(path: str) -> str:
@@ -511,20 +542,24 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
 
     submitted_command = command
     command = _in_command_shell(command, windows_shell)
-    with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
-        pipes = None if os.name == "nt" else (os.pipe(), os.pipe())
-        process = subprocess.Popen(  # noqa: S602
-            command,
-            shell=isinstance(command, str),
-            cwd=workspace,
-            stdin=subprocess.DEVNULL,
-            stdout=stdout_file if pipes is None else pipes[0][1],
-            stderr=stderr_file if pipes is None else pipes[1][1],
-            start_new_session=os.name != "nt",
-            # `shell=True` hid the console window; an argument list needs the flag, as
-            # background processes pass it, or a helper without a console flashes one.
-            creationflags=process_tree.windows_creation_flags() if os.name == "nt" else 0,
-        )
+    with contextlib.ExitStack() as files:
+        with _starting_command():
+            stdout_file = files.enter_context(tempfile.TemporaryFile())
+            stderr_file = files.enter_context(tempfile.TemporaryFile())
+            pipes = None if os.name == "nt" else (os.pipe(), os.pipe())
+            process = subprocess.Popen(  # noqa: S602
+                command,
+                shell=isinstance(command, str),  # nosec B602 - the model's command, in its sandbox
+                cwd=workspace,
+                stdin=subprocess.DEVNULL,
+                env={**os.environ, COMMAND_MARKER_ENV: "1"},
+                stdout=stdout_file if pipes is None else pipes[0][1],
+                stderr=stderr_file if pipes is None else pipes[1][1],
+                start_new_session=os.name != "nt",
+                # `shell=True` hid the console window; an argument list needs the flag, as
+                # background processes pass it, or a helper without a console flashes one.
+                creationflags=process_tree.windows_creation_flags() if os.name == "nt" else 0,
+            )
         job = _contain_windows_command(process) if os.name == "nt" else None
         readers: dict[int, BinaryIO] = {}
         if pipes is not None:
@@ -600,6 +635,19 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
         timed_out=timed_out,
         timeout_seconds=timeout_seconds,
     )
+
+
+@contextlib.contextmanager
+def _starting_command() -> Iterator[None]:
+    """Raise `CommandNotStartedError` for a sandbox that ran out of a resource in the block, which
+    sets up and starts a command: the command did not run, so the host may run the call again."""
+
+    try:
+        yield
+    except OSError as error:
+        if error.errno not in _EXHAUSTION_ERRNOS:
+            raise
+        raise CommandNotStartedError(error.errno, error.strerror, error.filename) from error
 
 
 def _wait(

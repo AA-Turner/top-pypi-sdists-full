@@ -1,13 +1,35 @@
+import itertools
 from typing import TYPE_CHECKING, Any, Optional, cast
 
 import sqlalchemy
 from sqlalchemy import TextClause
+from sqlalchemy.sql import operators as sql_operators
+from sqlalchemy.sql.elements import BindParameter
+from sqlalchemy.types import NullType
 
 import ormar  # noqa: I100, I202
 from ormar.exceptions import QueryDefinitionError
-from ormar.queryset.actions.query_action import QueryAction
-from ormar.queryset.actions.select_action import SelectAction, expression_columns
-from ormar.queryset.expressions import Expression, expression_clause
+from ormar.queryset.actions.query_action import QueryAction, join_paths
+from ormar.queryset.actions.select_action import (
+    SelectAction,
+    expression_paths,
+    resolve_expression,
+)
+from ormar.queryset.expressions import (
+    Combined,
+    Expression,
+    Func,
+    Function,
+    condition_params,
+    expression_clause,
+    expression_key,
+    expression_literals,
+    expression_params,
+    fields_read,
+    is_null_case,
+    numbered_nodes,
+    slot_literals,
+)
 
 if TYPE_CHECKING:  # pragma: nocover
     from ormar import ForeignKeyField, Model
@@ -48,7 +70,226 @@ METHODS_TO_OPERATORS = {
     "isnull": "isnull",
     "in": "in",
 }
+# SQLAlchemy operators of ormar's filter operator methods, used to type bound
+# values exactly like a plain ``column <op> value`` comparison would.
+COMPARISON_OPERATORS = {
+    "__eq__": sql_operators.eq,
+    "__ne__": sql_operators.ne,
+    "like": sql_operators.like_op,
+    "ilike": sql_operators.ilike_op,
+    "in_": sql_operators.in_op,
+    "__gt__": sql_operators.gt,
+    "__ge__": sql_operators.ge,
+    "__lt__": sql_operators.lt,
+    "__le__": sql_operators.le,
+}
 ESCAPE_CHARACTERS = ["%", "_"]
+# escape character of plain string values, escaped in Python
+VALUE_ESCAPE = "\\"
+# escape character of expression values, escaped in SQL; unlike a backslash
+# it is no escape character in MySQL string literals
+EXPRESSION_ESCAPE = "!"
+# operators taking an expression value; ``in`` takes a list and ``isnull`` a
+# bool, so neither has an expression form
+EXPRESSION_VALUE_OPERATORS = (
+    "exact",
+    "ne",
+    "gt",
+    "gte",
+    "lt",
+    "lte",
+    "iexact",
+    "contains",
+    "icontains",
+    "startswith",
+    "istartswith",
+    "endswith",
+    "iendswith",
+)
+LIKE_OPERATORS = (
+    "contains",
+    "icontains",
+    "startswith",
+    "istartswith",
+    "endswith",
+    "iendswith",
+)
+
+
+def has_like_wildcards(value: Any) -> bool:
+    """
+    :param value: filter value
+    :type value: Any
+    :return: whether the value is a string holding ``%`` or ``_``
+    :rtype: bool
+    """
+    return isinstance(value, str) and any(
+        character in value for character in ESCAPE_CHARACTERS
+    )
+
+
+def escape_like(value: str) -> str:
+    """
+    Escape the ``LIKE`` wildcards ``%`` and ``_`` with a backslash, matched
+    by the ``ESCAPE '\\'`` clause ``comparison_clause`` adds.
+
+    :param value: searched text
+    :type value: str
+    :return: text matching itself in ``LIKE``
+    :rtype: str
+    """
+    for character in ESCAPE_CHARACTERS:
+        value = value.replace(character, f"\\{character}")
+    return value
+
+
+def like_pattern(value: Any, operator: str) -> Any:
+    """
+    Wrap a searched text in ``%`` for a ``LIKE`` lookup. The text of an SQL
+    expression is wrapped in SQL, concatenated with ``||`` (``concat()`` on
+    MySQL)::
+
+        like_pattern(value="ab", operator="icontains")  # -> "%ab%"
+        like_pattern(value="ab", operator="startswith")  # -> "ab%"
+        like_pattern(value=func.lower(name), operator="endswith")
+        # -> '%' || lower(name)
+
+    :param value: searched text or SQL text expression, already escaped
+    :type value: Any
+    :param operator: ``contains``, ``startswith`` or ``endswith`` lookup
+    :type operator: str
+    :return: ``LIKE`` pattern, a string or an SQL expression
+    :rtype: Any
+    """
+    prefix = "%" if "start" not in operator else ""
+    suffix = "%" if "end" not in operator else ""
+    if isinstance(value, str):
+        return f"{prefix}{value}{suffix}"
+    wildcard = sql_string(text="%")
+    if prefix:
+        value = wildcard.concat(value)
+    return value.concat(wildcard) if suffix else value
+
+
+def sql_string(text: str) -> Any:
+    """
+    :param text: text without quotes
+    :type text: str
+    :return: the text as an SQL string literal written into the statement,
+        not bound, so it takes no parameter of a statement template
+    :rtype: Any
+    """
+    return sqlalchemy.literal_column(text=f"'{text}'", type_=sqlalchemy.String())
+
+
+def escape_like_clause(value: Any) -> Any:
+    """
+    Escape the ``LIKE`` wildcards of an SQL expression's value in SQL, so it
+    matches literally, with the ``ESCAPE '!'`` clause ``comparison_clause``
+    adds. A value that is not text, or an enum, is cast to text first::
+
+        escape_like_clause(value=func.lower(name))
+        # -> replace(replace(replace(lower(name), '!', '!!'), '%', '!%'),
+        #            '_', '!_')
+
+    :param value: SQL expression
+    :type value: Any
+    :return: SQL text expression matching the value in ``LIKE``
+    :rtype: Any
+    """
+    # Enum subclasses String, but native enums (PostgreSQL) have no replace()
+    if not isinstance(value.type, sqlalchemy.String) or isinstance(
+        value.type, sqlalchemy.Enum
+    ):
+        value = sqlalchemy.cast(expression=value, type_=sqlalchemy.String())
+    for character in (EXPRESSION_ESCAPE, *ESCAPE_CHARACTERS):
+        value = sqlalchemy.func.replace(
+            value,
+            sql_string(text=character),
+            sql_string(text=f"{EXPRESSION_ESCAPE}{character}"),
+            type_=sqlalchemy.String(),
+        )
+    return value
+
+
+def like_value_clause(value: Any, operator: str) -> Any:
+    """
+    Turn an SQL expression's value into the right side of a filter: for
+    ``iexact`` and the ``LIKE`` lookups escaped (see ``escape_like_clause``),
+    the lookups also wrapped in ``%`` (see ``like_pattern``); for the other
+    operators the value itself.
+
+    :param value: SQL expression
+    :type value: Any
+    :param operator: filter operator
+    :type operator: str
+    :return: right side of the condition
+    :rtype: Any
+    """
+    if operator != "iexact" and operator not in LIKE_OPERATORS:
+        return value
+    value = escape_like_clause(value=value)
+    if operator == "iexact":
+        return value
+    return like_pattern(value=value, operator=operator)
+
+
+def comparison_bind(
+    key: Optional[str], value: Any, operator: str, compared_type: Any
+) -> BindParameter:
+    """
+    Build the bind parameter of a compared value the way SQLAlchemy builds
+    the one of ``column <op> value``: typed after ``compared_type`` (its bind
+    processing for dates, JSON, enums and so on) and expanding for ``in``,
+    rendering one placeholder per item of the list given on each call.
+
+    :param key: name of the parameter, None for an anonymous one
+    :type key: Optional[str]
+    :param value: compared value
+    :type value: Any
+    :param operator: filter operator
+    :type operator: str
+    :param compared_type: type the value is compared to, None for the type of
+        the value itself
+    :type compared_type: Any
+    :return: bind parameter
+    :rtype: BindParameter
+    """
+    return BindParameter(
+        key=key,
+        value=value,
+        unique=key is None,
+        expanding=operator == "in",
+        _compared_to_operator=COMPARISON_OPERATORS[FILTER_OPERATORS[operator]],
+        _compared_to_type=compared_type,
+    )
+
+
+def comparison_clause(
+    left: Any, operator: str, value: Any, escape: Optional[str]
+) -> Any:
+    """
+    Compare an SQL expression with a value by a filter operator.
+
+    :param left: filtered column or expression
+    :type left: Any
+    :param operator: filter operator
+    :type operator: str
+    :param value: compared value or bind parameter; for ``isnull`` whether the
+        expression is null
+    :type value: Any
+    :param escape: ``ESCAPE`` character of the ``LIKE`` wildcards in the
+        value, None when nothing is escaped
+    :type escape: Optional[str]
+    :return: SQL condition
+    :rtype: Any
+    """
+    if operator == "isnull":
+        return left.is_(None) if value else left.isnot(None)
+    clause = getattr(left, FILTER_OPERATORS[operator])(value)
+    if escape is not None:
+        clause.modifiers["escape"] = escape
+    return clause
 
 
 def split_filter_key(key: str) -> tuple[str, list[str]]:
@@ -86,19 +327,45 @@ class FilterAction(QueryAction):
     ``get(...)`` / ``first(...)``.
     """
 
-    def __init__(self, filter_str: str, value: Any, model_cls: type["Model"]) -> None:
+    def __init__(
+        self,
+        filter_str: str,
+        value: Any,
+        model_cls: type["Model"],
+        upsert: bool = False,
+    ) -> None:
+        """
+        :param filter_str: filter key, the field path and the operator
+        :type filter_str: str
+        :param value: filter value
+        :type value: Any
+        :param model_cls: queried model
+        :type model_cls: type[Model]
+        :param upsert: the filter is a ``When`` condition in ``update_values``
+            of an upsert, where expressions may read ``Inserted`` fields
+        :type upsert: bool
+        """
         super().__init__(query_str=filter_str, model_cls=model_cls)
         self.expression_columns: dict[str, SelectAction] = {}
         if isinstance(value, Expression):
-            value = value._node()
-            if self.operator not in ("exact", "ne", "gt", "gte", "lt", "lte"):
+            if self.operator not in EXPRESSION_VALUE_OPERATORS:
                 raise QueryDefinitionError(
-                    f"Expressions only take exact, ne, gt, gte, lt and lte filters, "
-                    f"not '{self.operator}'"
+                    f"Expression values take comparison and like filters, not "
+                    f"'{self.operator}': in takes a list of values, isnull a bool"
                 )
-            self.expression_columns = expression_columns(node=value, model=model_cls)
+            value, self.expression_columns = resolve_expression(
+                node=value._node(), model=model_cls, upsert=upsert
+            )
         self.filter_value = value
         self._escape_characters_in_clause()
+
+    def value_paths(self) -> list[QueryAction]:
+        """
+        :return: the fields an expression value reads, its ``When``
+            conditions included, each resolving one relation path
+        :rtype: list[QueryAction]
+        """
+        return expression_paths(node=self.filter_value, columns=self.expression_columns)
 
     def path_actions(self) -> list[QueryAction]:
         """
@@ -106,7 +373,16 @@ class FilterAction(QueryAction):
             one relation path to a joined table
         :rtype: list[QueryAction]
         """
-        return [self, *self.expression_columns.values()]
+        return [self, *self.value_paths()]
+
+    def fields_read(self) -> list[str]:
+        """
+        :return: the model's own fields the filter reads, the filtered field
+            and the ``F`` fields of an expression value (see ``fields_read``)
+        :rtype: list[str]
+        """
+        own = [] if self.related_parts else [self.field_name]
+        return own + fields_read(node=self.filter_value)
 
     def update_select_related(self, select_related: list[str]) -> list[str]:
         """
@@ -118,15 +394,9 @@ class FilterAction(QueryAction):
         :return: list of relation joins with implied joins from filter added
         :rtype: list[str]
         """
-        select_related = super().update_select_related(select_related=select_related)
-        for column in self.expression_columns.values():
-            select_related = column.update_select_related(select_related=select_related)
-        return select_related
-
-    def has_escaped_characters(self) -> bool:
-        """Check if value is a string that contains characters to escape"""
-        return isinstance(self.filter_value, str) and any(
-            c for c in ESCAPE_CHARACTERS if c in self.filter_value
+        return join_paths(
+            select_related=super().update_select_related(select_related=select_related),
+            paths=self.value_paths(),
         )
 
     def _split_value_into_parts(self, query_str: str) -> None:
@@ -139,47 +409,50 @@ class FilterAction(QueryAction):
         Escapes the special characters ["%", "_"] if needed.
         Adds `%` for `like` queries.
 
+        ``iexact`` is compiled to ``ilike`` too, so its value is escaped the
+        same way, but it is not wrapped in ``%``::
+
+            filter(name__iexact="a_c")  # matches "A_C", not "abc"
+
+        An expression value is escaped and wrapped in ``%`` in SQL when the
+        clause is built (see ``like_value_clause``), always with
+        ``ESCAPE '!'``.
+
         :raises QueryDefinitionError: if contains or icontains is used with
         ormar model instance
-        :return: escaped value and flag if escaping is needed
-        :rtype: tuple[Any, bool]
         """
         self.has_escaped_character = False
-        if self.operator in [
-            "contains",
-            "icontains",
-            "startswith",
-            "istartswith",
-            "endswith",
-            "iendswith",
-        ]:
-            if isinstance(self.filter_value, ormar.Model):
-                raise QueryDefinitionError(
-                    "You cannot use contains and icontains with instance of the Model"
-                )
-            self.has_escaped_character = self.has_escaped_characters()
-            if self.has_escaped_character:
-                self._escape_chars()
-            self._prefix_suffix_quote()
+        if self.operator != "iexact" and self.operator not in LIKE_OPERATORS:
+            return
+        if self.operator in LIKE_OPERATORS and isinstance(
+            self.filter_value, ormar.Model
+        ):
+            raise QueryDefinitionError(
+                "You cannot use contains and icontains with instance of the Model"
+            )
+        if isinstance(self.filter_value, Expression):
+            self.has_escaped_character = True
+            return
+        self.has_escaped_character = has_like_wildcards(value=self.filter_value)
+        if self.has_escaped_character:
+            self.filter_value = escape_like(value=self.filter_value)
+        if self.operator in LIKE_OPERATORS:
+            self.filter_value = like_pattern(
+                value=self.filter_value, operator=self.operator
+            )
 
-    def _escape_chars(self) -> None:
-        """Actually replaces chars to escape in value"""
-        for char in ESCAPE_CHARACTERS:
-            self.filter_value = self.filter_value.replace(char, f"\\{char}")
-
-    def _prefix_suffix_quote(self) -> None:
+    def escape_character(self) -> Optional[str]:
         """
-        Adds % to the beginning of the value if operator checks for containment and not
-        starts with.
-
-        Adds % to the end of the value if operator checks for containment and not
-        end with.
-        :return:
-        :rtype:
+        :return: ``ESCAPE`` character of the condition, ``!`` for expression
+            values escaped in SQL, a backslash for strings escaped in Python,
+            None when nothing is escaped
+        :rtype: Optional[str]
         """
-        prefix = "%" if "start" not in self.operator else ""
-        sufix = "%" if "end" not in self.operator else ""
-        self.filter_value = f"{prefix}{self.filter_value}{sufix}"
+        if not self.has_escaped_character:
+            return None
+        if isinstance(self.filter_value, Expression):
+            return EXPRESSION_ESCAPE
+        return VALUE_ESCAPE
 
     def bound_value(self) -> Any:
         """
@@ -228,7 +501,38 @@ class FilterAction(QueryAction):
             and not isinstance(value, bool)
         )
 
-    def get_text_clause(self, binder: Optional["SlotBinder"] = None) -> TextClause:
+    def cache_key(self) -> tuple[Any, ...]:
+        """
+        Return the filtered side of the action for template cache keys (see
+        ``templates.action_cache_key``): the field path and the table alias of
+        its joined relation.
+
+        :return: hashable key of the filtered side
+        :rtype: tuple[Any, ...]
+        """
+        return (self.query_str, self.table_prefix)
+
+    def slot_params(self, slot: str) -> dict[str, Any]:
+        """
+        Return the values the action binds in a template, keyed like the
+        parameters ``get_text_clause`` names for ``slot``::
+
+            filter(name="a")  # -> {"ormar_p0": "a"}
+            filter(score__lt=F("limit") + 1)  # -> {"ormar_p0_0": 1}
+            filter(name=None)  # -> {}
+
+        :param slot: slot name of the action
+        :type slot: str
+        :return: values by bind parameter name
+        :rtype: dict[str, Any]
+        """
+        if not self.binds_slot():
+            return {}
+        return expression_params(value=self.bound_value(), slot=slot)
+
+    def get_text_clause(
+        self, binder: Optional["SlotBinder"] = None, inserted: Any = None
+    ) -> TextClause:
         """
         Escapes characters if it's required.
         Substitutes values of the models if value is a ormar Model with its pk value.
@@ -237,28 +541,288 @@ class FilterAction(QueryAction):
         :param binder: names the bound value for statement templates
             (``= :ormar_p0`` instead of an anonymous parameter), if given
         :type binder: Optional[SlotBinder]
+        :param inserted: columns of the inserted row of an upsert, read by
+            ``Inserted`` fields of a ``When`` condition
+        :type inserted: Any
         :return: complied and escaped clause
         :rtype: sqlalchemy.sql.elements.TextClause
         """
         value = self.bound_value()
-        op_attr = FILTER_OPERATORS[self.operator]
-        if self.operator == "isnull":
-            op_attr = "is_" if value else "isnot"
-            filter_value = None
-        elif isinstance(value, Expression):
+        filter_value = value
+        if isinstance(value, Expression):
             filter_value = expression_clause(
                 node=value,
                 columns=self.expression_columns,
                 slot=binder.slots[id(self)] if binder is not None else None,
+                inserted=inserted,
+                reference_type=self.aliased_column.type,
             )
+            filter_value = like_value_clause(value=filter_value, operator=self.operator)
+        elif binder is not None and self.binds_slot():
+            filter_value = binder.bind(action=self, value=value)
+        return comparison_clause(
+            left=self.aliased_column,
+            operator=self.operator,
+            value=filter_value,
+            escape=self.escape_character(),
+        )
+
+
+class ExpressionFilterAction(FilterAction):
+    """
+    Filter whose filtered side is an expression instead of a field, created
+    by the comparisons of ``Comparable``::
+
+        filter(Func("lower", F("album__name")) == "malibu")
+        # -> WHERE lower(albums.name) = :ormar_p0_0
+
+    The fields the expression reads are joined like the fields of an
+    expression value. In templates the literals of both sides share the
+    ``{slot}_{k}`` names, the filtered side first.
+    """
+
+    def __init__(
+        self,
+        lhs: Expression,
+        operator: str,
+        value: Any,
+        model_cls: type["Model"],
+        upsert: bool = False,
+    ) -> None:
+        """
+        :param lhs: filtered expression
+        :type lhs: Expression
+        :param operator: filter operator
+        :type operator: str
+        :param value: compared value, a literal or an expression
+        :type value: Any
+        :param model_cls: queried model
+        :type model_cls: type[Model]
+        :param upsert: the filter is a ``When`` condition in ``update_values``
+            of an upsert, where expressions may read ``Inserted`` fields
+        :type upsert: bool
+        :raises QueryDefinitionError: if the expression reads a relation or a
+            missing field, or an expression value is used with ``in`` or
+            ``isnull``
+        """
+        super().__init__(
+            filter_str=operator, value=value, model_cls=model_cls, upsert=upsert
+        )
+        self.lhs, self.lhs_columns = resolve_expression(
+            node=lhs._node(),
+            model=model_cls,
+            upsert=upsert,
+            first_branch=numbered_nodes(node=self.filter_value),
+        )
+
+    def _split_value_into_parts(self, query_str: str) -> None:
+        """
+        The action filters no field, its query string is the operator only.
+
+        :param query_str: filter operator
+        :type query_str: str
+        """
+        self.operator = query_str
+
+    def _determine_filter_target_table(self) -> None:
+        """The action has no own relation path, its fields resolve their own."""
+
+    def path_actions(self) -> list[QueryAction]:
+        """
+        :return: the fields both sides read, each resolving one relation path
+            to a joined table
+        :rtype: list[QueryAction]
+        """
+        return [
+            *expression_paths(node=self.lhs, columns=self.lhs_columns),
+            *self.value_paths(),
+        ]
+
+    def fields_read(self) -> list[str]:
+        """
+        :return: the model's own fields both sides read by ``F``
+        :rtype: list[str]
+        """
+        return fields_read(node=self.lhs) + fields_read(node=self.filter_value)
+
+    def update_select_related(self, select_related: list[str]) -> list[str]:
+        """
+        Add the joins of the fields both sides read.
+
+        :param select_related: list of relation join strings
+        :type select_related: list[str]
+        :return: list of relation joins with implied joins from filter added
+        :rtype: list[str]
+        """
+        return join_paths(select_related=select_related, paths=self.path_actions())
+
+    def cache_key(self) -> tuple[Any, ...]:
+        """
+        :return: the shape of the filtered expression (see ``expression_key``)
+            and, for a ``Case`` whose values are all None compared by ``in``,
+            the type of the first listed value that is not None, which it is
+            cast to (see
+            ``null_case_type``)
+        :rtype: tuple[Any, ...]
+        """
+        key = ("lhs", expression_key(node=self.lhs))
+        if is_null_case(node=self.lhs) and self.operator == "in":
+            return (*key, type(self.first_compared_value()))
+        return key
+
+    def first_compared_value(self) -> Any:
+        """
+        :return: the compared literal, for ``in`` the first listed one that is
+            not None, None if there is none
+        :rtype: Any
+        """
+        value = self.bound_value()
+        listed = value if self.operator == "in" else [value]
+        return next((item for item in listed if item is not None), None)
+
+    def value_type(self, lhs_type: Any) -> Any:
+        """
+        Return the type a literal value is bound with: the type of the
+        filtered expression, unless that type comes from a ``Func`` without
+        ``type_``, whose result type is only guessed from its first argument
+        (``Func("upper", F("uid")) == "AB"`` and
+        ``Coalesce(Func("upper", F("uid")), F("name")) == "AB"`` bind a
+        string, not a UUID). The type comes from the left operand of
+        arithmetic and the first expression argument of ``Greatest``,
+        ``Least`` and ``Coalesce``.
+
+        :param lhs_type: SQL type of the filtered expression
+        :type lhs_type: Any
+        :return: type to compare the value to, None for the value's own type
+        :rtype: Any
+        """
+        node: Any = self.lhs
+        while isinstance(node, (Combined, Function)) and not isinstance(node, Func):
+            node = (
+                node._left
+                if isinstance(node, Combined)
+                else next(
+                    argument
+                    for argument in node._arguments
+                    if isinstance(argument, Expression)
+                )
+            )
+        if isinstance(node, Func) and node._type is None:
+            return None
+        return lhs_type
+
+    def slot_params(self, slot: str) -> dict[str, Any]:
+        """
+        Return the literals of the filtered expression, then the value or the
+        literals of an expression value, named in the order
+        ``get_text_clause`` builds them, and the values of the ``When``
+        conditions of both sides.
+
+        :param slot: slot name of the action
+        :type slot: str
+        :return: values by bind parameter name
+        :rtype: dict[str, Any]
+        """
+        literals = expression_literals(node=self.lhs)
+        value = self.bound_value()
+        if isinstance(value, Expression):
+            literals += expression_literals(node=value)
+        elif self.binds_slot():
+            literals.append(value)
+        return {
+            **slot_literals(literals=literals, slot=slot),
+            **condition_params(node=self.lhs, slot=slot),
+            **condition_params(node=value, slot=slot),
+        }
+
+    def null_case_type(self, inserted: Any) -> Any:
+        """
+        Return the type a filtered ``Case`` whose values are all None is cast
+        to, as PostgreSQL reads an untyped ``NULL`` as text: the type of the
+        compared value, None when compared with None or by ``isnull``.
+
+        :param inserted: columns of the inserted row of an upsert
+        :type inserted: Any
+        :raises QueryDefinitionError: if the type of the compared value is not
+            known
+        :return: type of the compared value
+        :rtype: Any
+        """
+        value = self.bound_value()
+        if isinstance(value, Expression):
+            value_type = expression_clause(
+                node=value,
+                columns=self.expression_columns,
+                slot=None,
+                inserted=inserted,
+            ).type
         else:
-            filter_value = value
-            if binder is not None and self.binds_slot():
-                filter_value = binder.bind(action=self, value=value)
-        clause = getattr(self.aliased_column, op_attr)(filter_value)
-        if self.has_escaped_character:
-            clause.modifiers["escape"] = "\\"
-        return clause
+            compared = self.first_compared_value()
+            if self.operator == "isnull" or compared is None:
+                return None
+            value_type = sqlalchemy.literal(value=compared).type
+        if isinstance(value_type, NullType):
+            raise QueryDefinitionError(
+                "A Case() whose values are all None is compared with a value of "
+                "unknown type: give a branch a value of the compared type"
+            )
+        return value_type
+
+    def get_text_clause(
+        self, binder: Optional["SlotBinder"] = None, inserted: Any = None
+    ) -> TextClause:
+        """
+        Build the filtered expression and the value with one counter of
+        literals, then compare them.
+
+        :param binder: names the bound literals for statement templates, if
+            given
+        :type binder: Optional[SlotBinder]
+        :param inserted: columns of the inserted row of an upsert, read by
+            ``Inserted`` fields of a ``When`` condition
+        :type inserted: Any
+        :return: the condition
+        :rtype: TextClause
+        """
+        slot = binder.slots[id(self)] if binder is not None else None
+        index = itertools.count()
+        lhs_clause = expression_clause(
+            node=self.lhs,
+            columns=self.lhs_columns,
+            slot=slot,
+            index=index,
+            inserted=inserted,
+            reference_type=(
+                self.null_case_type(inserted=inserted)
+                if is_null_case(node=self.lhs)
+                else None
+            ),
+        )
+        value = self.bound_value()
+        filter_value = value
+        if isinstance(value, Expression):
+            filter_value = expression_clause(
+                node=value,
+                columns=self.expression_columns,
+                slot=slot,
+                index=index,
+                inserted=inserted,
+                reference_type=lhs_clause.type,
+            )
+            filter_value = like_value_clause(value=filter_value, operator=self.operator)
+        elif self.binds_slot():
+            filter_value = comparison_bind(
+                key=f"{slot}_{next(index)}" if slot is not None else None,
+                value=value,
+                operator=self.operator,
+                compared_type=self.value_type(lhs_type=lhs_clause.type),
+            )
+        return comparison_clause(
+            left=lhs_clause,
+            operator=self.operator,
+            value=filter_value,
+            escape=self.escape_character(),
+        )
 
 
 class KeyInFilterAction(FilterAction):
@@ -330,10 +894,14 @@ class KeyInFilterAction(FilterAction):
         )
         return [self.aliased_table.c[name] for name in names]
 
-    def get_text_clause(self, binder: Optional["SlotBinder"] = None) -> TextClause:
+    def get_text_clause(
+        self, binder: Optional["SlotBinder"] = None, inserted: Any = None
+    ) -> TextClause:
         """
         :param binder: names the bound values for statement templates, if given
         :type binder: Optional[SlotBinder]
+        :param inserted: columns of the inserted row of an upsert (unused)
+        :type inserted: Any
         :return: row-value ``IN`` over the key columns
         :rtype: TextClause
         """
@@ -365,11 +933,15 @@ class KeyNullFilterAction(KeyInFilterAction):
         """
         return "isnull"
 
-    def get_text_clause(self, binder: Optional["SlotBinder"] = None) -> TextClause:
+    def get_text_clause(
+        self, binder: Optional["SlotBinder"] = None, inserted: Any = None
+    ) -> TextClause:
         """
         :param binder: slot binder of a statement template (unused, nothing is
             bound)
         :type binder: Optional[SlotBinder]
+        :param inserted: columns of the inserted row of an upsert (unused)
+        :type inserted: Any
         :return: the null checks of the key columns
         :rtype: TextClause
         """

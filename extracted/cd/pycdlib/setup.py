@@ -4,7 +4,7 @@ from distutils.command.sdist import sdist as _sdist
 import subprocess
 import time
 
-VERSION='1.22.0'
+VERSION='1.23.0'
 RELEASE='1'
 
 class sdist(_sdist):
@@ -54,6 +54,7 @@ setuptools.setup(name='pycdlib',
                               'Programming Language :: Python :: 3.12',
                               'Programming Language :: Python :: 3.13',
                               'Programming Language :: Python :: 3.14',
+                              'Programming Language :: Python :: 3.15',
                  ],
                  keywords='iso9660 iso ecma119 rockridge joliet eltorito udf',
                  packages=['pycdlib'],

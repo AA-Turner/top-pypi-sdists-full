@@ -30,7 +30,7 @@ from pydantic_core import to_jsonable_python
 
 class CustomerKeyStatus(BaseModel):
     """
-    Customer-held key of the account or organization. Any answer that holds values locked with this key also lists their data keys in `customerKeyWraps`; an operation that needs locked data answers `428 key_required`. See https://docs.boat.dev/security/customer-held-keys
+    Customer-held key of the account or organization. Any answer that holds values locked with this key also lists their data keys in `customerKeyWraps`. An operation on a sandbox that no key owns answers `428 key_required` when it needs locked data. A sandbox the key owns waits for its data keys, sealed to it by your client. See https://docs.boat.dev/security/customer-held-keys/api
     """ # noqa: E501
     enabled: StrictBool
     scope: Optional[StrictStr] = None

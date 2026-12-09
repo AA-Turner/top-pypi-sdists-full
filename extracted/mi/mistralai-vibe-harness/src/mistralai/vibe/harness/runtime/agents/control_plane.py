@@ -172,6 +172,9 @@ class SessionLoss(RuntimeModel):
 SESSION_NOT_FOUND = "session_not_found"
 SESSION_IN_USE = "session_in_use"
 SESSION_UNREADABLE = "session_unreadable"
+# Refines ``SESSION_UNREADABLE``: a newer build saved the Session in a version this build does not
+# read. Nothing is wrong with it, and a build that reads that version opens it.
+STORE_REQUIRES_NEWER_READER = "store_requires_newer_reader"
 CHILD_SESSION_REQUIRES_PARENT = "child_session_requires_parent"
 SESSION_CONFIG_MISMATCH = "session_config_mismatch"
 SESSION_RELOAD_FAILED = "session_reload_failed"

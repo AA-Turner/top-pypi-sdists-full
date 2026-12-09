@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: sphinx-lint
-Version: 1.0.2
+Version: 1.1.0
 Summary: Check for stylistic and formal issues in .rst and .py files included in the documentation.
 Project-URL: Changelog, https://github.com/sphinx-contrib/sphinx-lint/releases
 Project-URL: Repository, https://github.com/sphinx-contrib/sphinx-lint
@@ -11,17 +11,19 @@ Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Natural Language :: English
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Programming Language :: Python :: 3.16
 Classifier: Topic :: Documentation :: Sphinx
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Requires-Dist: polib
 Requires-Dist: regex
 Provides-Extra: tests
 Requires-Dist: pytest; extra == 'tests'
+Requires-Dist: pytest-codspeed; extra == 'tests'
 Requires-Dist: pytest-cov; extra == 'tests'
 Description-Content-Type: text/markdown
 
@@ -71,6 +73,38 @@ We recommend using a configuration like this:
 ```
 
 
+### Selecting checks
+
+Most checks are enabled by default. The following checks are available but disabled by default:
+
+| Check | Description |
+| --- | --- |
+| `default-role` | Reports default roles, such as `` `print` ``, which many projects allow. |
+| `leaked-markup` | Checks built HTML files for leaked reStructuredText markup. |
+| `line-too-long` | Reports lines longer than 80 characters by default; use `--max-line-length` to change the limit. |
+| `triple-backticks` | Reports triple backticks, such as `` ```text``` ``, which are valid but uncommon reStructuredText. |
+
+Use `--enable` to opt into one or more checks:
+
+```sh
+sphinx-lint --enable=default-role docs
+sphinx-lint --enable=default-role,line-too-long docs
+sphinx-lint --enable=all docs
+```
+
+In a pre-commit configuration, pass the option using `args`:
+
+```yaml
+  - repo: https://github.com/sphinx-contrib/sphinx-lint
+    rev: LATEST_SPHINXLINT_RELEASE_TAG
+    hooks:
+      - id: sphinx-lint
+        args: [--enable=default-role]
+```
+
+Run `sphinx-lint --list` to see every available check and whether it is enabled. You can combine `--list` with `--enable` and `--disable` to preview the resulting selection.
+
+
 ## Known issues
 
 Currently Sphinx Lint can't work with tables, there's no understanding
@@ -91,6 +125,47 @@ To avoid false positives, some rules are skipped if we're in a table.
 
 
 ## Contributing
+
+### Running the tests
+
+From the repository root, run the test suite with [tox](https://tox.wiki/en/stable/installation.html).
+Tox creates a virtual environment and installs Sphinx Lint with its test dependencies:
+
+```sh
+tox -e py
+```
+
+To run one test function, pass its pytest node ID after `--`. For example, this
+runs the checks for fixtures that should produce diagnostics:
+
+```sh
+tox -e py -- tests/test_sphinxlint.py::test_sphinxlint_shall_not_pass
+```
+
+### Adding a checker fixture
+
+Put a small example in `tests/fixtures/xpass/` if all checkers should accept it,
+or in `tests/fixtures/xfail/` if a checker should flag it. The tests pick up
+new files in both directories automatically and enable all checkers.
+
+For an `xfail` fixture, include one `.. expect: ` comment per expected diagnostic.
+For example, run the checker against the dangling-hyphen fixture:
+
+```sh
+tox exec -e py -- sphinx-lint --enable all tests/fixtures/xfail/dangling-hyphen.rst
+```
+
+Compare the output with the comment in that fixture:
+
+```rst
+.. expect: Line ends with dangling hyphen (dangling-hyphen)
+```
+
+After the local tests pass, you can check for false positives in other projects'
+documentation. Run `sh download-more-tests.sh` to fetch the optional fixtures,
+then `tox -e py -- tests/test_xpass_friends.py` to lint them.
+
+### Checking reStructuredText syntax
 
 A quick way to test if some syntax is valid from a pure
 reStructuredText point of view, one case use `docutils`'s `pseudoxml`

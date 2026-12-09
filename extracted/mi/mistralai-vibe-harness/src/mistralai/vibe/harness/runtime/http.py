@@ -2,6 +2,7 @@
 
 import hashlib
 import ipaddress
+import math
 import os
 import socket
 import ssl
@@ -9,6 +10,8 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from functools import cache, lru_cache
 from types import ModuleType
 from typing import Any
@@ -63,6 +66,30 @@ class _BuildSslContext:
 
 
 build_ssl_context = _BuildSslContext()
+
+
+def parse_retry_after(
+    value: str | None, *, now: Callable[[], datetime] = lambda: datetime.now(UTC)
+) -> float | None:
+    """The seconds a ``Retry-After`` value asks to wait, or None when it is absent or unreadable.
+
+    The value holds either delay-seconds or an HTTP-date (RFC 9110, section 10.2.3).
+    """
+    if value is None:
+        return None
+    try:
+        delay = float(value)
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(value)
+        except (ValueError, OverflowError):
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        delay = max(0.0, (retry_at - now()).total_seconds())
+    if not math.isfinite(delay) or delay < 0:
+        return None
+    return delay
 
 
 def clear_ssl_context_cache() -> None:

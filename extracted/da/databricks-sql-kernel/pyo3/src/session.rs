@@ -20,16 +20,20 @@
 //! they `block_on` the same pool without keeping the `Session`
 //! pyclass alive longer than the user keeps a reference.
 
-use crate::auth::{build_auth_config, OAuthParams};
+use crate::auth::{build_auth_config, build_external_auth_config, OAuthParams, ProviderLink};
 use crate::executed_async::ExecutedAsyncStatement;
 use crate::metadata::Metadata;
 use crate::runtime::KernelRuntime;
 use crate::statement::Statement;
-use databricks_sql_kernel::{GeospatialResultRepresentation, Session as KSession};
+use databricks_sql_kernel::config::{port_from_value, PortValue};
+use databricks_sql_kernel::{
+    ConnectionConfig, GeospatialResultRepresentation, Session as KSession,
+};
 use pyo3::prelude::*;
+use pyo3::types::{PyBool, PyInt};
+use pyo3::{PyTraverseError, PyVisit};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::runtime::Builder;
 
 /// Python-facing session handle.
 ///
@@ -45,6 +49,9 @@ pub(crate) struct Session {
     /// `None` after `close()`. Methods return a clean Python error
     /// rather than panicking on a closed session.
     inner: Option<SessionInner>,
+    /// `auth_type="external"` only: the GC-visible link to the
+    /// `header_provider` callable, cloned into every child handle.
+    header_provider: ProviderLink,
 }
 
 pub(crate) struct SessionInner {
@@ -141,6 +148,34 @@ fn build_telemetry_config(
         telemetry.circuit_breaker_timeout = std::time::Duration::from_millis(v);
     }
     Ok(telemetry)
+}
+
+/// Validate the optional `port` argument with the kernel's [`port_from_value`],
+/// which holds the rules. Only Python's types are mapped here: `None` is unset,
+/// an `int` is an integer, and anything else (including `bool`, an `int`
+/// subclass) is unsupported. A bad port raises `ValueError`, like this
+/// binding's other argument checks, with the kernel's message.
+fn parse_port(port: Option<Bound<'_, PyAny>>) -> PyResult<u16> {
+    let value = port.filter(|obj| !obj.is_none()).map(|obj| {
+        if obj.is_instance_of::<PyBool>() || !obj.is_instance_of::<PyInt>() {
+            PortValue::Unsupported
+        } else {
+            obj.extract::<i64>()
+                .map_or(PortValue::Unsupported, PortValue::Integer)
+        }
+    });
+    port_from_value(value).map_err(|err| pyo3::exceptions::PyValueError::new_err(err.message))
+}
+
+/// Build the kernel connection from `host`, `http_path` and the validated
+/// port. Port `0` leaves the host unchanged; a bad host/port combination is
+/// the kernel's `InvalidArgument`.
+fn connection_config(
+    host: String,
+    http_path: &str,
+    port: u16,
+) -> Result<ConnectionConfig, databricks_sql_kernel::Error> {
+    ConnectionConfig::from_http_path(host, http_path)?.with_port(port)
 }
 
 fn geospatial_result_representation(enabled: bool) -> GeospatialResultRepresentation {
@@ -280,6 +315,16 @@ impl Session {
     /// fully-qualified (`https://...`). `http_path` is the SQL
     /// endpoint path.
     ///
+    /// `port` is an optional connection port (`int`, `0..=65535`, default
+    /// `None`). A non-default port is folded into the host by the kernel,
+    /// so the connection goes to `host:port`. Port `0` and the scheme
+    /// default (443 for `https`, 80 for `http`) change nothing. The host
+    /// must not carry credentials, a path, a query, or a fragment, and an
+    /// IPv6 address needs brackets. A non-default port already in `host`
+    /// wins over `port`, and the kernel logs a warning when they differ. A
+    /// bad host/port combination raises `KernelError` (`InvalidArgument`). A
+    /// value outside `0..=65535`, or a non-int, raises `ValueError`.
+    ///
     /// Auth: pass `auth_type` plus the matching credentials.
     ///
     /// - `"pat"` (or omit `auth_type` and pass `access_token`):
@@ -290,6 +335,11 @@ impl Session {
     /// - `"oauth-u2m"`: browser authorization-code + PKCE flow
     ///   (optional `client_id`, `redirect_ports`, `oauth_scopes`,
     ///   `token_url`, `oauth_callback_timeout_secs`).
+    ///
+    /// - `"external"`: `header_provider`, a callable returning the request
+    ///   headers (`dict[str, str]`, usually `{"Authorization": ...}`). It is
+    ///   called once per authenticated request with no kernel caching, and
+    ///   the kernel's token-federation exchange does not run for it.
     ///
     /// OAuth is kernel-owned: the kernel acquires and transparently
     /// refreshes tokens itself.
@@ -351,8 +401,10 @@ impl Session {
         host,
         http_path,
         *,
+        port=None,
         auth_type=None,
         access_token=None,
+        header_provider=None,
         client_id=None,
         client_secret=None,
         oauth_scopes=None,
@@ -416,8 +468,10 @@ impl Session {
         py: Python<'_>,
         host: String,
         http_path: String,
+        port: Option<Bound<'_, PyAny>>,
         auth_type: Option<String>,
         access_token: Option<String>,
+        header_provider: Option<Py<PyAny>>,
         client_id: Option<String>,
         client_secret: Option<String>,
         oauth_scopes: Option<Vec<String>>,
@@ -478,6 +532,9 @@ impl Session {
         telemetry_circuit_breaker_threshold: Option<u32>,
         telemetry_circuit_breaker_timeout_ms: Option<u64>,
     ) -> PyResult<Self> {
+        // Range/type check first: a bad port is a plain argument error and
+        // never reaches the kernel.
+        let port = parse_port(port)?;
         // Resolve auth_type. Explicit `auth_type` always wins. When
         // omitted, default to "pat" if `access_token` was passed
         // (back-compat for existing PAT callers). A bare
@@ -501,6 +558,46 @@ impl Session {
                 ));
             }
         };
+        if resolved_auth_type == "external" {
+            let conflicts = [
+                ("access_token", access_token.is_some()),
+                ("client_id", client_id.is_some()),
+                ("client_secret", client_secret.is_some()),
+                ("oauth_scopes", oauth_scopes.is_some()),
+                ("token_url", token_url.is_some()),
+                ("redirect_ports", redirect_ports.is_some()),
+                (
+                    "oauth_callback_timeout_secs",
+                    oauth_callback_timeout_secs.is_some(),
+                ),
+                ("jwt_key_file", jwt_key_file.is_some()),
+                ("jwt_kid", jwt_kid.is_some()),
+                ("jwt_passphrase", jwt_passphrase.is_some()),
+                ("jwt_algorithm", jwt_algorithm.is_some()),
+                (
+                    "identity_federation_client_id",
+                    identity_federation_client_id.is_some(),
+                ),
+                ("azure_client_id", azure_client_id.is_some()),
+                ("azure_client_secret", azure_client_secret.is_some()),
+                ("azure_tenant_id", azure_tenant_id.is_some()),
+                (
+                    "azure_workspace_resource_id",
+                    azure_workspace_resource_id.is_some(),
+                ),
+                ("token_cache_enabled", token_cache_enabled.is_some()),
+                ("token_cache_passphrase", token_cache_passphrase.is_some()),
+            ]
+            .into_iter()
+            .filter_map(|(name, present)| present.then_some(name))
+            .collect::<Vec<_>>();
+            if !conflicts.is_empty() {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "auth_type='external' cannot be combined with {}",
+                    conflicts.join(", ")
+                )));
+            }
+        }
         let oauth = OAuthParams {
             client_id,
             client_secret,
@@ -520,7 +617,18 @@ impl Session {
             token_cache_enabled,
             token_cache_passphrase,
         };
-        let auth_config = build_auth_config(&resolved_auth_type, access_token, oauth)?;
+        let (auth_config, header_provider) = match (resolved_auth_type.as_str(), header_provider) {
+            ("external", provider) => build_external_auth_config(provider)?,
+            (_, Some(_)) => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "header_provider requires auth_type='external'",
+                ))
+            }
+            (_, None) => (
+                build_auth_config(&resolved_auth_type, access_token, oauth)?,
+                ProviderLink::default(),
+            ),
+        };
 
         // Build a TLS config only when the caller relaxed or extended
         // the secure default — otherwise leave the builder on its
@@ -603,20 +711,8 @@ impl Session {
             None
         };
 
-        // One tokio runtime per session. Multi-thread so CloudFetch
-        // chunk downloads can overlap with the main poll loop. Worker
-        // count left to tokio's default (logical CPU count).
-        let runtime = Arc::new(KernelRuntime::new(
-            Builder::new_multi_thread()
-                .enable_all()
-                .thread_name("dbx-sql-kernel")
-                .build()
-                .map_err(|e| {
-                    pyo3::exceptions::PyRuntimeError::new_err(format!(
-                        "failed to build tokio runtime: {e}"
-                    ))
-                })?,
-        ));
+        // One tokio runtime per session.
+        let runtime = Arc::new(KernelRuntime::build()?);
 
         // `Session::open` is async and grabs the current tokio handle.
         // Drive it on the runtime; the macro detaches the GIL for the
@@ -628,7 +724,7 @@ impl Session {
         let rt = runtime.clone();
         let session = run_kernel!(py, rt, async {
             let mut builder = KSession::builder()
-                .http_path(host, http_path)
+                .connection(connection_config(host, &http_path, port)?)
                 .auth(auth_config);
             if let Some(tls) = tls_config {
                 builder = builder.tls(tls);
@@ -667,7 +763,16 @@ impl Session {
 
         Ok(Self {
             inner: Some(SessionInner { session, runtime }),
+            header_provider,
         })
+    }
+
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.header_provider.traverse(&visit)
+    }
+
+    fn __clear__(&mut self) {
+        self.header_provider.clear();
     }
 
     /// Server-issued session id.
@@ -678,19 +783,21 @@ impl Session {
     }
 
     /// Build a new `Statement` bound to this session.
-    fn statement(&self) -> PyResult<Statement> {
+    fn statement(&self, py: Python<'_>) -> PyResult<Statement> {
         let inner = alive!(self, "Session");
         let kstmt = inner.session.statement();
-        Ok(Statement::new(kstmt, inner.runtime.clone()))
+        let provider = self.header_provider.clone_ref(py);
+        Ok(Statement::new(kstmt, inner.runtime.clone(), provider))
     }
 
     /// Metadata operations bound to this session (flat per-method,
     /// ODBC-shaped). Returns a fresh `Metadata` handle on every call;
     /// the handle is cheap to construct and throw away.
-    fn metadata(&self) -> PyResult<Metadata> {
+    fn metadata(&self, py: Python<'_>) -> PyResult<Metadata> {
         let inner = alive!(self, "Session");
         let kmeta = inner.session.metadata();
-        Ok(Metadata::new(kmeta, inner.runtime.clone()))
+        let provider = self.header_provider.clone_ref(py);
+        Ok(Metadata::new(kmeta, inner.runtime.clone(), provider))
     }
 
     /// Re-attach to an already-submitted server statement by its id,
@@ -721,7 +828,8 @@ impl Session {
             runtime,
             inner.session.attach_async_statement(statement_id)
         )?;
-        Ok(ExecutedAsyncStatement::new(exec, runtime))
+        let provider = self.header_provider.clone_ref(py);
+        Ok(ExecutedAsyncStatement::new(exec, runtime, provider))
     }
 
     /// Explicitly close the session. Idempotent. Subsequent calls on

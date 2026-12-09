@@ -28,22 +28,25 @@ _LOOKED_UP: dict[tuple[str, str], float] = {}
 #: (queue, key) the server last answered has no run (404), as against not answering: a refused create's writes go
 #: aside only once Probe says its run does not exist (a create out of 5xx retries may have landed).
 _ANSWERED_NO_RUN: set[tuple[str, str]] = set()
-#: queue -> {failed/ file name: (its mtime_ns, run_ref, is a create, last_error, the run it waits for)}: each letter
+#: queue -> {failed/ file name: (its inode, run_ref, is a create, last_error, the run it waits for)}: each letter
 #: is read once (again only once rewritten), not once per later write (R2-H2: a rescan per write was O(n^2), 0.61 s a
-#: scan at 5,000 letters).
+#: scan at 5,000 letters). The inode comes with the directory listing (no `stat`: 16.5 ms a lookup at 5,000 letters,
+#: L-d) and changes on every atomic rewrite.
 _LETTERS_READ: dict[str, dict[str, tuple[int, str, bool, str, str | None]]] = {}
 #: Where a refused deferred run's writes say why.
 NEVER_CREATED = "was never created: its create was refused"
 
 
 class RunNeverCreated(errors.ValidationError):
-    """A write (or a child's create) set aside because the run it needs was refused: ``waits_for_run`` names that
-    run's `local:` ref, which the drain stamps on the letter (`WAITS_FOR_RUN_KEY`) so that run's landing brings it
-    back (`deliver_create`)."""
+    """A write (or a child's create) set aside because what it needs was refused or discarded: a deferred run
+    (``waits_for_run`` its `local:` ref), or a queued project, experiment or manifest (`op:<op id>`, `ops/awaited.py`).
+    The drain stamps the ref on the letter (`WAITS_FOR_RUN_KEY`) so its landing brings it back; ``is_discarded``
+    (a person dropped it) sets the letter aside for good (`CREATE_DISCARDED_KEY`)."""
 
-    def __init__(self, message: str, waits_for_run: str):
+    def __init__(self, message: str, waits_for_run: str, *, is_discarded: bool = False):
         super().__init__(message, status=422)
         self.waits_for_run = waits_for_run
+        self.is_create_discarded = is_discarded
 #: A deferred run's whole ref, `local:<creation_key>` (uuid4 hex), in a field that names a run.
 _LOCAL_RUN_REF = re.compile(r"local:[0-9a-f]{32}")
 
@@ -51,13 +54,26 @@ _LOCAL_RUN_REF = re.compile(r"local:[0-9a-f]{32}")
 def bind_local_refs(journal: Journal, op: dict, client: Client | None = None) -> None:
     """Rewrite ``local:<key>`` to the run's server id in the op's path, body and upload
     anchor. ``run_ref`` keeps the key (the run's lane identity). With ``client``, a key this
-    outbox queue has no id for is asked of the server (another node's queue made the run)."""
+    outbox queue has no id for is asked of the server (another node's queue made the run); a
+    run token may not ask, so it takes the id recorded beside this outbox's credential queues, and only its own
+    run's (another launch's writes in root wait for that launch's token holder)."""
+    from probe.sdk.settings.settings import RUN_TOKEN_PREFIX
+
     ref = str(op.get("run_ref") or "")
     key = ref[len(LOCAL_PREFIX) :]
     entry = read_mapping(journal.dir).get(key)
     is_outbox = read_manifest(journal.dir) is None  # the outbox itself (T9.8), not a `probe sync` folder
     if (not entry or not entry.get("id")) and is_outbox:
-        if client is not None:
+        if client is not None and str(client.settings.token or "").startswith(RUN_TOKEN_PREFIX):
+            # A Ray worker's (E9): `take_run_token` recorded the id beside its token's queue, never root's (that
+            # would re-bind tokenless workers' handles, #6859 R5-M3); the creation-key route 404s a run token. Only
+            # this token's own run: another launch's id is refused as a foreign run and dead-lettered (R6-H1), so
+            # that launch's writes wait in root for its own token holder.
+            own = client.settings.get_bearer_run_id()
+            entry = next((found for queue in credential_queue_dirs(journal.outbox_root)
+                          if (found := read_mapping(queue).get(key)) and found.get("id") and found["id"] == own),
+                         None)
+        elif client is not None:
             entry = _fetch_created_run(journal, client, key)
         if not entry or not entry.get("id"):
             _raise_if_create_refused(journal, client, ref, "This write is set aside with it")
@@ -83,12 +99,19 @@ def _raise_if_create_refused(journal: Journal, client: Client | None, ref: str, 
     asking the server each time; `deliver_create` requeues it once the create lands. Only once Probe answered that
     no run has its key (`_fetch_created_run`, asked first): a create out of 5xx retries may have landed. Outbox
     only: a `probe sync` folder keeps its writes, since `--project` refiles its create."""
-    cause = _find_refused_create(journal, ref)
+    is_discarded = bool((read_mapping(journal.dir).get(ref[len(LOCAL_PREFIX) :]) or {}).get("discarded"))
+    cause = DISCARDED_CAUSE if is_discarded else _find_refused_create(journal, ref)
     if cause is None:
         return
     if client is not None and (str(journal.dir), ref[len(LOCAL_PREFIX) :]) not in _ANSWERED_NO_RUN:
         return  # Probe has not said the run does not exist: the caller waits
-    raise RunNeverCreated(f"run {ref} {NEVER_CREATED} ({cause}). {what}.", ref)
+    never = DISCARDED if is_discarded else NEVER_CREATED
+    raise RunNeverCreated(f"run {ref} {never} ({cause}). {what}.", ref, is_discarded=is_discarded)
+
+
+#: Where a write whose run's create a person discarded says why (L-f): set aside for good, not waiting.
+DISCARDED = "was never created: its create was discarded"
+DISCARDED_CAUSE = "`probe outbox discard`"
 
 
 def _find_refused_create(journal: Journal, ref: str) -> str | None:
@@ -103,8 +126,9 @@ def _move_back_letters_waiting_for(journal: Journal, ref: str) -> None:
     to the queue now, in order, whatever run it is for: its own writes, a child's create (whose landing then brings
     its own writes), a write naming it. Not at auto-retry's backoff (up to 24 h). Best effort: the create landed."""
     try:
-        if read_manifest(journal.dir) is None and any(
-            waits == ref for *_rest, waits in _read_letters(journal).values()
+        if read_manifest(journal.dir) is None and (
+            any(waits == ref for *_rest, waits in _read_letters(journal).values())
+            or any(op.get(WAITS_FOR_RUN_KEY) == ref for _path, op in list_letters_waiting_for_run(journal))
         ):
             journal.retry_failed(waits_for_run=ref)
     except OSError:
@@ -112,11 +136,11 @@ def _move_back_letters_waiting_for(journal: Journal, ref: str) -> None:
 
 
 def _read_letters(journal: Journal) -> dict[str, tuple[int, str, bool, str, str | None]]:
-    """failed/'s letters as (mtime_ns, run_ref, is a create, last_error, waits for run), reading only those not read
+    """failed/'s letters as (inode, run_ref, is a create, last_error, waits for run), reading only those not read
     as they are now: a name gone (retried, discarded) is dropped, a new or rewritten one read."""
     try:
         with os.scandir(journal.failed_dir) as entries:
-            stamps = {e.name: e.stat().st_mtime_ns for e in entries if e.name.endswith(".json")}
+            stamps = {e.name: e.inode() for e in entries if e.name.endswith(".json")}
     except OSError:
         return {}
     read = _LETTERS_READ.setdefault(str(journal.dir), {})
@@ -240,6 +264,11 @@ def deliver_create(journal: Journal, client: Client, op: dict, op_path: Path | N
             create["body"] = {**(create.get("body") or {}), "parent_run_id": parent["id"]}
         else:
             create["body"] = _bind_run_fields(journal, client, create.get("body"))
+            # A project or experiment it names whose create was queued first: filed in what that create made, or
+            # waits for it, or is set aside with it (`ops/awaited.py`), never filed in whoever holds the slug now.
+            from ..awaited import bind_awaited
+
+            bind_awaited(journal, op, client, is_run_create=True)
             path = create.get("path") or _home_path(client, create, key, journal, op_id=op.get("op_id"))
         if path == UNFILED_CREATE_PATH:
             raise _no_home(key, journal, op_id=op.get("op_id"))
@@ -281,7 +310,19 @@ def deliver_create(journal: Journal, client: Client, op: dict, op_path: Path | N
         # The ref the child was opened under, for its own later writes (a fork's `fork_of`, `_bind_run_fields`).
         _write_mapping(journal.dir, key, row["id"], via=via, parent={"ref": create["home_of_run"], "id": parent["id"]})
     else:
-        _write_mapping(journal.dir, key, row["id"], via=via)
+        from ..awaited import (HOME_NOTES_KEY, MADE_CREATE_KEY, MADE_EXPERIMENT_KEY, get_taken_experiment_note,
+                               settle_made_create)
+
+        # Its home taken before its project's create was sent (`awaited._take_live_home`): said on its entry.
+        notes = list(create.get(HOME_NOTES_KEY) or [])
+        settled_id = row.get("experiment_id") if create.get(MADE_CREATE_KEY) else None
+        # Made by this run only as its own experiment create answered (`_ensure_made_experiment`, R8-1).
+        is_made = settled_id is not None and str(settled_id) == create.get(MADE_EXPERIMENT_KEY)
+        if settled_id is not None and not is_made:
+            notes.append(get_taken_experiment_note(create.get("experiment")))
+        _write_mapping(journal.dir, key, row["id"], via=via, **({HOME_NOTES_KEY: notes} if notes else {}))
+        if settled_id is not None:
+            settle_made_create(journal, str(create[MADE_CREATE_KEY]), str(settled_id) if is_made else None)
     _move_back_letters_waiting_for(journal, local_ref(key))
     warn_if_stage_not_applied((create.get("body") or {}).get("stage"), row)
     return row
@@ -370,7 +411,11 @@ def _home_path(client: Client, create: dict, key: str, journal: Journal | None =
                 else client.ensure_project(slug, **({"workspace_id": workspace} if workspace else {}))["id"]
             )
         if experiment:
-            if question is not None:
+            from ..awaited import MADE_CREATE_KEY
+
+            if question is not None and create.get(MADE_CREATE_KEY):
+                exp = _ensure_made_experiment(client, create, experiment, question, project_id)
+            elif question is not None:
                 exp = client.ensure_experiment(
                     experiment, create.get("experiment_name"), question=question, project_id=project_id,
                     stage=(create.get("body") or {}).get("stage"),  # a fresh experiment's default stage, as online
@@ -401,6 +446,26 @@ def _home_path(client: Client, create: dict, key: str, journal: Journal | None =
                                "`--experiment <slug>`)."),
             status=422,
         ) from exc
+
+
+def _ensure_made_experiment(client: Client, create: dict, slug: str, question: str, project_id: str | None) -> dict:
+    """The chain's experiment a run that went live into a taken project is filed in (`awaited._take_live_home`).
+    Made by this run only when Probe answers its own create here 2xx: its id is kept on the run's create
+    (`MADE_EXPERIMENT_KEY`, parked with it on a transient), never decided from an earlier read. One that exists, read
+    or won by someone else's create (409), is theirs, and no id is kept (review of #6849 R8-1)."""
+    from ..awaited import MADE_EXPERIMENT_KEY
+
+    kw = {"question": question, "project_id": project_id, "stage": (create.get("body") or {}).get("stage")}
+    found = client.resolve_experiment(slug, project_id=project_id)
+    if found is not None:
+        return found
+    client._guard_creatable("experiment", slug)
+    try:
+        made = client.create_experiment(slug, create.get("experiment_name"), **kw)
+    except errors.ConflictError:
+        return client.ensure_experiment(slug, create.get("experiment_name"), **kw)  # lost a race: adopted, as online
+    create[MADE_EXPERIMENT_KEY] = str(made["id"])
+    return made
 
 
 def _fetch_parent_home(client: Client, create: dict, key: str, journal: Journal) -> tuple[str, dict]:
@@ -520,5 +585,7 @@ def _mark_supersede(client: Client, row: dict, incumbent: str | None, attempt: i
         )
 from probe.sdk.values.stage_key import PLAN_STAGES_FEATURE, warn_if_stage_not_applied, warn_stage_once  # noqa: E402 -- pieces need each other
 from probe.sdk.delivery.offline.offline import CREATE_KINDS, LOCAL_PREFIX, local_ref  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.paths import credential_queue_dirs  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.offline.queue import _write_mapping, read_manifest, read_mapping  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import WAITS_FOR_RUN_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.artifact.storage_handlers.multipart import list_letters_waiting_for_run  # noqa: E402 -- pieces need each other; the front door loads this one first

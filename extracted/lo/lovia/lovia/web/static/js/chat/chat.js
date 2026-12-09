@@ -909,7 +909,7 @@ function noteRemembered(id, text) {
   if (row) setApprovalBadge(row, entry);
 }
 
-/** @param {{ id: string, approved: boolean, cause: 'user' | 'cancel' | 'policy' }} data */
+/** @param {{ id: string, approved: boolean, cause: 'user' | 'cancel' | 'policy', superseded?: boolean }} data */
 function resolveApproval(data) {
   // The server's word: a click's failed send (its response lost after the
   // server acted) must not offer this request again.
@@ -1096,6 +1096,9 @@ function stampRefs(refs) {
 // ---- Mid-run injection: queued user turns awaiting confirmation ----------
 let _queuedTurns = [];   // FIFO of muted user-turn nodes (one per pending inject)
 const _drained = new WeakSet(); // the ones a run's user_injected confirmed
+const _takenBack = new WeakSet(); // the ones a stopped or failed run left unread
+/** @type {WeakMap<HTMLElement, { text: string, attachments: any[] }>} */
+const _steered = new WeakMap(); // what each says, to put back in the queue
 let _pendingResend = []; // { message, attachments, node } that raced a run's end (see runStream)
 
 // True when an assistant turn carries no rendered content yet (just opened, or
@@ -1157,7 +1160,9 @@ function settleApprovals() {
  */
 function takeQueued(token) {
   const i = token ? _queuedTurns.findIndex((n) => n.dataset.injectId === token) : -1;
-  return i >= 0 ? _queuedTurns.splice(i, 1)[0] : undefined;
+  const node = i >= 0 ? _queuedTurns.splice(i, 1)[0] : undefined;
+  placeSendNow();
+  return node;
 }
 
 /**
@@ -1216,6 +1221,61 @@ function addWithdrawButton(node, injectId) {
   btn.innerHTML = icon('x', { size: 13 });
   btn.addEventListener('click', () => withdrawQueued(node));
   bubble.appendChild(btn);
+  placeSendNow();
+}
+
+/** @type {{ btn: HTMLButtonElement, node: HTMLElement } | null} */
+let _sendNow = null;
+
+/**
+ * "Send now" sits under the last waiting steer the server took (the one
+ * with a withdraw ×): it has the run read all of them now, cutting its
+ * current tool calls. Placed again whenever that steer may change; one
+ * still sending stays until its steer is read, refused or withdrawn.
+ */
+function placeSendNow() {
+  const at = _sendNow;
+  if (at?.btn.disabled && at.node.isConnected && _queuedTurns.includes(at.node)) return;
+  let last = null;
+  for (const node of _queuedTurns) {
+    if (node.isConnected && node.querySelector('.lv-withdraw-btn')) last = node;
+  }
+  if (at && at.node === last && !at.btn.disabled) return;
+  at?.btn.remove();
+  _sendNow = null;
+  const bubble = last?.querySelector('.lv-bubble');
+  if (!last || !bubble) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'lv-send-now';
+  btn.textContent = t('composer.sendNow');
+  btn.title = t('composer.sendNowTitle');
+  const entry = { btn, node: last };
+  btn.addEventListener('click', () => void sendNow(entry));
+  bubble.appendChild(btn);
+  _sendNow = entry;
+}
+
+/** @param {{ btn: HTMLButtonElement, node: HTMLElement }} entry */
+async function sendNow(entry) {
+  const { btn, node } = entry;
+  const id = node.dataset.injectId;
+  const runId = shownRunId();
+  if (!id || !runId || !store.sessionId) return;
+  btn.disabled = true;
+  btn.textContent = t('composer.sendingNow');
+  let accepted = false;
+  try {
+    const res = await api.sendNow({ session_id: store.sessionId, run_id: runId, id });
+    accepted = Boolean(res?.accepted);
+  } catch {
+    /* it may not have reached the run: the button comes back */
+  }
+  // Placed anew meanwhile (its steer read, refused, withdrawn): nothing to do.
+  if (_sendNow !== entry || accepted) return;
+  btn.disabled = false;
+  btn.textContent = t('composer.sendNow');
+  placeSendNow();
 }
 
 // Withdraw a queued message: drop its bubble and ask the server to remove it
@@ -1225,6 +1285,7 @@ async function withdrawQueued(node) {
   if (i >= 0) _queuedTurns.splice(i, 1);
   const id = node.dataset.injectId;
   node.remove();
+  placeSendNow();
   if (id) {
     try {
       await api.uninject({ session_id: store.sessionId, id });
@@ -1234,11 +1295,33 @@ async function withdrawQueued(node) {
   }
 }
 
-// Un-mute every still-queued bubble (e.g. an errored run dropped them) so they
-// read as sent rather than stuck pending.
-function flushQueuedTurns() {
-  for (const node of _queuedTurns) confirmQueuedTurn(node);
+/**
+ * The steers still muted when the stream ends. A run the user stopped, or one
+ * that failed, never reads them, and the server drops them (no guardrail saw
+ * them): they leave the transcript for the head of the queue, in order, where
+ * that run's end holds them for the user to send, edit or withdraw. After any
+ * other end the server still has them — a run waiting on a card reads them
+ * when it resumes, a dropped connection's run may read them yet — so they
+ * read as sent.
+ * @param {string | null} sid
+ * @param {string | null} runId The run the stream showed.
+ * @param {boolean} unread Its run ended without reading them.
+ */
+function settleQueuedTurns(sid, runId, unread) {
+  const left = _queuedTurns;
   _queuedTurns = [];
+  placeSendNow();
+  if (!unread || !sid) {
+    for (const node of left) confirmQueuedTurn(node);
+    return;
+  }
+  for (const node of left.reverse()) {
+    _takenBack.add(node); // its send, still unanswered, has nothing left to do
+    node.remove();
+    const message = _steered.get(node);
+    // Not named, no run's end to hold it: paused as in doubt instead.
+    if (message) sendQueue.putBack(sid, message, runId, runId === null);
+  }
 }
 
 // Re-inject messages that raced the previous run's end into the now-live run —
@@ -2360,9 +2443,7 @@ function settleStream(stream, how, { sessionId, message }) {
     announce(t('a11y.runFailed'), { assertive: true });
   }
   finalizeCurrentAssistantTurn();
-  // Un-mute any queued bubbles the server dropped (an errored/cancelled run
-  // doesn't auto-chain) so they read as sent — the user can resend.
-  flushQueuedTurns();
+  settleQueuedTurns(sessionId ?? store.sessionId, stream.runId, end.readsNoMore);
   exitStreamingUI(end.status);
   _streamAbortController = null;
   // A new chat's title is generated server-side just after the first turn —
@@ -2495,11 +2576,30 @@ async function cancelStream() {
   if (_streamAbortController) _streamAbortController.abort();
   const sid = store.sessionId;
   if (sid) {
+    // The stopped run's calls still running: the stop cuts them, and this
+    // page no longer reads their end.
+    const running = [
+      ...(document.getElementById('transcript')?.querySelectorAll('.lv-tool[data-status="running"]') ?? []),
+    ];
+    let res;
     try {
-      await api.cancel(sid);
+      res = await api.cancel(sid);
     } catch {
       return;
     }
+    // Settled as stopped (a reload shows the result the stop saved). A run
+    // that had already ended stopped nothing: its cards wait for a reload.
+    if (!res?.ended) {
+      for (const el of running) {
+        const node = /** @type {HTMLElement} */ (el);
+        if (node.isConnected && node.dataset.status === 'running') {
+          setToolResult(node, t('tool.stopped'), true, undefined);
+        }
+      }
+    }
+    // The run has let go of the chat: the queue pauses now, not when the
+    // run's record does, after whatever tool call it was in.
+    void sendQueue.pump(sid);
     void offerToStopTasks(sid);
   }
 }
@@ -2532,7 +2632,8 @@ export async function sendText(message) {
 }
 
 /**
- * Steer `message` into the live run now — ⌥/Alt+Enter, or a send mid-run.
+ * Steer `message` into the live run now — the send key mid-run, or a send
+ * from code (sendText).
  * @param {string} message
  * @param {any[]} [attachments]
  */
@@ -2576,7 +2677,8 @@ function parkUnsure(sid, node, message, after) {
  * cancel affordance) shows it until the run confirms it or the user withdraws
  * it. Unless `accepted`, the caller owns the bubble: `refused` — no run took
  * it; `unknown` — no answer (network, or a 5xx a proxy may have sent after
- * the server took it), so the run may hold it.
+ * the server took it), so the run may hold it. A stopped or failed run's end
+ * settles it too, whatever the answer: the queue took it back.
  * @param {string} message
  * @param {any[]} [attachments] Uploaded ones; they join the run with the text.
  * @param {HTMLElement | null} [node] Its muted bubble, if already drawn.
@@ -2591,6 +2693,7 @@ async function steer(
   const id = mintChatId();
   if (node) {
     node.dataset.injectId = id;
+    _steered.set(node, { text: message, attachments });
     _queuedTurns.push(node); // before the await: its drain may beat the answer
   }
   /** @type {'accepted' | 'refused' | 'unknown'} */
@@ -2604,25 +2707,30 @@ async function steer(
     });
     if (res?.accepted) {
       // The run may have settled it already: nothing left to withdraw.
-      if (node && !_drained.has(node)) addWithdrawButton(node, res.id);
+      if (node && !_drained.has(node) && !_takenBack.has(node)) {
+        addWithdrawButton(node, res.id);
+      }
       return { node, outcome: 'accepted' };
     }
   } catch (err) {
     const status = /** @type {{ status?: number }} */ (err).status;
     if (!(status && status < 500)) outcome = 'unknown';
   }
-  // The run drew it before the answer came back: that is the answer.
-  if (node && _drained.has(node)) return { node, outcome: 'accepted' };
+  // The run drew it before the answer came back, or its end gave it back to
+  // the queue: that is the answer.
+  if (node && (_drained.has(node) || _takenBack.has(node))) {
+    return { node, outcome: 'accepted' };
+  }
   const i = _queuedTurns.indexOf(node);
   if (i >= 0) _queuedTurns.splice(i, 1);
   return { node, outcome };
 }
 
 // ---- Queued messages: sent once the run on screen completes (#308) -------
-// While a run streams, the composer queues a message to start a run of its
-// own after this one completes (send-queue.js), in the strip above the input.
-// Steering — the message joins the run's next turn (above) — is decided per
-// message: ⌥/Alt+Enter as it is sent, or the strip's Steer once queued.
+// While a run streams, a message steers it (above): it joins the run's next
+// turn. ⌥/Alt+Enter queues one instead, to start a run of its own after this
+// one completes (send-queue.js), in the strip above the input, where Steer
+// still sends it into the run.
 // The strip is the composer's to draw (composer.js), told by
 // 'send-queue-changed'.
 // The open chat is drawn, not mid-switch: a queued message may join it.

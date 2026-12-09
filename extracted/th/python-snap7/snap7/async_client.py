@@ -134,8 +134,12 @@ class AsyncISOTCPConnection:
     async def disconnect(self) -> None:
         """Disconnect from S7 device."""
         if self._writer:
+            transport = self._writer.transport
+            # Data still queued means the peer stopped reading. A graceful close
+            # would wait for it to drain, so drop the connection instead.
+            stalled = transport.get_write_buffer_size() > 0
             try:
-                if self.connected:
+                if self.connected and not stalled:
                     # No COTP disconnect request: see ISOTCPConnection.disconnect() (#972).
                     # Close our sending side and let the peer close its own first.
                     if self._writer.can_write_eof():
@@ -144,8 +148,14 @@ class AsyncISOTCPConnection:
             except Exception:
                 pass
             try:
-                self._writer.close()
-                await self._writer.wait_closed()
+                if stalled:
+                    transport.abort()
+                else:
+                    self._writer.close()
+                try:
+                    await asyncio.wait_for(self._writer.wait_closed(), min(self.timeout, self.DISCONNECT_CLOSE_TIMEOUT))
+                except asyncio.TimeoutError:
+                    transport.abort()
             except Exception:
                 pass
             finally:
@@ -180,11 +190,35 @@ class AsyncISOTCPConnection:
 
         try:
             self._writer.write(tpkt_frame)
-            await self._writer.drain()
+            await self._drain()
             logger.debug(f"Sent {len(tpkt_frame)} bytes")
         except (OSError, ConnectionError) as e:
             self.connected = False
             raise S7ConnectionError(f"Send failed: {e}")
+
+    async def _drain(self) -> None:
+        """Wait, at most :attr:`timeout`, until the queued data is handed to the OS.
+
+        A peer that stops reading would otherwise stall the send forever. When
+        the wait ends early (a timeout, or the caller cancelling it), part of a
+        frame may still be queued, so the stream position is lost: the
+        connection is aborted and has to be reconnected.
+        """
+        assert self._writer is not None
+        try:
+            await asyncio.wait_for(self._writer.drain(), self.timeout)
+        except asyncio.TimeoutError:
+            self._abort()
+            raise S7TimeoutError(f"The PLC accepted no data for {self.timeout}s") from None
+        except asyncio.CancelledError:
+            self._abort()
+            raise
+
+    def _abort(self) -> None:
+        """Drop the TCP connection at once, discarding any data still queued."""
+        self.connected = False
+        if self._writer is not None:
+            self._writer.transport.abort()
 
     async def receive_data(self) -> bytes:
         """Receive data from ISO connection."""
@@ -247,7 +281,7 @@ class AsyncISOTCPConnection:
         cr_pdu = struct.pack(">B", total_length) + base_pdu[1:] + parameters
 
         self._writer.write(self._build_tpkt(cr_pdu))
-        await self._writer.drain()
+        await self._drain()
         logger.debug("Sent COTP Connection Request")
 
         # Receive Connection Confirm
@@ -642,14 +676,18 @@ class AsyncClient(ClientMixin):
     async def db_read_bool(self, db_number: int, byte_offset: int, bit_offset: int) -> bool:
         """Read a single bit from a DB."""
         from .util import get_bool
+        from .util.getters import _check_bit_index
 
+        _check_bit_index(bit_offset)
         data = await self.db_read(db_number, byte_offset, 1)
         return get_bool(data, 0, bit_offset)
 
     async def db_write_bool(self, db_number: int, byte_offset: int, bit_offset: int, value: bool) -> None:
         """Write a single bit to a DB, preserving the other bits in the byte."""
         from .util import set_bool
+        from .util.getters import _check_bit_index
 
+        _check_bit_index(bit_offset)
         data = await self.db_read(db_number, byte_offset, 1)
         set_bool(data, 0, bit_offset, value)
         await self.db_write(db_number, byte_offset, data)
@@ -894,6 +932,9 @@ class AsyncClient(ClientMixin):
             word_len = S7WordLen.BYTE
 
         max_chunk = self._read_chunk_count(word_len)
+        # Check the whole range before any request: a chunked read could otherwise
+        # send early chunks before a later one is found not to fit.
+        S7DataTypes.check_address_range(start, word_len, size)
         if size <= max_chunk:
             request = self.protocol.build_read_request(
                 area=s7_area, db_number=db_number, start=start, word_len=word_len, count=size
@@ -941,6 +982,7 @@ class AsyncClient(ClientMixin):
             word_len = S7WordLen.BYTE
 
         max_chunk = self._write_chunk_bytes(word_len, len(data))
+        S7DataTypes.check_address_range(start, word_len, len(data) // S7DataTypes.get_size_bytes(word_len))
         if len(data) <= max_chunk:
             request = self.protocol.build_write_request(
                 area=s7_area, db_number=db_number, start=start, word_len=word_len, data=bytes(data)
@@ -984,6 +1026,10 @@ class AsyncClient(ClientMixin):
         if not items:
             return (0, [])
 
+        # Reject every out-of-range item before the first read is sent.
+        for item in items:
+            self._check_item_range(item["area"], item["start"], item["size"])
+
         results: list[bytearray] = []
         for item in items:
             area = item["area"]
@@ -1008,6 +1054,10 @@ class AsyncClient(ClientMixin):
             return 0
         if len(items) > self.MAX_VARS:
             raise ValueError(f"Too many items: {len(items)} exceeds MAX_VARS ({self.MAX_VARS})")
+
+        # Reject every out-of-range item before the first write is sent.
+        for item in items:
+            self._check_write_item_range(item["area"], item["start"], len(item["data"]))
 
         for item in items:
             area = item["area"]

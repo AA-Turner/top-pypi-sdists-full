@@ -1,8 +1,9 @@
 """Render a trace's span forest as a tree or an ASCII timeline.
 
 Consumed by ``cmpnd traces show <id>``. The raw
-``GET /api/v1/traces/{id}`` response — ``{"schema_version": 2, "trace": {...},
-"spans": [...]}`` with flat, raw-column-named spans — is turned into something readable when the
+``GET /api/v1/traces/{id}`` document — ``{"schema_version": 3, "trace": {...},
+"spans": [...]}`` with flat, raw-column-named spans, every page merged by
+``cmpnd._traces.read_document`` — is turned into something readable when the
 caller opts into ``--tree`` / ``--timeline`` (``show`` is JSON by default, like
 ``traces list``).
 

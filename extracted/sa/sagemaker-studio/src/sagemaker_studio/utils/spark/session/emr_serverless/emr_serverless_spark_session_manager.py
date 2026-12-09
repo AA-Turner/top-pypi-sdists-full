@@ -27,7 +27,10 @@ from sagemaker_studio.utils.spark.session.spark_config_builder import (
     extract_connection_spark_configs,
     generate_s3_access_grants_configs,
 )
-from sagemaker_studio.utils.spark.session.spark_session_manager import SparkSessionManager
+from sagemaker_studio.utils.spark.session.spark_session_manager import (
+    SparkSessionManager,
+    region_from_arn,
+)
 
 _parent_logger = logging.getLogger("SparkConnect")
 SparkSessionManager.setup_logger(_parent_logger, SPARK_CONNECT_LOG_FILE)
@@ -86,6 +89,7 @@ class EMRServerlessSparkSessionManager(SparkSessionManager):
         self._spark_session = None
         self.emr_serverless_client = None
         self.sts_client = None
+        self.region = None
 
     def _lazy_init(self):
         _utils = InternalUtils()
@@ -113,14 +117,6 @@ class EMRServerlessSparkSessionManager(SparkSessionManager):
             )
             internal_model_session = boto3.Session()
 
-        emr_kwargs = {"region_name": region, "config": self._client_retry_config()}
-        if emr_endpoint_url:
-            emr_kwargs["endpoint_url"] = emr_endpoint_url
-
-        self.emr_serverless_client = internal_model_session.client("emr-serverless", **emr_kwargs)
-        self.sts_client = boto3.client(
-            "sts", region_name=region, config=self._client_retry_config()
-        )
         self.project = _ensure_project()
 
         # Use pre-resolved connection if available, otherwise look up by name
@@ -150,6 +146,19 @@ class EMRServerlessSparkSessionManager(SparkSessionManager):
         if not compute_arn:
             raise ValueError("Could not resolve compute_arn from the connection.")
         self.application_id = compute_arn.split("/")[-1]
+
+        region = region_from_arn(compute_arn) or self._resolve_connection_region(connection, region)
+        self.region = region
+        logger.info(f"Using region={region} for EMR Serverless clients")
+
+        emr_kwargs = {"region_name": region, "config": self._client_retry_config()}
+        if emr_endpoint_url:
+            emr_kwargs["endpoint_url"] = emr_endpoint_url
+
+        self.emr_serverless_client = internal_model_session.client("emr-serverless", **emr_kwargs)
+        self.sts_client = boto3.client(
+            "sts", region_name=region, config=self._client_retry_config()
+        )
         self.emr_serverless_runtime_role = emr_props.get("runtimeRole", "")
         if not self.emr_serverless_runtime_role:
             logger.warning(
@@ -193,6 +202,7 @@ class EMRServerlessSparkSessionManager(SparkSessionManager):
                 service_configs=service_configs,
                 connection_configs=self.connection_spark_configs,
                 user_configs=self._user_spark_conf,
+                region=self.region,
             )
             _ensure_lineage_jar(spark_configs, service_configs)
 

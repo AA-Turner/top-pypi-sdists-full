@@ -172,6 +172,8 @@ struct TopkModule : tkv_aux::TopkVariant {
             k[kTopkSelect] = find_kernel(lib, "tq_sparse_topk_kernel");
             k[kTopkIndexPlan] = find_kernel(lib, "tq_sparse_index_plan_kernel");
             k[kTopkIndexScore] = find_kernel(lib, "tq_sparse_index_score_kernel");
+            k[kTopkIndexScoreRing] = find_kernel(lib, "tq_sparse_index_score_ring_kernel");
+            k[kTopkIndexKeyStore] = find_kernel(lib, "tq_sparse_index_key_store_kernel");
         });
         return *this;
     }
@@ -201,6 +203,10 @@ py::object bind_sparse_topk(const std::string& path)
         [mod](std::vector<c10::optional<torch::Tensor>> tensors, std::vector<double> floats,
               std::vector<int64_t> ints) {
             tkv_aux::sparse_index_score(mod->ready(), tensors, floats, ints);
+        }));
+    attrs["tq_sparse_index_key_store"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](std::vector<c10::optional<torch::Tensor>> tensors, std::vector<int64_t> ints) {
+            tkv_aux::sparse_index_key_store(mod->ready(), tensors, ints);
         }));
     attrs["meta"] = py::cpp_function([mod]() {
         const auto& v = mod->ready();

@@ -1,11 +1,15 @@
 """hand a dead credential's queued writes to the stored login: refusal kinds, adoption rules, rescue_stranded."""
 
 from __future__ import annotations
+import json
+import os
+import shutil
 from dataclasses import dataclass, field
 from probe.foundation.compat.compat import StrEnum
 from pathlib import Path
 from .... import errors
-from .....foundation.durable.durable import now_iso
+from .....foundation.durable.durable import file_lock, now_iso, write_text_atomic
+from probe.sdk.delivery.journal.producers import ANY_PRODUCER
 
 
 #: How many adopted credentials `adopt_credential` keeps (newest win). Each is a dead
@@ -202,8 +206,9 @@ class RescueReport:
 
 def rescue_stranded(root: "Journal", *, here: "set[str] | frozenset[str]") -> RescueReport:
     """Hand to the stored login the writes of every dead env or in-code credential that was the logged-in
-    account's own (`adopt_credential`), so they go out with no command run. Dead and own are checked
-    strictly (DESIGN.md); never sends anything itself, never raises for one credential."""
+    account's own (`adopt_credential`), so they go out with no command run; also of one left behind (every holder
+    gone, its oldest write an hour old, no kept key: D6.1). Never a daemon key's. Dead, left behind and own are
+    checked strictly (DESIGN.md); never sends anything itself, never raises for one credential."""
     report = RescueReport()
     by_fp: dict[str, list[dict]] = {}
     where: dict[str, set] = {}
@@ -220,6 +225,7 @@ def rescue_stranded(root: "Journal", *, here: "set[str] | frozenset[str]") -> Re
             by_fp.setdefault(fp, []).append(op)
             where.setdefault(fp, set()).add(queue.dir)
     endpoints: set = set()
+    companions = _get_companion_fingerprints()
     for fp, ops in sorted(by_fp.items()):
         if fp in here:
             continue
@@ -232,13 +238,18 @@ def rescue_stranded(root: "Journal", *, here: "set[str] | frozenset[str]") -> Re
             if sendable:
                 report.queues |= where[fp]
             continue
-        if not sendable:
-            continue
+        if not sendable or fp in companions:
+            continue  # the daemon sends its own key's queue (T9.2): adopted, its writes would be the person's
         # A write put back by the one-time restore is proof too: it was set aside because
         # its key died, and only the lane heads ever recorded the refusal.
-        if not any(op_shows_dead_credential(op) or (fp == RESTORE_FINGERPRINT and was_restored(op)) for op in ops):
-            continue
-        if any(_holder_may_live(h) for h in credential_holders(fp)):
+        is_dead = any(op_shows_dead_credential(op) or (fp == RESTORE_FINGERPRINT and was_restored(op)) for op in ops)
+        may_live = any(_holder_may_live(h) for h in credential_holders(fp))
+        if not is_dead:
+            # Alive or not, nobody is left to send it (D6.1): every holder gone, its oldest write an hour old, and no
+            # kept key (D6.2) that still sends it as written.
+            if may_live or not _is_left_behind(ops, where[fp]):
+                continue
+        elif may_live:
             report.deferred += 1
             continue  # restart it with a valid token; its writes are its own
         try:
@@ -249,6 +260,7 @@ def rescue_stranded(root: "Journal", *, here: "set[str] | frozenset[str]") -> Re
                 report.refused[fp] = why
                 continue
             adopt_credential(fp, account, by=AdoptedBy.RESCUE)
+            _clear_adopted_keys(where[fp])
         except Exception as exc:  # noqa: BLE001 -- one credential never stops the rest
             log.warning("outbox: could not rescue credential %s: %s", fp, type(exc).__name__)
             continue
@@ -258,6 +270,53 @@ def rescue_stranded(root: "Journal", *, here: "set[str] | frozenset[str]") -> Re
     if len(endpoints) == 1 and "" not in endpoints:
         report.base_url = endpoints.pop()
     return report
+
+
+#: How long the oldest write of a credential every holder of which is gone waits before the same account's login
+#: adopts it (D6.1): a holder recorded gone a moment ago may be a job restarting with the same key.
+LEFT_BEHIND_SECONDS = 3600.0
+
+
+def _is_left_behind(ops: list[dict], folders: set) -> bool:
+    """Whether a credential's queued ``ops`` (in ``folders``) wait for nobody: the oldest was queued
+    `LEFT_BEHIND_SECONDS` ago or more, and no folder keeps a key that sends them as written (`KeptKey`)."""
+    from datetime import datetime, timezone
+
+    from probe.sdk.delivery.outbox.kept_key import KeptKey
+
+    times = []
+    for op in ops:
+        try:
+            at = datetime.fromisoformat(str(op.get("enqueued_at") or ""))
+        except ValueError:
+            continue
+        times.append(at if at.tzinfo else at.replace(tzinfo=timezone.utc))
+    if not times or (datetime.now(timezone.utc) - min(times)).total_seconds() < LEFT_BEHIND_SECONDS:
+        return False
+    return not any((kept := KeptKey.find(folder)) is not None and kept.load_usable() is not None for folder in folders)
+
+
+def _clear_adopted_keys(folders: set) -> None:
+    """An adopted credential's writes go with the login from now on: the key its queues kept (D6.2) leaves the disk."""
+    from probe.sdk.delivery.outbox.kept_key import KeptKey
+
+    for folder in folders:
+        kept = KeptKey.find(folder)
+        if kept is not None:
+            kept.clear()
+
+
+def _get_companion_fingerprints() -> set:
+    """The fingerprints of every context's daemon key (`companion_token`): their queues are the daemon's own."""
+    from ....settings.settings import CONTEXTS_KEY, load_file
+
+    try:
+        contexts = load_file().get(CONTEXTS_KEY)
+    except Exception:  # noqa: BLE001 -- an unreadable config names none
+        return set()
+    tokens = [c.get("companion_token") for c in (contexts.values() if isinstance(contexts, dict) else [])
+              if isinstance(c, dict)]
+    return {fp for token in tokens if isinstance(token, str) and (fp := credential_fingerprint(token, None))}
 
 
 def held_credentials(ops, *, here: "set[str] | frozenset[str]") -> list[dict]:
@@ -318,8 +377,131 @@ def adopted_route_refuses(op: dict) -> str | None:
     if scopes is not None and writes and "write" not in scopes:
         return "the credential that queued it may not write"
     return None
+
+
+def move_lane(root: "Journal", run_ref: str, queue: "Journal", *, producer_id: object = ANY_PRODUCER) -> int | None:
+    """Move ``run_ref``'s unstamped writes from ``root`` into ``queue``, a credential queue, in order, each stamped
+    with that queue's credential and its staged bytes linked beside it: a Ray worker that started with no credential
+    now holds its run's token (T9.9, E9). Under ``root``'s drain lock, so no drain sends one as it moves (it would be
+    sent twice): the lane is read once under it, then moved under root's append lock a batch at a time (`MOVE_BATCH`
+    ops), so other writers on the host wait one batch at most, and a write appended after the read waits for the
+    caller's next move. Each op is written into ``queue`` first, then removed from ``root``: a crash between leaves
+    it in both, and the next move only removes the root copy (its op id is in ``queue``). ``producer_id``: only the
+    writes that producer queued (a worker moves its own, never another worker's on the same outbox). How many moved;
+    None when a drain kept the lock or some of them (sending an upload): the caller moves the rest later."""
+    from .....foundation.os_backend import os_backend as oscompat
+
+    try:
+        handle = root.drain_lock.open("a+")
+    except OSError:
+        return None
+    try:
+        if not _take_drain_lock(handle, wait_for_lock=True, timeout=MOVE_LOCK_WAIT_SECONDS):
+            return None
+        try:
+            try:
+                # Its uploads still waiting for their scan become ops first, so they move too (#6859 R3-M2), for
+                # `MOVE_PROMOTE_SECONDS` at most under root's drain lock: the rest are promoted on the next move.
+                root.promote_waiting(run_ref=run_ref, producer_id=producer_id, timeout=MOVE_PROMOTE_SECONDS)
+            except Exception:  # noqa: BLE001 -- what still waits stays in root, and the caller counts it as left
+                pass
+            moved, is_whole = 0, True
+            landed = {op.get("op_id") for _, op in queue.pending()}
+            lane = [(path, op) for path, op in root.pending()
+                    if op.get("run_ref") == run_ref and not (op.get("context") or {}).get("principal")
+                    and (producer_id is ANY_PRODUCER or op.get("producer_id") == producer_id)]
+            for start in range(0, len(lane), MOVE_BATCH):
+                with file_lock(root.append_lock):
+                    batch, is_whole = _move_batch(root, lane[start:start + MOVE_BATCH], queue, landed)
+                moved += batch
+                if not is_whole:
+                    break
+        finally:
+            oscompat.flock(handle.fileno(), oscompat.LOCK_UN)
+        return moved if is_whole else None
+    finally:
+        handle.close()
+
+
+def _get_files(root: "Journal", queue: "Journal", op: dict) -> list[tuple[Path, Path]]:
+    """The files beside ``op`` in ``root`` a move takes into ``queue``, `(source, target)`: its staged blob, a
+    hosted dataset's copies (`.host-<sha256>`) and a queued manifest's gzip body (outbox T9.22: a `local:` run's
+    ride its lane)."""
+    from probe.sdk.delivery.journal.uploads import get_hosted_blobs
+
+    blob = root.blob_path(op)
+    names = ([blob.name] if blob is not None else []) + sorted(get_hosted_blobs(op))
+    files = [(root.blobs_dir / name, queue.blobs_dir / name) for name in names]
+    body = _get_manifest_body(root, op)
+    if body is not None:
+        files.append((body, queue.catalog_manifest_path(op["op_id"])))
+    return files
+
+
+def _get_manifest_body(journal: "Journal", op: dict) -> Path | None:
+    """A queued manifest op's gzip body in ``journal`` (`catalog/<op id>.json.gz`), else None. Nothing collects
+    `catalog/`, so a move removes root's once the op is written into the queue (review of #6884 R1-4)."""
+    from probe.sdk.delivery.ops.ops import CATALOG_MANIFEST
+
+    if op.get("kind") != CATALOG_MANIFEST or not isinstance(op.get("op_id"), str):
+        return None
+    return journal.catalog_manifest_path(op["op_id"])
+
+
+def _move_batch(root: "Journal", batch: list, queue: "Journal", landed: set) -> tuple[int, bool]:
+    """One batch of `move_lane`'s ops, under root's locks: how many moved, and False when a drain holds a lane."""
+    moved = 0
+    for path, op in batch:
+        if not path.exists():  # gone since the lane was read
+            continue
+        body = _get_manifest_body(root, op)
+        if op.get("op_id") in landed:  # a move that died after writing it into `queue`
+            path.unlink(missing_ok=True)
+            if body is not None:
+                body.unlink(missing_ok=True)
+            continue
+        files = _get_files(root, queue, op)
+
+        def link_blob(files=files) -> None:
+            for source, target in files:
+                if not source.exists() or target.exists():
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                try:
+                    os.link(source, target)
+                except OSError:
+                    shutil.copy2(source, target)
+
+        def move(target: Path, stamped: dict, path=path, body=body) -> None:
+            write_text_atomic(target, json.dumps(stamped, indent=2) + "\n", mode=0o600)
+            path.unlink(missing_ok=True)
+            if body is not None:
+                body.unlink(missing_ok=True)  # linked into `queue` first (`link_blob`)
+
+        with holding_run_lock(root, _lane_of(op)) as locked:
+            if not locked:  # a drain sends this lane's upload, its drain lock let go (#3618)
+                return moved, False
+            op.pop("queue_filename", None)
+            op["context"] = dict(queue.context or {})
+            queue._append(op, admitted=True, before_write=link_blob, write_op=move)
+            landed.add(op.get("op_id"))
+            moved += 1
+    return moved, True
+
+
+#: How many ops `move_lane` moves per hold of the root queue's append lock.
+MOVE_BATCH = 50
+
+
+#: How long `move_lane` waits for a drain of the root queue to let its lock go (it does between two ops).
+MOVE_LOCK_WAIT_SECONDS = 10.0
+
+#: How long `move_lane` promotes waiting uploads (a read, a hash and a copy of each) while it holds root's drain lock.
+MOVE_PROMOTE_SECONDS = 10.0
+
+
 from probe.sdk.delivery.journal.journal import Journal, log  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import is_http_op, queued_ops  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import _lane_of, is_http_op, queued_ops  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.accounts import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     _accounts_path,
     _read_records,
@@ -327,6 +509,7 @@ from probe.sdk.delivery.outbox.drain.accounts import (  # noqa: E402 -- pieces n
     recorded_account,
     recorded_scopes,
 )
-from probe.sdk.delivery.outbox.drain.credentials import CredentialSource, _identity_of, op_credential, stamp_identity  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.credentials import CredentialSource, _identity_of, credential_fingerprint, op_credential, stamp_identity  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.holders import _holder_may_live, credential_holders  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.restores import RESTORE_FINGERPRINT, was_restored  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.lock import _take_drain_lock, holding_run_lock  # noqa: E402 -- pieces need each other; the front door loads this one first

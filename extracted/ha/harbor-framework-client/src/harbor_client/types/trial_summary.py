@@ -61,6 +61,8 @@ class TrialSummary(BaseModel):
     :type usage: Usage
     :param error_type: error_type
     :type error_type: str
+    :param experimental_snapshots: experimental_snapshots, defaults to None
+    :type experimental_snapshots: bool, optional
     """
 
     created_at: str
@@ -81,3 +83,4 @@ class TrialSummary(BaseModel):
     rewards: Optional[Dict[str, Optional[float]]]
     usage: Usage
     error_type: Optional[str]
+    experimental_snapshots: Optional[bool] = Field(default=None)

@@ -161,7 +161,7 @@ class EntityReadsMixin:
                 f"'does an OFFICIAL one exist' -- it does not rule out a copy "
                 f"anchored to a run, experiment or project, or an upload still "
                 f"pending. Check a container with run:<id> / experiment:<id> "
-                f"view=artifacts; promote a workspace file with `probe shared share`."
+                f"view=artifacts; register shared data as a team dataset with `probe dataset add`."
             )
         if len(exact) > 1:
             # Loud, and deliberately NOT a not-found: an agent reads not-found as

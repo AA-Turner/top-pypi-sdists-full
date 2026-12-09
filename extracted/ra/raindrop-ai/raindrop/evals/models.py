@@ -316,9 +316,23 @@ class LocalEvaluator(Model):
     judge: Callable[[LocalEvaluatorContext], Any] = Field(exclude=True)
 
 
+class SuiteVerdictCriteria(Model):
+    """Pass/fail limits on an evaluator's figure for the whole run.
+
+    `min` and `max` bound the figure (pass rate, mean score, mean, or win rate);
+    `max_drop` and `max_rise` bound its change from the baseline run.
+    """
+
+    min: StrictFloat | None = None
+    max: StrictFloat | None = None
+    max_drop: StrictFloat | None = Field(default=None, ge=0)
+    max_rise: StrictFloat | None = Field(default=None, ge=0)
+
+
 class Evaluator(Model):
     evaluator: Any
     threshold: Threshold | None = None
+    criteria: SuiteVerdictCriteria | None = None
 
     @model_validator(mode="after")
     def check(self) -> Evaluator:
@@ -368,6 +382,8 @@ class EvalSuite(Model):
     eval_poll_interval_ms: StrictFloat = Field(default=2000, gt=0)
     repetitions: Repetitions | None = None
     """Run rows more than once (1 to 20). Retries (`attempt`) stay inside one repetition."""
+    baseline: str | None = Field(default=None, min_length=1, max_length=400)
+    """Branch name or commit SHA whose newest completed run `max_drop`/`max_rise` compare to."""
     run: Callable[[JsonValue], Any] | None = Field(default=None, exclude=True)
     agent: Any = Field(default=None, exclude=True)
 
@@ -387,6 +403,31 @@ class EvalSuite(Model):
         if not self.name:
             raise ValueError("Suite name cannot be empty")
         return self
+
+
+def suite_verdict_config(
+    suite: EvalSuite, baseline: str | None
+) -> dict[str, Any] | None:
+    """The run's stored pass/fail criteria; None when no evaluator sets any."""
+    if all(entry.criteria is None for entry in suite.evaluators):
+        return None
+    return {
+        "baseline": baseline,
+        "evaluators": [
+            {
+                "evaluator": evaluator_name(entry),
+                **({"criteria": entry.criteria.wire()} if entry.criteria else {}),
+            }
+            for entry in suite.evaluators
+        ],
+    }
+
+
+class AgentEndpoint(Model):
+    """A saved agent endpoint that Raindrop calls for every row."""
+
+    endpoint_id: UUID
+    agent: str = Field(min_length=1)
 
 
 class Destination(Model):
@@ -489,6 +530,36 @@ def count_agent_errors(rows: list[RowResult]) -> int:
     return sum(row.status == "missing" and row.error is not None for row in rows)
 
 
+class SuiteRunVerdictComparison(Model):
+    model_config = ConfigDict(extra="ignore")
+
+    run_id: str
+    branch: str | None
+    commit_sha: str | None
+
+
+class SuiteRunVerdictCheck(Model):
+    model_config = ConfigDict(extra="ignore")
+
+    evaluator: str | None
+    """The evaluator the check is on; None for the run's agent."""
+    check: str
+    result: Literal["passed", "failed", "skipped"]
+    value: float | None
+    limit: float | None
+    note: str | None
+
+
+class SuiteRunVerdict(Model):
+    """Raindrop's pass/fail decision for a run, against its criteria and any baseline."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    status: Literal["pending", "passed", "failed"]
+    compared_to: SuiteRunVerdictComparison | None
+    checks: list[SuiteRunVerdictCheck]
+
+
 class SuiteResult(Model):
     run_id: str
     name: str
@@ -502,6 +573,8 @@ class SuiteResult(Model):
     """Present when a row ran more than once: average, pass@k and pass^k per evaluator."""
     agent_errors: StrictInt | None = None
     """Present with `repetitions`: runs that ended with an error and no trace to grade."""
+    verdict: SuiteRunVerdict | None = None
+    """Present when an evaluator set `criteria`: Raindrop's pass/fail decision for the run."""
 
     @property
     def passed(self) -> bool:

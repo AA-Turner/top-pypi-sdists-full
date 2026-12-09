@@ -38,6 +38,8 @@ class SecretsPreflightRequestConfig(BaseModel):
     :type datasets: List[HostedDatasetConfig], optional
     :param retry: retry, defaults to None
     :type retry: HostedRetryConfig, optional
+    :param experimental_snapshots: experimental_snapshots, defaults to None
+    :type experimental_snapshots: bool, optional
     :param credential_mode: credential_mode, defaults to None
     :type credential_mode: SecretsPreflightRequestConfigCredentialMode, optional
     """
@@ -50,6 +52,7 @@ class SecretsPreflightRequestConfig(BaseModel):
     tasks: Optional[List[HostedTaskConfig]] = Field(default=None)
     datasets: Optional[List[HostedDatasetConfig]] = Field(default=None)
     retry: Optional[HostedRetryConfig] = Field(default=None)
+    experimental_snapshots: Optional[bool] = Field(default=None)
     credential_mode: Optional[SecretsPreflightRequestConfigCredentialMode] = Field(
         default=None
     )

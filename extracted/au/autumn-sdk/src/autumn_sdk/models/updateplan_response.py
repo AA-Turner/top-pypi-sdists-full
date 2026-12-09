@@ -142,6 +142,8 @@ class UpdatePlanVariantDetailsPriceTypedDict(TypedDict):
     r"""Units per price increment. Usage is rounded UP when billed (e.g. billing_units=100 means 101 rounds to 200)."""
     max_purchase: NotRequired[Nullable[float]]
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
+    group_by: NotRequired[Nullable[str]]
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
 
 class UpdatePlanVariantDetailsPrice(BaseModel):
@@ -176,6 +178,9 @@ class UpdatePlanVariantDetailsPrice(BaseModel):
     max_purchase: OptionalNullable[float] = UNSET
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
 
+    group_by: OptionalNullable[str] = UNSET
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -187,9 +192,10 @@ class UpdatePlanVariantDetailsPrice(BaseModel):
                 "interval_count",
                 "billing_units",
                 "max_purchase",
+                "group_by",
             ]
         )
-        nullable_fields = set(["max_purchase"])
+        nullable_fields = set(["max_purchase", "group_by"])
         serialized = handler(self)
         m = {}
 
@@ -1747,6 +1753,8 @@ class UpdatePlanVariantDetailsUpsertLicensePriceTypedDict(TypedDict):
     r"""Units per price increment. Usage is rounded UP when billed (e.g. billing_units=100 means 101 rounds to 200)."""
     max_purchase: NotRequired[Nullable[float]]
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
+    group_by: NotRequired[Nullable[str]]
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
 
 class UpdatePlanVariantDetailsUpsertLicensePrice(BaseModel):
@@ -1781,6 +1789,9 @@ class UpdatePlanVariantDetailsUpsertLicensePrice(BaseModel):
     max_purchase: OptionalNullable[float] = UNSET
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
 
+    group_by: OptionalNullable[str] = UNSET
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -1792,9 +1803,10 @@ class UpdatePlanVariantDetailsUpsertLicensePrice(BaseModel):
                 "interval_count",
                 "billing_units",
                 "max_purchase",
+                "group_by",
             ]
         )
-        nullable_fields = set(["max_purchase"])
+        nullable_fields = set(["max_purchase", "group_by"])
         serialized = handler(self)
         m = {}
 
@@ -3055,6 +3067,8 @@ class UpdatePlanLicensePriceResponseTypedDict(TypedDict):
     r"""Units per price increment. Usage is rounded UP when billed (e.g. billing_units=100 means 101 rounds to 200)."""
     max_purchase: NotRequired[Nullable[float]]
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
+    group_by: NotRequired[Nullable[str]]
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
 
 class UpdatePlanLicensePriceResponse(BaseModel):
@@ -3089,6 +3103,9 @@ class UpdatePlanLicensePriceResponse(BaseModel):
     max_purchase: OptionalNullable[float] = UNSET
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
 
+    group_by: OptionalNullable[str] = UNSET
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -3100,9 +3117,10 @@ class UpdatePlanLicensePriceResponse(BaseModel):
                 "interval_count",
                 "billing_units",
                 "max_purchase",
+                "group_by",
             ]
         )
-        nullable_fields = set(["max_purchase"])
+        nullable_fields = set(["max_purchase", "group_by"])
         serialized = handler(self)
         m = {}
 

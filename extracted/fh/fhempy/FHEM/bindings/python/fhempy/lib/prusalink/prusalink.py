@@ -16,6 +16,7 @@ class prusalink(generic.FhemModule):
     # FHEM FUNCTION
     async def Define(self, hash, args, argsh):
         await super().Define(hash, args, argsh)
+        self._errors.track_connection(hash)
         if len(args) != 6:
             return "Usage: define prusa_mk4 fhempy prusalink URL USERNAME PASSWORD"
 
@@ -25,7 +26,7 @@ class prusalink(generic.FhemModule):
         self.username = args[4]
         self.password = args[5]
 
-        self.create_async_task(self.update_loop())
+        self.create_async_task(self.update_loop, restart=True)
 
     async def retrieve_data(self):
         data = {}

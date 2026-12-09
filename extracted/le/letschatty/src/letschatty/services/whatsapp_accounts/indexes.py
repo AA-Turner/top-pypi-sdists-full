@@ -33,6 +33,9 @@ SINGLETON_SOURCE_TYPES: Tuple[str, ...] = (
     "contact_import",
     "coexistence_echo",
     "meta_ad_inferred",
+    # Instagram (TDD §4.1): one organic and one «escribió el negocio» per Instagram account.
+    "instagram_organic",
+    "instagram_business_echo",
 )
 
 

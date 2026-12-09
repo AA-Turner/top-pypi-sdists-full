@@ -1,0 +1,299 @@
+"""A throwaway disk's undelivered outbox, tarred (the frozen v1 layout) and PUT straight to the presigned URL the
+server handed the run (T9.24), so a server job drains it into the run once this machine is gone. Details: DESIGN.md."""
+
+from __future__ import annotations
+
+import json
+import os
+import tarfile
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+#: The most one spill holds: one presigned PUT (R2 takes at most 4.995 GiB in one); the server refuses more.
+MAX_SPILL_BYTES = 5_363_000_000
+#: A spill at `finish()` (no SIGTERM) sends for at most this long; a SIGTERM's spill, until its grace ends.
+SPILL_SECONDS = 600.0
+#: A writer asks its lease beat for a new URL once the one it holds is this old (a URL lasts 7 days).
+SPILL_URL_REFRESH_SECONDS = 86_400.0
+#: Room each op file gets in the tar: a drain rewriting it (its attempt count) meanwhile still fits, padded with
+#: spaces, which JSON ignores. A file gone meanwhile is sent as NULs, which every reader skips as torn.
+_OP_SLACK_BYTES = 512
+_CHUNK = 1024 * 1024
+_FORMAT = tarfile.PAX_FORMAT
+#: Folders holding staged bytes (an upload's blob, one waiting for its scan, a multipart upload's copy): capped and
+#: named on the loss report when left out; the queue files never are.
+_BYTES_FOLDERS = ("blobs", "waiting", "multipart/staged")
+#: The receipt namespace under a queue (`contract.V1_RECEIPTS`), packed with it.
+_RECEIPTS = "delivery-v1"
+#: The loss report's fixed reason for files in a queue folder at no path of the v1 layout (`contract.is_off_v1_layout`):
+#: never packed, so they stay on this machine (review of #6879 S3). Counted, never named: a person's or a newer writer's.
+UNLISTED_DETAIL = "left on this machine: a queue file at no path the outbox spill packs (spill_unlisted)"
+
+
+@dataclass(frozen=True)
+class _Member:
+    name: str
+    path: Path
+    size: int
+    mtime: int
+
+    def to_header(self) -> bytes:
+        info = tarfile.TarInfo(self.name)
+        info.size, info.mtime, info.mode, info.type = self.size, self.mtime, 0o600, tarfile.REGTYPE
+        return info.tobuf(_FORMAT, "utf-8", "surrogateescape")
+
+
+@dataclass
+class SpillPlan:
+    """What one spill holds: every file of the outbox but staged blobs past `MAX_SPILL_BYTES` (named in
+    `left_out` by the upload that staged them), and the tar's exact length (a presigned PUT needs it). ``unlisted``:
+    files in a queue folder at no v1 path, left on this machine (S3)."""
+
+    members: list[_Member] = field(default_factory=list)
+    left_out: list[str] = field(default_factory=list)
+    size: int = 0
+    unlisted: int = 0
+
+
+@dataclass(frozen=True)
+class SpillResult:
+    is_sent: bool
+    left_out: tuple[str, ...] = ()
+    error: str | None = None
+    #: Files left on this machine for being at no v1 path (`SpillPlan.unlisted`).
+    unlisted: int = 0
+
+
+def _get_padded_size(size: int) -> int:
+    return -(-size // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
+
+
+def _get_member_bytes(member: _Member) -> int:
+    return len(member.to_header()) + _get_padded_size(member.size)
+
+
+def _get_end_bytes(body: int) -> int:
+    """The two end blocks, then NULs up to a whole record, as `tarfile` closes an archive."""
+    return 2 * tarfile.BLOCKSIZE + (-(body + 2 * tarfile.BLOCKSIZE)) % tarfile.RECORDSIZE
+
+
+def make_spill_plan(queue: Path, *, max_bytes: int | None = None) -> SpillPlan:
+    """The frozen v1 files of ``queue`` and its receipt namespace (`contract.V1_QUEUE_FOLDERS`/`V1_QUEUE_FILES`),
+    never a link, a lock file (dot names) or anything else in the folder (another credential's queue, a kept key):
+    the queue files first, then staged bytes oldest first while the tar stays within ``max_bytes``."""
+    max_bytes = MAX_SPILL_BYTES if max_bytes is None else max_bytes
+    files: list[_Member] = []
+    blobs: list[_Member] = []
+    unlisted = 0
+    for path, is_listed in _iter_v1_files(queue):
+        if not is_listed:
+            unlisted += 1
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        name = path.relative_to(queue).as_posix()
+        member = _Member(name, path, stat.st_size + (_OP_SLACK_BYTES if name.endswith(".json") else 0),
+                         int(stat.st_mtime))
+        is_bytes = any(f"/{folder}/" in f"/{name}" for folder in _BYTES_FOLDERS)
+        (blobs if is_bytes else files).append(member)
+    plan = SpillPlan(members=files, size=sum(_get_member_bytes(m) for m in files), unlisted=unlisted)
+    left_out: list[_Member] = []
+    for blob in sorted(blobs, key=lambda m: (m.mtime, m.name)):
+        cost = _get_member_bytes(blob)
+        if plan.size + cost + _get_end_bytes(plan.size + cost) > max_bytes:
+            left_out.append(blob)
+            continue
+        plan.members.append(blob)
+        plan.size += cost
+    plan.size += _get_end_bytes(plan.size)
+    plan.left_out = _get_upload_names(queue, {Path(m.name).name for m in left_out}) if left_out else []
+    return plan
+
+
+def _iter_v1_files(queue: Path) -> Iterator[tuple[Path, bool]]:
+    """Every regular file in a v1 folder (no dot name but a hosted dataset's copy, `contract.is_v1_file`) of ``queue`` and ``queue/delivery-v1``, in name order, with whether
+    it is at a `contract.V1_QUEUE_PATHS` path: the table the server unpacks by (a file anywhere else would refuse the
+    whole spill there, review of #6879 R1), so only those are packed (S3). A receipt intent whose request was discarded
+    is never yielded (`_is_discarded_intent`)."""
+    from ...delivery.journal.contract import V1_QUEUE_FILES, V1_QUEUE_FOLDERS, is_off_v1_layout, is_v1_file
+
+    for root in (queue, queue / _RECEIPTS):
+        for name in V1_QUEUE_FILES:
+            path = root / name
+            if not path.is_symlink() and path.is_file():
+                yield path, True
+        for folder in V1_QUEUE_FOLDERS:
+            top = root / folder
+            if top.is_symlink() or not top.is_dir():
+                continue
+            for current, dirs, names in os.walk(top, followlinks=False):
+                dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+                for name in sorted(names):
+                    path = Path(current) / name
+                    relative = path.relative_to(queue).as_posix()
+                    if path.is_symlink() or not path.is_file() or (name.startswith(".") and not is_v1_file(relative)):
+                        continue  # a dot name is a lock, but a hosted dataset's copy (`blobs/.host-<sha256>`, X1)
+                    if is_v1_file(relative):
+                        if not (folder == "intents" and _is_discarded_intent(root, path)):
+                            yield path, True
+                    elif is_off_v1_layout(relative):
+                        yield path, False
+
+
+def _is_discarded_intent(root: Path, intent: Path) -> bool:
+    """Whether ``intent`` (`intents/<key>.json`) names a request a person discarded: its `discarded/<queue file>`
+    tombstone exists. `discarded/` is never packed, and without it the import's `recover_intents` would put the
+    request back in the queue and send it (review of #6879 T1). An intent that cannot be read is packed as it is:
+    every reader skips it."""
+    from ...delivery.journal.contract import is_plain_name
+
+    try:
+        body = json.loads(intent.read_bytes())
+        filename = body["op"]["queue_filename"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return is_plain_name(filename) and (root / "discarded" / filename).exists()
+
+
+def _get_upload_names(outbox: Path, blob_names: set[str]) -> list[str]:
+    """The upload names (`upload.name`, a hosted file's `relpath`) the left-out blobs were staged for, else the blob's
+    own name."""
+    from ...delivery.ops.ops import HOST_KEY, get_host_blob_name
+
+    named: dict[str, str] = {}
+    for ops in outbox.rglob("ops"):
+        for path in sorted(ops.glob("*.json")) if ops.is_dir() else ():
+            try:
+                op = json.loads(path.read_text())
+                upload = op.get("upload") or {}
+            except (OSError, ValueError, AttributeError):
+                continue
+            # A staged blob is named for its hash, or `incoming-<op id>` before it is hashed (`Journal.blob_path`); a
+            # multipart upload's copy `<op id>.src` (`multipart/staging.stage`).
+            for blob in (upload.get("blob"), f"incoming-{op.get('op_id')}", f"{op.get('op_id')}.src"):
+                if blob in blob_names and blob not in named:
+                    named[blob] = str(upload.get("name") or blob)
+            # A hosted dataset's copy (`blobs/.host-<sha256>`): the file it was copied from.
+            host = op.get(HOST_KEY) if isinstance(op.get(HOST_KEY), dict) else {}
+            for item in host.get("files") if isinstance(host.get("files"), list) else ():
+                copy = get_host_blob_name(item.get("blob")) if isinstance(item, dict) else None
+                if copy in blob_names and copy not in named:
+                    named[copy] = str(item.get("relpath") or copy)
+    return sorted(named.get(name, name) for name in blob_names)
+
+
+def stream_spill(plan: SpillPlan, deadline: float) -> Iterator[bytes]:
+    """The tar, exactly `plan.size` bytes, read from disk as it goes; raises TimeoutError past ``deadline``."""
+    sent = 0
+    for member in plan.members:
+        header = member.to_header()
+        yield header
+        sent += len(header) + _get_padded_size(member.size)
+        yield from _read_member(member, deadline)
+    yield b"\0" * (plan.size - sent)
+
+
+def _read_member(member: _Member, deadline: float) -> Iterator[bytes]:
+    left = member.size
+    try:
+        with member.path.open("rb") as source:
+            while left > 0:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("the spill ran out of time")
+                chunk = source.read(min(_CHUNK, left))
+                if not chunk:
+                    break
+                left -= len(chunk)
+                yield chunk
+    except FileNotFoundError:
+        pass  # delivered meanwhile: NULs below (a reader skips the torn file)
+    fill = b" " if member.name.endswith(".json") and left < member.size else b"\0"
+    while left > 0:
+        step = min(_CHUNK, left)
+        left -= step
+        yield fill * step
+    yield b"\0" * (_get_padded_size(member.size) - member.size)
+
+
+def send_spill(queue: Path, url: str, *, deadline: float) -> SpillResult:
+    """Tar ``queue`` (one credential's queue) and PUT it to ``url``; never raises (a failed spill leaves the run's
+    loss as it was)."""
+    import httpx
+
+    from probe.foundation.tls.tls import ssl_context
+
+    try:
+        plan = make_spill_plan(queue)
+        if plan.size > MAX_SPILL_BYTES:  # the queue files alone
+            return SpillResult(False, error="the queue alone is larger than one spill")
+        timeout = max(1.0, deadline - time.monotonic())
+        response = httpx.put(
+            url, content=stream_spill(plan, deadline), headers={"Content-Length": str(plan.size)},
+            timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)), verify=ssl_context(),
+        )
+        if response.status_code >= 300:
+            return SpillResult(False, error=f"the store answered {response.status_code}")
+        return SpillResult(True, tuple(plan.left_out), unlisted=plan.unlisted)
+    except Exception as exc:  # noqa: BLE001 -- best effort: the close already went
+        return SpillResult(False, error=f"{type(exc).__name__}: {exc}"[:200])
+
+
+def is_outbox_throwaway(run: Any) -> bool:
+    """Whether ``run``'s outbox is on a throwaway disk (asked once per run; unknown is no)."""
+    cached = getattr(run, "_is_outbox_throwaway", None)
+    if cached is None:
+        cached = run._get_lost_with_machine() is not None
+        run._is_outbox_throwaway = cached
+    return cached
+
+
+def save_spill_url(run: Any, answer: Any, *, is_beat_answer: bool = False) -> None:
+    """Keep the spill URL a run-open or lease-beat answer carried, with when it came, and take it out of the answer:
+    it is a 7-day write grant, never shown by `run.data` (M7). A beat answer to an ask that got none is remembered
+    too, so the next ask waits a day (M1)."""
+    url = answer.pop("spill_url", None) if isinstance(answer, dict) else None
+    if isinstance(url, str) and url:
+        run._spill_url, run._spill_url_at = url, time.monotonic()
+    elif is_beat_answer and isinstance(answer, dict) and getattr(run, "_is_asking_spill_url", False):
+        run._spill_url_refused_at = time.monotonic()
+    if is_beat_answer:
+        run._is_asking_spill_url = False
+
+
+def should_ask_spill_url(run: Any) -> bool:
+    """A lease beat asks for a URL when the run's outbox is on a throwaway disk and it holds none, or an old one;
+    once a day at most after a beat that asked got none (switched off, a keyed team, a service credential)."""
+    if not is_outbox_throwaway(run):
+        return False
+    if getattr(run, "_spill_url", None) is None:
+        save_spill_url(run, getattr(run, "_data", None))  # the run-open answer's
+    now = time.monotonic()
+    refused_at = getattr(run, "_spill_url_refused_at", None)
+    if refused_at is not None and now - refused_at <= SPILL_URL_REFRESH_SECONDS:
+        return False
+    at = getattr(run, "_spill_url_at", None)
+    is_asking = at is None or now - at > SPILL_URL_REFRESH_SECONDS
+    run._is_asking_spill_url = is_asking
+    return is_asking
+
+
+def send_run_spill(run: Any, deadline: float) -> SpillResult | None:
+    """PUT ``run``'s outbox to the spill URL it holds; None when it holds none (an older server, or none granted)."""
+    if getattr(run, "_spill_url", None) is None:
+        save_spill_url(run, getattr(run, "_data", None))
+    url = getattr(run, "_spill_url", None)
+    if url is None or time.monotonic() >= deadline:
+        return None
+    return send_spill(get_run_queue(run), url, deadline=deadline)
+
+
+def get_run_queue(run: Any) -> Path:
+    """The queue ``run``'s writes live in: its client's credential queue (or the root's), never another credential's
+    queue on this machine, which may hold another team's writes (H5)."""
+    queue = Path(run._client.journal.dir)
+    return queue.parent if queue.name == _RECEIPTS else queue

@@ -44,6 +44,8 @@ from .type_defs import (
     DeleteInvoiceUnitResponseTypeDef,
     DeleteProcurementPortalPreferenceRequestTypeDef,
     DeleteProcurementPortalPreferenceResponseTypeDef,
+    GetEinvoiceDocumentRequestTypeDef,
+    GetEinvoiceDocumentResponseTypeDef,
     GetInvoicePDFRequestTypeDef,
     GetInvoicePDFResponseTypeDef,
     GetInvoiceUnitRequestTypeDef,
@@ -176,6 +178,16 @@ class InvoicingClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/invoicing/client/delete_procurement_portal_preference.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_invoicing/client/#delete_procurement_portal_preference)
+        """
+
+    def get_einvoice_document(
+        self, **kwargs: Unpack[GetEinvoiceDocumentRequestTypeDef]
+    ) -> GetEinvoiceDocumentResponseTypeDef:
+        """
+        <i> <b>This feature API is subject to changing at any time.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/invoicing/client/get_einvoice_document.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_invoicing/client/#get_einvoice_document)
         """
 
     def get_invoice_pdf(

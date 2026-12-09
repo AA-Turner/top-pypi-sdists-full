@@ -232,7 +232,9 @@ class TwitterFollowersInput(TypedDict, total=False):
     """Accepted but does not change the page: every call returns one full native page of followers (up to 200, depending on the source), never trimmed, so follow nextCursor to continue exactly where this response ended. Range: 1 to 100000. Default: 200."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["bio", "following"] | str]]
+    requireFields: NotRequired[
+        list[Literal["bio", "following", "listedCount", "tweets"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `bio`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -466,6 +468,13 @@ class TwitterProfileInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    requireFields: NotRequired[
+        list[
+            Literal["affiliatesCount", "likesCount", "listedCount", "verificationType"]
+            | str
+        ]
+    ]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `likesCount`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be null on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
@@ -528,7 +537,20 @@ class TwitterRepliesInput(TypedDict, total=False):
     """Most replies to return (1-40, default 40). Ignored on sources that page: each call returns one full page of up to about 36 replies, never trimmed; follow nextCursor for more. Sources that cannot page return up to `limit` replies in one call with no nextCursor, and per-result ones cost less at lower limits; a source that bills its native page may cost up to the advertised request price. Range: 1 to 40."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["nextCursor"] | str]]
+    requireFields: NotRequired[
+        list[
+            Literal[
+                "authorId",
+                "authorImage",
+                "authorVerified",
+                "bookmarkCount",
+                "lang",
+                "nextCursor",
+                "place",
+            ]
+            | str
+        ]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `nextCursor`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -572,6 +594,25 @@ class TwitterSearchInput(TypedDict, total=False):
     """Search query using X (Twitter) advanced-search syntax. IMPORTANT: bare terms are ANDed - a tweet must contain EVERY word, so a list of loosely related keywords matches nothing; use one short phrase or OR between alternatives (e.g. 'anyapi OR getanyapi'). When an operator follows an OR list, put the list in parentheses, e.g. '(anyapi OR getanyapi) -filter:replies': without them X applies the operator to the last alternative only, so such a query still runs as X reads it and the response's hint carries the corrected query. You can embed X advanced-search operators directly in the query to filter results: from:username and to:username (author or recipient), since:YYYY-MM-DD and until:YYYY-MM-DD (date range), min_faves:N, min_retweets:N, min_replies:N (engagement floors), "exact phrase", -term to exclude, filter:media and filter:links and -filter:replies (content filters), lang:en, near:city, and geocode:lat,long,radius. Examples: 'from:OpenAI', 'AI agents min_faves:500 -filter:replies', 'nvidia since:2026-01-01 until:2026-03-01'. A query with no matches returns an empty items array; prefer the fewest words that identify the topic."""
     queryType: NotRequired[Literal["Latest", "Top", "Photos", "Videos"]]
     """Which posts to return: 'Latest' (newest first, the default), 'Top' (most popular), 'Photos' (newest posts with images), or 'Videos' (newest posts with video). Photos and Videos search your query as written with filter:images or filter:videos added after it, so they cost the same as a Latest search. Default: Latest."""
+    requireFields: NotRequired[
+        list[
+            Literal[
+                "authorBio",
+                "authorCreatedUtc",
+                "authorFollowing",
+                "authorLocation",
+                "authorTweetCount",
+                "authorVerificationType",
+                "inReplyToUserId",
+                "inReplyToUsername",
+                "quotedPost",
+                "retweetedPost",
+                "source",
+            ]
+            | str
+        ]
+    ]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `quotedPost`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
@@ -735,7 +776,19 @@ class TwitterTweetInput(TypedDict, total=False):
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     requireFields: NotRequired[
-        list[Literal["height", "inReplyToId", "videoUrl", "width"] | str]
+        list[
+            Literal[
+                "height",
+                "inReplyToId",
+                "inReplyToUserId",
+                "inReplyToUsername",
+                "quotedPost",
+                "retweetedPost",
+                "videoUrl",
+                "width",
+            ]
+            | str
+        ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `videoUrl` or `width`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a tweet that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
@@ -833,7 +886,19 @@ class TwitterUserPostsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["isPinned"] | str]]
+    requireFields: NotRequired[
+        list[
+            Literal[
+                "inReplyToId",
+                "inReplyToUserId",
+                "inReplyToUsername",
+                "isPinned",
+                "quotedPost",
+                "retweetedPost",
+            ]
+            | str
+        ]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `isPinned`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a tweet that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -905,7 +970,19 @@ class TwitterUserTweetsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["isPinned"] | str]]
+    requireFields: NotRequired[
+        list[
+            Literal[
+                "inReplyToId",
+                "inReplyToUserId",
+                "inReplyToUsername",
+                "isPinned",
+                "quotedPost",
+                "retweetedPost",
+            ]
+            | str
+        ]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `isPinned`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -1493,11 +1570,20 @@ class TwitterFollowersItem(BaseModel):
     id: str | None = Field(
         default=None, description="Numeric X user id of the account, as a string."
     )
+    listed_count: int | None = Field(
+        default=None,
+        alias="listedCount",
+        description="Number of public lists the account appears on. Null when the serving source does not report it.",
+    )
     location: str = Field(
         description="The account's self-reported location (may be empty)."
     )
     name: str = Field(
         description="The account's display name. Populated whenever the provider has data for the entity."
+    )
+    tweets: int | None = Field(
+        default=None,
+        description="How many posts this account has published. Null when the serving source does not report it.",
     )
     username: str = Field(
         description="The account's @ handle, without the @ prefix. Populated whenever the provider has data for the entity."
@@ -2133,6 +2219,11 @@ class TwitterPlacesPlace(BaseModel):
 class TwitterProfileData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    affiliates_count: int | None = Field(
+        default=None,
+        alias="affiliatesCount",
+        description="Number of affiliated accounts an organization account lists. Null for an account without affiliates, or when the serving source does not report it.",
+    )
     avatar_url: str = Field(
         alias="avatarUrl",
         description="Populated whenever the provider has data for the entity.",
@@ -2162,6 +2253,16 @@ class TwitterProfileData(BaseModel):
     id: str | None = Field(
         default=None, description="Numeric X user id of the account, as a string."
     )
+    likes_count: int | None = Field(
+        default=None,
+        alias="likesCount",
+        description="Number of posts the account has liked. Null when the serving source does not report it.",
+    )
+    listed_count: int | None = Field(
+        default=None,
+        alias="listedCount",
+        description="Number of public lists the account appears on. Null when the serving source does not report it.",
+    )
     location: str | None = Field(
         default=None, description="Location text on the account's profile."
     )
@@ -2179,6 +2280,11 @@ class TwitterProfileData(BaseModel):
         default=None, description="Whether the account is protected (private)."
     )
     tweets: int
+    verification_type: str | None = Field(
+        default=None,
+        alias="verificationType",
+        description="Organization verification X shows on the account, such as Business or Government. Null when the account has none, or when the serving source does not report it.",
+    )
     verified: bool
     website: str
 
@@ -2339,10 +2445,30 @@ class TwitterRepliesItem(BaseModel):
         alias="authorHandle",
         description="Screen name / handle of the reply's author, without the @ prefix.",
     )
+    author_id: str | None = Field(
+        default=None,
+        alias="authorId",
+        description="Numeric X user id of the reply's author, as a string. Null when the serving source does not report it.",
+    )
+    author_image: str | None = Field(
+        default=None,
+        alias="authorImage",
+        description="Avatar image URL of the reply's author. Null when the serving source does not report it.",
+    )
     author_name: str | None = Field(
         default=None,
         alias="authorName",
         description="Display name of the reply's author. Empty when the upstream omits it.",
+    )
+    author_verified: bool | None = Field(
+        default=None,
+        alias="authorVerified",
+        description="Whether the reply's author carries an X blue verification badge. Null when the serving source does not report it.",
+    )
+    bookmark_count: int | None = Field(
+        default=None,
+        alias="bookmarkCount",
+        description="Number of bookmarks of this reply. Null when the serving source does not report it.",
     )
     conversation_id: str | None = Field(
         default=None,
@@ -2356,12 +2482,20 @@ class TwitterRepliesItem(BaseModel):
     id: str = Field(
         description="The reply's numeric tweet ID, as a string. Populated whenever the provider has data for the entity."
     )
+    lang: str | None = Field(
+        default=None,
+        description="Language code X detected for the reply. Null when the serving source does not report it.",
+    )
     like_count: int | None = Field(
         default=None, alias="likeCount", description="Number of likes on this reply."
     )
     media: list[TwitterRepliesMedia] | None = Field(
         default=None,
         description="Photo, video, and GIF attachments on the post. Empty when the post has none.",
+    )
+    place: TwitterRepliesPlace | None = Field(
+        default=None,
+        description="Place the author tagged on the reply. Null when the reply has no tagged place, or when the serving source does not report it.",
     )
     quote_count: int | None = Field(
         default=None,
@@ -2392,6 +2526,11 @@ class TwitterRepliesItem(BaseModel):
 class TwitterRepliesMedia(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    duration_ms: int | None = Field(
+        default=None,
+        alias="durationMs",
+        description="Length of a video in milliseconds. Absent when the serving source does not report it.",
+    )
     height: int | None = Field(
         default=None,
         description="Pixel height of the media item, when the lane reports it.",
@@ -2408,6 +2547,28 @@ class TwitterRepliesMedia(BaseModel):
     width: int | None = Field(
         default=None,
         description="Pixel width of the media item, when the lane reports it.",
+    )
+
+
+class TwitterRepliesPlace(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    country: str | None = Field(default=None, description="Country name.")
+    country_code: str | None = Field(
+        default=None, alias="countryCode", description="Two-letter country code."
+    )
+    full_name: str | None = Field(
+        default=None,
+        alias="fullName",
+        description="Full name of the place, such as Stockholm, Sweden.",
+    )
+    name: str | None = Field(
+        default=None, description="Short name of the place, such as a city."
+    )
+    place_type: str | None = Field(
+        default=None,
+        alias="placeType",
+        description="Kind of place X reports, such as city or country.",
     )
 
 
@@ -2483,10 +2644,25 @@ class TwitterSearchData(BaseModel):
 class TwitterSearchItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    author_bio: str | None = Field(
+        default=None,
+        alias="authorBio",
+        description="Profile bio of the account that posted. Null when the account shows none or the serving source does not report it.",
+    )
+    author_created_utc: float | None = Field(
+        default=None,
+        alias="authorCreatedUtc",
+        description="UTC epoch timestamp in seconds (Unix time) the posting account was created. Multiply by 1000 for a JS Date in milliseconds. Null when the serving source does not report it.",
+    )
     author_followers: int | None = Field(
         default=None,
         alias="authorFollowers",
         description="Follower count of the account that posted.",
+    )
+    author_following: int | None = Field(
+        default=None,
+        alias="authorFollowing",
+        description="How many accounts the posting account follows. Null when the serving source does not report it.",
     )
     author_id: str | None = Field(
         default=None,
@@ -2498,15 +2674,30 @@ class TwitterSearchItem(BaseModel):
         alias="authorImage",
         description="Avatar image URL of the account that posted.",
     )
+    author_location: str | None = Field(
+        default=None,
+        alias="authorLocation",
+        description="Location text on the posting account's profile. Null when the account shows none or the serving source does not report it.",
+    )
     author_name: str | None = Field(
         default=None,
         alias="authorName",
         description="Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
+    author_tweet_count: int | None = Field(
+        default=None,
+        alias="authorTweetCount",
+        description="How many posts the posting account has made. Null when the serving source does not report it.",
+    )
     author_username: str | None = Field(
         default=None,
         alias="authorUsername",
         description="Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    author_verification_type: str | None = Field(
+        default=None,
+        alias="authorVerificationType",
+        description="Kind of verification the posting account holds, such as Business or Government. Null when it holds none of these or the serving source does not report it.",
     )
     author_verified: bool | None = Field(default=None, alias="authorVerified")
     bookmark_count: int | None = Field(default=None, alias="bookmarkCount")
@@ -2524,6 +2715,16 @@ class TwitterSearchItem(BaseModel):
         alias="inReplyToId",
         description="Id of the post this post directly replies to, as a string, or null when the post is not a reply.",
     )
+    in_reply_to_user_id: str | None = Field(
+        default=None,
+        alias="inReplyToUserId",
+        description="Numeric X user id of the account this post directly replies to, as a string, or null when the post is not a reply or the serving source does not report it.",
+    )
+    in_reply_to_username: str | None = Field(
+        default=None,
+        alias="inReplyToUsername",
+        description="Username of the account this post directly replies to, without the @, or null when the post is not a reply or the serving source does not report it.",
+    )
     is_reply: bool | None = Field(default=None, alias="isReply")
     lang: str | None = None
     like_count: int | None = Field(default=None, alias="likeCount")
@@ -2532,8 +2733,22 @@ class TwitterSearchItem(BaseModel):
         description="Photo, video, and GIF attachments on the post. Empty when the post has none.",
     )
     quote_count: int | None = Field(default=None, alias="quoteCount")
+    quoted_post: TwitterSearchQuotedPost | None = Field(
+        default=None,
+        alias="quotedPost",
+        description="The post this post quotes, with its id, url, text and author username, and where the serving source reports them its author name, creation time, engagement counts and media. Null when the post quotes nothing, when it is a retweet (the retweeted post's own quote is not repeated here), or when the serving source does not report the quoted post. Some sources report only its id and url, without its text or author; name quotedPost in requireFields to be served only by a source that reports all four.",
+    )
     reply_count: int | None = Field(default=None, alias="replyCount")
     retweet_count: int | None = Field(default=None, alias="retweetCount")
+    retweeted_post: TwitterSearchRetweetedPost | None = Field(
+        default=None,
+        alias="retweetedPost",
+        description='The post this post retweets, with its id, url, text and author username, and where the serving source reports them its author name, creation time, engagement counts and media. Null when the post is not a retweet or the serving source does not report the retweeted post. Some sources report only its id and url, without its text or author; name retweetedPost in requireFields to be served only by a source that reports all four. The post\'s own text is unchanged: on a retweet some sources give it as "RT @user: ...".',
+    )
+    source: str | None = Field(
+        default=None,
+        description='Client the post was sent from, e.g. "Twitter Web App". Null when the serving source does not report it.',
+    )
     text: str = Field(
         description="Populated whenever the provider has data for the entity."
     )
@@ -2550,6 +2765,11 @@ class TwitterSearchItem(BaseModel):
 class TwitterSearchMedia(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    duration_ms: int | None = Field(
+        default=None,
+        alias="durationMs",
+        description="Length of the video in milliseconds. Present only for videos whose source reports it.",
+    )
     height: int | None = Field(
         default=None,
         description="Pixel height of the media item, when the lane reports it.",
@@ -2566,6 +2786,114 @@ class TwitterSearchMedia(BaseModel):
     width: int | None = Field(
         default=None,
         description="Pixel width of the media item, when the lane reports it.",
+    )
+
+
+class TwitterSearchQuotedPost(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author_name: str | None = Field(
+        default=None,
+        alias="authorName",
+        description="Display name of the account that posted the quoted post.",
+    )
+    author_username: str | None = Field(
+        default=None,
+        alias="authorUsername",
+        description="Username of the account that posted the quoted post, without the @.",
+    )
+    bookmark_count: int | None = Field(
+        default=None,
+        alias="bookmarkCount",
+        description="Bookmark count of the quoted post.",
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time) the quoted post was created. Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    id: str | None = Field(
+        default=None, description="Id of the quoted post, as a string."
+    )
+    like_count: int | None = Field(
+        default=None, alias="likeCount", description="Like count of the quoted post."
+    )
+    media: list[TwitterSearchMedia] | None = Field(
+        default=None,
+        description="Photo, video, and GIF attachments on the quoted post.",
+    )
+    quote_count: int | None = Field(
+        default=None, alias="quoteCount", description="Quote count of the quoted post."
+    )
+    reply_count: int | None = Field(
+        default=None, alias="replyCount", description="Reply count of the quoted post."
+    )
+    retweet_count: int | None = Field(
+        default=None,
+        alias="retweetCount",
+        description="Retweet count of the quoted post.",
+    )
+    text: str | None = Field(default=None, description="Text of the quoted post.")
+    url: str | None = Field(default=None, description="Link to the quoted post on X.")
+    view_count: int | None = Field(
+        default=None, alias="viewCount", description="View count of the quoted post."
+    )
+
+
+class TwitterSearchRetweetedPost(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author_name: str | None = Field(
+        default=None,
+        alias="authorName",
+        description="Display name of the account that posted the retweeted post.",
+    )
+    author_username: str | None = Field(
+        default=None,
+        alias="authorUsername",
+        description="Username of the account that posted the retweeted post, without the @.",
+    )
+    bookmark_count: int | None = Field(
+        default=None,
+        alias="bookmarkCount",
+        description="Bookmark count of the retweeted post.",
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time) the retweeted post was created. Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    id: str | None = Field(
+        default=None, description="Id of the retweeted post, as a string."
+    )
+    like_count: int | None = Field(
+        default=None, alias="likeCount", description="Like count of the retweeted post."
+    )
+    media: list[TwitterSearchMedia] | None = Field(
+        default=None,
+        description="Photo, video, and GIF attachments on the retweeted post.",
+    )
+    quote_count: int | None = Field(
+        default=None,
+        alias="quoteCount",
+        description="Quote count of the retweeted post.",
+    )
+    reply_count: int | None = Field(
+        default=None,
+        alias="replyCount",
+        description="Reply count of the retweeted post.",
+    )
+    retweet_count: int | None = Field(
+        default=None,
+        alias="retweetCount",
+        description="Retweet count of the retweeted post.",
+    )
+    text: str | None = Field(default=None, description="Text of the retweeted post.")
+    url: str | None = Field(
+        default=None, description="Link to the retweeted post on X."
+    )
+    view_count: int | None = Field(
+        default=None, alias="viewCount", description="View count of the retweeted post."
     )
 
 
@@ -3149,6 +3477,16 @@ class TwitterTweetData(BaseModel):
         alias="inReplyToId",
         description="Id of the post this post directly replies to, as a string, or null when the post is not a reply.",
     )
+    in_reply_to_user_id: str | None = Field(
+        default=None,
+        alias="inReplyToUserId",
+        description="Numeric X user id of the account this post directly replies to, as a string, or null when the post is not a reply or the serving source does not report it.",
+    )
+    in_reply_to_username: str | None = Field(
+        default=None,
+        alias="inReplyToUsername",
+        description="Username of the account this post directly replies to, without the @, or null when the post is not a reply or the serving source does not report it.",
+    )
     lang: str | None = Field(
         default=None, description="Two-letter language code X detected for the post."
     )
@@ -3157,8 +3495,18 @@ class TwitterTweetData(BaseModel):
         default=None,
         description="Photo, video, and GIF attachments on the post. Empty when the post has none.",
     )
+    quoted_post: TwitterTweetQuotedPost | None = Field(
+        default=None,
+        alias="quotedPost",
+        description="The post this post quotes, with its id, url, text and author username. Null when the post quotes nothing, when it is a retweet (the retweeted post's own quote is not repeated here), or when the serving source does not report the quoted post. Some sources report only its id and url, without its text or author; name quotedPost in requireFields to be served only by a source that reports all four.",
+    )
     quotes: int
     replies: int
+    retweeted_post: TwitterTweetRetweetedPost | None = Field(
+        default=None,
+        alias="retweetedPost",
+        description='The post this post retweets, with its id, url, text and author username. Null when the post is not a retweet or the serving source does not report the retweeted post. Some sources report only its id and url, without its text or author; name retweetedPost in requireFields to be served only by a source that reports all four. The post\'s own text is unchanged: on a retweet some sources give it as "RT @user: ...".',
+    )
     retweets: int
     text: str = Field(
         description="Populated whenever the provider has data for the entity."
@@ -3187,6 +3535,38 @@ class TwitterTweetMedia(BaseModel):
     width: int | None = Field(
         default=None,
         description="Pixel width of the media item, when the lane reports it.",
+    )
+
+
+class TwitterTweetQuotedPost(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author_username: str | None = Field(
+        default=None,
+        alias="authorUsername",
+        description="Username of the account that posted the quoted post, without the @.",
+    )
+    id: str | None = Field(
+        default=None, description="Id of the quoted post, as a string."
+    )
+    text: str | None = Field(default=None, description="Text of the quoted post.")
+    url: str | None = Field(default=None, description="Link to the quoted post on X.")
+
+
+class TwitterTweetRetweetedPost(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author_username: str | None = Field(
+        default=None,
+        alias="authorUsername",
+        description="Username of the account that posted the retweeted post, without the @.",
+    )
+    id: str | None = Field(
+        default=None, description="Id of the retweeted post, as a string."
+    )
+    text: str | None = Field(default=None, description="Text of the retweeted post.")
+    url: str | None = Field(
+        default=None, description="Link to the retweeted post on X."
     )
 
 
@@ -3559,6 +3939,21 @@ class TwitterUserPostsTweet(BaseModel):
     id: str = Field(
         description="The post's numeric tweet ID, represented as a string. Populated whenever the provider has data for the entity."
     )
+    in_reply_to_id: str | None = Field(
+        default=None,
+        alias="inReplyToId",
+        description="Id of the post this post directly replies to, as a string, or null when the post is not a reply or the serving source does not report it.",
+    )
+    in_reply_to_user_id: str | None = Field(
+        default=None,
+        alias="inReplyToUserId",
+        description="Numeric X user id of the account this post directly replies to, as a string, or null when the post is not a reply or the serving source does not report it.",
+    )
+    in_reply_to_username: str | None = Field(
+        default=None,
+        alias="inReplyToUsername",
+        description="Username of the account this post directly replies to, without the @, or null when the post is not a reply or the serving source does not report it.",
+    )
     is_pinned: bool | None = Field(
         alias="isPinned",
         description="Whether X marks the post as pinned on the profile, or null when the serving source does not publish it.",
@@ -3576,8 +3971,18 @@ class TwitterUserPostsTweet(BaseModel):
         default=None,
         description="Photo, video, and GIF attachments on the post. Empty when the post has none.",
     )
+    quoted_post: TwitterUserPostsQuotedPost | None = Field(
+        default=None,
+        alias="quotedPost",
+        description="The post this post quotes, with its id, url, text and author username. Null when the post quotes nothing, when it is a retweet (the retweeted post's own quote is not repeated here), or when the serving source does not report the quoted post. Some sources report only its id and url, without its text or author; name quotedPost in requireFields to be served only by a source that reports all four.",
+    )
     quotes: int | None = Field(default=None, description="Number of quote posts.")
     replies: int = Field(description="Number of replies.")
+    retweeted_post: TwitterUserPostsRetweetedPost | None = Field(
+        default=None,
+        alias="retweetedPost",
+        description='The post this post retweets, with its id, url, text and author username. Null when the post is not a retweet or the serving source does not report the retweeted post. Some sources report only its id and url, without its text or author; name retweetedPost in requireFields to be served only by a source that reports all four. The post\'s own text is unchanged: on a retweet some sources give it as "RT @user: ...".',
+    )
     retweets: int = Field(description="Number of reposts or retweets.")
     source: str | None = Field(
         default=None,
@@ -3606,6 +4011,38 @@ class TwitterUserPostsMedia(BaseModel):
         description="Playable video file URL. Present only for video and gif items.",
     )
     width: int | None = None
+
+
+class TwitterUserPostsQuotedPost(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author_username: str | None = Field(
+        default=None,
+        alias="authorUsername",
+        description="Username of the account that posted the quoted post, without the @.",
+    )
+    id: str | None = Field(
+        default=None, description="Id of the quoted post, as a string."
+    )
+    text: str | None = Field(default=None, description="Text of the quoted post.")
+    url: str | None = Field(default=None, description="Link to the quoted post on X.")
+
+
+class TwitterUserPostsRetweetedPost(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author_username: str | None = Field(
+        default=None,
+        alias="authorUsername",
+        description="Username of the account that posted the retweeted post, without the @.",
+    )
+    id: str | None = Field(
+        default=None, description="Id of the retweeted post, as a string."
+    )
+    text: str | None = Field(default=None, description="Text of the retweeted post.")
+    url: str | None = Field(
+        default=None, description="Link to the retweeted post on X."
+    )
 
 
 class TwitterUserRepliesData(BaseModel):
@@ -3963,6 +4400,21 @@ class TwitterUserTweetsTweet(BaseModel):
     id: str = Field(
         description="Populated whenever the provider has data for the entity."
     )
+    in_reply_to_id: str | None = Field(
+        default=None,
+        alias="inReplyToId",
+        description="Id of the post this post directly replies to, as a string, or null when the post is not a reply or the serving source does not report it.",
+    )
+    in_reply_to_user_id: str | None = Field(
+        default=None,
+        alias="inReplyToUserId",
+        description="Numeric X user id of the account this post directly replies to, as a string, or null when the post is not a reply or the serving source does not report it.",
+    )
+    in_reply_to_username: str | None = Field(
+        default=None,
+        alias="inReplyToUsername",
+        description="Username of the account this post directly replies to, without the @, or null when the post is not a reply or the serving source does not report it.",
+    )
     is_pinned: bool | None = Field(
         alias="isPinned",
         description="Whether X marks the post as pinned on the profile, or null when the serving source does not publish it.",
@@ -3974,8 +4426,18 @@ class TwitterUserTweetsTweet(BaseModel):
         default=None,
         description="Photo, video, and GIF attachments on the post. Empty when the post has none.",
     )
+    quoted_post: TwitterUserTweetsQuotedPost | None = Field(
+        default=None,
+        alias="quotedPost",
+        description="The post this post quotes, with its id, url, text and author username. Null when the post quotes nothing, when it is a retweet (the retweeted post's own quote is not repeated here), or when the serving source does not report the quoted post. Some sources report only its id and url, without its text or author; name quotedPost in requireFields to be served only by a source that reports all four.",
+    )
     quotes: int | None = None
     replies: int
+    retweeted_post: TwitterUserTweetsRetweetedPost | None = Field(
+        default=None,
+        alias="retweetedPost",
+        description='The post this post retweets, with its id, url, text and author username. Null when the post is not a retweet or the serving source does not report the retweeted post. Some sources report only its id and url, without its text or author; name retweetedPost in requireFields to be served only by a source that reports all four. The post\'s own text is unchanged: on a retweet some sources give it as "RT @user: ...".',
+    )
     retweets: int
     source: str | None = Field(
         default=None,
@@ -4004,6 +4466,38 @@ class TwitterUserTweetsMedia(BaseModel):
         description="Playable video file URL. Present only for video and gif items.",
     )
     width: int | None = None
+
+
+class TwitterUserTweetsQuotedPost(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author_username: str | None = Field(
+        default=None,
+        alias="authorUsername",
+        description="Username of the account that posted the quoted post, without the @.",
+    )
+    id: str | None = Field(
+        default=None, description="Id of the quoted post, as a string."
+    )
+    text: str | None = Field(default=None, description="Text of the quoted post.")
+    url: str | None = Field(default=None, description="Link to the quoted post on X.")
+
+
+class TwitterUserTweetsRetweetedPost(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author_username: str | None = Field(
+        default=None,
+        alias="authorUsername",
+        description="Username of the account that posted the retweeted post, without the @.",
+    )
+    id: str | None = Field(
+        default=None, description="Id of the retweeted post, as a string."
+    )
+    text: str | None = Field(default=None, description="Text of the retweeted post.")
+    url: str | None = Field(
+        default=None, description="Link to the retweeted post on X."
+    )
 
 
 class TwitterNamespace:

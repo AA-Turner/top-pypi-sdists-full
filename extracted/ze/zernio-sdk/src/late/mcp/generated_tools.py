@@ -1350,6 +1350,7 @@ def register_generated_tools(mcp, _get_client):
             "campaignmanager360",
             "tradedeskads",
             "tradedeskdsp",
+            "appleads",
             "amazonads",
         ]
         | None = None,
@@ -3732,8 +3733,8 @@ def register_generated_tools(mcp, _get_client):
             ad_id: Internal Zernio ad ID or indexed platform ad/post ID. (required)
             placement: Which side of the ad to return comments for. Omit to default to the Instagram side when present, else Facebook. Returns ad_not_commentable if the ad has no such placement.
             limit
-            since: TikTok-only start date. Defaults to 30 days before until. Maximum window is 30 days.
-            until: TikTok-only end date. Defaults to today in UTC.
+            since: TikTok-only start date, as YYYY-MM-DD or an ISO 8601 date-time with Z or an offset (its UTC date is used). Defaults to 30 days before until. Maximum window is 30 days. Other ads ignore it.
+            until: TikTok-only end date, as YYYY-MM-DD or an ISO 8601 date-time with Z or an offset (its UTC date is used). Defaults to today in UTC. Other ads ignore it.
             cursor: Pagination cursor from a previous response."""
         client = _get_client()
         try:
@@ -3792,8 +3793,8 @@ def register_generated_tools(mcp, _get_client):
         Args:
             ad_id: Internal Zernio ad ID or indexed platform ad ID. (required)
             comment_id: TikTok comment ID from the ad comment listing. A Meta comment ID (post_comment) answers 501 with the inbox comment endpoints to use. (required)
-            since: Start date of the comment lookup window. Defaults to 30 days before until.
-            until: End date of the comment lookup window. Defaults to today in UTC.
+            since: Start date of the comment lookup window, as YYYY-MM-DD or an ISO 8601 date-time with Z or an offset (its UTC date is used). Defaults to 30 days before until.
+            until: End date of the comment lookup window, as YYYY-MM-DD or an ISO 8601 date-time with Z or an offset (its UTC date is used). Defaults to today in UTC.
             text: Non-empty reply text. (required)"""
         client = _get_client()
         try:
@@ -3844,8 +3845,8 @@ def register_generated_tools(mcp, _get_client):
         Args:
             ad_id: Internal Zernio ad ID or indexed platform ad ID. (required)
             comment_id: TikTok comment ID from the ad comment listing. A Meta comment ID (post_comment) answers 501 with the inbox comment endpoints to use. (required)
-            since: Start date of the comment lookup window. Defaults to 30 days before until.
-            until: End date of the comment lookup window. Defaults to today in UTC.
+            since: Start date of the comment lookup window, as YYYY-MM-DD or an ISO 8601 date-time with Z or an offset (its UTC date is used). Defaults to 30 days before until.
+            until: End date of the comment lookup window, as YYYY-MM-DD or an ISO 8601 date-time with Z or an offset (its UTC date is used). Defaults to today in UTC.
             hidden: True to hide the comment; false to restore it. (required)"""
         client = _get_client()
         try:
@@ -3900,8 +3901,8 @@ def register_generated_tools(mcp, _get_client):
         Args:
             ad_id: Internal Zernio ad ID or indexed platform ad ID. (required)
             comment_id: TikTok comment ID from the ad comment listing. A Meta comment ID (post_comment) answers 501 with the inbox comment endpoints to use. (required)
-            since: Start date of the comment lookup window. Defaults to 30 days before until.
-            until: End date of the comment lookup window. Defaults to today in UTC."""
+            since: Start date of the comment lookup window, as YYYY-MM-DD or an ISO 8601 date-time with Z or an offset (its UTC date is used). Defaults to 30 days before until.
+            until: End date of the comment lookup window, as YYYY-MM-DD or an ISO 8601 date-time with Z or an offset (its UTC date is used). Defaults to today in UTC."""
         client = _get_client()
         try:
             response = client.ad_accounts.delete_ad_comment(
@@ -6940,7 +6941,7 @@ def register_generated_tools(mcp, _get_client):
 
             Responds `429` when Google's API quota is ...
 
-            Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, tradedesk, snapchat
+            Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, tradedesk, snapchat, apple
 
             Args:
                 account_id: Account ID (required)
@@ -8336,6 +8337,7 @@ def register_generated_tools(mcp, _get_client):
         url_contains: list[str] | str | None = None,
         retention_days: int | None = None,
         combined_list_rules: list[dict[str, Any]] | None = None,
+        membership_status: Literal["open", "closed"] | None = None,
     ) -> str:
         """Update an audience
 
@@ -8349,15 +8351,14 @@ def register_generated_tools(mcp, _get_client):
 
             ### Platform audiences (uploaded/website/lookalike)
 
-            - They accept `name` and `description`, updated on the platform first and then mirrored locally.
+            - They accept `name` and `description` (and `membershipStatus` on Google Ads user lists, below), updated on the platform first and then mirrored locally.
             - `spec` returns 400 for them. Google Ads website and combined lists take their own rule fields (below).
             - Meta and Google Ads update them; other platforms return 501.
 
             ### Google Ads user lists
 
             - A list made in Google Ads is updated the same way: list its ad account (GET /v1/ads/audiences) and send its `id` or its Google list id.
-            - A name another list of the account already uses returns 400 on `name`.
-            - A list Google keeps ...
+            - A name another list of the account already ...
 
             Platforms: meta, google, tiktok, linkedin, pinterest, x
 
@@ -8371,7 +8372,8 @@ def register_generated_tools(mcp, _get_client):
                 retention_days: Google Ads website (rule-based) lists only, 1 to 540. How many days a visitor stays in the list. Omit it or send null to keep the window.
 
         An audience read with GET can be sent back as the body: its stored value, sent with name or description, is ignored as before unless it is a new window of a Google website list.
-                combined_list_rules: Google Ads combined (logical) lists only. The full new set of rules; a person who matches every rule is a member. To take a list out, send the rules without it. Each item is an object with keys: operator (one of: any, all, none; required) - any: a member of at least one list. all: a member of every list. none: a member of none of them.; userListIds (list of string, required) - Google Ads user list ids."""
+                combined_list_rules: Google Ads combined (logical) lists only. The full new set of rules; a person who matches every rule is a member. To take a list out, send the rules without it. Each item is an object with keys: operator (one of: any, all, none; required) - any: a member of at least one list. all: a member of every list. none: a member of none of them.; userListIds (list of string, required) - Google Ads user list ids.
+                membership_status: Google Ads user lists only. `closed` stops the list from gaining members and from being used for targeting; `open` reopens it. The reversible alternative to a delete."""
         client = _get_client()
         try:
             response = client.ad_audiences.update_ad_audience(
@@ -8383,6 +8385,7 @@ def register_generated_tools(mcp, _get_client):
                 url_contains=url_contains,
                 retention_days=retention_days,
                 combined_list_rules=combined_list_rules,
+                membership_status=membership_status,
             )
             return _format_response(response)
         except Exception as e:
@@ -9047,6 +9050,7 @@ def register_generated_tools(mcp, _get_client):
             "snapchat",
             "taboola",
             "applovin",
+            "apple",
             "metaads",
             "tiktokads",
             "linkedinads",
@@ -9061,6 +9065,7 @@ def register_generated_tools(mcp, _get_client):
             "snapchatads",
             "taboolaads",
             "applovinads",
+            "appleads",
         ]
         | None = None,
         account_id: str | None = None,
@@ -9093,7 +9098,7 @@ def register_generated_tools(mcp, _get_client):
 
             How far back: 730 days on Meta, Google, Microsoft, Pinterest, LinkedIn and Snapchat, 400 on Reddit and X, 365 on TikTok and 360 on OpenAI. ...
 
-            Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat, taboola, applovin, metaads, tiktokads, linkedinads, pinterestads, googleads, xads, openaiads, redditads, microsoftads, amazonads, tradedeskdsp, snapchatads, taboolaads, applovinads
+            Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat, taboola, applovin, apple, metaads, tiktokads, linkedinads, pinterestads, googleads, xads, openaiads, redditads, microsoftads, amazonads, tradedeskdsp, snapchatads, taboolaads, applovinads, appleads
 
             Args:
                 page: Page number (1-based)
@@ -9573,11 +9578,11 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """List Search keywords
 
-        Lists the keywords and negative keywords in your Google Search ad groups.
+        Lists the keywords and negative keywords in your Google Search, Amazon Ads and Apple Ads ad groups.
 
         Returns the Google Search keyword criteria (positive and negative) synced from connected Google Ads accounts, one row per ad-group keyword.
 
-        Campaign-level negative keywords are not included; only ad-group-level criteria are.
+        On Google, campaign-level negative keywords are not included; only ad-group-level criteria are.
 
         ### Freshness
 
@@ -9588,15 +9593,15 @@ def register_generated_tools(mcp, _get_client):
 
         ### Amazon
 
-        Amazon Sponsored Products and Sponsored Brands keywords and ad group negatives are listed too (`platform: amazon`), refreshed about every six hours with their trailing 30-day metrics from the targeting reports. `resourceName` is `{adGroupId}~{keywordId}` there. Campaign-level ...
+        Amazon Sponsored Products and Sponsored Brands keywords and ad group negatives are listed too (`platform: amazon`), refreshed about every six hours with their trailing 30-day metrics from the targeting reports. `resourceName` is ...
 
-        Platforms: google, amazon
+        Platforms: google, amazon, apple
 
         Args:
             page: Page number (1-based)
             limit
             account_id: Account ID
-            ad_account_id: Platform ad account ID (Google customer ID). Mirrors the same filter on /v1/ads.
+            ad_account_id: Platform ad account ID (Google customer ID, Amazon profile ID or Apple Ads ad account ID). Mirrors the same filter on /v1/ads.
             profile_id: Profile ID
             campaign_id: Platform campaign ID
             ad_set_id: Platform ad group ID (Google ad group)
@@ -9641,7 +9646,7 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Add Search ad-group keywords
 
-        Adds keywords, or negative keywords, to a Google Search ad group without replacing the ones already there.
+        Adds keywords, or negative keywords, to a Google Search, Amazon Ads or Apple Ads ad group without replacing the ones already there.
 
         Adds one or more keyword criteria to an existing Google Search ad group,
         without touching the keywords already there (unlike the whole-set diff on
@@ -9653,7 +9658,11 @@ def register_generated_tools(mcp, _get_client):
 
         On an Amazon Ads connection the keywords go to a Sponsored Products or Sponsored Brands ad group (a Sponsored Display ad group returns 422). Positives bid the ad group default. Negatives match exact or phrase: a negative sent without `matchType` is exact, and a broad negative returns 422.
 
-        Platforms: google, amazon
+        ### Apple Ads
+
+        On an Apple Ads connection the keywords go to the ad group in `adSetId` and bid its max CPT. Keywords and negatives match `exact` or `broad`: Apple has no phrase match.
+
+        Platforms: google, amazon, apple
 
         Args:
             stage: Send true to store this write as a staged change instead of applying it. The response is `202` with the change, and POST /v1/ads/changes/{changeId}/confirm applies it later. Cannot be combined with `validateOnly`.
@@ -9693,7 +9702,7 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Update a Search keyword
 
-        Pauses, re-enables or sets the bid of a single Google Search keyword. Send `status`, `cpcBid` or both.
+        Pauses, re-enables or sets the bid of a single Google Search, Amazon Ads or Apple Ads keyword. Send `status`, `cpcBid` or both.
 
         Changes `ad_group_criterion.status` (M.140) and `ad_group_criterion.cpc_bid_micros` for one keyword criterion.
 
@@ -9705,7 +9714,11 @@ def register_generated_tools(mcp, _get_client):
 
         Amazon keywords take `status` and `cpcBid`. Amazon negative keywords take `status` only (a `cpcBid` on one returns 422), and a Sponsored Brands negative cannot be paused (422).
 
-        Platforms: google, amazon
+        ### Apple Ads
+
+        Apple keywords take `status` and `cpcBid`, their own max CPT in the ad account currency. Apple negative keywords take `status` only (a `cpcBid` on one returns 422).
+
+        Platforms: google, amazon, apple
 
         Args:
             keyword_id: Zernio keyword ID (`id`), or Google's native `{adSetId}~{platformCriterionId}` (the tail of `resourceName`, e.g. 1234567890~987654321). A bare criterion id is rejected because it is only unique within its ad group. (required)
@@ -9739,7 +9752,7 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Remove a Search keyword
 
-        Removes a single keyword or negative keyword from a Google Search ad group.
+        Removes a single keyword or negative keyword from a Google Search, Amazon Ads or Apple Ads ad group.
 
         Removes one keyword criterion (positive or negative) from its ad group (M.140).
 
@@ -9747,7 +9760,11 @@ def register_generated_tools(mcp, _get_client):
 
         On Amazon the keyword is archived, which is Amazon's delete: it stays in reports and can never be enabled again.
 
-        Platforms: google, amazon
+        ### Apple Ads
+
+        On Apple Ads the keyword, or an ad group or campaign negative, is deleted.
+
+        Platforms: google, amazon, apple
 
         Args:
             stage: Send true to store this write as a staged change instead of applying it. The response is `202` with the change, and POST /v1/ads/changes/{changeId}/confirm applies it later.
@@ -9791,6 +9808,7 @@ def register_generated_tools(mcp, _get_client):
             "snapchat",
             "taboola",
             "applovin",
+            "apple",
             "metaads",
             "tiktokads",
             "linkedinads",
@@ -9805,6 +9823,7 @@ def register_generated_tools(mcp, _get_client):
             "snapchatads",
             "taboolaads",
             "applovinads",
+            "appleads",
         ]
         | None = None,
         status: Literal[
@@ -9846,7 +9865,7 @@ def register_generated_tools(mcp, _get_client):
 
             Zernio's own status writes re-read the switches they change. A change made in the ...
 
-            Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat, taboola, applovin, metaads, tiktokads, linkedinads, pinterestads, googleads, xads, openaiads, redditads, microsoftads, amazonads, tradedeskdsp, snapchatads, taboolaads, applovinads
+            Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat, taboola, applovin, apple, metaads, tiktokads, linkedinads, pinterestads, googleads, xads, openaiads, redditads, microsoftads, amazonads, tradedeskdsp, snapchatads, taboolaads, applovinads, appleads
 
             Args:
                 include_empty: Set true to also list campaigns with ZERO ads, on every ads network, with `adCount: 0` and zeroed metrics. They come from the campaigns each network's sync stores and those created through Zernio.
@@ -9998,7 +10017,7 @@ def register_generated_tools(mcp, _get_client):
             - `bidStrategy`: Meta and Google (400 elsewhere). Google also accepts `portfolioBidStrategyId` instead.
             - Budget: Google, X and OpenAI require one (422 without one). OpenAI accepts daily or lifetime, Google only `budgetType: ...
 
-            Platforms: meta, google, linkedin, tiktok, x, pinterest, openai, reddit, amazon, tradedesk, snapchat
+            Platforms: meta, google, linkedin, tiktok, x, pinterest, openai, reddit, amazon, tradedesk, snapchat, apple
 
             Args:
                 stage: Send true to stage this create instead of sending it. Nothing is created on the ad network; the response is `202` with the staged change. Create it with POST /v1/ads/changes/{changeId}/confirm. Meta and Google only; cannot be combined with `validateOnly`.
@@ -10016,12 +10035,12 @@ def register_generated_tools(mcp, _get_client):
                 budget_amount: Campaign-level (CBO) budget in WHOLE currency units (USD: 50 = $50.00), NOT cents. Meta's own Marketing API takes this same number in minor units, so it is an easy and expensive mix-up. Requires budgetType.
                 budget_type
                 status
-                start_date: Reddit, Amazon and AppLovin only (400 elsewhere). Campaign start (ISO 8601); a value without an offset is read in the ad account time zone. Requires a campaign budget (`budgetAmount` + `budgetType`, 400 otherwise). AppLovin reads it in UTC and refuses a start before today. Defaults to now.
-                end_date: Reddit, Amazon and AppLovin only (400 elsewhere). Campaign end (ISO 8601); a value without an offset is read in the ad account time zone. Requires a campaign budget (400 otherwise), and is required for `budgetType: lifetime`. On AppLovin no endDate means continuous delivery.
-                countries: AppLovin only (400 elsewhere), where the campaign carries the targeting: the countries it serves, at least one.
+                start_date: Reddit, Amazon, AppLovin, Snapchat and Apple Ads only (400 elsewhere). Campaign start (ISO 8601); a value without an offset is read in the ad account time zone. Requires a campaign budget (`budgetAmount` + `budgetType`, 400 otherwise). AppLovin reads it in UTC and refuses a start before today. Defaults to now.
+                end_date: Reddit, Amazon, AppLovin, Snapchat and Apple Ads only (400 elsewhere). Campaign end (ISO 8601); a value without an offset is read in the ad account time zone. Requires a campaign budget (400 otherwise), and is required for `budgetType: lifetime`. On AppLovin no endDate means continuous delivery.
+                countries: AppLovin and Apple Ads only (400 elsewhere), where the campaign carries the targeting: the countries it serves, at least one.
                 regions: AppLovin only (400 elsewhere). US state codes (`CA` or `US-CA`), with `US` in countries. Never together with metros. Each item is an object with keys: key (string, required)
                 metros: AppLovin only (400 elsewhere). AppLovin metro names, with `US` in countries. Never together with regions. Each item is an object with keys: key (string, required)
-                platform_specific_data: Amazon Ads (required there: the ad product and its campaign settings) and AppLovin (the campaign type, app or website, goal, bidding and tracking; its creative set fields do not apply here) only, 400 elsewhere. Object with keys: adProduct (one of: SPONSORED_PRODUCTS; required); targetingType (one of: MANUAL, AUTO) - Required for a new campaign. MANUAL targets keywords and productTargets; AUTO lets Amazon match searches and products (tune them with autoTargeting). Immutable.; biddingStrategy (one of: LEGACY_FOR_SALES, AUTO_FOR_SALES, MANUAL) - Dynamic bidding: LEGACY_FOR_SALES lowers bids when a sale is unlikely, AUTO_FOR_SALES raises and lowers them (up to +100%), MANUAL keeps them fixed.; placementBidding (list of objects with keys placement, percentage) - Bid increase per placement, added on top of the bid (50 on a 1.00 bid gives 1.50 at the top of search).; portfolioId (string)
+                platform_specific_data: Amazon Ads, AppLovin and Apple Ads only, 400 elsewhere. - Amazon Ads (required): the ad product and its campaign settings. - AppLovin: the campaign type, app or website, goal, bidding and tracking; its creative set fields do not apply here. - Apple Ads (required): `appId`, the App Store id of the app (`AppleAdsCampaignPlatformData`); the ad group fields do not apply here. Object with keys: adProduct (one of: SPONSORED_PRODUCTS; required); targetingType (one of: MANUAL, AUTO) - Required for a new campaign. MANUAL targets keywords and productTargets; AUTO lets Amazon match searches and products (tune them with autoTargeting). Immutable.; biddingStrategy (one of: LEGACY_FOR_SALES, AUTO_FOR_SALES, MANUAL) - Dynamic bidding: LEGACY_FOR_SALES lowers bids when a sale is unlikely, AUTO_FOR_SALES raises and lowers them (up to +100%), MANUAL keeps them fixed.; placementBidding (list of objects with keys placement, percentage) - Bid increase per placement, added on top of the bid (50 on a 1.00 bid gives 1.50 at the top of search).; portfolioId (string)
                 location_targeting_type: Google only (400 elsewhere). Written on the new campaign.
                 bid_strategy: Campaign bid strategy.
 
@@ -10108,6 +10127,7 @@ def register_generated_tools(mcp, _get_client):
             "amazon",
             "tradedesk",
             "snapchat",
+            "apple",
         ],
         account_id: str | None = None,
         stage: bool | None = None,
@@ -10134,7 +10154,7 @@ def register_generated_tools(mcp, _get_client):
 
         - ...
 
-        Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat
+        Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat, apple
 
         Args:
             campaign_id: Platform campaign ID (required)
@@ -10297,10 +10317,9 @@ def register_generated_tools(mcp, _get_client):
         - `LOWEST_COST_WITHOUT_CAP`: Maximize Conversions, no target
         - `COST_CAP` + `bidAmount`: Target CPA
         - `LOWEST_COST_WITH_MIN_ROAS` + `roasAverageFloor`: Target ROAS
+        - `LOWEST_COST_WITH_MIN_ROAS` without `roasAverageFloor`: Maximize Conversion Value with no target ROAS
         - `LOWEST_COST_WITH_BID_CAP` + `bidAmount`: Maximize Clicks with a CPC ceiling
-        - `LOWEST_COST_WITH_BID_CAP` without `bidAmount`: Maximize Clicks with no CPC ceiling
-
-        A campaign on a portfolio strategy returns `portfolio` (id + ...
+        - `LOWEST_COST_WITH_BID_CAP` without ...
 
         Platforms: google
 
@@ -10386,6 +10405,7 @@ def register_generated_tools(mcp, _get_client):
             "amazon",
             "tradedesk",
             "snapchat",
+            "apple",
         ],
         stage: bool | None = None,
         account_id: str | None = None,
@@ -10429,7 +10449,7 @@ def register_generated_tools(mcp, _get_client):
             | `sharedBudgetId` | 400 | Yes | 400 |
             | `budget` (CBO; ABO returns 409) | Yes | Daily only | OpenAI and Reddit: daily or lifetime; Amazon: daily, or the lifetime type a Sponsored Brands campaign was ...
 
-            Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat
+            Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat, apple
 
             Args:
                 campaign_id: Platform campaign ID (required)
@@ -10439,13 +10459,13 @@ def register_generated_tools(mcp, _get_client):
                 bid_strategy: **Meta, Google and AppLovin.**
 
         - Meta: the campaign default that ad sets inherit unless they override it.
-        - Google: the campaign's own bidding strategy. LOWEST_COST_WITHOUT_CAP = Maximize Conversions, COST_CAP + bidAmount = Target CPA, LOWEST_COST_WITH_MIN_ROAS + roasAverageFloor = Target ROAS, LOWEST_COST_WITH_BID_CAP + bidAmount = Maximize Clicks with a CPC ceiling, and without bidAmount Maximize Clicks with no ceiling.
+        - Google: the campaign's own bidding strategy. LOWEST_COST_WITHOUT_CAP = Maximize Conversions, COST_CAP + bidAmount = Target CPA, LOWEST_COST_WITH_MIN_ROAS + roasAverageFloor = Target ROAS, and without roasAverageFloor Maximize Conversion Value with no target ROAS (400 on Demand Gen), LOWEST_COST_WITH_BID_CAP + bidAmount = Maximize Clicks with a CPC ceiling, and without bidAmount Maximize Clicks with no ceiling.
         - Google: portfolioBidStrategyId attaches a portfolio strategy instead.
         - AppLovin: sets the campaign goal value; the goal type itself cannot change. COST_CAP + bidAmount for a CPI, CPE or CPP goal, LOWEST_COST_WITH_MIN_ROAS + roasAverageFloor for a ROAS goal.
         - AppLovin app limits, checked before AppLovin is called: CPI below 200, CPE and CPP below 500, AD_ROAS at least 0.1, CHK_ROAS at least 0.01, BLD_ROAS at least 0.05.
         - AppLovin: a goal set per country, or the other goal family, is a 422.
                 bid_amount: **Google and AppLovin.** Whole currency units (USD: 12 = $12.00). Google: CPA target for COST_CAP (required), optional max CPC ceiling for LOWEST_COST_WITH_BID_CAP (omit it for Maximize Clicks with no ceiling). AppLovin: the CPI, CPE or CPP goal value, with COST_CAP.
-                roas_average_floor: **Google and AppLovin.** Decimal ROAS multiplier (2.0 = 2.0x), required for LOWEST_COST_WITH_MIN_ROAS. AppLovin: the ROAS goal value.
+                roas_average_floor: **Google and AppLovin.** Decimal ROAS multiplier (2.0 = 2.0x). Google: the target ROAS for LOWEST_COST_WITH_MIN_ROAS (omit it for Maximize Conversion Value with no target ROAS). AppLovin: the ROAS goal value, required for LOWEST_COST_WITH_MIN_ROAS.
                 portfolio_bid_strategy_id: **Google only.** Attach an existing portfolio bid strategy (numeric id from GET /v1/ads/bid-strategies) instead of setting bidStrategy. Exclusive with bidStrategy.
                 allow_shared_budget_update: Google only. Explicitly allow changing a shared campaign budget (flagged as shared by Google, or used by more than one campaign), affecting every campaign that uses it. Does not bypass an unknown sharing state. Also required to move a campaign onto a shared budget with sharedBudgetId.
                 target_impression_share: Google Search only. Target impression share bidding. Exclusive with bidStrategy, portfolioBidStrategyId and manualCpc; bidAmount is refused alongside it (the ceiling is maxCpc). Object with keys: location (one of: ANYWHERE_ON_PAGE, TOP_OF_PAGE, ABSOLUTE_TOP_OF_PAGE; required); percent (number, required) - Target share of impressions, in percent (65 = 65%). Sent to Google as location_fraction_micros (1% = 10,000).; maxCpc (number, required) - Max CPC bid limit, in the account's currency units. Google requires it.
@@ -10509,6 +10529,7 @@ def register_generated_tools(mcp, _get_client):
             "amazon",
             "tradedesk",
             "snapchat",
+            "apple",
         ],
         stage: bool | None = None,
         account_id: str | None = None,
@@ -10534,7 +10555,7 @@ def register_generated_tools(mcp, _get_client):
 
         To delete such a shell, send `accountId` in the body or the query string. We skip the local lookup entirely and forward the delete to the platform of that connection. `accountId` is ...
 
-        Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat
+        Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat, apple
 
         Args:
             campaign_id: Platform campaign ID (required)
@@ -10770,7 +10791,7 @@ def register_generated_tools(mcp, _get_client):
 
         `updated` / `skipped` count campaigns.
 
-        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, tradedesk, snapchat
+        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, tradedesk, snapchat, apple
 
         Args:
             stage: Send true to store this write as a staged change instead of applying it. The response is `202` with the change, and POST /v1/ads/changes/{changeId}/confirm applies it later. Cannot be combined with `validateOnly`.
@@ -11002,6 +11023,7 @@ def register_generated_tools(mcp, _get_client):
             "snapchat",
             "taboola",
             "applovin",
+            "apple",
             "metaads",
             "tiktokads",
             "linkedinads",
@@ -11016,6 +11038,7 @@ def register_generated_tools(mcp, _get_client):
             "snapchatads",
             "taboolaads",
             "applovinads",
+            "appleads",
         ]
         | None = None,
         status: Literal[
@@ -11051,7 +11074,7 @@ def register_generated_tools(mcp, _get_client):
 
             So ...
 
-            Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat, taboola, applovin, metaads, tiktokads, linkedinads, pinterestads, googleads, xads, openaiads, redditads, microsoftads, amazonads, tradedeskdsp, snapchatads, taboolaads, applovinads
+            Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat, taboola, applovin, apple, metaads, tiktokads, linkedinads, pinterestads, googleads, xads, openaiads, redditads, microsoftads, amazonads, tradedeskdsp, snapchatads, taboolaads, applovinads, appleads
 
             Args:
                 account_id: Account ID
@@ -11492,9 +11515,9 @@ def register_generated_tools(mcp, _get_client):
                 platform: (required)
                 budget: Omit if not updating budget Object with keys: amount (number); type (one of: daily, lifetime)
                 status: Writes the ad set's own on/off switch (Meta: `configured_status`; X: the line item's `entity_status` ACTIVE / PAUSED), whatever delivery status its ads report. Omit if not toggling delivery state.
-                name: Rename the ad set. At least one of budget/status/bidStrategy/name is required.
+                name: Rename the ad set.
 
-        Supported on Meta, Google (the ad group), TikTok, LinkedIn (the campaign), Pinterest, X (the line item `name`), OpenAI and Reddit. Platforms without a rename return 501.
+        Supported on Meta, Google (the ad group), TikTok, LinkedIn (the campaign), Pinterest, X (the line item `name`), OpenAI, Reddit and Apple Ads (the ad group). Platforms without a rename return 501.
 
         The new name is stored right away, so GET /v1/ads/ad-sets and GET /v1/ads/tree return it without a sync.
                 bid_strategy: Ad-set-level bid strategy. Overrides the campaign-level default.
@@ -11545,7 +11568,7 @@ def register_generated_tools(mcp, _get_client):
         - `null` would outlive a campaign budget campaign that ends
         - `null` is sent for an ad group with a lifetime budget
                 raw_targeting: Meta only. Meta-native targeting keys (snake_case, as GET /v1/ads/{adId} returns them) layered over the ad set's live targeting before `targeting` is applied. Each key replaces its live counterpart and `null` removes it.
-                targeting: Targeting fields to change. Meta and Reddit (400 elsewhere). **Reddit** (see the description above): - `languages` must be among Reddit's ISO 639-1 codes (AR, CS, DA, DE, EL, EN, ES, FI, FR, HU, IT, JA, KO, NL, NO, PL, PT, RO, SV, VI, ZH, any case). - Emptying every included location is a 400 with `param: targeting.countries`. - Fields Reddit ad groups cannot take (age, income, devices, behaviors, B2B, `places`) return 400 with `param: targeting.<field>`. **Meta**: same shape as the `targeting` object on POST /v1/ads/create. - Only the keys you send change. Zernio reads the ad set's live targeting, merges your keys over it and writes the full spec back, so everything else (custom audiences, geo, age, interest groups, `targeting_automation`) is kept. - Setting any location replaces every location list. An empty list or `gender: all` clears that key. - `incomeTier` is resolved to Meta's income segment first (422 when Meta has none). - `advantage_audience` (or `advantageAudience`) takes `0`/`1` or `false`/`true` and is written as Meta's `targeting_automation.advantage_audience` 0/1. Omit it to keep the live setting. - Fields Meta cannot target (LinkedIn B2B, Google `devices`, Reddit communities and keywords) return 400 with `param: targeting.<field>`. - An empty object is a 400, as is a `targeting.placements` object with no non-empty list (`param: targeting.placements`). - When the live targeting cannot be read, the request returns 502 and nothing is written. Object with keys: userOs (list of string) - Meta only. Operating systems and version ranges, such as iOS_ver_14.0_and_above or Android. Emitted as user_os. May also be supplied inside targeting.; userDevice (list of string) - Meta only. Device models such as iPhone. Emitted as user_device. May also be supplied inside targeting.; countries (list of string) - ISO 3166-1 alpha-2 country codes (e.g. ['US']). On Google only ISO codes are accepted: a Google geo target id goes in regions, cities, zips or metros as { key ...; regions (list of any) - Region/state targeting. `key` is the platform location ID from /v1/ads/targeting/search?dimension=geo&geoType=region. An entry may also be that id as a plain ...; cities (list of any) - City targeting. Optional `radius` + `distanceUnit` extend beyond the city limits; both must be set together or both omitted. `radius` is only honoured on ...; zips (list of objects with keys key, name) - Postal/ZIP targeting. `key` is the platform's postal location ID (e.g. Meta `US:94304`). Supported on Meta, Google, TikTok, Pinterest, X.; metros (list of objects with keys key, name) - DMA / metro-area targeting. `key` is the platform's metro ID (e.g. Meta `DMA:807`).; countryGroups (list of string) - Meta only. Continents and trade blocs (`geo_locations.country_groups`), for targeting a whole region without listing its countries. Combines with `countries` ...; places (list of objects with keys key) - Meta only. Named points of interest to target. `key` from /v1/ads/targeting/search.; neighborhoods (list of objects with keys key) - Meta only. Named neighbourhood areas to target. `key` from /v1/ads/targeting/search.; customLocations (list of objects with keys latitude, longitude, radius, distanceUnit, name, address) - Point-radius (lat/lng) targeting (Meta custom_locations / Google proximity). Honoured on Meta and Google; ignored on platforms without radius support.; excludedLocations (object with keys countries, countryGroups, regions, cities, zips, places, neighborhoods, customLocations) - Geo to exclude from the audience. Mirrors the inclusion geo shape. - Meta (excluded_geo_locations): excluded cities can carry a radius catchment, and excluded ...; ageMin (integer) - Minimum age. - Applied on Meta, TikTok, Pinterest, LinkedIn, X and Google Search/Display (Google excludes the age ranges outside the request). - Rejected with ...; ageMax (integer) - Maximum age. Same per-platform application and clamping as ageMin.; gender (one of: all, male, female) - Restrict by gender. 'all' (default) targets everyone. Applied on Meta, TikTok, Pinterest, LinkedIn, X, Reddit and Google Search/Display (Google excludes the ...; incomeTier (one of: top_5, top_10, top_10_25, top_25_50) - Normalized household-income tier (ZIP/percentile based). Meta and TikTok express all four. Google maps only `top_10` (its INCOME_RANGE_90_UP); other tiers on ...; languages (list of string) - Language codes restricting the audience by language. Applied on Meta, Google, TikTok, LinkedIn, X, Pinterest and Reddit; rejected with 400 on OpenAI. A code ...; interests (list of objects with keys id, name) - Interest entities from /v1/ads/targeting/search?dimension=interest. Each carries the platform's opaque id. - Google: applied as ad-group interest criteria ...; behaviors (list of objects with keys id, name) - Behaviour entities from /v1/ads/targeting/search?dimension=behavior (Meta, TikTok and LinkedIn). **On TikTok** they target people who, in the picked ...; workPositions (list of objects with keys id, name) - Meta only. Job title entities from /v1/ads/targeting/search?dimension=workPosition. Not interchangeable with the LinkedIn `jobTitles` URN fragments.; workEmployers (list of objects with keys id, name) - Meta only. Employer entities from /v1/ads/targeting/search?dimension=workEmployer.; workIndustries (list of objects with keys id, name) - Meta only. Work-industry entities from /v1/ads/targeting/search?dimension=workIndustry. Not interchangeable with the LinkedIn `industries` URN fragments.; industries (list of string) - LinkedIn B2B only. Industry URN id fragments, or the full urn:li:industry:* URN from /v1/ads/targeting/search?dimension=industry.; companySizes (list of string) - LinkedIn B2B only. Single-letter size codes (A to I), or the full urn:li:staffCountRange:* URN from /v1/ads/targeting/search?dimension=companySize.; seniorities (list of string) - LinkedIn B2B only. Seniority URN id fragments, or the full urn:li:seniority:* URN from /v1/ads/targeting/search?dimension=seniority.; jobFunctions (list of string) - LinkedIn B2B only. Function URN id fragments, or the full urn:li:function:* URN from /v1/ads/targeting/search?dimension=jobFunction.; jobTitles (list of string) - LinkedIn B2B only. Job title id fragments, or the full urn:li:title:* URN from /v1/ads/targeting/search?dimension=jobTitle. Values are ORed. Cannot be ...; skills (list of string) - LinkedIn B2B only. Member skills (e.g. Python, Recruiting): skill URN id fragments, or the full urn:li:skill:* URN from ...; audienceInclude (list of string) - Platform audience IDs to include, as returned by GET /v1/ads/audiences: - Meta: custom audience ids. - TikTok: audience ids. - Pinterest: customer list ids. - ...; audienceExclude (list of string) - Platform audience IDs to exclude; same ID formats as audienceInclude. Not supported on OpenAI (400).; communities (list of string) - Reddit only (400 elsewhere). Subreddits to target, by name, with or without the `r/` prefix (e.g. `['marketing', 'r/startups']`), as returned by ...; excludedCommunities (list of string) - Reddit only (400 elsewhere). Subreddits to exclude, named like `communities`.; conversationKeywords (list of string) - Reddit only (400 elsewhere). Keywords that place the ad in Reddit conversations about them, as returned by ...; excludedConversationKeywords (list of string) - Reddit only (400 elsewhere). Conversation keywords to keep the ad away from.
+                targeting: Targeting fields to change. Meta, Reddit and Apple Ads (400 elsewhere). **Apple Ads**: `ageMin`, `ageMax` and `gender` only; any other field returns 400 (the countries belong to the campaign). **Reddit** (see the description above): - `languages` must be among Reddit's ISO 639-1 codes (AR, CS, DA, DE, EL, EN, ES, FI, FR, HU, IT, JA, KO, NL, NO, PL, PT, RO, SV, VI, ZH, any case). - Emptying every included location is a 400 with `param: targeting.countries`. - Fields Reddit ad groups cannot take (age, income, devices, behaviors, B2B, `places`) return 400 with `param: targeting.<field>`. **Meta**: same shape as the `targeting` object on POST /v1/ads/create. - Only the keys you send change. Zernio reads the ad set's live targeting, merges your keys over it and writes the full spec back, so everything else (custom audiences, geo, age, interest groups, `targeting_automation`) is kept. - Setting any location replaces every location list. An empty list or `gender: all` clears that key. - `incomeTier` is resolved to Meta's income segment first (422 when Meta has none). - `advantage_audience` (or `advantageAudience`) takes `0`/`1` or `false`/`true` and is written as Meta's `targeting_automation.advantage_audience` 0/1. Omit it to keep the live setting. - Fields Meta cannot target (LinkedIn B2B, Google `devices`, Reddit communities and keywords) return 400 with `param: targeting.<field>`. - An empty object is a 400, as is a `targeting.placements` object with no non-empty list (`param: targeting.placements`). - When the live targeting cannot be read, the request returns 502 and nothing is written. Object with keys: userOs (list of string) - Meta only. Operating systems and version ranges, such as iOS_ver_14.0_and_above or Android. Emitted as user_os. May also be supplied inside targeting.; userDevice (list of string) - Meta only. Device models such as iPhone. Emitted as user_device. May also be supplied inside targeting.; countries (list of string) - ISO 3166-1 alpha-2 country codes (e.g. ['US']). On Google only ISO codes are accepted: a Google geo target id goes in regions, cities, zips or metros as { key ...; regions (list of any) - Region/state targeting. `key` is the platform location ID from /v1/ads/targeting/search?dimension=geo&geoType=region. An entry may also be that id as a plain ...; cities (list of any) - City targeting. Optional `radius` + `distanceUnit` extend beyond the city limits; both must be set together or both omitted. `radius` is only honoured on ...; zips (list of objects with keys key, name) - Postal/ZIP targeting. `key` is the platform's postal location ID (e.g. Meta `US:94304`). Supported on Meta, Google, TikTok, Pinterest, X.; metros (list of objects with keys key, name) - DMA / metro-area targeting. `key` is the platform's metro ID (e.g. Meta `DMA:807`).; countryGroups (list of string) - Meta only. Continents and trade blocs (`geo_locations.country_groups`), for targeting a whole region without listing its countries. Combines with `countries` ...; places (list of objects with keys key) - Meta only. Named points of interest to target. `key` from /v1/ads/targeting/search.; neighborhoods (list of objects with keys key) - Meta only. Named neighbourhood areas to target. `key` from /v1/ads/targeting/search.; customLocations (list of objects with keys latitude, longitude, radius, distanceUnit, name, address) - Point-radius (lat/lng) targeting (Meta custom_locations / Google proximity). Honoured on Meta and Google; ignored on platforms without radius support.; excludedLocations (object with keys countries, countryGroups, regions, cities, zips, places, neighborhoods, customLocations) - Geo to exclude from the audience. Mirrors the inclusion geo shape. - Meta (excluded_geo_locations): excluded cities can carry a radius catchment, and excluded ...; ageMin (integer) - Minimum age. - Applied on Meta, TikTok, Pinterest, LinkedIn, X and Google Search/Display (Google excludes the age ranges outside the request). - Rejected with ...; ageMax (integer) - Maximum age. Same per-platform application and clamping as ageMin.; gender (one of: all, male, female) - Restrict by gender. 'all' (default) targets everyone. Applied on Meta, TikTok, Pinterest, LinkedIn, X, Reddit and Google Search/Display (Google excludes the ...; incomeTier (one of: top_5, top_10, top_10_25, top_25_50) - Normalized household-income tier (ZIP/percentile based). Meta and TikTok express all four. Google maps only `top_10` (its INCOME_RANGE_90_UP); other tiers on ...; languages (list of string) - Language codes restricting the audience by language. Applied on Meta, Google, TikTok, LinkedIn, X, Pinterest and Reddit; rejected with 400 on OpenAI. A code ...; interests (list of objects with keys id, name) - Interest entities from /v1/ads/targeting/search?dimension=interest. Each carries the platform's opaque id. - Google: applied as ad-group interest criteria ...; behaviors (list of objects with keys id, name) - Behaviour entities from /v1/ads/targeting/search?dimension=behavior (Meta, TikTok and LinkedIn). **On TikTok** they target people who, in the picked ...; workPositions (list of objects with keys id, name) - Meta only. Job title entities from /v1/ads/targeting/search?dimension=workPosition. Not interchangeable with the LinkedIn `jobTitles` URN fragments.; workEmployers (list of objects with keys id, name) - Meta only. Employer entities from /v1/ads/targeting/search?dimension=workEmployer.; workIndustries (list of objects with keys id, name) - Meta only. Work-industry entities from /v1/ads/targeting/search?dimension=workIndustry. Not interchangeable with the LinkedIn `industries` URN fragments.; industries (list of string) - LinkedIn B2B only. Industry URN id fragments, or the full urn:li:industry:* URN from /v1/ads/targeting/search?dimension=industry.; companySizes (list of string) - LinkedIn B2B only. Single-letter size codes (A to I), or the full urn:li:staffCountRange:* URN from /v1/ads/targeting/search?dimension=companySize.; seniorities (list of string) - LinkedIn B2B only. Seniority URN id fragments, or the full urn:li:seniority:* URN from /v1/ads/targeting/search?dimension=seniority.; jobFunctions (list of string) - LinkedIn B2B only. Function URN id fragments, or the full urn:li:function:* URN from /v1/ads/targeting/search?dimension=jobFunction.; jobTitles (list of string) - LinkedIn B2B only. Job title id fragments, or the full urn:li:title:* URN from /v1/ads/targeting/search?dimension=jobTitle. Values are ORed. Cannot be ...; skills (list of string) - LinkedIn B2B only. Member skills (e.g. Python, Recruiting): skill URN id fragments, or the full urn:li:skill:* URN from ...; audienceInclude (list of string) - Platform audience IDs to include, as returned by GET /v1/ads/audiences: - Meta: custom audience ids. - TikTok: audience ids. - Pinterest: customer list ids. - ...; audienceExclude (list of string) - Platform audience IDs to exclude; same ID formats as audienceInclude. Not supported on OpenAI (400).; communities (list of string) - Reddit only (400 elsewhere). Subreddits to target, by name, with or without the `r/` prefix (e.g. `['marketing', 'r/startups']`), as returned by ...; excludedCommunities (list of string) - Reddit only (400 elsewhere). Subreddits to exclude, named like `communities`.; conversationKeywords (list of string) - Reddit only (400 elsewhere). Keywords that place the ad in Reddit conversations about them, as returned by ...; excludedConversationKeywords (list of string) - Reddit only (400 elsewhere). Conversation keywords to keep the ad away from.
                 bid_amount: Bid cap in WHOLE currency units (USD: 5 = $5.00; JPY: 100 = ¥100). Required when bidStrategy is LOWEST_COST_WITH_BID_CAP or COST_CAP.
 
         Internally converted to Meta's smallest-denomination integer, or (on OpenAI and X) to micros (× 1,000,000).
@@ -11562,7 +11585,7 @@ def register_generated_tools(mcp, _get_client):
         rule set and must be sent WITHOUT `valueRuleSetId`; the combination returns
         400. `true` is optional when attaching, since attachment is driven by
         `valueRuleSetId`, and requires it to be present.
-                platform_specific_data: Platform-specific post-launch delivery settings. The platform is implied by the `platform` body param. Meta and TikTok (`placements` only); other platforms return 400. Unknown keys are rejected. Object with keys: placements (list of string) - TikTok only. Changes the ad group's placements with TikTok's `/adgroup/update/`. - **A list:** the ad group delivers only on those apps (`placement_type: ...; optimizationGoal (string) - Meta ad-set optimization_goal (e.g. OFFSITE_CONVERSIONS, LANDING_PAGE_VIEWS). Meta fixes an ad set's attribution window (`attribution_spec`) at creation. A ...; billingEvent (string) - Meta ad-set billing_event (e.g. IMPRESSIONS, LINK_CLICKS, THRUPLAY).; startDate (string) - Ad set start_time (ISO 8601). A value without an offset (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS`) is read in the ad account timezone.; endDate (string) - Ad set end_time (ISO 8601). A value without an offset (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS`) is read in the ad account timezone.; dailyMinSpendTarget (number) - Meta `daily_min_spend_target`: the least this ad set should spend per day, in whole currency units of the ad account. It reserves a share of a CAMPAIGN budget ...; lifetimeMinSpendTarget (number) - Meta `lifetime_min_spend_target`: the lifetime-budget flavour of `dailyMinSpendTarget`, in whole currency units. Send this one when the campaign budget is a ...; customerLifecycle (object with keys strategy, existingCustomerAudienceIds, engagedAudienceIds); adSchedule (list of objects with keys dayOfWeek, startHour, endHour, timezoneType) - Replaces the ad set's dayparting (Meta `adset_schedule`, `pacing_type: [\"day_parting\"]`). An empty array removes the schedule (`pacing_type: [\"standard\"]`). ...; promotedObject (object with keys pixelId, customEventType, customEventStr, pageId, applicationId, objectStoreUrl, customConversionId, productCatalogId, productSetId, offlineConversionDataSetId, whatsappPhoneNumber) - Meta ad-set promoted_object (same shape as /v1/ads/create). Meta makes promoted_object immutable once the ad set exists, so only `pixelId`, `customEventType`, ...
+                platform_specific_data: Platform-specific post-launch delivery settings. The platform is implied by the `platform` body param. Meta and TikTok (`placements` only); other platforms return 400. Unknown keys are rejected. Object with keys: placements (list of string) - TikTok only. Changes the ad group's placements with TikTok's `/adgroup/update/`. - **A list:** the ad group delivers only on those apps (`placement_type: ...; optimizationGoal (string) - Meta ad-set optimization_goal (e.g. OFFSITE_CONVERSIONS, LANDING_PAGE_VIEWS). Meta fixes an ad set's attribution window (`attribution_spec`) at creation. A ...; billingEvent (string) - Meta ad-set billing_event (e.g. IMPRESSIONS, LINK_CLICKS, THRUPLAY).; startDate (string) - Ad set start_time (ISO 8601). A value without an offset (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS`) is read in the ad account timezone.; endDate (string) - Ad set end_time (ISO 8601). A value without an offset (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS`) is read in the ad account timezone. ...; dailyMinSpendTarget (number) - Meta `daily_min_spend_target`: the least this ad set should spend per day, in whole currency units of the ad account. It reserves a share of a CAMPAIGN budget ...; lifetimeMinSpendTarget (number) - Meta `lifetime_min_spend_target`: the lifetime-budget flavour of `dailyMinSpendTarget`, in whole currency units. Send this one when the campaign budget is a ...; customerLifecycle (object with keys strategy, existingCustomerAudienceIds, engagedAudienceIds); adSchedule (list of objects with keys dayOfWeek, startHour, endHour, timezoneType) - Replaces the ad set's dayparting (Meta `adset_schedule`, `pacing_type: [\"day_parting\"]`). An empty array removes the schedule (`pacing_type: [\"standard\"]`). ...; promotedObject (object with keys pixelId, customEventType, customEventStr, pageId, applicationId, objectStoreUrl, customConversionId, productCatalogId, productSetId, offlineConversionDataSetId, whatsappPhoneNumber) - Meta ad-set promoted_object (same shape as /v1/ads/create). Meta makes promoted_object immutable once the ad set exists, so only `pixelId`, `customEventType`, ...
                 idempotency_key: Optional key you choose (e.g. a UUID), one per logical action, up to 255 characters. Sent as the Idempotency-Key header. If this call times out or the chat stops, retry with the same key: within 24 hours you get the original result instead of a second copy, or 409 while the first call is still processing (retry shortly). Use a new key for a new action."""
         client = _get_client()
         try:
@@ -11617,7 +11640,7 @@ def register_generated_tools(mcp, _get_client):
         soft-flags the line item. Google removes the ad group. All remain readable
         for reporting.
 
-        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, amazon, tradedesk, snapchat
+        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, amazon, tradedesk, snapchat, apple
 
         Args:
             stage: Send true to store this write as a staged change instead of applying it. The response is `202` with the change, and POST /v1/ads/changes/{changeId}/confirm applies it later.
@@ -11660,7 +11683,7 @@ def register_generated_tools(mcp, _get_client):
 
         On Amazon it reads the ad group's live targets and negative targets in Amazon's own expression shape: `targeting` is `{ product, targets, negativeTargets }`, each target with `targetId`, `state`, ...
 
-        Platforms: reddit, amazon, snapchat, linkedin
+        Platforms (the platform parameter takes): reddit, amazon, snapchat, linkedin
 
         Args:
             ad_set_id: Reddit ad group ID, or the LinkedIn campaign ID (required)
@@ -11699,6 +11722,7 @@ def register_generated_tools(mcp, _get_client):
             "amazon",
             "tradedesk",
             "snapchat",
+            "apple",
         ],
         account_id: str | None = None,
         stage: bool | None = None,
@@ -11733,7 +11757,7 @@ def register_generated_tools(mcp, _get_client):
 
         - When that live read ...
 
-        Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat
+        Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat, apple
 
         Args:
             ad_set_id: Platform ad set ID (required)
@@ -11784,6 +11808,7 @@ def register_generated_tools(mcp, _get_client):
             "snapchat",
             "taboola",
             "applovin",
+            "apple",
             "metaads",
             "tiktokads",
             "linkedinads",
@@ -11798,6 +11823,7 @@ def register_generated_tools(mcp, _get_client):
             "snapchatads",
             "taboolaads",
             "applovinads",
+            "appleads",
         ]
         | None = None,
         status: Literal[
@@ -11865,7 +11891,7 @@ def register_generated_tools(mcp, _get_client):
 
             Microsoft, OpenAI and The Trade Desk are re-read ad by ad every 15 minutes. The scheduler checks every 15 minutes, so two hourly reads of an active ad account ...
 
-            Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat, taboola, applovin, metaads, tiktokads, linkedinads, pinterestads, googleads, xads, openaiads, redditads, microsoftads, amazonads, tradedeskdsp, snapchatads, taboolaads, applovinads
+            Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, amazon, tradedesk, snapchat, taboola, applovin, apple, metaads, tiktokads, linkedinads, pinterestads, googleads, xads, openaiads, redditads, microsoftads, amazonads, tradedeskdsp, snapchatads, taboolaads, applovinads, appleads
 
             Args:
                 page: Page number (1-based)
@@ -12121,7 +12147,7 @@ def register_generated_tools(mcp, _get_client):
             - the creative's `effective_object_story_id` (`{pageId}_{postId}` shape, Facebook side)
             - the creative's `effective_instagram_media_id` ...
 
-            Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, tradedesk, snapchat
+            Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, tradedesk, snapchat, apple
 
             Args:
                 ad_id: Zernio `_id` (hex), Meta `platformAdId` (numeric), or one of the creative's effective story/media IDs. See description for details.
@@ -12206,7 +12232,7 @@ def register_generated_tools(mcp, _get_client):
 
             - KEYWORD ...
 
-            Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, snapchat
+            Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, snapchat, apple
 
             Args:
                 ad_id: (required)
@@ -12234,7 +12260,7 @@ def register_generated_tools(mcp, _get_client):
                 status
                 budget: Object with keys: amount (number) - Minimum varies by platform: TikTok=$20, Pinterest=$5, others=$1; type (one of: daily, lifetime) - OpenAI Ads accepts both and sets the campaign's single spend cap, replacing the previous daily or lifetime cap. A daily cap cannot go back to lifetime (422).
                 targeting: Targeting update. - Meta + TikTok: demographics/interests. - Google: keyword and device bid adjustment edits only. - LinkedIn: locations, B2B facets, interests, behaviors, age, gender, languages, audiences. `interests` and `behaviors` take `{ id }` or a bare id; a malformed entry is a 400. - Pinterest / X: return 501. **Partial update** on Meta, TikTok and LinkedIn: every targeting setting you do not send is preserved. - Meta: Advantage+ audience, placements, custom audiences, exclusions, interests, languages. - TikTok: languages, interest keywords, devices, behaviours. - LinkedIn: skills, member traits, interface locales, and any facet set in Campaign Manager. A field you send replaces its platform counterpart, and an empty or null value (for example `audienceInclude: []`, `industries: []` or `gender: "all"`) clears only that field. Any location field (countries, regions, cities, zips, ...) replaces the whole included location set; an update with no location keeps the current locations. Object with keys: keywords (list of any) - Google only. The FULL desired set of positive keywords for the entire ad group. Omit to leave positives unchanged; [] removes all positives. Negatives are ...; negativeKeywords (list of any) - Google only. The FULL desired set of negative keywords for the entire ad group, independent of positives. - Omit to leave negatives unchanged; [] removes all ...; devices (list of any) - Google only. The FULL new set of device bid modifiers for the campaign. Entries are a device name alone (targeted, bid modifier reset to 1) or { device, ...; ageMin (integer); ageMax (integer); countries (list of string) - ISO 3166-1 alpha-2 codes. On Google this is the FULL new country set for the campaign (same contract as `locations`); on LinkedIn it replaces the campaign's ...; locations (any) - Google and LinkedIn. The FULL new location set for the campaign. Bare country-code array, or an object with countries/regions/cities/zips/metros key lists ...; languages (list of string) - Google only. The FULL new language set for the campaign, as Google language codes (ISO 639-1, plus variants such as `zh_CN`). An unknown code returns 400.; interests (list of any) - Interests from GET /v1/ads/targeting/search, as `{ id, name? }` or a bare id. Empty or null clears them. A malformed entry returns 400.; behaviors (list of any) - Behaviors from GET /v1/ads/targeting/search, as `{ id, name? }` or a bare id. Empty or null clears them. A malformed entry returns 400.; advantage_audience (any) - Meta only. Omit to preserve the existing setting on update. 0 or false = disabled, 1 or true = enabled (booleans are sent to Meta as 1/0). Also accepted as ...
-                creative: Replace or patch the ad's creative. Meta, TikTok, and LinkedIn. **Meta**: patch-style. - Pass any subset: omitted fields are preserved from the live creative, including media (`image_hash`/`video_id` reused, no re-upload) and `url_tags`. Sending the full set (`headline`, `body`, `callToAction`, `linkUrl`, `imageUrl`) rebuilds the creative from scratch. - On lead ads, the instant form is kept through every edit, and `linkUrl` is ignored: Meta requires a lead ad's links to stay on its instant-form link. An edit that changes only `linkUrl` leaves the ad's creative as it is. - Partial patching reads the live `object_story_spec`, which Meta strips on SHARE / page-post / dark post creatives; those return 422 asking for the full set. A `videoUrl`/`videoId` on an image creative is a type change and also needs the full set. - Creatives with an `asset_feed_spec` (several text options, placement or language rules) take text, link, tracking and enhancement edits in place. The new creative is built from the live asset feed with the edited text, and every video, image, label and rule is kept. - On those, `body`, `headline` and `description` replace the one option of that kind. When the feed has several, send `bodies`, `headlines` or `descriptions` with one text per option, in order. `linkUrl` replaces the feed's only destination link. - Image, video and call-to-action changes on asset_feed creatives apply to the story spec (Multiple Text Options creatives). They return 422 when the feed itself holds the images, videos or call-to-action options. - The live creative's deprecated `standard_enhancements` setting (Meta subcode 3858504) is never sent back; every other enhancement setting is kept. - `existingCreativeId` repoints the ad at a creative from GET /v1/ads/creatives and ignores every other field. - `leadGenFormId` moves a lead ad to another instant form. `caption` sets the display link of a link ad. - In a dynamic creative ad set (`is_dynamic_creative`), only asset feed creatives run: a full rebuild, or `existingCreativeId` pointing at a creative without an asset feed, returns 422. Text edits update the feed. - Meta creatives are immutable: any change creates a new creative and repoints the ad. The old creative stays on the ad account for historical reporting. - `creativeFeatures` is Meta-only. Omitted settings are preserved from the live creative, including on full rebuilds; a supplied creativeFeatures map overrides individual existing keys. - A `creative` object with no recognised field (`promotion` alone does not count) is a 400 `missing_required_field` when it is the only update, and is ignored (no creative rebuild) next to another updatable field. **TikTok**: patch-style. Pass any subset. - `headline` is ignored (no headline slot). - `body` becomes the in-feed `ad_text`; `videoUrl` triggers a fresh upload; `platformPostId` swaps the Spark post. - `callToAction`, `linkUrl` and `sparkAuthCode` return 400 `invalid_field_value`: TikTok's update cannot change them on an existing ad, so create a new ad in the same ad group instead. - `description`, `videoId` and `existingCreativeId` are Meta-only and return 400. **LinkedIn**: requires new media (image via `imageUrl` or video via `videoUrl`); a text-only update returns 400. - Uploads the media, creates a new inline media creative on the same campaign, and removes the old creative. `platformAdId` and `creative.creativeId` move to the new one. - The new creative keeps the old one's state. A `DRAFT` or `PAUSED` creative is re-created `DRAFT`, because LinkedIn refuses `PAUSED` before review is `APPROVED`. - If the old creative cannot be removed, the new one is deleted and the LinkedIn error is returned. - `videoId` and `existingCreativeId` are Meta-only and return 400. Object with keys: promotion (object) - Not supported. Send null or omit the field, and set the Promotion on the ad in Ads Manager. Any object is rejected with 400 invalid_field_value. Meta ...; creativeFeatures (object); messageExtensions (list of objects with keys type) - Meta only. Rebuilds the creative with this messaging add-on and repoints the ad at it. A rebuild that does not send it keeps the add-on the creative already ...; catalogFormat (one of: single_image, carousel_images_multi_items, carousel_images_single_item, carousel_slideshows) - Meta catalog template ads only. Rebuilds the creative with this `template_data.format_option` (same mapping as on create) and repoints the ad at the new ...; headline (string) - Meta and LinkedIn (TikTok has no headline slot); longHeadline (string) - Google Display only. Replaces the responsive display ad's long headline.; businessName (string) - Google Display only. Replaces the responsive display ad's business name.; squareImageUrl (string) - Google Display only. Uploaded as a new square (1:1) marketing image asset that replaces the current one.; body (string) - Primary text. On a Meta asset_feed creative it replaces the feed's only body option and the story text (422 when it has several: send `bodies`). Sent with ...; bodies (list of string) - Meta only. The primary text options of an asset_feed creative, one text per option in the order GET /v1/ads/{adId} returns them. Each replaces the option in ...; headlines (list of string) - Meta only. Same as `bodies`, for the headline options (Meta `asset_feed_spec.titles`). Add `headline` to set the story's fallback title. Not the top-level ...; description (string) - Link description slot (Meta `link_data.description` / `video_data.link_description`, LinkedIn creative description).; descriptions (list of string) - Meta only. Same as `bodies`, for the description options. Add `description` to set the story's fallback description. Not the top-level Google `descriptions`.; callToAction (string); linkUrl (string); imageUrl (string); videoUrl (string); videoId (string) - Meta only. Reuse an already-uploaded ad video (from POST /v1/ads/videos or GET /v1/ads/videos) instead of re-uploading via videoUrl.; existingCreativeId (string) - Meta only. Repoint the ad at an existing library creative (from GET /v1/ads/creatives); all other creative fields are ignored.; leadGenFormId (string) - Meta only. Moves a lead ad to another instant form (from GET /v1/ads/lead-forms), keeping the rest of the creative. Returns 422 on an ad that does not open an ...; caption (string) - Meta only. The display link shown on link (image) ads, Meta link_data.caption. Returns 422 on video creatives and on asset feeds without a link.; callToActionLink (string) - Meta only. The map location the `GET_DIRECTIONS` button opens, while the ad link stays as it is. Send it with `callToAction: GET_DIRECTIONS`. - 400 with any ...
+                creative: Replace or patch the ad's creative. Meta, TikTok, and LinkedIn. **Meta**: patch-style. - Pass any subset: omitted fields are preserved from the live creative, including media (`image_hash`/`video_id` reused, no re-upload) and `url_tags`. Sending the full set (`headline`, `body`, `callToAction`, `linkUrl`, `imageUrl`) rebuilds the creative from scratch. - On lead ads, the instant form is kept through every edit, and `linkUrl` is ignored: Meta requires a lead ad's links to stay on its instant-form link. An edit that changes only `linkUrl` leaves the ad's creative as it is. - Partial patching reads the live `object_story_spec`, which Meta strips on SHARE / page-post / dark post creatives; those return 422 asking for the full set. A `videoUrl`/`videoId` on an image creative is a type change and also needs the full set. - Creatives with an `asset_feed_spec` (several text options, placement or language rules) take text, link, tracking and enhancement edits in place. The new creative is built from the live asset feed with the edited text, and every video, image, label and rule is kept. - On those, `body`, `headline` and `description` replace the one option of that kind. When the feed has several, send `bodies`, `headlines` or `descriptions` with one text per option, in order. `linkUrl` replaces the feed's only destination link. - Image, video and call-to-action changes on asset_feed creatives apply to the story spec (Multiple Text Options creatives). They return 422 when the feed itself holds the images, videos or call-to-action options. Send `placementAssets` to replace a placement feed's media. - The live creative's deprecated `standard_enhancements` setting (Meta subcode 3858504) is never sent back; every other enhancement setting is kept. - `existingCreativeId` repoints the ad at a creative from GET /v1/ads/creatives and ignores every other field. - `leadGenFormId` moves a lead ad to another instant form. `caption` sets the display link of a link ad. - In a dynamic creative ad set (`is_dynamic_creative`), only asset feed creatives run: a full rebuild, or `existingCreativeId` pointing at a creative without an asset feed, returns 422. Text edits update the feed. - Meta creatives are immutable: any change creates a new creative and repoints the ad. The old creative stays on the ad account for historical reporting. - `creativeFeatures` is Meta-only. Omitted settings are preserved from the live creative, including on full rebuilds; a supplied creativeFeatures map overrides individual existing keys. - A `creative` object with no recognised field (`promotion` alone does not count) is a 400 `missing_required_field` when it is the only update, and is ignored (no creative rebuild) next to another updatable field. **TikTok**: patch-style. Pass any subset. - `headline` is ignored (no headline slot). - `body` becomes the in-feed `ad_text`; `videoUrl` triggers a fresh upload; `platformPostId` swaps the Spark post. - `callToAction`, `linkUrl` and `sparkAuthCode` return 400 `invalid_field_value`: TikTok's update cannot change them on an existing ad, so create a new ad in the same ad group instead. - `description`, `videoId` and `existingCreativeId` are Meta-only and return 400. **LinkedIn**: requires new media (image via `imageUrl` or video via `videoUrl`); a text-only update returns 400. - Uploads the media, creates a new inline media creative on the same campaign, and removes the old creative. `platformAdId` and `creative.creativeId` move to the new one. - The new creative keeps the old one's state. A `DRAFT` or `PAUSED` creative is re-created `DRAFT`, because LinkedIn refuses `PAUSED` before review is `APPROVED`. - If the old creative cannot be removed, the new one is deleted and the LinkedIn error is returned. - `videoId` and `existingCreativeId` are Meta-only and return 400. Object with keys: promotion (object) - Not supported. Send null or omit the field, and set the Promotion on the ad in Ads Manager. Any object is rejected with 400 invalid_field_value. Meta ...; creativeFeatures (object); messageExtensions (list of objects with keys type) - Meta only. Rebuilds the creative with this messaging add-on and repoints the ad at it. A rebuild that does not send it keeps the add-on the creative already ...; catalogFormat (one of: single_image, carousel_images_multi_items, carousel_images_single_item, carousel_slideshows) - Meta catalog template ads only. Rebuilds the creative with this `template_data.format_option` (same mapping as on create) and repoints the ad at the new ...; headline (string) - Meta and LinkedIn (TikTok has no headline slot); longHeadline (string) - Google Display only. Replaces the responsive display ad's long headline.; businessName (string) - Google Display only. Replaces the responsive display ad's business name.; squareImageUrl (string) - Google Display only. Uploaded as a new square (1:1) marketing image asset that replaces the current one.; body (string) - Primary text. On a Meta asset_feed creative it replaces the feed's only body option and the story text (422 when it has several: send `bodies`). Sent with ...; bodies (list of string) - Meta only. The primary text options of an asset_feed creative, one text per option in the order GET /v1/ads/{adId} returns them. Each replaces the option in ...; headlines (list of string) - Meta only. Same as `bodies`, for the headline options (Meta `asset_feed_spec.titles`). Add `headline` to set the story's fallback title. Not the top-level ...; description (string) - Link description slot (Meta `link_data.description` / `video_data.link_description`, LinkedIn creative description).; descriptions (list of string) - Meta only. Same as `bodies`, for the description options. Add `description` to set the story's fallback description. Not the top-level Google `descriptions`.; callToAction (string); linkUrl (string); imageUrl (string); videoUrl (string); videoId (string) - Meta only. Reuse an already-uploaded ad video (from POST /v1/ads/videos or GET /v1/ads/videos) instead of re-uploading via videoUrl.; existingCreativeId (string) - Meta only. Repoint the ad at an existing library creative (from GET /v1/ads/creatives); all other creative fields are ignored.; leadGenFormId (string) - Meta only. Moves a lead ad to another instant form (from GET /v1/ads/lead-forms), keeping the rest of the creative. Returns 422 on an ad that does not open an ...; caption (string) - Meta only. The display link shown on link (image) ads, Meta link_data.caption. Returns 422 on video creatives and on asset feeds without a link.; placementAssets (object with keys defaultImageUrl, defaultVideoUrl, defaultVideoId, defaultThumbnailUrl, rules) - Meta only. Replaces the ad's media with a placement asset feed (`optimization_type: PLACEMENT`), in the shape POST /v1/ads/create takes, and repoints the ad ...; callToActionLink (string) - Meta only. The map location the `GET_DIRECTIONS` button opens, while the ad link stays as it is. Send it with `callToAction: GET_DIRECTIONS`. - 400 with any ...
                 name: Rename the ad. Now propagated to Meta (POST /{ad-id}); non-Meta platforms return 501.
                 idempotency_key: Optional key you choose (e.g. a UUID), one per logical action, up to 255 characters. Sent as the Idempotency-Key header. If this call times out or the chat stops, retry with the same key: within 24 hours you get the original result instead of a second copy, or 409 while the first call is still processing (retry shortly). Use a new key for a new action."""
         client = _get_client()
@@ -12292,7 +12318,7 @@ def register_generated_tools(mcp, _get_client):
 
         When the ad set and campaign were ...
 
-        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, tradedesk, snapchat
+        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, tradedesk, snapchat, apple
 
         Args:
             stage: Send true to store this write as a staged change instead of applying it. The response is `202` with the change, and POST /v1/ads/changes/{changeId}/confirm applies it later.
@@ -12347,7 +12373,7 @@ def register_generated_tools(mcp, _get_client):
 
         After the write the switch is read back from ...
 
-        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, snapchat
+        Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, snapchat, apple
 
         Args:
             ad_id: Zernio `_id` (hex), Meta `platformAdId` (numeric), or one of the creative's effective story/media IDs. (required)
@@ -14246,7 +14272,7 @@ def register_generated_tools(mcp, _get_client):
 
             On an ad account opened with `POST /v1/connect/{platform}/zernio-managed`, the ad is created paused and goes through the Zernio check, then Meta review or Google review, before it ...
 
-            Platforms: meta, google, tiktok, linkedin, pinterest, x, openai, reddit, microsoft, amazon, snapchat
+            Platforms: meta, google, tiktok, linkedin, pinterest, x, openai, reddit, microsoft, amazon, snapchat, apple
 
             Safe to retry: an identical call within 24 hours returns the first result instead of creating a second one, and answers 409 while the first is still running. To create another on purpose, or if that 409 does not clear, change an argument such as the name.
 
@@ -14255,10 +14281,10 @@ def register_generated_tools(mcp, _get_client):
                 account_id: (required)
                 ad_account_id: (required)
                 name: Omitted, the ad is named `Ad <YYYY-MM-DD HH:MM:SS>` (UTC) and the response reports it in `appliedDefaults.name`.
-                campaign_name: Meta, Reddit and Google. Exact campaign name; overrides the default `<name> - Campaign`. Ignored when the request joins an existing campaign or ad set.
+                campaign_name: Meta, Reddit, Google and Apple Ads. Exact campaign name; overrides the default `<name> - Campaign`. Ignored when the request joins an existing campaign or ad set.
 
         Google: no line breaks and at most 255 characters, checked before calling Google. Names are unique in the Google Ads account, and on Search and Display a taken name is a 400 naming this field.
-                ad_set_name: Exact ad set name. Meta, Reddit and Google (the ad group).
+                ad_set_name: Exact ad set name. Meta, Reddit, Google and Apple Ads (the ad group).
 
         - Overrides the default `<name> - Ad Set` (Google Search and Display: `<name> - Ad Group`).
         - Ignored when the request joins an existing ad set (`adSetId`).
@@ -14545,7 +14571,7 @@ def register_generated_tools(mcp, _get_client):
         - `budgetAmount`/`budgetType` and bidding fields (`bidStrategy`, `bidAmount`, `portfolioBidStrategyId`) return 400; the ad group already owns them.
         - With `campaignType: "demand_gen"` the ad group must belong to a Demand Gen campaign (otherwise 400). `demandGen` carries only the ad's creative, and the new ad is created PAUSED.
         - Demand Gen ad group settings return 400: geo, languages, `demandGen.channels`/`audience`/`audienceId`/ `adGroupName`.
-                existing_campaign_id: Create the new objects under this EXISTING campaign instead of creating a new one. Supported on Meta, Google Ads, LinkedIn, TikTok, Reddit Ads and Microsoft Ads. Mutually exclusive with `adSetId`.
+                existing_campaign_id: Create the new objects under this EXISTING campaign instead of creating a new one. Supported on Meta, Google Ads, LinkedIn, TikTok, Reddit Ads, Microsoft Ads and Apple Ads. Mutually exclusive with `adSetId`.
 
         - TikTok: creates the ad group and the ad under this campaign. The campaign is neither created nor activated, and its objective must fit `goal`. Not with `smartPlus`.
         - Meta: adds the new ad set under this campaign (multi-ad-set audience testing). Its budget matches the campaign's mode: for a CBO campaign (campaign-level budget) omit `budgetAmount`/`budgetType`, since the campaign owns the budget; for an ABO campaign pass them (they go on the new ad set).
@@ -14560,6 +14586,7 @@ def register_generated_tools(mcp, _get_client):
         - Reddit Ads, campaign without a campaign budget: send `budgetAmount`/`budgetType` for the new ad group (400 without them). Bid, conversion event and pixel work as on a new campaign.
         - Reddit Ads under campaign budget optimization: the ad group takes the campaign's bid, goal type, optimization event and pixel and has no budget of its own. `budgetAmount`/`budgetType`, bid fields, or another conversion event or pixel return 400, as does an `endDate` when the campaign has no end date.
         - Reddit Ads errors: a campaign of another ad account returns 404, a Reddit Max campaign 422.
+        - Apple Ads: creates a new ad group, with its keywords and negatives, under this App Store campaign; the ad group starts with the campaign. The campaign keeps its own `platformSpecificData.appId`, `budgetAmount`, `budgetType`, `countries`, `startDate`, `endDate` and `campaignNegativeKeywords` (each returns 400), and an Apple Maps campaign returns 400.
                 phone_number: Meta attach shape only (`adSetId`). The phone number (E.164, e.g. `+4712345678`) for an ad added to a "website and phone call" ad set (destination_type `WEBSITE_AND_PHONE_CALL`), sent as the creative's call configuration.
 
         Optional: when omitted, the number on the ad set's existing ads is reused; if none carries one, the request is a 400.
@@ -14732,11 +14759,13 @@ def register_generated_tools(mcp, _get_client):
                 asset_group: Object with keys: name (string) - Defaults to the request name.; finalUrl (string, required) - Required destination URL.; headlines (list of string, required); longHeadline (string, required); descriptions (list of string, required) - At least one description must be 60 characters or fewer.; businessName (string, required); images (object with keys landscape, square, logo, required) - Public HTTP(S) image URLs. GIF, JPEG or PNG, at most 5120 KB per image. Google validates dimensions and aspect ratios.; youtubeVideoId (string) - Optional existing YouTube video id. Google can generate video when omitted. Video uploads and arbitrary video URLs are not supported.
                 merchant_center: Google Performance Max only; any other campaign type returns 400. Links the new campaign to a Merchant Center account. Google rejects the create, and nothing is created, when the ad account is not linked to that Merchant Center. Object with keys: merchantId (string, required) - Numeric Merchant Center id.; feedLabel (string) - Feed label to use. Omitted, every feed of the Merchant Center is used.; listingType (one of: vehicles) - Set to `vehicles` for vehicle listings. Omitted, the campaign is a retail Performance Max campaign. Vehicle ads require Google to allowlist the ad account; ...
                 demand_gen: Object with keys: adGroupName (string) - Defaults to the ad name.; finalUrl (string, required); businessName (string, required); headlines (list of string, required) - Distinct texts. A carousel ad takes exactly one.; longHeadlines (list of string) - Video ads only, and required there.; descriptions (list of string, required) - A carousel ad takes exactly one.; callToAction (string) - Image and carousel ads only. Call to action text such as 'Learn more'; Google picks one when omitted.; images (object with keys landscape, square, portrait, logo, required) - Public image URLs. An image ad needs landscape or square; video and carousel ads take only one logo (carousel images go on each card).; youtubeVideoIds (list of string) - Makes the ad a video responsive ad.; carouselCards (list of objects with keys headline, finalUrl, callToAction, images) - Makes the ad a carousel ad. Each card needs its own image (no two cards may share one); use the same image shape on every card. Card images are uploaded to ...; channels (list of string) - Channel controls on the new ad group. Only the listed channels serve; Google Maps, which this list cannot select, is turned off. Omit to send no channel ...; audience (object with keys userLists, userInterests, customAudiences, ageRanges, genders); audienceId (string) - Attach an existing Google Audience by numeric id instead of audience.
-                keywords: Google Search, Microsoft Ads, and Amazon Sponsored Products (MANUAL campaigns) and Sponsored Brands. Keywords on the new ad group; entries are strings (BROAD) or { text, matchType }. Editable later via PUT /v1/ads/{adId} targeting.keywords.
+                keywords: Google Search, Microsoft Ads, Amazon Sponsored Products (MANUAL campaigns) and Sponsored Brands, and Apple Ads (EXACT or BROAD). Keywords on the new ad group; entries are strings (BROAD) or { text, matchType }. Editable later via PUT /v1/ads/{adId} targeting.keywords.
 
         On Google, start a new campaign with 5 to 15 short, common terms (2 to 3 words) in broad match. Long, very specific phrases get too few searches for a new campaign's ads to show. Add narrower ones once the campaign has impressions.
-                negative_keywords: Google Search, Microsoft Ads, and Amazon Sponsored Products and Sponsored Brands (EXACT or PHRASE only on Amazon and Microsoft; on Microsoft a bare string is PHRASE); other platforms return 400. Ad-group-level negative keywords on the new ad group. Editable later via PUT /v1/ads/{adId} targeting.negativeKeywords (Google and Amazon only).
-                campaign_negative_keywords: Google Search, Microsoft Ads (EXACT or PHRASE, a bare string is PHRASE) and Amazon Sponsored Products; other platforms return 400. Campaign-level negative keywords (campaign_criterion.negative on Google), created alongside the ad group. Editable later via PUT /v1/ads/campaigns/{campaignId}/negative-keywords (Google and Amazon only).
+                negative_keywords: Google Search, Microsoft Ads, Amazon Sponsored Products and Sponsored Brands, and Apple Ads; other platforms return 400. EXACT or PHRASE only on Amazon and Microsoft (on Microsoft a bare string is PHRASE), EXACT or BROAD on Apple.
+
+        Ad-group-level negative keywords on the new ad group. Editable later via PUT /v1/ads/{adId} targeting.negativeKeywords (Google and Amazon only).
+                campaign_negative_keywords: Google Search, Microsoft Ads (EXACT or PHRASE, a bare string is PHRASE), Amazon Sponsored Products and Apple Ads (on a new campaign only, not with existingCampaignId); other platforms return 400. Campaign-level negative keywords (campaign_criterion.negative on Google), created alongside the ad group. Editable later via PUT /v1/ads/campaigns/{campaignId}/negative-keywords (Google and Amazon only).
                 additional_headlines: Google Search RSA only. Extra text assets, as strings or objects with text and optional pinnedField. String input remains supported.
 
         - The effective create lists, including primary text and after deduplication, must contain 3-15 headlines and 2-4 descriptions. Excess entries return 400.
@@ -14760,7 +14789,7 @@ def register_generated_tools(mcp, _get_client):
                 call_assets: Google Search only (other campaign types return 422). Phone numbers shown with the ad. Each becomes one Asset (`call_asset`) plus a CampaignAsset link with field_type CALL, in the same mutate as the other extensions. Response's creative.callAssets[] echoes each input plus its Google resourceName. Each item is an object with keys: countryCode (string, required) - Two-letter ISO 3166-1 alpha-2 country code of the phone number, such as US. Sent to Google in upper case.; phoneNumber (string, required) - The phone number people call, as you would dial it. Digits, spaces, +, -, . and parentheses.; conversionReportingState (one of: USE_ACCOUNT_LEVEL_CALL_CONVERSION_ACTION, USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION, DISABLED) - How calls from this asset count as conversions: the account's call conversion setting, the conversion action in conversionAction, or not at all. Google uses ...; conversionAction (string) - Conversion action resource name that counts calls from this asset. Required when conversionReportingState is USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION, and ...; adSchedule (list of objects with keys dayOfWeek, startHour, startMinute, endHour, endMinute) - When the call asset can show. It shows at all times when omitted.
                 advantage_audience: Meta only. Controls the Advantage audience feature (targeting_automation). 0 or false = disabled (default), 1 or true = enabled (booleans are sent to Meta as 1/0). Required by Meta on every ad set create. With 1, ageMin must be 18 to 25 and ageMax 65, else 400.
                 attribution_spec: Meta only. Conversion attribution window for the ad set, mapping 1:1 to Meta's ad-set `attribution_spec`. Only honored for conversion goals (`conversions`, `lead_generation`, `app_promotion`); ignored for awareness/traffic/engagement. Omit to use Meta's default (`7-day click` + `1-day view`). Meta enforces the valid combinations (invalid combos surface as a Meta 400): - `VIEW_THROUGH`: only `windowDays: 1` (7d/28d view windows were removed Jan 2026). - `ENGAGED_VIDEO_VIEW`: only `1`, and only alongside `VIEW_THROUGH: 1`. - `CLICK_THROUGH: 28`: only on certain objectives. Example: `[{ "eventType": "CLICK_THROUGH", "windowDays": 7 }, { "eventType": "VIEW_THROUGH", "windowDays": 1 }]` Each item is an object with keys: eventType (one of: CLICK_THROUGH, VIEW_THROUGH, ENGAGED_VIDEO_VIEW; required); windowDays (one of: 1, 7, 28; required)
-                gender: Restrict the audience by gender. 'male' targets men only, 'female' targets women only, 'all' (default) targets everyone. Applied on Meta, TikTok, Pinterest and Reddit. Ignored on Google, LinkedIn and X.
+                gender: Restrict the audience by gender. 'male' targets men only, 'female' targets women only, 'all' (default) targets everyone. Applied on Meta, TikTok, Pinterest, Reddit and Apple Ads. Ignored on Google, LinkedIn and X.
                 bid_strategy: Deprecated: send it inside `platformSpecificData` instead (Meta today; TikTok's nested shape is planned). The flat field keeps working during the deprecation window. Sending both shapes returns a 400.
 
         Bid strategy applied to the ad set (Meta). Per platform:
@@ -14768,7 +14797,7 @@ def register_generated_tools(mcp, _get_client):
         - **OpenAI Ads:** only this flat field works (`platformSpecificData` is Meta/LinkedIn-only and returns 400 for OpenAI). `LOWEST_COST_WITH_BID_CAP` or `COST_CAP` with `bidAmount` sets a fixed bid (`fixed_bid`, the CPA bid on `conversions`).
         - **OpenAI Ads, automatic:** omitted or `LOWEST_COST_WITHOUT_CAP` uses OpenAI's Maximize Results (`maximize_clicks` for `traffic`, `maximize_conversions` for `conversions`). It needs `budgetType: daily`; a lifetime budget or the `awareness` goal returns 400.
         - **Reddit Ads:** flat field, applied to the new ad group. LOWEST_COST_WITHOUT_CAP or omitted = automatic bidding (BIDLESS). LOWEST_COST_WITH_BID_CAP + `bidAmount` = MANUAL_BIDDING with that bid. COST_CAP + `bidAmount` = MAXIMIZE_VOLUME with that cap. Any other strategy returns 422 before anything is created.
-        - **Google:** not deprecated (this flat field is Google's only shape), applied to the campaign this call creates. LOWEST_COST_WITHOUT_CAP = Maximize Conversions. COST_CAP + bidAmount = Target CPA. LOWEST_COST_WITH_MIN_ROAS + roasAverageFloor = Target ROAS.
+        - **Google:** not deprecated (this flat field is Google's only shape), applied to the campaign this call creates. LOWEST_COST_WITHOUT_CAP = Maximize Conversions. COST_CAP + bidAmount = Target CPA. LOWEST_COST_WITH_MIN_ROAS + roasAverageFloor = Target ROAS; without roasAverageFloor, Maximize Conversion Value with no target ROAS (400 on Demand Gen).
         - **Google, continued:** LOWEST_COST_WITH_BID_CAP + bidAmount = Maximize Clicks with a CPC ceiling; without bidAmount, Maximize Clicks with no ceiling. portfolioBidStrategyId attaches a portfolio strategy instead. Omitted, the campaign falls back to a goal-based default.
         - **TikTok:** flat field, applied to the new ad group. LOWEST_COST_WITHOUT_CAP or omitted = automatic bidding (`BID_TYPE_NO_BID`). LOWEST_COST_WITH_BID_CAP or COST_CAP + `bidAmount` = `BID_TYPE_CUSTOM` with `bid_price` set to that amount. On goal `video_views` with a custom bid, `bid_display_mode` is sent as `CPV` automatically.
         - **TikTok, Smart+:** `smartPlus` accepts only LOWEST_COST_WITHOUT_CAP or no `bidStrategy`; any other strategy returns 400.
@@ -14781,7 +14810,7 @@ def register_generated_tools(mcp, _get_client):
         Rejected with 400 in `adSetId` attach mode, which inherits its cap from the platform. Use `PUT /v1/ads/ad-sets/{adSetId}` there instead.
                 roas_average_floor: Deprecated: send it inside `platformSpecificData` instead (Meta today; TikTok's nested shape is planned). The flat field keeps working during the deprecation window. Sending both shapes returns a 400.
 
-        Minimum ROAS as a decimal multiplier (e.g. 2.0 = 2.0x ROAS). Required when `bidStrategy` is `LOWEST_COST_WITH_MIN_ROAS`; sending it without `bidStrategy` is a 400. Sent to Meta as `bid_constraints.roas_average_floor` × 10000.
+        Minimum ROAS as a decimal multiplier (e.g. 2.0 = 2.0x ROAS). Required when `bidStrategy` is `LOWEST_COST_WITH_MIN_ROAS`, except on Google, where `LOWEST_COST_WITH_MIN_ROAS` without it is Maximize Conversion Value with no target ROAS; sending it without `bidStrategy` is a 400. Sent to Meta as `bid_constraints.roas_average_floor` × 10000.
 
         Known gap: a CBO campaign's ROAS floor lives on the campaign only (set via `POST /v1/ads/campaigns`). There is no supported way to set it while joining a CBO campaign here.
                 portfolio_bid_strategy_id: Google Search and Display only. Performance Max rejects portfolio bidding. Attach an existing portfolio bid strategy (numeric id from GET /v1/ads/bid-strategies) to the new campaign instead of a standard one. Exclusive with bidStrategy.
@@ -14806,7 +14835,7 @@ def register_generated_tools(mcp, _get_client):
         attaching, and requires `valueRuleSetId`. `false` is REJECTED here with 400:
         a newly created ad set has nothing to detach, so detaching lives on
         `PUT /v1/ads/ad-sets/{adSetId}`.
-                platform_specific_data: Platform-specific options. The platform is derived from `accountId`; options for a different platform return a 400. LinkedIn (campaign bidding and delivery controls), Meta (the bid trio), Amazon Ads (required: the ad product, products, creative and targeting), AppLovin (the campaign and creative set) and TikTok (`placements`, see `TikTokAdsPlatformData`) have options today. **Amazon Ads**: see `AmazonAdsPlatformData`. Amazon has no dry run, so `validateOnly` returns a 501. **AppLovin** - Not available yet: AppLovin has not given Zernio access to its Campaign Management API, so an AppLovin create or change answers 403 `platform_not_available_yet`. - A new campaign needs `campaignType` (`APP` or `WEB`), the goal and, for an app, `os`, `packageName` and `tracking`. With `existingCampaignId`, only the creative set fields (`assets`, `languages`, `brandInfo`) apply. - Zernio checks every documented AppLovin rule (goal value limits, ROAS day targets, US-only regions and metros, the asset combination, brand info lengths) before calling AppLovin, because 100 refused calls in five minutes lock the AppLovin account for a day. `validateOnly` runs those checks and calls nothing. **Meta** - `bidStrategy`, `bidAmount` and `roasAverageFloor` may be sent here instead of at the root (the preferred home going forward). Sending them in BOTH places returns a 400 (`mutually_exclusive_fields`). - Sending any bid field in `adSetId` attach mode is a 400 (the ad set already has its bid). - `dailyMinSpendTarget` / `lifetimeMinSpendTarget` set the new ad set's minimum spend and live here only; also rejected in `adSetId` attach mode. Object with keys: costType (one of: CPM, CPC, CPV) - Campaign cost model (billing event). Defaults to `CPM`. Required when `unitCost` is set so the manual bid applies to an explicit cost model.; unitCost (number) - Manual bid in WHOLE account-currency units (e.g. 2.5 = $2.50). Requires `costType`. Omit for LinkedIn's automated (max delivery) bidding. LinkedIn enforces ...; optimizationTargetType (string) - Campaign `optimizationTargetType` (e.g. `MAX_CLICK`, `TARGET_COST_PER_CLICK`, `MAX_IMPRESSION`). Forwarded verbatim; LinkedIn validates compatibility with the ...; creativeSelection (one of: OPTIMIZED, ROUND_ROBIN) - How LinkedIn rotates creatives within the campaign. Defaults to `OPTIMIZED`.; audienceExpansionEnabled (boolean) - Enable LinkedIn audience expansion. Defaults to false.; offsiteDeliveryEnabled (boolean) - Deliver on the LinkedIn Audience Network. Defaults to false.; connectedTelevisionOnly (boolean) - Restrict delivery to Connected TV inventory.; conversionRuleIds (list of string) - LinkedIn conversion rules (ids or `urn:lla:llaPartnerConversion:N` URNs, as listed by GET /v1/ads/conversions/destinations) linked to the Campaign that POST ...; imageLinkFormat (one of: article, single_image) - LinkedIn shape of an `imageUrl` with `linkUrl` ad on POST /v1/ads/create. - `article` (default): an article link ad (`content.article`, image as the ...; carousel (object with keys cards) - POST /v1/ads/create only. Carousel ad with 2-10 image cards. Mutually exclusive with the other creative sources.; document (object with keys url, title) - POST /v1/ads/create only. Document ad rendered as an in-feed viewer. PDF, PPT or DOC up to 100MB. Mutually exclusive with the other creative sources.; spotlight (object with keys headline, description, callToAction, landingUrl, logoUrl, organizationName, showMemberProfilePhoto, backgroundImageUrl) - POST /v1/ads/create only. Dynamic Spotlight Ad personalized with the viewer's profile photo. Supported goals: traffic, awareness. logoUrl and organizationName ...; follower (object with keys headline, description, callToAction, logoUrl, organizationName, showMemberProfilePhoto) - POST /v1/ads/create only. Dynamic Follower Ad promoting the Company Page. Supported goals: engagement, awareness. headline and description take exactly one of ...; jobs (object with keys headline, buttonLabel, logoUrl, organizationName, showMemberProfilePhoto) - POST /v1/ads/create only. Dynamic Jobs Ad promoting your open roles, personalized with the viewer's profile photo. Mutually exclusive with the other creative ...; textAd (object with keys headline, description, landingUrl, imageUrl) - POST /v1/ads/create only. Classic right-rail Text Ad. The copy lives here; ad-level body and headline are not used. Mutually exclusive with the other creative ...; conversation (object with keys subject, sender, body, footer, headline, firstMessageId, messages) - POST /v1/ads/create only. Conversation Ad: a choose-your-path message tree delivered to the member's LinkedIn inbox. - Messages are flat nodes wired by local ...; event (object with keys urn) - POST /v1/ads/create only. Promotes an existing LinkedIn Event; no headline needed. Mutually exclusive with the other creative sources.; thoughtLeader (object with keys postUrn) - POST /v1/ads/create only. Sponsors an existing LinkedIn post (a share or ugcPost authored by your organization's Company Page) as the creative, keeping its ...
+                platform_specific_data: Platform-specific options. The platform is derived from `accountId`; options for a different platform return a 400. LinkedIn (campaign bidding and delivery controls), Meta (the bid trio), Amazon Ads (required: the ad product, products, creative and targeting), AppLovin (the campaign and creative set), Apple Ads (the app and the ad group's max CPT, Search Match and devices) and TikTok (`placements`, see `TikTokAdsPlatformData`) have options today. **Amazon Ads**: see `AmazonAdsPlatformData`. Amazon has no dry run, so `validateOnly` returns a 501. **Apple Ads**: see `AppleAdsPlatformData`. `defaultBid` is required, and `appId` too on a new campaign. **AppLovin** - Not available yet: AppLovin has not given Zernio access to its Campaign Management API, so an AppLovin create or change answers 403 `platform_not_available_yet`. - A new campaign needs `campaignType` (`APP` or `WEB`), the goal and, for an app, `os`, `packageName` and `tracking`. With `existingCampaignId`, only the creative set fields (`assets`, `languages`, `brandInfo`) apply. - Zernio checks every documented AppLovin rule (goal value limits, ROAS day targets, US-only regions and metros, the asset combination, brand info lengths) before calling AppLovin, because 100 refused calls in five minutes lock the AppLovin account for a day. `validateOnly` runs those checks and calls nothing. **Meta** - `bidStrategy`, `bidAmount` and `roasAverageFloor` may be sent here instead of at the root (the preferred home going forward). Sending them in BOTH places returns a 400 (`mutually_exclusive_fields`). - Sending any bid field in `adSetId` attach mode is a 400 (the ad set already has its bid). - `dailyMinSpendTarget` / `lifetimeMinSpendTarget` set the new ad set's minimum spend and live here only; also rejected in `adSetId` attach mode. Object with keys: costType (one of: CPM, CPC, CPV) - Campaign cost model (billing event). Defaults to `CPM`. Required when `unitCost` is set so the manual bid applies to an explicit cost model.; unitCost (number) - Manual bid in WHOLE account-currency units (e.g. 2.5 = $2.50). Requires `costType`. Omit for LinkedIn's automated (max delivery) bidding. LinkedIn enforces ...; optimizationTargetType (string) - Campaign `optimizationTargetType` (e.g. `MAX_CLICK`, `TARGET_COST_PER_CLICK`, `MAX_IMPRESSION`). Forwarded verbatim; LinkedIn validates compatibility with the ...; creativeSelection (one of: OPTIMIZED, ROUND_ROBIN) - How LinkedIn rotates creatives within the campaign. Defaults to `OPTIMIZED`.; audienceExpansionEnabled (boolean) - Enable LinkedIn audience expansion. Defaults to false.; offsiteDeliveryEnabled (boolean) - Deliver on the LinkedIn Audience Network. Defaults to false.; connectedTelevisionOnly (boolean) - Restrict delivery to Connected TV inventory.; conversionRuleIds (list of string) - LinkedIn conversion rules (ids or `urn:lla:llaPartnerConversion:N` URNs, as listed by GET /v1/ads/conversions/destinations) linked to the Campaign that POST ...; imageLinkFormat (one of: article, single_image) - LinkedIn shape of an `imageUrl` with `linkUrl` ad on POST /v1/ads/create. - `article` (default): an article link ad (`content.article`, image as the ...; carousel (object with keys cards) - POST /v1/ads/create only. Carousel ad with 2-10 image cards. Mutually exclusive with the other creative sources.; document (object with keys url, title) - POST /v1/ads/create only. Document ad rendered as an in-feed viewer. PDF, PPT or DOC up to 100MB. Mutually exclusive with the other creative sources.; spotlight (object with keys headline, description, callToAction, landingUrl, logoUrl, organizationName, showMemberProfilePhoto, backgroundImageUrl) - POST /v1/ads/create only. Dynamic Spotlight Ad personalized with the viewer's profile photo. Supported goals: traffic, awareness. logoUrl and organizationName ...; follower (object with keys headline, description, callToAction, logoUrl, organizationName, showMemberProfilePhoto) - POST /v1/ads/create only. Dynamic Follower Ad promoting the Company Page. Supported goals: engagement, awareness. headline and description take exactly one of ...; jobs (object with keys headline, buttonLabel, logoUrl, organizationName, showMemberProfilePhoto) - POST /v1/ads/create only. Dynamic Jobs Ad promoting your open roles, personalized with the viewer's profile photo. Mutually exclusive with the other creative ...; textAd (object with keys headline, description, landingUrl, imageUrl) - POST /v1/ads/create only. Classic right-rail Text Ad. The copy lives here; ad-level body and headline are not used. Mutually exclusive with the other creative ...; conversation (object with keys subject, sender, body, footer, headline, firstMessageId, messages) - POST /v1/ads/create only. Conversation Ad: a choose-your-path message tree delivered to the member's LinkedIn inbox. - Messages are flat nodes wired by local ...; event (object with keys urn) - POST /v1/ads/create only. Promotes an existing LinkedIn Event; no headline needed. Mutually exclusive with the other creative sources.; thoughtLeader (object with keys postUrn) - POST /v1/ads/create only. Sponsors an existing LinkedIn post (a share or ugcPost authored by your organization's Company Page) as the creative, keeping its ...
                 dsa_beneficiary: Legal entity that benefits from the ad. Required when targeting EU users
         (EU DSA, Article 26). Optional if the ad account has a default beneficiary:
         set it once via `PATCH /v1/ads/accounts` or in Meta Ads Manager, and Meta
@@ -16586,7 +16615,7 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            title="Google Ads search terms report",
+            title="Search terms report",
             readOnlyHint=True,
             destructiveHint=False,
             openWorldHint=False,
@@ -16603,29 +16632,38 @@ def register_generated_tools(mcp, _get_client):
         ad_group_id: str | None = None,
         page_token: str | None = None,
     ) -> str:
-        """Google Ads search terms report
+        """Search terms report
 
-        Shows the actual Google searches that triggered your ads, with spend and results, so you can spot wasted spend and add negative keywords.
+        Shows the actual searches that triggered your Google Ads or Apple Ads ads, with spend and results, so you can spot wasted spend and add negative keywords.
 
         Each row is a search query with its matched-keyword status and spend metrics: the raw material for wasted-spend analysis and negative-keyword lists.
 
+        Both networks default to the last 30 days.
+
+        ### Google Ads
+
         - Reads Google's `search_term_view`, cached for the quota window.
-        - Defaults to the last 30 days.
         - Rows are ordered by cost, descending.
         - Draws on the shared Google Ads operations budget.
 
         The response carries `cachedAt` and `stale`, set when a quota-exhausted call falls back to the last-good copy instead of a live read.
 
-        Platforms: google
+        ### Apple Ads
+
+        On an Apple Ads connection the rows are App Store searches from Apple's search term report, read live per campaign and returned in one page: `cachedAt` is null, `stale` false and `paging.nextPageToken` null. `adAccountId` is required.
+
+        - `status` is `ADDED` when the keyword that matched the search is the term itself, ...
+
+        Platforms: google, apple
 
         Args:
-            account_id: Google ads SocialAccount id. (required)
-            ad_account_id: Platform ad account ID (Google customer ID, digits only). Defaults to the account's connected customer.
+            account_id: Google Ads or Apple Ads SocialAccount id. (required)
+            ad_account_id: Platform ad account ID: the Google customer ID (digits only), which defaults to the account's connected customer, or the Apple Ads ad account ID, required on Apple Ads.
             customer_id: Alias of adAccountId, kept for existing callers
             from_date: Defaults to 30 days ago.
             to_date: Defaults to today.
-            campaign_id: Numeric Google campaign id filter.
-            ad_set_id: Platform ad set ID (Google ad group). Same value as adSetId on listAdKeywords and /ad-sets/{adSetId}/assets.
+            campaign_id: Numeric campaign id filter.
+            ad_set_id: Platform ad set ID (the ad group). Same value as adSetId on listAdKeywords and /ad-sets/{adSetId}/assets.
             ad_group_id: Alias of adSetId, kept for existing callers.
             page_token: Cursor from paging.nextPageToken of the previous page."""
         client = _get_client()
@@ -16787,7 +16825,7 @@ def register_generated_tools(mcp, _get_client):
 
             Breakdowns and Google's impression ...
 
-            Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, snapchat
+            Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, snapchat, apple
 
             Args:
                 campaign_id: Platform campaign id (platformCampaignId). (required)
@@ -17206,7 +17244,7 @@ def register_generated_tools(mcp, _get_client):
 
             How far back: 730 ...
 
-            Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, snapchat
+            Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, microsoft, amazon, snapchat, apple
 
             Args:
                 ad_id: (required)
@@ -19927,7 +19965,7 @@ def register_generated_tools(mcp, _get_client):
         Args:
             account_id: Zernio account ID of the Campaign Manager 360 connection. (required)
             advertiser_id: CM360 advertiser ID, as listed in `adAccountId` by GET /v1/ads/conversions/destinations. (required)
-            from_date: First day, inclusive (YYYY-MM-DD). Defaults to 28 days before toDate.
+            from_date: First day, inclusive (YYYY-MM-DD). Defaults to 27 days before toDate.
             to_date: Last day, inclusive (YYYY-MM-DD). Defaults to yesterday, Pacific time. At most 366 days after fromDate."""
         client = _get_client()
         try:
@@ -19968,7 +20006,7 @@ def register_generated_tools(mcp, _get_client):
         Args:
             account_id: Zernio account ID of the Campaign Manager 360 connection. (required)
             floodlight_configuration_id: Floodlight configuration ID: the part before the colon of a destination `id` from GET /v1/ads/conversions/destinations. (required)
-            from_date: First day, inclusive (YYYY-MM-DD). Defaults to 28 days before toDate.
+            from_date: First day, inclusive (YYYY-MM-DD). Defaults to 27 days before toDate.
             to_date: Last day, inclusive (YYYY-MM-DD). Defaults to yesterday, Pacific time. At most 366 days after fromDate."""
         client = _get_client()
         try:
@@ -26052,6 +26090,7 @@ def register_generated_tools(mcp, _get_client):
             "comment", "live_comment", "story_reply", "story_mention"
         ] = "comment",
         platform_post_id: str | None = None,
+        target_type: Literal["post", "ad"] = "post",
         post_id: str | None = None,
         post_title: str | None = None,
         keywords: list[str] | None = None,
@@ -26106,7 +26145,10 @@ def register_generated_tools(mcp, _get_client):
         - 'story_mention': a story mentioning the Instagram account.
 
         Every trigger but 'comment' is Instagram only; reply-only platforms accept 'comment' only.
-                platform_post_id: Platform media/post ID (or story media id when trigger=story_reply). Omit for an account-wide (any-post / any-story) automation.
+                platform_post_id: Platform media/post ID (or story media id when trigger=story_reply, or the Meta ad id when targetType is ad: pass the ad id itself, since a post id that several ads share binds just one of them). Omit for an account-wide (any-post / any-story) automation.
+                target_type: ad: platformPostId is a Meta ad id (platformAdId from GET /v1/ads) of the profile's ad accounts, running on this account.
+
+        A comment on any post of that ad fires the automation: its placement and dynamic creative variants, its story and its Instagram media. Comment trigger on Instagram and Facebook only. postTitle defaults to the ad's name.
                 post_id: Zernio post ID (24 hexadecimal characters); platform IDs return 400. Optional and never required.
 
         Use it INSTEAD of platformPostId to bind a per-post automation to a not-yet-published Zernio post: the automation stays pending and arms itself when that post publishes. For a post already live on the platform, pass platformPostId alone and omit this.
@@ -26135,8 +26177,8 @@ def register_generated_tools(mcp, _get_client):
         - Requires at least one keyword (an empty list means 'match anything', which would answer every inbound message).
         - Rejected on story_reply automations, which already trigger on DMs.
         - Dedup is per door: a contact who already received the DM from their comment can still receive it from a DM.
-                audience: Object with keys: followerStatus (one of: any, follower, non_follower); minFollowerCount (integer) - Skip commenters with fewer followers than this. Omit for no size rule.; whenUnknown (one of: send, skip, verify) - What to do when Instagram will not reveal the follow relationship. - `send` (default): deliver the DM anyway (fails open). - `skip`: stay silent. - `verify`: ...; tapToUnlock (boolean) - Instagram only. Send `followGate.message` with its button to EVERY commenter and deliver the real DM when they tap it, with no follow check at any point. ...
-                follow_gate: Object with keys: message (string) - Confirmation DM sent when whenUnknown=verify or tapToUnlock=true. The default copy asks for a follow under whenUnknown=verify and only for the tap under ...; buttonLabel (string) - Confirm button label. Defaults to \"I'm following\" (whenUnknown=verify) or \"Unlock\" (tapToUnlock).; profileButtonLabel (string) - Optional. When set, the follow gate DM and the not-following message with the confirm button also carry a URL button with this label that opens the connected ...; notFollowingMessage (string) - Sent to a commenter we know does not follow (followerStatus=follower), and after a confirm tap that does not unlock the DM. - When following would unlock it, ...
+                audience: Object with keys: followerStatus (one of: any, follower, non_follower); minFollowerCount (integer) - Skip commenters with fewer followers than this. Omit for no size rule.; whenUnknown (one of: send, skip, verify) - What to do when Instagram will not reveal the follow relationship. - `send` (default): deliver the DM anyway (fails open). - `skip`: stay silent. - `verify`: ...; tapToUnlock (boolean) - Instagram only. Send `followGate.message` with its button to EVERY commenter and deliver the real DM when they tap it, with no follow check at any point. ...; gateEveryone (boolean) - Instagram only. Send the follow gate DM (`followGate.message` with its confirm button) to commenters already known to follow too, instead of the real DM. The ...
+                follow_gate: Object with keys: message (string) - Confirmation DM sent when whenUnknown=verify or tapToUnlock=true. The default copy asks for a follow under whenUnknown=verify and only for the tap under ...; buttonLabel (string) - Confirm button label. Defaults to \"I'm following\" (whenUnknown=verify) or \"Unlock\" (tapToUnlock).; profileButtonLabel (string) - Optional. When set, the follow gate DM and the not-following message with the confirm button also carry a URL button with this label that opens the connected ...; notFollowingMessage (string) - Sent to a commenter we know does not follow (followerStatus=follower), and after a confirm tap that does not unlock the DM. - When following would unlock it, ...; notFollowingButtonLabel (string) - Optional. Labels the confirm button on the not-following messages (the one sent to a known non-follower and every one after a tap that does not unlock the ...
                 repeat_policy: Object with keys: mode (one of: once, every_comment; required); cooldownHours (integer) - every_comment only (400 with once). Hours after a DM during which the same person is not DMed again.
                 dedupe_same_text_hours: Skip the DM when this recipient already received identical DM text (after personalisation) from this account, from any automation, within this many hours. The skip is logged with status skipped.
                 public_reply_policy: 'after_dm' posts commentReply only after a successful DM. 'always' posts it whatever the audience rule, dedupe or DM outcome: the moment a comment matches, or after commentReplyDelaySeconds when set (raised to dmDelaySeconds, so it never precedes the DM attempt).
@@ -26151,6 +26193,7 @@ def register_generated_tools(mcp, _get_client):
                 account_id=account_id,
                 trigger=trigger,
                 platform_post_id=platform_post_id,
+                target_type=target_type,
                 post_id=post_id,
                 post_title=post_title,
                 name=name,
@@ -26225,6 +26268,7 @@ def register_generated_tools(mcp, _get_client):
         exclude_keywords: list[str] | None = None,
         typo_tolerance: bool | None = None,
         platform_post_id: str | None = None,
+        target_type: Literal["post", "ad"] | None = None,
         post_id: str | None = None,
         post_title: str | None = None,
         dm_message: str | None = None,
@@ -26272,13 +26316,18 @@ def register_generated_tools(mcp, _get_client):
                 match_mode: How a keyword is compared with the comment. 'contains' (default) matches anywhere, even inside another word (keyword 'app' fires on 'happy'). 'word' matches the keyword only as a standalone word. 'exact' requires the whole comment to be exactly the keyword.
                 exclude_keywords: Comments containing one of these never trigger the automation, even when a trigger keyword also matches. Compared using the same matchMode.
                 typo_tolerance: Only with matchMode=word: also fire on close misspellings of a keyword (one edit for 4-7 character keywords, two from 8 up). Keywords shorter than 4 characters are never fuzzy-matched.
-                platform_post_id: Re-binds the automation to another post: the platform media/post ID (or story media id when trigger=story_reply). 409 when another active automation already owns the new post.
+                platform_post_id: Re-binds the automation to another post: the platform media/post ID (or story media id when trigger=story_reply, or the Meta ad id when targetType is ad). 409 when another active automation already owns the new post.
 
-        postId, platformPostId and postTitle move as a unit:
+        With targetType ad, pass the ad id itself: a post id that several ads share binds just one of them.
 
-        - Sending any of them replaces all three; an omitted one is cleared.
-        - All three null (or empty): account-wide (any post / any story).
-        - All three omitted: keeps the current binding.
+        postId, platformPostId, targetType and postTitle move as a unit:
+
+        - Sending any of them replaces all four; an omitted one is cleared.
+        - All four null (or empty): account-wide (any post / any story).
+        - All four omitted: keeps the current binding.
+                target_type: ad: platformPostId is a Meta ad id (platformAdId from GET /v1/ads), and a comment on any post of that ad fires the automation (placement and dynamic creative variants, its story and Instagram media).
+
+        Moves as a unit with platformPostId: a binding sent without it binds a post, except when platformPostId is the ad id the automation already holds.
                 post_id: Zernio post ID (24 hexadecimal characters); platform IDs return 400. Use it INSTEAD of platformPostId to bind to a not-yet-published Zernio post: the automation stays pending and arms itself when that post publishes. Moves as a unit with platformPostId and postTitle (see platformPostId).
                 post_title: Post content snippet for display. Moves as a unit with platformPostId and postId (see platformPostId).
                 dm_message
@@ -26294,8 +26343,8 @@ def register_generated_tools(mcp, _get_client):
                 also_match_in_dms: Also fire these keywords on a plain inbound DM. Enabling it requires the automation to end up with at least one keyword (this request's keywords if you send them, otherwise the stored ones) and is rejected on story_reply automations.
                 dm_delay_seconds: Seconds to wait after the trigger before sending the DM. Send 0 to clear the delay and reply immediately.
                 comment_reply_delay_seconds: Seconds to wait before posting the public comment reply. Send 0 to clear it. The reply never goes out before the DM.
-                audience: Object with keys: followerStatus (one of: any, follower, non_follower); minFollowerCount (integer) - Skip commenters with fewer followers than this. Omit for no size rule.; whenUnknown (one of: send, skip, verify) - What to do when Instagram will not reveal the follow relationship. - `send` (default): deliver the DM anyway (fails open). - `skip`: stay silent. - `verify`: ...; tapToUnlock (boolean) - Instagram only. Send `followGate.message` with its button to EVERY commenter and deliver the real DM when they tap it, with no follow check at any point. ...
-                follow_gate: Object with keys: message (string) - Confirmation DM sent when whenUnknown=verify or tapToUnlock=true. The default copy asks for a follow under whenUnknown=verify and only for the tap under ...; buttonLabel (string) - Confirm button label. Defaults to \"I'm following\" (whenUnknown=verify) or \"Unlock\" (tapToUnlock).; profileButtonLabel (string) - Optional. When set, the follow gate DM and the not-following message with the confirm button also carry a URL button with this label that opens the connected ...; notFollowingMessage (string) - Sent to a commenter we know does not follow (followerStatus=follower), and after a confirm tap that does not unlock the DM. - When following would unlock it, ...
+                audience: Object with keys: followerStatus (one of: any, follower, non_follower); minFollowerCount (integer) - Skip commenters with fewer followers than this. Omit for no size rule.; whenUnknown (one of: send, skip, verify) - What to do when Instagram will not reveal the follow relationship. - `send` (default): deliver the DM anyway (fails open). - `skip`: stay silent. - `verify`: ...; tapToUnlock (boolean) - Instagram only. Send `followGate.message` with its button to EVERY commenter and deliver the real DM when they tap it, with no follow check at any point. ...; gateEveryone (boolean) - Instagram only. Send the follow gate DM (`followGate.message` with its confirm button) to commenters already known to follow too, instead of the real DM. The ...
+                follow_gate: Object with keys: message (string) - Confirmation DM sent when whenUnknown=verify or tapToUnlock=true. The default copy asks for a follow under whenUnknown=verify and only for the tap under ...; buttonLabel (string) - Confirm button label. Defaults to \"I'm following\" (whenUnknown=verify) or \"Unlock\" (tapToUnlock).; profileButtonLabel (string) - Optional. When set, the follow gate DM and the not-following message with the confirm button also carry a URL button with this label that opens the connected ...; notFollowingMessage (string) - Sent to a commenter we know does not follow (followerStatus=follower), and after a confirm tap that does not unlock the DM. - When following would unlock it, ...; notFollowingButtonLabel (string) - Optional. Labels the confirm button on the not-following messages (the one sent to a known non-follower and every one after a tap that does not unlock the ...
                 is_active: false pauses the automation. true on a paused automation resumes it for comments posted from that moment: comments left while it was paused get no DM.
                 repeat_policy: Object with keys: mode (one of: once, every_comment; required); cooldownHours (integer) - every_comment only (400 with once). Hours after a DM during which the same person is not DMed again.
                 dedupe_same_text_hours: Skip the DM when this recipient already received identical DM text (after personalisation) from this account, from any automation, within this many hours. The skip is logged with status skipped. Send null to clear.
@@ -26314,6 +26363,7 @@ def register_generated_tools(mcp, _get_client):
                 exclude_keywords=exclude_keywords,
                 typo_tolerance=typo_tolerance,
                 platform_post_id=platform_post_id,
+                target_type=target_type,
                 post_id=post_id,
                 post_title=post_title,
                 dm_message=dm_message,
@@ -30519,7 +30569,7 @@ def register_generated_tools(mcp, _get_client):
 
         `ads_read` (facebook, linkedin, pinterest) connects ads read-only:
 
-        - It asks for the ads read scopes and the platform's always-requested scopes (table above): facebook `ads_read`, `pages_show_list` and `pages_read_engagement`; linkedin `r_ads` and `r_ads_reporting`; pinterest `ads:read` and `pins:read`. Nothing that can change ads or audiences, or read leads, is requested.
+        - It asks for the ads read scopes and the platform's always-requested scopes (table above): facebook `ads_read`, `pages_show_list` and `pages_read_engagement`; linkedin `r_ads` and `r_ads_reporting`; pinterest `ads:read` and `pins:read`. Nothing that can change ads or audiences, or read leads, is requested. LinkedIn also leaves out `rw_organization_admin`, so no Company Page picker opens.
         - Ad reads and insights work. Every ad write through a connection made with `ads_read` and without `ads` answers 403 `ads_connection_read_only`.
         - Reconnect with `ads` to give it write access.
         - To connect a Meta ad account read-only, use `GET /v1/connect/facebook/ads?scopes=ads_read`.
@@ -36531,7 +36581,9 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Send conversion events to one destination (legacy)
 
-            Legacy: use [`POST /v1/events`](/conversions/send-events) instead. It sends each event once to every saved destination, retries failures, stores the event and reports what each platform answered. This endpoint keeps working and is not being removed.
+            Deprecated: use [`POST /v1/events`](https://docs.zernio.com/conversions/send-events) instead. It sends each event once to every saved destination or to the `destinations` you name, retries failures, stores the event and reports what each platform answered. [Move from the old Conversions API](https://docs.zernio.com/products/conversions-api/migrate-to-events) maps every field.
+
+            This endpoint keeps working for existing integrations. Every response carries `Deprecation: true` and a `Link` header (`rel=\"deprecation\"`) to that guide.
 
             Sends conversion events, such as purchases or leads, from your server to one ad platform destination so it can attribute and optimize ads.
 
@@ -36542,11 +36594,7 @@ def register_generated_tools(mcp, _get_client):
             ### Supported platforms
 
             - Meta (`metaads`) via Graph API
-            - Google Ads (`googleads`) via Data Manager API `ingestEvents`
-            - LinkedIn (`linkedinads`) via `/rest/conversionEvents`
-            - TikTok (`tiktokads`) via the Offline Events API `/offline/batch/` (OFFLINE conversions only)
-            - OpenAI Ads (`openaiads`) via its Conversions API (a separate host, `bzr.openai.com`)
-            - Pinterest (`pinterestads`) via ...
+            - Google Ads (`googleads`) via Data Manager API ...
 
             Platforms: meta, google, tiktok, linkedin, pinterest, reddit
 
@@ -37893,7 +37941,13 @@ def register_generated_tools(mcp, _get_client):
         )
     )
     def conversions_list_tracking_sites(
-        profile_id: str | None = None, limit: int = 50, cursor: str | None = None
+        profile_id: str | None = None,
+        tracking_status: Literal[
+            "tag_not_installed", "ready", "choose_ad_account", "no_ad_account_linked"
+        ]
+        | None = None,
+        limit: int = 50,
+        cursor: str | None = None,
     ) -> str:
         """List tracking sites
 
@@ -37901,12 +37955,16 @@ def register_generated_tools(mcp, _get_client):
 
         Args:
             profile_id
+            tracking_status: Only the sites with this `trackingStatus`, for example `no_ad_account_linked` or `choose_ad_account` to find the sites that need action. A site Zernio has not evaluated yet matches none but `tag_not_installed`.
             limit
             cursor: `pagination.nextCursor` from the previous page."""
         client = _get_client()
         try:
             response = client.conversions.list_tracking_sites(
-                profile_id=profile_id, limit=limit, cursor=cursor
+                profile_id=profile_id,
+                tracking_status=tracking_status,
+                limit=limit,
+                cursor=cursor,
             )
             return _format_response(response)
         except Exception as e:
@@ -37927,7 +37985,14 @@ def register_generated_tools(mcp, _get_client):
 
         Creates a tracking site. With `storeAccountId`, Zernio installs its tag on the connected Shopify, WordPress (WooCommerce), Wix or Webflow store. With only `url`, paste the returned `install.snippet` into the site. Adding a `url` the profile already tracks returns that site and its snippet instead of creating a second one.
 
-        The ad accounts you picked for each connection get a forwarding rule, so website conversions reach them at once. `checks` shows each step; `setup.status` turns `ready` when all have passed.
+        Without `adAccounts`, the ad accounts you picked for each connection get a forwarding rule, so website conversions reach them at once. With `adAccounts`, the site sends its conversions to those ad accounts only:
+
+        - Each one is checked before the site is created, so a refused one creates nothing.
+        - The site's `destinationsMode` is `manual`, so no other ad account is linked to it.
+        - A destination the profile already sends to keeps its rule and filters, and the new site joins it.
+        - Adding a `url` the profile already tracks links the ad accounts to that site.
+
+        `checks` shows each step; `setup.status` turns `ready` when all have passed.
 
         Args:
             body: Full request body as documented in the API reference. (required)
@@ -38242,7 +38307,23 @@ def register_generated_tools(mcp, _get_client):
             openWorldHint=True,
         )
     )
-    def conversions_send_tracking_site_install_email(site_id: str, to: str) -> str:
+    def conversions_send_tracking_site_install_email(
+        site_id: str,
+        to: str,
+        platform: Literal[
+            "shopify",
+            "wix",
+            "webflow",
+            "squarespace",
+            "framer",
+            "highlevel",
+            "nextjs",
+            "wordpress",
+            "lovable",
+            "vite",
+        ]
+        | None = None,
+    ) -> str:
         """Email a tracking site's install line
 
         Emails the site's snippet, the domain it goes on and a link to the install guide to whoever edits the website, such as a developer or agency.
@@ -38251,11 +38332,12 @@ def register_generated_tools(mcp, _get_client):
 
         Args:
             site_id: (required)
-            to: The address to send the install line to. (required)"""
+            to: The address to send the install line to. (required)
+            platform: The site builder, so the email adds its install steps."""
         client = _get_client()
         try:
             response = client.conversions.send_tracking_site_install_email(
-                site_id=site_id, to=to
+                site_id=site_id, to=to, platform=platform
             )
             return _format_response(response)
         except Exception as e:
@@ -39465,6 +39547,9 @@ def register_generated_tools(mcp, _get_client):
             submit: Zernio tracks each post through a tracking window, scores its authenticity and records
             every earning in a ledger. Activate the campaign to start accepting submissions.
 
+            On `per_post` and `retainer` economics a budget above zero must cover at least one payout
+            (`perApprovedPostCents` or `amountCents`), otherwise 400 `invalid_field_value`.
+
             Creator campaigns run on usage-based billing; a workspace not on it gets 403
             `feature_not_available`. `profileId` must be a profile this key can reach, otherwise 404.
 
@@ -39769,6 +39854,9 @@ def register_generated_tools(mcp, _get_client):
         Moves a `draft` or `paused` campaign to `active`, where creators can join and submit posts and
         tracked views accrue earnings. Needs at least one platform and a budget above zero; any other
         starting state answers 409.
+
+        On `per_post` and `retainer` campaigns the budget must cover at least one payout
+        (`perApprovedPostCents` or `amountCents`), otherwise 409.
 
         Args:
             campaign_id: Campaign ID. (required)"""
@@ -51880,8 +51968,9 @@ def register_generated_tools(mcp, _get_client):
 
         - `authorization_code`: send `code`, the same `redirect_uri` as the authorization request, and `code_verifier`. A code is single-use and expires after 10 minutes.
         - `refresh_token`: send `refresh_token`. Every refresh returns a new refresh token and retires the one you sent. Pass `scope` to narrow the new tokens to a subset of the grant.
-        - A retired refresh token keeps working for 60 seconds, and after that until its replacement is used, so concurrent refreshes or a lost response do not log the user out.
-        - Refresh token reuse: a retired refresh token sent again after that, once its replacement has been used, answers `invalid_grant` with `Refresh token reused`. Only that token is refused: the grant and the current access ..."""
+        - A retired refresh token keeps working for 60 seconds. The same client sending it again in that time usually gets the same new tokens the first refresh returned (best effort), so concurrent refreshes usually end on one token.
+        - After those 60 seconds it works until its replacement is used, so a lost response does not log the user out.
+        - Refresh token reuse: a retired refresh token sent ..."""
         client = _get_client()
         try:
             response = client.oauth_server.exchange_o_auth_token()
@@ -53432,7 +53521,7 @@ def register_generated_tools(mcp, _get_client):
         Not unique: several posts can share one value (for example the same article posted twice), and the filter returns all of them. To avoid creating a post twice on retries, send an `Idempotency-Key` header instead.
                 tiktok_settings: Root-level TikTok settings applied to the TikTok platforms sent in the same request. Merged into each platform's platformSpecificData, with platform-specific settings taking precedence. Object with keys: draft (boolean) - When true, sends the media to the creator's TikTok inbox (drafts) instead of publishing. The creator finishes the post in the TikTok app. Video drafts carry ...; privacyLevel (string) - One of the values returned by the TikTok creator info API for the account. Accounts connected through the TikTok for Business app publish videos as public ...; allowComment (boolean) - Allow comments on the post; allowDuet (boolean) - Allow duets (required for video posts); allowStitch (boolean) - Allow stitches (required for video posts); commercialContentType (one of: none, brand_organic, brand_content) - Type of commercial content disclosure. Sufficient on its own: \"brand_organic\" (\"Your Brand\") implies isBrandOrganicPost and \"brand_content\" (\"Branded ...; brandPartnerPromote (boolean) - Whether the post promotes a brand partner (branded content / paid partnership). Only needed to disclose BOTH types at once (set it alongside ...; isBrandOrganicPost (boolean) - Whether the post promotes the creator's own brand (brand organic). Only needed to disclose BOTH types at once (set it alongside commercialContentType ...; contentPreviewConfirmed (boolean) - User has confirmed they previewed the content; expressConsentGiven (boolean) - User has given express consent for posting; mediaType (one of: video, photo) - Optional override. Defaults based on provided media items.; videoCoverTimestampMs (integer) - Optional for video posts. Timestamp in milliseconds to select which frame to use as thumbnail (defaults to 1000ms/1 second). Ignored when the ...; videoCoverImageUrl (string) - Optional for video posts. URL of a custom thumbnail image (JPG, PNG, or WebP, max 20MB). Any downloadable URL works: we rehost it ourselves. Overrides ...; photoCoverIndex (integer) - Optional for photo carousels. Index of image to use as cover, 0-based (defaults to 0/first image).; autoAddMusic (boolean) - When true, TikTok may add recommended music (photos only). With the brand-organic or branded-content toggle on, TikTok allows Commercial Music Library tracks ...; musicSoundInfo (object with keys musicSoundId, musicSoundVolume, musicSoundStart, musicSoundEnd) - Commercial Music Library track to attach. Accounts connected through the TikTok for Business app only: a developer-app account rejects the post at publish ...; videoOriginalSoundVolume (integer) - Volume of the video's own sound when a commercial track is attached (0 to 100). Requires musicSoundInfo. Video posts only. Omitted, TikTok keeps its API ...; videoMadeWithAi (boolean) - Set true to disclose AI-generated content. Accounts connected through the TikTok for Business app carry the disclosure on video posts only. The business photo ...; locationId (string) - Location tag to attach, as the id of a result from GET /v1/accounts/{accountId}/tiktok/locations. Requires locationName. Ignored on drafts, where TikTok ...; locationName (string) - Display name of the location tag, as returned next to its id. Required with locationId; a locationId without it is rejected at creation.; isAdsOnly (boolean) - Set true to publish the video as an \"Only show in ads\" post: it is kept off the profile and exists to be used as a Spark Ad. Accounts connected through the ...; description (string) - Optional long-form caption for photo posts (max 4000 chars). Recommended when content exceeds 90 chars, as photo titles are auto-truncated. Falls back to the ...
                 facebook_settings: Root-level Facebook settings applied to the Facebook platforms sent in the same request. Merged into each platform's platformSpecificData.facebookSettings, with platform-specific settings taking precedence. Object with keys: draft (boolean) - When true, creates the post as a draft in Facebook Publishing Tools instead of publishing immediately. Supported for feed posts (text, link, image, video) and ...; carouselCards (list of objects with keys link, name, description) - Renders the post as a multi-link carousel (organic Page post). Mutually exclusive with contentType=story|reel. - mediaItems must be provided with the same ...; carouselLink (string) - Optional top-level \"See more\" destination shown on the carousel end card. Defaults to the first card's link when omitted. Only used together with carouselCards.; textFormatPresetId (string) - Facebook-defined preset ID that renders the post as large text on a colored background (Graph `text_format_preset_id`). Supply the raw numeric ID from Meta; ...
-                recycling: Object with keys: enabled (boolean) - Set to false to disable recycling on this post; gap (integer) - Number of interval units between each repost. Required when enabling recycling.; gapFreq (one of: week, month) - Interval unit for the gap. Defaults to 'month'.; startDate (string) - When to start the recycling cycle. Defaults to the post's scheduledFor date.; expireCount (integer) - Stop recycling after this many copies have been created. Send null on update to clear this limit.; expireDate (string) - Stop recycling after this date, regardless of count. Send null on update to clear this limit.; contentVariations (list of string) - Content variations for recycled copies. Each recycle uses the next variation, in round-robin order. Recommended for X and Pinterest to avoid duplicate content ...
+                recycling: Object with keys: enabled (boolean) - Set to false to disable recycling on this post; gap (integer) - Number of interval units between each repost. Required when enabling recycling.; gapFreq (one of: week, month) - Interval unit for the gap. Defaults to 'month'.; startDate (string) - The first copy is scheduled one `gap` after the later of this date and the post's publish time.; expireCount (integer) - Stop recycling after this many copies have been created. Send null on update to clear this limit.; expireDate (string) - Stop recycling after this date, regardless of count. Send null on update to clear this limit.; contentVariations (list of string) - Content variations for recycled copies. Each recycle uses the next variation, in round-robin order. Recommended for X and Pinterest to avoid duplicate content ...
                 queued_from_profile: Profile ID to schedule via queue. When provided without scheduledFor, the post is auto-assigned to the next available slot. Do not call /v1/queue/next-slot and use that time in scheduledFor, as that bypasses queue locking.
                 queue_id: Specific queue ID to use when scheduling via queue.
         Only used when queuedFromProfile is also provided.
@@ -53556,7 +53645,7 @@ def register_generated_tools(mcp, _get_client):
             queue_id: Specific queue ID to use when scheduling via queue.
             tiktok_settings: Root-level TikTok settings applied to the TikTok platforms sent in the same request. Merged into each platform's platformSpecificData, with platform-specific settings taking precedence. Returns 400 if sent without a platforms array. Object with keys: draft (boolean) - When true, sends the media to the creator's TikTok inbox (drafts) instead of publishing. The creator finishes the post in the TikTok app. Video drafts carry ...; privacyLevel (string) - One of the values returned by the TikTok creator info API for the account. Accounts connected through the TikTok for Business app publish videos as public ...; allowComment (boolean) - Allow comments on the post; allowDuet (boolean) - Allow duets (required for video posts); allowStitch (boolean) - Allow stitches (required for video posts); commercialContentType (one of: none, brand_organic, brand_content) - Type of commercial content disclosure. Sufficient on its own: \"brand_organic\" (\"Your Brand\") implies isBrandOrganicPost and \"brand_content\" (\"Branded ...; brandPartnerPromote (boolean) - Whether the post promotes a brand partner (branded content / paid partnership). Only needed to disclose BOTH types at once (set it alongside ...; isBrandOrganicPost (boolean) - Whether the post promotes the creator's own brand (brand organic). Only needed to disclose BOTH types at once (set it alongside commercialContentType ...; contentPreviewConfirmed (boolean) - User has confirmed they previewed the content; expressConsentGiven (boolean) - User has given express consent for posting; mediaType (one of: video, photo) - Optional override. Defaults based on provided media items.; videoCoverTimestampMs (integer) - Optional for video posts. Timestamp in milliseconds to select which frame to use as thumbnail (defaults to 1000ms/1 second). Ignored when the ...; videoCoverImageUrl (string) - Optional for video posts. URL of a custom thumbnail image (JPG, PNG, or WebP, max 20MB). Any downloadable URL works: we rehost it ourselves. Overrides ...; photoCoverIndex (integer) - Optional for photo carousels. Index of image to use as cover, 0-based (defaults to 0/first image).; autoAddMusic (boolean) - When true, TikTok may add recommended music (photos only). With the brand-organic or branded-content toggle on, TikTok allows Commercial Music Library tracks ...; musicSoundInfo (object with keys musicSoundId, musicSoundVolume, musicSoundStart, musicSoundEnd) - Commercial Music Library track to attach. Accounts connected through the TikTok for Business app only: a developer-app account rejects the post at publish ...; videoOriginalSoundVolume (integer) - Volume of the video's own sound when a commercial track is attached (0 to 100). Requires musicSoundInfo. Video posts only. Omitted, TikTok keeps its API ...; videoMadeWithAi (boolean) - Set true to disclose AI-generated content. Accounts connected through the TikTok for Business app carry the disclosure on video posts only. The business photo ...; locationId (string) - Location tag to attach, as the id of a result from GET /v1/accounts/{accountId}/tiktok/locations. Requires locationName. Ignored on drafts, where TikTok ...; locationName (string) - Display name of the location tag, as returned next to its id. Required with locationId; a locationId without it is rejected at creation.; isAdsOnly (boolean) - Set true to publish the video as an \"Only show in ads\" post: it is kept off the profile and exists to be used as a Spark Ad. Accounts connected through the ...; description (string) - Optional long-form caption for photo posts (max 4000 chars). Recommended when content exceeds 90 chars, as photo titles are auto-truncated. Falls back to the ...
             facebook_settings: Root-level Facebook settings applied to the Facebook platforms sent in the same request. Merged into each platform's platformSpecificData.facebookSettings, with platform-specific settings taking precedence. Returns 400 if sent without a platforms array. Object with keys: draft (boolean) - When true, creates the post as a draft in Facebook Publishing Tools instead of publishing immediately. Supported for feed posts (text, link, image, video) and ...; carouselCards (list of objects with keys link, name, description) - Renders the post as a multi-link carousel (organic Page post). Mutually exclusive with contentType=story|reel. - mediaItems must be provided with the same ...; carouselLink (string) - Optional top-level \"See more\" destination shown on the carousel end card. Defaults to the first card's link when omitted. Only used together with carouselCards.; textFormatPresetId (string) - Facebook-defined preset ID that renders the post as large text on a colored background (Graph `text_format_preset_id`). Supply the raw numeric ID from Meta; ...
-            recycling: Object with keys: enabled (boolean) - Set to false to disable recycling on this post; gap (integer) - Number of interval units between each repost. Required when enabling recycling.; gapFreq (one of: week, month) - Interval unit for the gap. Defaults to 'month'.; startDate (string) - When to start the recycling cycle. Defaults to the post's scheduledFor date.; expireCount (integer) - Stop recycling after this many copies have been created. Send null on update to clear this limit.; expireDate (string) - Stop recycling after this date, regardless of count. Send null on update to clear this limit.; contentVariations (list of string) - Content variations for recycled copies. Each recycle uses the next variation, in round-robin order. Recommended for X and Pinterest to avoid duplicate content ..."""
+            recycling: Object with keys: enabled (boolean) - Set to false to disable recycling on this post; gap (integer) - Number of interval units between each repost. Required when enabling recycling.; gapFreq (one of: week, month) - Interval unit for the gap. Defaults to 'month'.; startDate (string) - The first copy is scheduled one `gap` after the later of this date and the post's publish time.; expireCount (integer) - Stop recycling after this many copies have been created. Send null on update to clear this limit.; expireDate (string) - Stop recycling after this date, regardless of count. Send null on update to clear this limit.; contentVariations (list of string) - Content variations for recycled copies. Each recycle uses the next variation, in round-robin order. Recommended for X and Pinterest to avoid duplicate content ..."""
         client = _get_client()
         try:
             response = client.posts.update_post(
@@ -61424,6 +61513,7 @@ def register_generated_tools(mcp, _get_client):
                 "lead.received",
                 "conversion.received",
                 "tracking_site.ready",
+                "tracking_site.status_changed",
                 "ad.status_changed",
                 "ad.created",
                 "ad.updated",
@@ -61683,6 +61773,7 @@ def register_generated_tools(mcp, _get_client):
                 "lead.received",
                 "conversion.received",
                 "tracking_site.ready",
+                "tracking_site.status_changed",
                 "ad.status_changed",
                 "ad.created",
                 "ad.updated",
@@ -62158,6 +62249,7 @@ def register_generated_tools(mcp, _get_client):
             "lead.received",
             "conversion.received",
             "tracking_site.ready",
+            "tracking_site.status_changed",
             "managed_ads.application.submitted",
             "managed_ads.application.needs_info",
             "managed_ads.application.approved",

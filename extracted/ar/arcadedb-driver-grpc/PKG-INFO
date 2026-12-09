@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: arcadedb-driver-grpc
-Version: 0.4.0
+Version: 0.5.0
 Summary: Python gRPC client for ArcadeDB's data plane, generated from ArcadeDB's protobuf contract.
 Project-URL: Homepage, https://github.com/ArcadeData/arcadedb-drivers/tree/main/python/packages/driver-grpc#readme
 Project-URL: Issues, https://github.com/ArcadeData/arcadedb-drivers/issues
@@ -9,7 +9,7 @@ License-Expression: Apache-2.0
 License-File: LICENSE
 Keywords: arcadedb,database,graph-database,grpc,multi-model
 Requires-Python: >=3.10
-Requires-Dist: grpcio>=1.83.1
+Requires-Dist: grpcio>=1.85.4
 Requires-Dist: protobuf>=7.35.1
 Description-Content-Type: text/markdown
 
@@ -102,6 +102,24 @@ async def main() -> None:
 
 
 asyncio.run(main())
+```
+
+Both `create_client`s also take two optional channel arguments, passed straight to the grpc channel
+constructor: `options`, a sequence of `(key, value)` pairs, and `compression`, a `grpc.Compression`.
+Both default to `None`, which keeps grpc's own defaults, such as its 4 MiB receive message limit.
+The auth interceptors are still attached to the channel built from them.
+
+```python
+import grpc
+
+from arcadedb_driver_grpc import create_client
+
+client = create_client(
+    "localhost:50051",
+    insecure=True,
+    options=[("grpc.max_receive_message_length", 64 * 1024 * 1024), ("grpc.keepalive_time_ms", 30_000)],
+    compression=grpc.Compression.Gzip,
+)
 ```
 
 The two `create_client`s are deliberately two functions rather than one function with a sync/async
@@ -603,6 +621,30 @@ the bound is enforced **server-side**. Neither `raw` nor the handle validates th
 out-of-range value surfaces as a `grpc.RpcError` from the server's response, not as a client-side
 exception before the request is ever sent.
 
+### Packed vectors: `float_array_value` / `double_array_value`
+
+A `float[]` / `double[]` can travel as one packed run of 4 or 8 bytes per element instead of a
+`list_value` holding one `GrpcValue` per element
+([ArcadeData/arcadedb#11714](https://github.com/ArcadeData/arcadedb/issues/11714)):
+
+```python
+vec = messages.GrpcValue(float_array_value=messages.GrpcFloatArray(values=embedding))  # stored as float32
+
+client.raw.ExecuteQuery(request, metadata=(("x-arcade-packed-arrays", "true"),))
+# results: float[] / double[] arrive as float_array_value / double_array_value
+```
+
+Both directions are negotiated, and this package does neither half for you:
+
+- **Results are opt-in per call.** The server packs a `float[]` / `double[]` result only for a call
+  that sent `x-arcade-packed-arrays: true`; without it they stay `list_value`, exactly as before. The
+  header is not sent by default because code reading `.list_value` would then see an unset field.
+- **Send packed values only to a server that announced it.** A server that decodes them returns
+  `x-arcade-packed-arrays: true` in the headers and trailers of every response. An older server
+  reads an unknown `oneof` member as an unset value and stores `null`, so check the announcement
+  (for example from `call.initial_metadata()` of a `with_call`) before sending packed parameters,
+  and send `list_value` otherwise.
+
 ## The control plane: `raw_admin`
 
 The `.proto` contract declares a second service beside `ArcadeDbService`: `ArcadeDbAdminService`,
@@ -833,12 +875,12 @@ object does not already implement.
 
 ## Contract version and compatibility
 
-This package was generated from `contracts/arcadedb-server-26.11.1.proto`, recorded in
+This package was generated from `contracts/arcadedb-server-26.12.1.proto`, recorded in
 `pyproject.toml` as `tool.arcadedb.server-version`:
 
 ```toml
 [tool.arcadedb]
-server-version = "26.11.1"
+server-version = "26.12.1"
 ```
 
 | `arcadedb-driver-grpc` | ArcadeDB server |
@@ -847,6 +889,7 @@ server-version = "26.11.1"
 | 0.2.0 | 26.10.1 |
 | 0.3.0 | 26.10.2 |
 | 0.4.0 | 26.11.1 |
+| 0.5.0 | 26.12.1 |
 
 This table is a historical record tied to a package version, not something derived
 automatically: `scripts/adopt-contract-version.sh` deliberately does not touch it when it retires

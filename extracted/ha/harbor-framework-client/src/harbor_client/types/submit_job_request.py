@@ -105,6 +105,8 @@ class SubmitJobRequestConfig(BaseModel):
     :type extra_instruction_paths: List[str], optional
     :param extra_instructions: extra_instructions, defaults to None
     :type extra_instructions: List[str], optional
+    :param experimental_snapshots: experimental_snapshots, defaults to None
+    :type experimental_snapshots: bool, optional
     """
 
     diff: Optional[HostedDiffSelectors] = Field(default=None)
@@ -144,6 +146,7 @@ class SubmitJobRequestConfig(BaseModel):
     artifacts: Optional[List[SubmitJobRequestConfigArtifactsItem]] = Field(default=None)
     extra_instruction_paths: Optional[List[str]] = Field(default=None)
     extra_instructions: Optional[List[str]] = Field(default=None)
+    experimental_snapshots: Optional[bool] = Field(default=None)
 
 
 SubmitJobRequestConfigCredentialMode = typing.Union[

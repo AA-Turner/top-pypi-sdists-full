@@ -289,6 +289,7 @@ parsing_settings: dict = {
     "stubs_resolver_allow_py_files": False,
     "omegaconf_absolute_to_relative_paths": False,
     "unset_sentinel": None,
+    "yaml_alias_max_values": 10_000,
     "import_path_verdicts": {entry: False for entry in default_import_path_denylist},
     "import_paths_enforced": False,  # v5.0.0: change default to True
 }
@@ -380,6 +381,7 @@ def set_parsing_settings(
     subclasses_enabled: list[type | str] | None = None,
     import_path_denylist: list[str] | None = None,
     import_path_allowlist: list[str] | None = None,
+    yaml_alias_max_values: int | None = None,
 ) -> None:
     """
     Modify global parser settings that affect parser creation and parsing behavior.
@@ -393,18 +395,19 @@ def set_parsing_settings(
             a dict that doesn't validate its values, looks like a subclass spec
             (i.e. a dict with a ``class_path`` key), it is required to be a
             valid one, otherwise the parsing fails. For dicts the spec is only
-            validated, since the value is kept as a dict. By default, this is
-            ``False``, meaning that an invalid subclass spec is ignored (a debug
-            log is emitted) and the original value is kept.
+            validated, since the value is kept as a dict. Validating imports the
+            class. With the default ``False``, an invalid spec is kept as is.
         instantiate_subclass_spec_in_any: Whether ``instantiate`` builds the
             class when a value for a type that accepts any value, i.e. ``Any``,
-            ``object`` or ``Unvalidated<...>``, is a valid subclass spec. If
-            ``False``, the value is kept as a subclass spec, which the code that
-            receives it can instantiate itself if desired. Currently the default
-            is ``True`` and a deprecation warning is emitted, since from v5.0.0
-            the default will be ``False``. Enabling it is discouraged because it
-            means that any class can be instantiated, so only do it for trusted
-            configs.
+            ``object`` or ``Unvalidated<...>``, is a subclass spec. If ``True``,
+            the spec must be valid, as with ``validate_subclass_spec_in_any``.
+            If ``False``, the value is kept as given, which the code that
+            receives it can instantiate itself if desired. With both settings
+            ``False``, a ``class_path`` in these values is not even imported.
+            Currently the default instantiates valid specs and emits a
+            deprecation warning, since from v5.0.0 the default will be
+            ``False``. Enabling it is discouraged because it means that any
+            class can be instantiated, so only do it for trusted configs.
         config_read_mode_urls_enabled: Whether to read config files from URLs
             using requests package. Default is ``False``.
         config_read_mode_fsspec_enabled: Whether to read config files from
@@ -456,6 +459,12 @@ def set_parsing_settings(
             that path out of a denied ``functools``. Paths under ``jsonargparse``
             are not accepted, since a value that names them would be able to
             change these settings.
+        yaml_alias_max_values: How many values YAML aliases may add to a
+            loaded value. An alias, e.g. ``*name``, repeats a value, and each
+            item it repeats counts, including nested ones. Values written
+            directly are not counted. Above the limit loading fails, which
+            protects from small configs that expand to huge sizes. Default is
+            ``10_000``.
     """
     # validate_defaults
     if isinstance(validate_defaults, bool):
@@ -511,6 +520,12 @@ def set_parsing_settings(
         parsing_settings["unset_sentinel"] = Unset if unset_sentinel else None
     elif unset_sentinel is not None:
         raise ValueError(f"unset_sentinel must be a boolean, but got {unset_sentinel}.")
+    # yaml_alias_max_values
+    if yaml_alias_max_values is not None:
+        max_values = yaml_alias_max_values
+        if not isinstance(max_values, int) or isinstance(max_values, bool) or max_values < 0:
+            raise ValueError(f"yaml_alias_max_values must be a non-negative integer, but got {max_values}.")
+        parsing_settings["yaml_alias_max_values"] = max_values
     # import paths
     if import_path_denylist is not None or import_path_allowlist is not None:
         set_import_path_verdicts(import_path_denylist, import_path_allowlist)

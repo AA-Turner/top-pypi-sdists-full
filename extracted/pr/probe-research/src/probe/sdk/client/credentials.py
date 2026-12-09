@@ -44,6 +44,22 @@ class CredentialsMixin:
         except RuntimeError:  # interpreter shutting down: the close hands it over
             pass
 
+    def use_run_token(self, token: str) -> None:
+        """Write with ``token`` from now on: a run token handed to a client that started with no credential (a Ray
+        worker of a deferred launch, T9.9 E9), set in `PROBE_TOKEN` by the caller first. Later writes queue in that
+        token's credential queue, as if it had been in the environment at the start."""
+        from ...foundation.request_identity.surface import Surface
+        from ..delivery.journal.journal import Journal
+
+        left = self.journal
+        self.settings.token = token
+        self._credential_source = "env"
+        fingerprint = credential_fingerprint(token, self.settings.ingest_token)
+        if fingerprint:
+            self._credential_fingerprints.add(fingerprint)
+        self.journal = Journal(left.dir, context=None, attribution=left.attribution)
+        self._bind_journal_context(journal=None, surface=Surface.SDK.value)
+
     def _was_key_handed(self) -> bool:
         """Whether a service took the key passed in code (no key: True)."""
         from ..delivery.outbox import key_handed

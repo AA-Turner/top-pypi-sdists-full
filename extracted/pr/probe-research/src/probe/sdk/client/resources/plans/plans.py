@@ -71,8 +71,12 @@ class PlansMixin:
             params={"cursor": cursor} if cursor else None,
         ) or {"records": [], "next_cursor": None}
 
-    def save_plan(self, project_id: str, body: Mapping[str, Any]) -> dict[str, Any]:
-        """``PUT /v1/projects/{ref}/plan`` with the whole plan and its ``base_revision``: the saved plan."""
+    def save_plan(self, project_id: str, body: Mapping[str, Any], *, can_queue: bool = False) -> dict[str, Any] | None:
+        """``PUT /v1/projects/{ref}/plan`` with the whole plan and its ``base_revision``: the saved plan.
+        ``can_queue``: a send Probe did not answer is queued (`Client.write`) and None returned; sent later, an
+        older base than the plan's then is refused (409), never written over it (outbox T9.13)."""
+        if can_queue:
+            return self.write("PUT", f"/v1/projects/{_quote(project_id)}/plan", dict(body))
         return self.transport.put(f"/v1/projects/{_quote(project_id)}/plan", dict(body))
 
     def set_plan_link(
@@ -83,14 +87,20 @@ class PlansMixin:
         role: LinkRole | str,
         stage: str | None,
         should_remove: bool = False,
-    ) -> dict[str, Any]:
+        can_queue: bool = False,
+    ) -> dict[str, Any] | None:
         """``PUT /v1/projects/{ref}/plan/links``. `record` is ``run:<id>`` or ``experiment:<id>``. `assigned`
         replaces the record's stage (None clears it); `evidence` cites it on `stage`, or with
-        `should_remove` drops the citation."""
+        `should_remove` drops the citation. ``can_queue``: as :meth:`save_plan`'s."""
         body: dict[str, Any] = {"record": record, "role": LinkRole(role).value, "stage": stage}
         if should_remove:
             body["remove"] = True
-        answer = self.transport.put(f"/v1/projects/{_quote(project_id)}/plan/links", body) or {}
+        if can_queue:
+            answer = self.write("PUT", f"/v1/projects/{_quote(project_id)}/plan/links", body)
+            if answer is None:
+                return None
+        else:
+            answer = self.transport.put(f"/v1/projects/{_quote(project_id)}/plan/links", body) or {}
         return {} if _is_elided(answer) else answer
 
     def add_plan_update(
@@ -103,30 +113,39 @@ class PlansMixin:
         status: StageStatus | str | None = None,
         evidence: Sequence[str] = (),
         criterion: str | None = None,
-    ) -> dict[str, Any]:
+        can_queue: bool = False,
+    ) -> dict[str, Any] | None:
         """``POST /v1/projects/{ref}/plan/stages/{key}/updates``: progress, a blocker, or `complete` (which
         needs a note saying how the stage's `Done when` was met). The same `update_key` again is a replay.
         `criterion`, with complete: the `Done when` checked; a 409 `plan_criterion_changed` when the stage's
-        differs now. The answer's `confirmed_criterion` is the one it confirmed."""
+        differs now. The answer's `confirmed_criterion` is the one it confirmed. ``can_queue``: as
+        :meth:`save_plan`'s."""
         body: dict[str, Any] = {"note": note, "evidence": list(evidence), "update_key": update_key}
         if status is not None:
             body["status"] = StageStatus(status).value
         if criterion is not None:
             body["criterion"] = criterion
-        answer = (
-            self.transport.post(
-                f"/v1/projects/{_quote(project_id)}/plan/stages/{_quote(stage)}/updates", body
+        if can_queue:
+            answer = self.write("POST", f"/v1/projects/{_quote(project_id)}/plan/stages/{_quote(stage)}/updates", body)
+            if answer is None:
+                return None
+        else:
+            answer = (
+                self.transport.post(
+                    f"/v1/projects/{_quote(project_id)}/plan/stages/{_quote(stage)}/updates", body
+                )
+                or {}
             )
-            or {}
-        )
         if not _is_elided(answer):
             return answer
         stages = self.get_plan(project_id).get("stages") or []
         return next((row.get("last_update") or {} for row in stages if row.get("key") == stage), {})
 
-    def _get_stage_to_send(self, stage: str | None) -> str | None:
+    def _get_stage_to_send(self, stage: str | None, *, can_be_unknown: bool = False) -> str | None:
         """The `stage` a run or experiment create may carry: None (one warning) when it is not a key, the
-        server predates plan stages, or the feature lookup itself failed. Never fails the create."""
+        server predates plan stages, or the feature lookup itself failed. Never fails the create.
+        ``can_be_unknown``: a create that may queue keeps it when the lookup failed; Probe checks it when it is
+        sent, and a refusal keeps the write with its text (outbox T9.13)."""
         if stage is None:
             return None
         if not is_stage_key(stage):
@@ -147,6 +166,8 @@ class PlansMixin:
                     True  # asked once per client: the next create does not wait again
                 )
                 is_supported = None
+        if is_supported is None and can_be_unknown:
+            return stage
         if is_supported is None:
             warn_stage_once(
                 "lookup",

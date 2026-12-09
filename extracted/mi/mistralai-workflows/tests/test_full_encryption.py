@@ -5,20 +5,14 @@ from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import pytest
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from mistralai.extra.workflows.encoding.config import PayloadEncryptionMode
-from pydantic import SecretStr
 from temporalio.api.history.v1 import History
 from temporalio.client import WorkflowFailureError
-from temporalio.converter import DataConverter
 from temporalio.testing import WorkflowEnvironment
 
 from mistralai.workflows.core._events.event_context import EventContext
-from mistralai.workflows.core.config.config import PayloadEncryptionConfig, WorkerConfig, config
+from mistralai.workflows.core.config.config import PayloadEncryptionConfig, WorkerConfig
 from mistralai.workflows.core.temporal.context_handler_interceptor import ContextHandlerInterceptor
-from mistralai.workflows.core.temporal.payload_converter import MistralWorkflowsPayloadConverter
-from mistralai.workflows.core.tracing._temporal_tracing_interceptor import TraceDataSerializer
-from mistralai.workflows.core.worker import _build_worker_payload_encoding
 from mistralai.workflows.models import EncodedPayloadOptions
 from mistralai.workflows.protocol.v1.events import (
     BaseCustomTaskAttributes,
@@ -33,6 +27,7 @@ from mistralai.workflows.testing import (
     create_test_worker_with_events,
 )
 
+from .encrypted_worker import FULL, TEST_MAIN_KEY, worker_encoding
 from .fixtures_full_encryption import (
     PUBLIC,
     SECRET,
@@ -45,10 +40,8 @@ from .fixtures_full_encryption import (
     with_task,
 )
 
-TEST_MAIN_KEY = SecretStr(AESGCM.generate_key(bit_length=128).hex())
 TASK_QUEUE = "test-task-queue"
 
-FULL = PayloadEncryptionConfig(mode=PayloadEncryptionMode.FULL, main_key=TEST_MAIN_KEY)
 FULL_WITH_PARTIAL_CUSTOM_EVENTS = PayloadEncryptionConfig(
     mode=PayloadEncryptionMode.FULL, custom_event_mode=PayloadEncryptionMode.PARTIAL, main_key=TEST_MAIN_KEY
 )
@@ -101,16 +94,7 @@ async def _run_encrypted_worker(
     activities: Sequence[Any],
 ) -> AsyncIterator[WorkflowEnvironment]:
     """Run a worker wired like production: payload codec, failure converter, event encoder and worker config."""
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr(config.worker, "temporal_payload_encryption", encryption_config)
-        # The trace encoder is cached on first use; keep this config's encoder out of other tests.
-        monkeypatch.setattr(TraceDataSerializer, "_trace_encoder", None)
-        payload_encoding = _build_worker_payload_encoding(config.worker)
-        data_converter = DataConverter(
-            payload_converter_class=MistralWorkflowsPayloadConverter,
-            payload_codec=payload_encoding.payload_codec,
-            failure_converter_class=payload_encoding.failure_converter,
-        )
+    with worker_encoding(encryption_config) as (payload_encoding, data_converter):
         async with (
             await WorkflowEnvironment.start_time_skipping(data_converter=data_converter) as env,
             EventContext(

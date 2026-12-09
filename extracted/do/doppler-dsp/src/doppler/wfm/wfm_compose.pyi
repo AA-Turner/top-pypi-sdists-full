@@ -245,18 +245,22 @@ class Synth:
         constellation or code_rate to auto first), when no row of the table
         names it, and at a bandwidth other than 20 MHz.
     constellation : str, default ``"auto"``
-        For type=ofdm: the subcarrier constellation, one of bpsk, qpsk, qam16,
-        qam64; the pair with code_rate must be a row of the standard's rate
-        table, and is given whole or not at all. auto (the default) is the pair
-        wlan names, or with no wlan the 36 Mb/s pair, qam16 and 3/4 (18 or 9
-        Mb/s at a 10 or 5 MHz bandwidth). A Synth reads, and a record holds,
-        the resolved value, never auto. Set on a live ofdm source, the pair
-        stays whole: with code_rate auto, code_rate is fixed at the value it
-        read; auto returns both halves to auto; beside wlan it is refused; a
-        pair the table lacks is written and refused when the source builds
-        (dp_wfm_source_set_constellation). On any other type it reads back what
-        was given, auto unless set.
-        One of ``"bpsk"``, ``"qpsk"``, ``"qam16"``, ``"qam64"``, ``"auto"``.
+        For type=ofdm: the subcarrier constellation. For 802.11 (standard
+        auto), one of bpsk, qpsk, qam16, qam64; the pair with code_rate must be
+        a row of the standard's rate table, and is given whole or not at all.
+        auto (the default) is the pair wlan names, or with no wlan the 36 Mb/s
+        pair, qam16 and 3/4 (18 or 9 Mb/s at a 10 or 5 MHz bandwidth). For lte
+        or nr, one of qpsk, qam16, qam64, qam256, with no code rate; auto is
+        qam64. In C the index 0 is bpsk, so a zeroed source given standard lte
+        or nr sets constellation, to auto or a name. A Synth reads, and a
+        record holds, the resolved value, never auto. Set on a live ofdm
+        source, the pair stays whole: with code_rate auto, code_rate is fixed
+        at the value it read; auto returns both halves to auto; beside wlan it
+        is refused; a pair the table lacks is written and refused when the
+        source builds (dp_wfm_source_set_constellation). On any other type it
+        reads back what was given, auto unless set.
+        One of ``"bpsk"``, ``"qpsk"``, ``"qam16"``, ``"qam64"``, ``"auto"``,
+        ``"qam256"``.
     code_rate : str, default ``"auto"``
         For type=ofdm: the convolutional code rate, one of 1/2, 2/3, 3/4, 5/6;
         given with constellation, or neither is. auto (the default) as for
@@ -270,13 +274,15 @@ class Synth:
         and a resume re-renders the same PPDU.
     window : int, default WFM_WINDOW_UNSET
         For type=ofdm: the transition window in samples at the output rate, 0
-        for none, at most 80 times fs over bandwidth (the shortest OFDM
-        symbol). Unset (WFM_WINDOW_UNSET, 2**64 - 1) is the 100 ns default, 2 *
-        fs / bandwidth samples; a scene or a record written from the source
-        holds that count. A Synth reads that count at its fs, so an unset
-        window reads 2, 4 or 8 at 1, 2 or 4 times the bandwidth; at an fs with
-        no oversampling the read is WFM_WINDOW_UNSET, 2**64 - 1, which the
-        scene is refused for. What is stored, set and written is what was
+        for none. For 802.11, at most 80 times fs over bandwidth (the shortest
+        OFDM symbol), and unset (WFM_WINDOW_UNSET, 2**64 - 1) is the 100 ns
+        default, 2 * fs / bandwidth samples; for lte or nr, at most the shorter
+        cyclic prefix, 144 n_fft / 2048 samples, and unset is none. A scene or
+        a record written from the source holds the count. A Synth reads that
+        count at its fs: an unset 802.11 window reads 2, 4 or 8 at 1, 2 or 4
+        times the bandwidth, and at an fs with no oversampling
+        WFM_WINDOW_UNSET, 2**64 - 1, which the scene is refused for; an unset
+        lte or nr window reads 0. What is stored, set and written is what was
         given.
     mac : str, default ``"auto"``
         For type=ofdm: how the caller's octets become the PSDU. none: as given.
@@ -289,12 +295,46 @@ class Synth:
         For type=ofdm: idle samples after each PPDU, at the output rate, filled
         with noise at the source's noise variance.
     bandwidth : float, default 20e6
-        For type=ofdm: the channel bandwidth in Hz, 20e6, 10e6 or 5e6 for
-        802.11a/g/p/j; 0 is 20e6, the default. The segment's fs must be an
+        For type=ofdm: the channel bandwidth in Hz; 0 is 20e6, the default. For
+        802.11a/g/p/j, 20e6, 10e6 or 5e6, and the segment's fs must be an
         integer multiple of it, at most 128 times it; the multiple is the
-        oversampling M, done by a larger transform. Set on a live ofdm source
-        whose rate wlan spells, a bandwidth other than 20 MHz is refused at
-        once.
+        oversampling M, done by a larger transform. For lte or nr, a row of the
+        standard's table (see standard), and fs is n_fft * 15 kHz: unset, the
+        smallest power-of-two n_fft that holds the carrier (30.72 MHz at 20
+        MHz). Set on a live ofdm source whose rate wlan spells, a bandwidth
+        other than 20 MHz is refused at once.
+    standard : str, default ``"auto"``
+        For type=ofdm: the layout its frames are. auto (the default) is
+        802.11's PPDUs. lte (TS 36.211) and nr (TS 38.211, 15 kHz, normal
+        prefix) are a continuous downlink carrier, one frame of the data source
+        a 10 ms radio frame of data_bits bits (doppler.cellular.Downlink):
+        data_len is that count, and another is refused; constellation is qpsk,
+        qam16, qam64 or qam256, auto qam64; bandwidth picks the resource blocks
+        from the standard's table, LTE 1.4e6, 3e6, 5e6, 10e6, 15e6 or 20e6 (6
+        to 100), NR 5e6, 7e6, 10e6 and every 5e6 to 50e6 (25 to 270); fs is
+        n_fft * 15 kHz, n_fft a multiple of 128 holding them, and unset it is
+        the smallest power of two that does (30.72 MHz at 20 MHz); window unset
+        is none. Refused beside wlan, a code_rate other than 1/2,
+        scrambler_init, a mac other than none, mac_header, gap and bpsk:
+        code_rate 1/2 and mac none are 0, which a C source that skipped the
+        defaults holds, so they read as not given, and a record omits them.
+        With no data source it sends one radio frame of the PN15 m-sequence.
+        Set on a live ofdm source, moving to lte or nr returns code_rate to
+        auto (the carrier is uncoded), and moving back to auto is refused while
+        the constellation is given without a code_rate
+        (dp_wfm_source_set_standard).
+        One of ``"auto"``, ``"lte"``, ``"nr"``.
+    cell_id : int, default 0
+        For type=ofdm with standard lte or nr: N_ID^cell, LTE 0 to 503, NR 0 to
+        1007; it selects the reference signal and the primary sync signal's
+        root. Refused on any other source but 0.
+    control_symbols : int, default 0
+        For type=ofdm with standard lte or nr: OFDM symbols of control region
+        at the start of each subframe (LTE) or slot (NR), 1 to 3, or 2 to 4 for
+        LTE at 10 resource blocks or fewer (TS 36.211 Table 6.7-1), carried as
+        QPSK stand-ins; 0 (the default) is LTE's 2 or NR's 1. A Synth reads,
+        and a record holds, the resolved value, never 0. Refused on any other
+        source but 0.
     mac_header : bytes | None, default None
         For type=ofdm with mac=data: the MAC header, 24 or 30 octets (a data
         frame's header). A Field of whole octets on the command line and in a
@@ -363,6 +403,9 @@ class Synth:
         mac: str = ...,
         gap: int = ...,
         bandwidth: float = ...,
+        standard: str = ...,
+        cell_id: int = ...,
+        control_symbols: int = ...,
         mac_header: bytes | None = ...,
         fs: float = ...,
     ) -> None: ...
@@ -413,6 +456,9 @@ class Synth:
     mac: str
     gap: int
     bandwidth: float
+    standard: str
+    cell_id: int
+    control_symbols: int
     mac_header: bytes | None
     fs: float
     def steps(self, n: int, /) -> NDArray[np.complex64]:
@@ -756,18 +802,22 @@ class Segment:
         constellation or code_rate to auto first), when no row of the table
         names it, and at a bandwidth other than 20 MHz.
     constellation : str, default ``"auto"``
-        For type=ofdm: the subcarrier constellation, one of bpsk, qpsk, qam16,
-        qam64; the pair with code_rate must be a row of the standard's rate
-        table, and is given whole or not at all. auto (the default) is the pair
-        wlan names, or with no wlan the 36 Mb/s pair, qam16 and 3/4 (18 or 9
-        Mb/s at a 10 or 5 MHz bandwidth). A Synth reads, and a record holds,
-        the resolved value, never auto. Set on a live ofdm source, the pair
-        stays whole: with code_rate auto, code_rate is fixed at the value it
-        read; auto returns both halves to auto; beside wlan it is refused; a
-        pair the table lacks is written and refused when the source builds
-        (dp_wfm_source_set_constellation). On any other type it reads back what
-        was given, auto unless set.
-        One of ``"bpsk"``, ``"qpsk"``, ``"qam16"``, ``"qam64"``, ``"auto"``.
+        For type=ofdm: the subcarrier constellation. For 802.11 (standard
+        auto), one of bpsk, qpsk, qam16, qam64; the pair with code_rate must be
+        a row of the standard's rate table, and is given whole or not at all.
+        auto (the default) is the pair wlan names, or with no wlan the 36 Mb/s
+        pair, qam16 and 3/4 (18 or 9 Mb/s at a 10 or 5 MHz bandwidth). For lte
+        or nr, one of qpsk, qam16, qam64, qam256, with no code rate; auto is
+        qam64. In C the index 0 is bpsk, so a zeroed source given standard lte
+        or nr sets constellation, to auto or a name. A Synth reads, and a
+        record holds, the resolved value, never auto. Set on a live ofdm
+        source, the pair stays whole: with code_rate auto, code_rate is fixed
+        at the value it read; auto returns both halves to auto; beside wlan it
+        is refused; a pair the table lacks is written and refused when the
+        source builds (dp_wfm_source_set_constellation). On any other type it
+        reads back what was given, auto unless set.
+        One of ``"bpsk"``, ``"qpsk"``, ``"qam16"``, ``"qam64"``, ``"auto"``,
+        ``"qam256"``.
     code_rate : str, default ``"auto"``
         For type=ofdm: the convolutional code rate, one of 1/2, 2/3, 3/4, 5/6;
         given with constellation, or neither is. auto (the default) as for
@@ -781,13 +831,15 @@ class Segment:
         and a resume re-renders the same PPDU.
     window : int, default WFM_WINDOW_UNSET
         For type=ofdm: the transition window in samples at the output rate, 0
-        for none, at most 80 times fs over bandwidth (the shortest OFDM
-        symbol). Unset (WFM_WINDOW_UNSET, 2**64 - 1) is the 100 ns default, 2 *
-        fs / bandwidth samples; a scene or a record written from the source
-        holds that count. A Synth reads that count at its fs, so an unset
-        window reads 2, 4 or 8 at 1, 2 or 4 times the bandwidth; at an fs with
-        no oversampling the read is WFM_WINDOW_UNSET, 2**64 - 1, which the
-        scene is refused for. What is stored, set and written is what was
+        for none. For 802.11, at most 80 times fs over bandwidth (the shortest
+        OFDM symbol), and unset (WFM_WINDOW_UNSET, 2**64 - 1) is the 100 ns
+        default, 2 * fs / bandwidth samples; for lte or nr, at most the shorter
+        cyclic prefix, 144 n_fft / 2048 samples, and unset is none. A scene or
+        a record written from the source holds the count. A Synth reads that
+        count at its fs: an unset 802.11 window reads 2, 4 or 8 at 1, 2 or 4
+        times the bandwidth, and at an fs with no oversampling
+        WFM_WINDOW_UNSET, 2**64 - 1, which the scene is refused for; an unset
+        lte or nr window reads 0. What is stored, set and written is what was
         given.
     mac : str, default ``"auto"``
         For type=ofdm: how the caller's octets become the PSDU. none: as given.
@@ -800,12 +852,46 @@ class Segment:
         For type=ofdm: idle samples after each PPDU, at the output rate, filled
         with noise at the source's noise variance.
     bandwidth : float, default 20e6
-        For type=ofdm: the channel bandwidth in Hz, 20e6, 10e6 or 5e6 for
-        802.11a/g/p/j; 0 is 20e6, the default. The segment's fs must be an
+        For type=ofdm: the channel bandwidth in Hz; 0 is 20e6, the default. For
+        802.11a/g/p/j, 20e6, 10e6 or 5e6, and the segment's fs must be an
         integer multiple of it, at most 128 times it; the multiple is the
-        oversampling M, done by a larger transform. Set on a live ofdm source
-        whose rate wlan spells, a bandwidth other than 20 MHz is refused at
-        once.
+        oversampling M, done by a larger transform. For lte or nr, a row of the
+        standard's table (see standard), and fs is n_fft * 15 kHz: unset, the
+        smallest power-of-two n_fft that holds the carrier (30.72 MHz at 20
+        MHz). Set on a live ofdm source whose rate wlan spells, a bandwidth
+        other than 20 MHz is refused at once.
+    standard : str, default ``"auto"``
+        For type=ofdm: the layout its frames are. auto (the default) is
+        802.11's PPDUs. lte (TS 36.211) and nr (TS 38.211, 15 kHz, normal
+        prefix) are a continuous downlink carrier, one frame of the data source
+        a 10 ms radio frame of data_bits bits (doppler.cellular.Downlink):
+        data_len is that count, and another is refused; constellation is qpsk,
+        qam16, qam64 or qam256, auto qam64; bandwidth picks the resource blocks
+        from the standard's table, LTE 1.4e6, 3e6, 5e6, 10e6, 15e6 or 20e6 (6
+        to 100), NR 5e6, 7e6, 10e6 and every 5e6 to 50e6 (25 to 270); fs is
+        n_fft * 15 kHz, n_fft a multiple of 128 holding them, and unset it is
+        the smallest power of two that does (30.72 MHz at 20 MHz); window unset
+        is none. Refused beside wlan, a code_rate other than 1/2,
+        scrambler_init, a mac other than none, mac_header, gap and bpsk:
+        code_rate 1/2 and mac none are 0, which a C source that skipped the
+        defaults holds, so they read as not given, and a record omits them.
+        With no data source it sends one radio frame of the PN15 m-sequence.
+        Set on a live ofdm source, moving to lte or nr returns code_rate to
+        auto (the carrier is uncoded), and moving back to auto is refused while
+        the constellation is given without a code_rate
+        (dp_wfm_source_set_standard).
+        One of ``"auto"``, ``"lte"``, ``"nr"``.
+    cell_id : int, default 0
+        For type=ofdm with standard lte or nr: N_ID^cell, LTE 0 to 503, NR 0 to
+        1007; it selects the reference signal and the primary sync signal's
+        root. Refused on any other source but 0.
+    control_symbols : int, default 0
+        For type=ofdm with standard lte or nr: OFDM symbols of control region
+        at the start of each subframe (LTE) or slot (NR), 1 to 3, or 2 to 4 for
+        LTE at 10 resource blocks or fewer (TS 36.211 Table 6.7-1), carried as
+        QPSK stand-ins; 0 (the default) is LTE's 2 or NR's 1. A Synth reads,
+        and a record holds, the resolved value, never 0. Refused on any other
+        source but 0.
     mac_header : bytes | None, default None
         For type=ofdm with mac=data: the MAC header, 24 or 30 octets (a data
         frame's header). A Field of whole octets on the command line and in a
@@ -909,6 +995,9 @@ class Segment:
     mac: str
     gap: int
     bandwidth: float
+    standard: str
+    cell_id: int
+    control_symbols: int
     mac_header: bytes | None
     def __init__(
         self,
@@ -956,6 +1045,9 @@ class Segment:
         mac: str = ...,
         gap: int = ...,
         bandwidth: float = ...,
+        standard: str = ...,
+        cell_id: int = ...,
+        control_symbols: int = ...,
         mac_header: bytes | None = ...,
         fs: float = ...,
         num_samples: int | tuple[int, int] = ...,

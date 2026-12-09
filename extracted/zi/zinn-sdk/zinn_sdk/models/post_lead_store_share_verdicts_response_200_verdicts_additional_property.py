@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 from ..models.post_lead_store_share_verdicts_response_200_verdicts_additional_property_project import (
     PostLeadStoreShareVerdictsResponse200VerdictsAdditionalPropertyProject,
 )
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="PostLeadStoreShareVerdictsResponse200VerdictsAdditionalProperty")
 
@@ -22,12 +23,14 @@ class PostLeadStoreShareVerdictsResponse200VerdictsAdditionalProperty:
         sub_status (str):
         checked_at (datetime.datetime):
         project (PostLeadStoreShareVerdictsResponse200VerdictsAdditionalPropertyProject):
+        suppressed (bool | Unset): Present and true when the answer comes from the shared suppression list, not a check.
     """
 
     status: str
     sub_status: str
     checked_at: datetime.datetime
     project: PostLeadStoreShareVerdictsResponse200VerdictsAdditionalPropertyProject
+    suppressed: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -39,6 +42,8 @@ class PostLeadStoreShareVerdictsResponse200VerdictsAdditionalProperty:
 
         project = self.project.value
 
+        suppressed = self.suppressed
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -49,6 +54,8 @@ class PostLeadStoreShareVerdictsResponse200VerdictsAdditionalProperty:
                 "project": project,
             }
         )
+        if suppressed is not UNSET:
+            field_dict["suppressed"] = suppressed
 
         return field_dict
 
@@ -63,11 +70,14 @@ class PostLeadStoreShareVerdictsResponse200VerdictsAdditionalProperty:
 
         project = PostLeadStoreShareVerdictsResponse200VerdictsAdditionalPropertyProject(d.pop("project"))
 
+        suppressed = d.pop("suppressed", UNSET)
+
         post_lead_store_share_verdicts_response_200_verdicts_additional_property = cls(
             status=status,
             sub_status=sub_status,
             checked_at=checked_at,
             project=project,
+            suppressed=suppressed,
         )
 
         post_lead_store_share_verdicts_response_200_verdicts_additional_property.additional_properties = d

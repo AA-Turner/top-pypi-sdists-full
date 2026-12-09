@@ -154,13 +154,15 @@ def attach_screenshot(
     driver,
     *,
     require_screenshot: bool = False,
+    window: tuple[int, int] | None = None,
 ) -> Perception:
     """Attach current pixels and window metadata to a canonical perception.
 
     Collectors use this after building their source-neutral entries, so native
-    and web healing have identical screenshot failure behavior.
+    and web healing have identical screenshot failure behavior. `window` is a size
+    the caller already holds; without it the driver is asked.
     """
-    perception.window = _window_size(driver)
+    perception.window = window if window is not None else _window_size(driver)
     try:
         screenshot, perception.screenshot_source = _capture_screenshot(driver)
         perception.screenshot_b64 = base64.b64encode(screenshot).decode()
@@ -190,19 +192,21 @@ def capture_perception(
     - The VISION verb passes True and gets a raise: a visual query answered from the
       entry list alone is a different question, answered against no pixels.
     """
-    width, height = _window_size(driver)
+    page_source = driver.page_source
+    width, height = _screen.window_size_for(driver, page_source)
     # Through the public dispatcher, so heal and vision read the same rows the
     # configured platform's producer emits. Calling the Android module directly
     # parsed an iOS hierarchy to zero rows — imported lazily because the public
     # module reaches back through _action_web to this one.
     from testmu_appium._v4 import perception as _perception_api  # noqa: PLC0415
-    parsed = _perception_api.parse_tree(driver.page_source, width, height)
+    parsed = _perception_api.parse_tree(page_source, width, height)
 
     perception = build_perception(parsed, descriptor_keys=_DESCRIPTOR_KEYS)
 
     if include_screenshot:
         attach_screenshot(
-            perception, driver, require_screenshot=require_screenshot
+            perception, driver, require_screenshot=require_screenshot,
+            window=(width, height),
         )
     else:
         perception.window = (width, height)

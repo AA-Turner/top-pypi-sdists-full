@@ -102,9 +102,20 @@ _DEEPSEEK_V4_ATTENTION = {
     "gate_proj": "wgate",
     "o_b_proj": "wo_b",
 }
+# Amazon Ergo checkpoints keep the serving layout: layers.N.attention.{wqkv,wo},
+# layers.0.feed_forward.{up,down}.weight, layers.N.feed_forward.shared_{up,down}_proj
+# ([in, out], no .weight suffix), layers.N.feed_forward.{up_proj,down_proj} (3D
+# MXFP4 [E, out, in//2] or BF16 [E, in, out]), and output.weight.
+_ERGO_LAYOUT = re.compile(r"layers\.\d+\.attention\.wqkv")
+_ERGO_SHARED = re.compile(r"(layers\.\d+\.feed_forward)\.shared_(up|down)")
+_ERGO_EXPERTS_OWNER = re.compile(r"layers\.(\d+)\.(?:mlp|feed_forward)\.experts")
+_ERGO_QKV_PART = re.compile(r"(layers\.\d+\.attention)\.(q|k|v)_proj")
+_ERGO_ATTN = {"qkv_proj": "wqkv", "o_proj": "wo"}
+_ERGO_MLP = {"up_proj": "up", "down_proj": "down"}
+
 # Fused expert parameters in declaration order; PEFT nests one wrapper per
 # targeted parameter, the first declared innermost.
-_FUSED_PARAMETERS = ("gate_up_proj", "down_proj")
+_FUSED_PARAMETERS = ("gate_up_proj", "up_proj", "down_proj")
 _PER_EXPERT = re.compile(r"(.+\.experts)\.(\d+)\.(gate|up|down)_proj")
 # PEFT's ParamWrapper factors a fused [experts, out, in] parameter (one whose
 # module is not ``is_transposed``) as A [experts*rank, out] and
@@ -277,11 +288,11 @@ def _category(module: str) -> str | None:
         return None
     if any(part == "experts" or part.startswith("shared_expert") for part in parts):
         return "mlp"
-    if any(part.endswith("attn") for part in parts):
+    if any(part.endswith("attn") or part == "attention" for part in parts):
         return "attn"
-    if any(part in ("mlp", "ffn") for part in parts):
+    if any(part in ("mlp", "ffn", "feed_forward") for part in parts):
         return "mlp"
-    if parts[-1] == "lm_head":
+    if parts[-1] in ("lm_head", "output"):
         return "unembed"
     return None
 
@@ -338,6 +349,27 @@ def _deepseek_v4_spellings(text: str) -> list[str]:
     return [".".join(part for part in (attention[1], o, leaf) if part) for o in owners]
 
 
+def _ergo_spellings(text: str) -> list[str]:
+    """River spellings an HF/PEFT Amazon Ergo module path may denote."""
+    if text in ("lm_head", "output"):
+        return ["output"]
+    if attn := re.fullmatch(
+        r"(layers\.\d+)\.self_attn\.(qkv_proj|o_proj|q_proj|k_proj|v_proj)", text
+    ):
+        return [f"{attn[1]}.attention.{_ERGO_ATTN.get(attn[2], attn[2])}"]
+    if dense := re.fullmatch(r"(layers\.\d+)\.mlp\.(up_proj|down_proj)", text):
+        return [f"{dense[1]}.feed_forward.{_ERGO_MLP[dense[2]]}"]
+    if shared := re.fullmatch(
+        r"(layers\.\d+)\.mlp\.shared_experts\.(up_proj|down_proj)", text
+    ):
+        return [f"{shared[1]}.feed_forward.shared_{_ERGO_MLP[shared[2]]}"]
+    if expert := re.fullmatch(
+        r"(layers\.\d+)\.mlp\.experts\.(\d+)\.(up_proj|down_proj)", text
+    ):
+        return [f"{expert[1]}.feed_forward.experts.{expert[2]}.{expert[3]}"]
+    return [text]
+
+
 class _Resolver:
     """Maps HF/PEFT module paths to River module paths on one base model."""
 
@@ -346,9 +378,90 @@ class _Resolver:
         self.deepseek_v4 = any(
             _DEEPSEEK_V4_LAYOUT.fullmatch(path) for path in index.module_paths()
         )
+        self.ergo = any(_ERGO_LAYOUT.fullmatch(path) for path in index.module_paths())
 
     def spellings(self, text: str) -> list[str]:
+        if self.ergo:
+            return _ergo_spellings(text)
         return _deepseek_v4_spellings(text) if self.deepseek_v4 else [text]
+
+    def _ergo_shared_expert(self, name: str) -> tuple[int, int | None] | None:
+        """(rows, input size) of an Ergo shared-expert projection, whose base
+        stores an ``[in, out]`` 2-D parameter without a ``.weight`` suffix."""
+        if not self.ergo:
+            return None
+        match = _ERGO_SHARED.fullmatch(name)
+        if match is None:
+            return None
+        names = self.index.parameters(f"{match[1]}.shared_{match[2]}_proj")
+        if len(names) != 1 or len(shape := self.index.shapes[names[0]]) != 2:
+            return None
+        in_features = (
+            shape[0]
+            if self.index.dtypes.get(names[0]) in _UNPACKED_BASE_DTYPES
+            else None
+        )
+        return shape[1], in_features
+
+    def _ergo_expert_param(
+        self, ff_owner: str, parameter: str
+    ) -> tuple[int, int, int | None] | None:
+        """(experts, output rows, input size) of an Ergo 3-D routed-expert
+        parameter (``up_proj`` or ``down_proj``)."""
+        if not self.ergo:
+            return None
+        names = self.index.parameters(f"{ff_owner}.{parameter}")
+        if len(names) != 1 or len(shape := self.index.shapes[names[0]]) != 3:
+            return None
+        key = names[0]
+        dtype = self.index.dtypes.get(key)
+        if dtype in _UNPACKED_BASE_DTYPES:
+            # Ergo BF16 stores [experts, in, out].
+            return shape[0], shape[2], shape[1]
+        # Ergo MXFP4 stores U8 [experts, out, in // 2] beside `<param>_scale`.
+        in_features = (
+            shape[2] * 2
+            if dtype == "U8" and self.index.parameters(f"{ff_owner}.{parameter}_scale")
+            else None
+        )
+        return shape[0], shape[1], in_features
+
+    def _ergo_qkv_rows(self, attn_owner: str) -> dict[str, int] | None:
+        """Row counts for Q, K, and V in an Ergo fused ``attention.wqkv`` weight.
+
+        ``attention.wo`` has input size ``q_dim = num_heads * head_dim`` and
+        ``attention.wqkv`` has output rows ``q_dim + 2 * kv_dim`` (Q, then K,
+        then V). Falls back to Ergo's 8:1:1 Q/K/V split only when ``wo`` is
+        absent or packed.
+        """
+        if not self.ergo:
+            return None
+        wqkv = f"{attn_owner}.wqkv"
+        if not self.index.modules(f"model.{wqkv}"):
+            return None
+        total = self.rows(wqkv)
+        wo = f"{attn_owner}.wo"
+        q_rows = self.columns(wo) if self.index.modules(f"model.{wo}") else None
+        if q_rows is not None and 0 < q_rows < total and (total - q_rows) % 2 == 0:
+            kv_rows = (total - q_rows) // 2
+            return {"q": q_rows, "k": kv_rows, "v": kv_rows}
+        if q_rows is None and total % 10 == 0:
+            kv_rows = total // 10
+            return {"q": 8 * kv_rows, "k": kv_rows, "v": kv_rows}
+        return None
+
+    def _ergo_split_qkv(self, name: str) -> tuple[int, int | None] | None:
+        """(rows, input size) of a split Q/K/V projection into Ergo's ``wqkv``."""
+        if not self.ergo:
+            return None
+        match = _ERGO_QKV_PART.fullmatch(name)
+        if match is None:
+            return None
+        attn_owner, part = match.groups()
+        qkv_rows = self._ergo_qkv_rows(attn_owner)
+        if qkv_rows is None:
+            return None
+        return qkv_rows[part], self.columns(f"{attn_owner}.wqkv")
 
     def _gdn_parts(self, module: str) -> list[str] | None:
         if not module.endswith(".linear_attn.in_proj_qkvz"):
@@ -364,6 +477,14 @@ class _Resolver:
         if match is None:
             return None
         owner, expert, projection = match.groups()
+        if self.ergo:
+            if projection not in ("up", "down"):
+                return None
+            ff_owner = owner.removesuffix(".experts")
+            geom = self._ergo_expert_param(ff_owner, f"{projection}_proj")
+            if geom is None or int(expert) >= geom[0]:
+                return None
+            return geom[1], geom[2]
         parameter = "down_proj" if projection == "down" else "gate_up_proj"
         names = self.index.parameters(f"model.{owner}.{parameter}")
         if len(names) != 1 or len(shape := self.index.shapes[names[0]]) != 3:
@@ -380,6 +501,8 @@ class _Resolver:
             if (
                 self.index.modules(module)
                 or self._gdn_parts(module)
+                or self._ergo_shared_expert(candidate)
+                or self._ergo_split_qkv(candidate)
                 or self._fused_expert(candidate)
             ):
                 return candidate
@@ -394,10 +517,13 @@ class _Resolver:
 
     def rows(self, name: str) -> int:
         """Output rows of the base weight(s) a River module adapts."""
-        if not self.index.modules(f"model.{name}") and (
-            fused := self._fused_expert(name)
-        ):
-            return fused[0]
+        if not self.index.modules(f"model.{name}"):
+            if shared := self._ergo_shared_expert(name):
+                return shared[0]
+            if split_qkv := self._ergo_split_qkv(name):
+                return split_qkv[0]
+            if fused := self._fused_expert(name):
+                return fused[0]
         total = 0
         for weight in self._weights(name):
             shape = self.index.shapes[weight]
@@ -408,10 +534,13 @@ class _Resolver:
 
     def columns(self, name: str) -> int | None:
         """Input size of a River module's base weight, if its storage shows it."""
-        if not self.index.modules(f"model.{name}") and (
-            fused := self._fused_expert(name)
-        ):
-            return fused[1]
+        if not self.index.modules(f"model.{name}"):
+            if shared := self._ergo_shared_expert(name):
+                return shared[1]
+            if split_qkv := self._ergo_split_qkv(name):
+                return split_qkv[1]
+            if fused := self._fused_expert(name):
+                return fused[1]
         weight = self._weights(name)[0]
         return self._in_features(weight)
 
@@ -424,6 +553,15 @@ class _Resolver:
         self, owner_text: str
     ) -> dict[str, tuple[int, int, int | None]]:
         """(experts, output rows, input size) of each fused expert parameter."""
+        if self.ergo and (match := _ERGO_EXPERTS_OWNER.fullmatch(owner_text)):
+            ff_owner = f"layers.{match[1]}.feed_forward"
+            ergo_fused = {
+                parameter: geom
+                for parameter in ("up_proj", "down_proj")
+                if (geom := self._ergo_expert_param(ff_owner, parameter)) is not None
+            }
+            if ergo_fused:
+                return ergo_fused
         fused = {}
         for parameter in _FUSED_PARAMETERS:
             names = self.index.parameters(f"{owner_text}.{parameter}")
@@ -533,20 +671,36 @@ class _Part:
 
 
 @dataclass
-class _GatedDeltaNet(_Group):
-    """Qwen GDN in_proj_qkv/in_proj_z adapters merged into in_proj_qkvz.
+class _MergedParts(_Group):
+    """Separate row-block adapters merged into one fused River projection.
 
-    River's fused rows are qkv then z, as ``hf_export`` splits them. Equal A
-    factors share one rank. Otherwise A is stacked and B block-diagonal;
-    directions whose B is zero add nothing and are left out, so a part that
-    never trained costs no rank.
+    Used for Qwen GDN ``in_proj_qkv``/``in_proj_z`` -> ``in_proj_qkvz`` and
+    Ergo split ``q_proj``/``k_proj``/``v_proj`` -> ``attention.wqkv``. Equal A
+    factors share one rank. Otherwise A is stacked and B placed block-diagonally
+    into each part's row slice; directions whose B is zero add nothing and are
+    left out, so an untrained part costs no rank.
     """
 
     name: str = ""
+    order: tuple[str, ...] = ()
     parts: dict[str, _Part] = field(default_factory=dict)
     rows: dict[str, int] = field(default_factory=dict)
+    source_label: str = ""
+    target_label: str = ""
     shared: bool = False
     live: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def _present(self) -> list[str]:
+        return [part for part in self.order if part in self.parts]
+
+    def _row_offset(self, part: str) -> int:
+        offset = 0
+        for candidate in self.order:
+            if candidate == part:
+                return offset
+            offset += self.rows[candidate]
+        raise KeyError(part)
 
     def plan(self):
         import torch
@@ -556,25 +710,33 @@ class _GatedDeltaNet(_Group):
         columns = {self.reader.shape(part.a_key)[1] for part in self.parts.values()}
         if len(dtypes) != 1 or len(columns) != 1:
             raise ValueError(
-                f"in_proj_qkv and in_proj_z adapters differ in kind for {self.name}"
+                f"{self.source_label} adapters differ in kind for {self.name}"
             )
         self.input_rank = max(
             self.reader.shape(part.a_key)[0] for part in self.parts.values()
         )
+        present = self._present
         rank = self.input_rank
-        if len(self.parts) == 2:
-            a_qkv = self.reader.load(self.parts["qkv"].a_key)
-            a_z = self.reader.load(self.parts["z"].a_key)
-            self.shared = a_qkv.shape == a_z.shape and torch.equal(a_qkv, a_z)
+        if len(present) >= 2:
+            a_tensors = [self.reader.load(self.parts[p].a_key) for p in present]
+            first = a_tensors[0]
+            self.shared = all(
+                a.shape == first.shape and torch.equal(a, first) for a in a_tensors[1:]
+            )
             if not self.shared:
-                for name, part in self.parts.items():
-                    b = self.reader.load(part.b_key)
-                    self.live[name] = (b != 0).any(dim=0).nonzero().flatten()
+                for p in present:
+                    b = self.reader.load(self.parts[p].b_key)
+                    self.live[p] = (b != 0).any(dim=0).nonzero().flatten()
                 rank = sum(len(live) for live in self.live.values())
         (dtype,) = dtypes
         self.outputs = [
             _Output(
-                self.name, rank, sum(self.rows.values()), columns.pop(), dtype, dtype
+                self.name,
+                rank,
+                sum(self.rows[p] for p in self.order),
+                columns.pop(),
+                dtype,
+                dtype,
             )
         ]
 
@@ -584,45 +746,66 @@ class _GatedDeltaNet(_Group):
     def tensors(self, scale):
         import torch
 
+        present = self._present
         loaded = {
-            name: (
-                self.reader.load(part.a_key),
-                self.reader.load(part.b_key),
-                part.scale,
+            p: (
+                self.reader.load(self.parts[p].a_key),
+                self.reader.load(self.parts[p].b_key),
+                self.parts[p].scale,
             )
-            for name, part in self.parts.items()
+            for p in present
         }
-        if len(loaded) == 1:
-            ((name, (a, b, part_scale)),) = loaded.items()
-            full = b.new_zeros(sum(self.rows.values()), b.shape[1])
-            offset = 0 if name == "qkv" else self.rows["qkv"]
-            full[offset : offset + self.rows[name]] = b
+        total_rows = sum(self.rows[p] for p in self.order)
+        if len(present) == 1:
+            p = present[0]
+            a, b, part_scale = loaded[p]
+            full = b.new_zeros(total_rows, b.shape[1])
+            offset = self._row_offset(p)
+            full[offset : offset + self.rows[p]] = b
             yield self.name, *_apply_scale(self.name, a, full, part_scale / scale)
             return
-        (a_qkv, b_qkv, s_qkv), (a_z, b_z, s_z) = loaded["qkv"], loaded["z"]
-        if self.shared and s_qkv == s_z:
-            b = torch.cat([b_qkv, b_z])
-            yield self.name, *_apply_scale(self.name, a_qkv, b, s_qkv / scale)
-        elif self.shared:
-            # One A serves both parts, so each part's scaling goes on its B.
-            a, b_qkv, b_z = _same_dtype(
-                a_qkv,
-                _scaled(self.name, b_qkv, s_qkv / scale),
-                _scaled(self.name, b_z, s_z / scale),
-            )
-            yield self.name, a, torch.cat([b_qkv, b_z])
-        else:
-            a_qkv, b_qkv = _apply_scale(
-                self.name,
-                a_qkv[self.live["qkv"]],
-                b_qkv[:, self.live["qkv"]],
-                s_qkv / scale,
-            )
-            a_z, b_z = _apply_scale(
-                self.name, a_z[self.live["z"]], b_z[:, self.live["z"]], s_z / scale
-            )
-            a_qkv, a_z, b_qkv, b_z = _same_dtype(a_qkv, a_z, b_qkv, b_z)
-            yield self.name, torch.cat([a_qkv, a_z]), torch.block_diag(b_qkv, b_z)
+        if self.shared:
+            first_a, first_b, first_scale = loaded[present[0]]
+            if all(loaded[p][2] == first_scale for p in present[1:]):
+                full = first_b.new_zeros(total_rows, first_b.shape[1])
+                for p in present:
+                    offset = self._row_offset(p)
+                    full[offset : offset + self.rows[p]] = loaded[p][1]
+                yield (
+                    self.name,
+                    *_apply_scale(self.name, first_a, full, first_scale / scale),
+                )
+                return
+            # One A serves every present part, so each part's scaling goes on its B.
+            scaled_bs = [
+                _scaled(self.name, loaded[p][1], loaded[p][2] / scale) for p in present
+            ]
+            a, *scaled_bs = _same_dtype(first_a, *scaled_bs)
+            full = scaled_bs[0].new_zeros(total_rows, a.shape[0])
+            for p, b in zip(present, scaled_bs, strict=True):
+                offset = self._row_offset(p)
+                full[offset : offset + self.rows[p]] = b
+            yield self.name, a, full
+            return
+        scaled_as, scaled_bs = [], []
+        for p in present:
+            a_p, b_p, s_p = loaded[p]
+            live = self.live[p]
+            a_s, b_s = _apply_scale(self.name, a_p[live], b_p[:, live], s_p / scale)
+            scaled_as.append(a_s)
+            scaled_bs.append(b_s)
+        promoted = _same_dtype(*scaled_as, *scaled_bs)
+        scaled_as = list(promoted[: len(present)])
+        scaled_bs = list(promoted[len(present) :])
+        total_rank = sum(a.shape[0] for a in scaled_as)
+        full_b = scaled_bs[0].new_zeros(total_rows, total_rank)
+        col = 0
+        for p, b in zip(present, scaled_bs, strict=True):
+            offset = self._row_offset(p)
+            width = b.shape[1]
+            full_b[offset : offset + self.rows[p], col : col + width] = b
+            col += width
+        yield self.name, torch.cat(scaled_as), full_b
 
 
 @dataclass
@@ -650,7 +833,11 @@ class _FusedExperts(_Group):
 
     @property
     def projections(self) -> tuple[str, ...]:
-        return ("gate", "up") if self.parameter == "gate_up_proj" else ("down",)
+        if self.parameter == "gate_up_proj":
+            return ("gate", "up")
+        if self.parameter == "up_proj":
+            return ("up",)
+        return ("down",)
 
     @property
     def _up_key(self) -> str:
@@ -1065,8 +1252,16 @@ class _Plan:
 
 
 def _declared_parameters(owner: str, config: dict) -> list[str]:
-    """Fused parameters of ``owner`` the config's target_parameters name."""
-    targets = config.get("target_parameters") or []
+    """Fused parameters of ``owner`` named by ``target_parameters``, in model
+    declaration order.
+
+    PEFT converts ``target_parameters`` into a set and iterates
+    ``module.named_parameters(recurse=False)``, so wrapper nesting follows
+    module parameter declaration order (first declared innermost), never the
+    list order of ``target_parameters``.
+    """
+    raw = config.get("target_parameters") or []
+    targets = [raw] if isinstance(raw, str) else list(raw)
     return [
         parameter
         for parameter in _FUSED_PARAMETERS
@@ -1083,7 +1278,8 @@ def _fused_groups(owner, entries, resolver, config, reader, power):
     factor layout."""
     owner_text = _text_path(owner)
     geometry = resolver.expert_geometry(owner_text)
-    declared = _declared_parameters(owner, config) or list(geometry)
+    raw_declared = _declared_parameters(owner, config)
+    declared = raw_declared or list(geometry)
     keys = {depth: (a_key, b_key) for depth, a_key, b_key in entries}
 
     def fits(parameter: str, swapped: bool, a_key: str, b_key: str) -> bool:
@@ -1114,9 +1310,8 @@ def _fused_groups(owner, entries, resolver, config, reader, power):
         elif sorted(candidates) == list(range(len(entries))) and len(declared) == len(
             entries
         ):
-            # Geometry cannot tell them apart. PEFT wraps the parameter its
-            # module declares first innermost; every supported family declares
-            # gate_up_proj before down_proj.
+            # Geometry cannot tell them apart. PEFT wraps the first-declared
+            # parameter innermost.
             for depth in candidates:
                 assigned[declared[len(declared) - 1 - depth]] = keys[depth]
         if len(assigned) != len(entries) or not all(
@@ -1127,6 +1322,28 @@ def _fused_groups(owner, entries, resolver, config, reader, power):
 
     matches = {swapped: assign(swapped) for swapped in (False, True)}
     found = [swapped for swapped, found in matches.items() if found is not None]
+    if (
+        len(found) > 1
+        and resolver.ergo
+        and len(entries) > 1
+        and sorted(keys) == list(range(len(entries)))
+        and raw_declared == ["up_proj", "down_proj"]
+        and set(raw_declared).issubset(geometry)
+    ):
+        # Ergo's up_proj ([inter, hidden]) and down_proj ([hidden, inter]) are
+        # exact transposes, so the opposite factor layout fits by swapping which
+        # parameter sits at which wrapper depth. PEFT wraps module parameters in
+        # authoritative declaration order (ErgoMoE / modeling_ergo.py declares
+        # up_proj before down_proj -> up_proj innermost, down_proj outermost,
+        # independent of target_parameters list order). Apply this tie-breaker
+        # only for Ergo when target_parameters selects both parameters; reject
+        # unresolved ambiguity otherwise.
+        expected_nesting = {
+            raw_declared[len(raw_declared) - 1 - depth]: keys[depth] for depth in keys
+        }
+        ordered = [s for s in found if matches[s] == expected_nesting]
+        if len(ordered) == 1:
+            found = ordered
     if not found:
         raise ValueError(
             f"Cannot match the fused expert adapters of {owner} to its base "
@@ -1219,6 +1436,7 @@ def _plan(
     power = _scale_power(config)
     plain: dict[str, _Plain] = {}
     gdn: dict[str, dict[str, _Part]] = {}
+    ergo_qkv: dict[str, dict[str, _Part]] = {}
     fused: dict[str, list] = {}
     sources: dict[str, str] = {}
 
@@ -1233,7 +1451,10 @@ def _plan(
         if keys.keys() != {"A", "B"}:
             raise ValueError(f"Missing LoRA A/B pair for {module}")
         owner = _BASE_LAYERS.sub("", module)
-        if config.get("target_parameters") and owner.rsplit(".", 1)[-1] == "experts":
+        if owner.rsplit(".", 1)[-1] == "experts" and (
+            config.get("target_parameters")
+            or resolver.river_name(_text_path(owner)) is None
+        ):
             depth = (len(module) - len(owner)) // len(".base_layer")
             fused.setdefault(owner, []).append((depth, keys["A"], keys["B"]))
             continue
@@ -1273,6 +1494,11 @@ def _plan(
                 keys["A"], keys["B"], alpha / rank**power
             )
             continue
+        if resolver.ergo and (ergo_qkv_part := _ERGO_QKV_PART.fullmatch(name)):
+            ergo_qkv.setdefault(ergo_qkv_part[1], {})[ergo_qkv_part[2]] = _Part(
+                keys["A"], keys["B"], alpha / rank**power
+            )
+            continue
         plain[name] = _Plain(
             reader,
             name=name,
@@ -1286,14 +1512,34 @@ def _plan(
         name = f"{prefix}.in_proj_qkvz"
         claim(name, f"{prefix}.in_proj_qkv/in_proj_z")
         groups.append(
-            _GatedDeltaNet(
+            _MergedParts(
                 reader,
                 name=name,
+                order=("qkv", "z"),
                 parts=parts,
                 rows={
                     part: resolver.rows(f"{prefix}.in_proj_{part}")
                     for part in ("qkv", "z")
                 },
+                source_label="linear_attn.in_proj_qkv and in_proj_z",
+                target_label="in_proj_qkvz",
+            )
+        )
+    for prefix, parts in ergo_qkv.items():
+        name = f"{prefix}.wqkv"
+        present_names = "/".join(f"{p}_proj" for p in ("q", "k", "v") if p in parts)
+        claim(name, f"{prefix}.{present_names}")
+        qkv_rows = resolver._ergo_qkv_rows(prefix)
+        assert qkv_rows is not None
+        groups.append(
+            _MergedParts(
+                reader,
+                name=name,
+                order=("q", "k", "v"),
+                parts=parts,
+                rows=qkv_rows,
+                source_label="attention q_proj/k_proj/v_proj",
+                target_label="attention.wqkv",
             )
         )
     for owner, entries in fused.items():
@@ -1318,14 +1564,29 @@ def _plan(
                     output, a_dtype=_dtype_name(a), b_dtype=_dtype_name(b)
                 )
     groups.sort(key=lambda group: group.outputs[0].name)
-    # A GDN layer whose B factors are all zero needs no rank of its own.
+    # A merged layer whose B factors are all zero needs no rank of its own.
     rank = max(1, *(output.rank for group in groups for output in group.outputs))
     input_rank = max(group.input_rank for group in groups)
     rank_expanded = rank > input_rank
     if rank_expanded and not allow_rank_expansion:
+        expanded = next(
+            (
+                group
+                for group in groups
+                if isinstance(group, _MergedParts)
+                and any(output.rank > input_rank for output in group.outputs)
+            ),
+            None,
+        )
+        source_label = (
+            expanded.source_label
+            if expanded is not None
+            else "linear_attn.in_proj_qkv and in_proj_z"
+        )
+        target_label = expanded.target_label if expanded is not None else "in_proj_qkvz"
         raise ValueError(
-            "This adapter's linear_attn.in_proj_qkv and in_proj_z have different "
-            "LoRA A factors. River trains them as one fused in_proj_qkvz module, "
+            f"This adapter's {source_label} have different "
+            f"LoRA A factors. River trains them as one fused {target_label} module, "
             f"so the exact import needs rank {rank} instead of {input_rank}. "
             "Pass allow_rank_expansion=True to import it at that rank."
         )

@@ -32,6 +32,10 @@ wsconnection = None
 connected_at = 0.0
 STARTUP_PHASE = 300
 release_check_lock = asyncio.Lock()
+# name of the BindingsIo device of this fhempy (from its version request)
+# and the newest version found, for the notification center
+io_name = ""
+latest_version = None
 # callbacks for events of other FHEM devices: {device name: [callback]}
 event_listeners = {}
 # recorder device name -> callback, see setEventRecorder
@@ -481,7 +485,7 @@ async def CommandDefine(hash, definition: str):
     cmd = f"CommandDefine(undef, {perlString(definition)})"
     ret = await _op(hash["NAME"], "define", {"def": definition}, cmd, hash)
     if ret is not None:
-        return ret
+        return command_error(ret)
 
     pos_fhempy = definition.find(" fhempy ")
     if pos_fhempy == -1:
@@ -507,7 +511,7 @@ async def CommandList(hash, listcmd):
 
 async def CommandAttr(hash, attrdef):
     cmd = f"CommandAttr(undef, {perlString(attrdef)})"
-    return await _op(hash["NAME"], "attr", {"def": attrdef}, cmd, hash)
+    return command_error(await _op(hash["NAME"], "attr", {"def": attrdef}, cmd, hash))
 
 
 # names of the default attributes fhempy already handled for a device
@@ -542,12 +546,16 @@ async def setDefaultAttrs(hash, attrs, name=None):
 
 async def CommandDeleteAttr(hash, deldef):
     cmd = f"CommandDeleteAttr(undef, {perlString(deldef)})"
-    return await _op(hash["NAME"], "delete_attr", {"def": deldef}, cmd, hash)
+    return command_error(
+        await _op(hash["NAME"], "delete_attr", {"def": deldef}, cmd, hash)
+    )
 
 
 async def CommandDeleteReading(hash, deldef):
     cmd = f"CommandDeleteReading(undef, {perlString(deldef)})"
-    return await _op(hash["NAME"], "delete_reading", {"def": deldef}, cmd, hash)
+    return command_error(
+        await _op(hash["NAME"], "delete_reading", {"def": deldef}, cmd, hash)
+    )
 
 
 async def FW_runJavascript(hash, javascript, detail=None):
@@ -605,15 +613,38 @@ def unregister_event_listener(device, callback):
         callbacks.remove(callback)
     if not callbacks:
         event_listeners.pop(device, None)
+        for key in [k for k in _dispatched if k[0] == device]:
+            del _dispatched[key]
 
 
-async def dispatch_event(device, event):
+# (device, reading) -> (value, time) of events dispatched right away. A device
+# with an event filter (setEventFilter) gets the newest value 0.3 s later
+# again in an eventlist if another fhempy device listens without filter.
+_dispatched = {}
+# an eventlist entry with the value dispatched within this time (s) is a repeat
+REPEAT_WINDOW = 2.0
+
+
+async def dispatch_event(device, event, collected=False):
+    """collected: from an eventlist (setEventFilter), skipped if the listeners
+    got the same value already"""
     parts = event.split(": ", 1)
     if len(parts) > 1:
         reading, value = parts
     else:
         reading, value = "state", parts[0]
-    for callback in list(event_listeners.get(device, [])):
+    callbacks = event_listeners.get(device)
+    if not callbacks:
+        return
+    key = (device, reading)
+    now = time.monotonic()
+    if collected:
+        last = _dispatched.get(key)
+        if last is not None and last[0] == value and now - last[1] < REPEAT_WINDOW:
+            return
+    else:
+        _dispatched[key] = (value, now)
+    for callback in list(callbacks):
         try:
             result = callback(device, reading, value)
             # plain functions are fine for listeners without anything to await
@@ -803,6 +834,9 @@ async def check_update():
             reason = str(error) or type(error).__name__
             await _send_version_message(update_check=f"failed: {reason}")
             return
+        global latest_version
+        latest_version = versions[0]
+        await notify_update()
         await _send_version_message(
             version_available=versions[0],
             version_options=",".join(versions),
@@ -812,6 +846,60 @@ async def check_update():
                 "Release Notes</a></html>"
             ),
         )
+
+
+async def set_io_name(name):
+    """BindingsIo asked for the version: now the update notification knows
+    which device runs set update"""
+    global io_name
+    if not name or name == io_name:
+        return
+    io_name = name
+    await notify_update()
+
+
+async def notify_update():
+    """new fhempy version in the notification center (module
+    notifications), with an Update button of the BindingsIo device"""
+    if not io_name or latest_version is None:
+        return
+    from packaging.version import InvalidVersion, Version
+
+    from .core import notify
+
+    hash = {"NAME": io_name}
+    try:
+        newer = Version(latest_version) > Version(__version__)
+    except InvalidVersion:
+        return
+    try:
+        if not newer:
+            await notify.withdraw(hash, "update")
+            return
+        await notify.publish(
+            hash,
+            "update",
+            {
+                "DE": f"fhempy {latest_version} verfügbar",
+                "EN": f"fhempy {latest_version} available",
+            },
+            {
+                "DE": f"Installiert ist {__version__}. fhempy startet nach dem "
+                "Update neu, FHEM läuft weiter.",
+                "EN": f"Installed: {__version__}. fhempy restarts after the "
+                "update, FHEM keeps running.",
+            },
+            url="https://github.com/fhempy/fhempy/releases",
+            revision=latest_version,
+            actions=[
+                notify.action(
+                    {"DE": "Jetzt aktualisieren", "EN": "Update now"},
+                    f"set {io_name} update",
+                )
+            ],
+        )
+    except Exception:
+        logger.exception("Failed to hand the update to the notification center")
 
 
 async def send_latest_release():
@@ -846,6 +934,22 @@ async def send_default_response(hash, set_default_response):
     msg = json_dumps(msg)
     logger.debug("<<< WS: " + msg)
     global wsconnection
+    await wsconnection.send(msg)
+
+
+async def send_get_default_response(hash, get_default_response):
+    """answer of "get <dev> ?": FHEM uses it for getAllGets (FHEMWEB,
+    catalogs) instead of asking fhempy for every device"""
+    msg = {
+        "msgtype": "get_update",
+        "NAME": hash["NAME"],
+        "get_default_response": get_default_response,
+    }
+    msg = json_dumps(msg)
+    logger.debug("<<< WS: " + msg)
+    if wsconnection is None:
+        # not connected: FHEM asks fhempy after connecting
+        return
     await wsconnection.send(msg)
 
 
@@ -924,6 +1028,41 @@ async def send_and_wait(name, cmd, fields=None):
         connection.unregister_msg_listener(msg["awaitId"])
 
 
+class NoAnswer(str):
+    """Result of a command FHEM didn't answer (timeout, connection closed).
+
+    It is the empty string like before, so code which reads values gets its
+    default. Code which runs a command (set, attr, delete...) has to tell it
+    apart from a successful empty answer: use command_error() or
+    run_command()."""
+
+    def __new__(cls, reason):
+        obj = super().__new__(cls, "")
+        obj.reason = reason
+        return obj
+
+
+def no_answer(result):
+    """True if FHEM didn't answer the command (result of sendCommand*)."""
+    return isinstance(result, NoAnswer)
+
+
+def command_error(result):
+    """Error text of a command result, empty if it worked. A command FHEM
+    didn't answer is an error, it might not have been executed."""
+    if isinstance(result, NoAnswer):
+        return f"FHEM didn't answer ({result.reason})"
+    if result is None:
+        return ""
+    return result
+
+
+async def run_command(hash, cmd):
+    """Run Perl code of a command like CommandSet(...): returns the error text,
+    empty if it worked, also an error if FHEM didn't answer."""
+    return command_error(await sendCommandHash(hash, cmd))
+
+
 async def sendCommandName(name, cmd, hash=None, fields=None):
     ret = ""
     timeout = 180
@@ -949,11 +1088,11 @@ async def sendCommandName(name, cmd, hash=None, fields=None):
             + describeCommand(cmd, fields)
         )
         logger.debug(f"Command without response: {cmd}")
-        ret = ""
+        ret = NoAnswer(f"no answer within {timeout}s")
     except ConnectionError:
         # the closed connection itself is logged by the binding
         logger.debug("FHEM connection closed, command not sent")
-        ret = ""
+        ret = NoAnswer("connection to FHEM closed")
     except Exception as e:
         logger.exception(f"Exception while waiting for reply: {e}")
         ret = str(e)

@@ -2,7 +2,7 @@
 
 [package]
 name = "pyrefly_lsp_test"
-version = "1.5.2"
+version = "1.5.3"
 authors = ["Meta"]
 edition = "2024"
 repository = "https://github.com/pyrefly-org/pyrefly"

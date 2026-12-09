@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyts
-Version: 0.14.1
+Version: 0.14.2
 Summary: A python package for time series classification
 Maintainer-email: Johann Faouzi <johann.faouzi@gmail.com>
 License-Expression: BSD-3-Clause

@@ -1,7 +1,10 @@
 """Fold Session events into a `SessionState`, as `SessionClient` and the local host do."""
 
-from copy import deepcopy
+from bisect import bisect_left, bisect_right
+from itertools import islice
+from operator import attrgetter, le
 from typing import cast
+from weakref import WeakValueDictionary
 
 from jsonpatch import JsonPatch
 from pydantic import JsonValue
@@ -36,9 +39,23 @@ class SessionEventSequenceError(RuntimeError):
 
 
 def reduce_session_event(
-    state: SessionState, event: ClientEvent, *, previous_event_id: EventId | None
+    state: SessionState,
+    event: ClientEvent,
+    *,
+    previous_event_id: EventId | None,
+    cold_entry_ids: frozenset[str] = frozenset(),
 ) -> SessionState:
-    """Fold one event into the state. ``previous_event_id`` is the id of the event before it."""
+    """Fold one event into the state. ``previous_event_id`` is the id of the event before it.
+
+    ``cold_entry_ids`` are the history entries the state does not hold, left on disk. A rewind
+    keeps them all: they are older than any entry the state holds, which the caller guarantees
+    by reading them back first when a rewind cuts at or before the newest of them.
+
+    A state given to or returned by this function must never be changed in place: neither its
+    history page's ``items`` list nor the page's ``items`` attribute. The reducer remembers which
+    history pages it found sorted by index with each ID once, and folds an event into such a
+    page without checking it again, so a page reordered in place would stay out of order.
+    """
     payload = event.payload
     match payload:
         case SessionUpdatedEvent(session=session):
@@ -80,10 +97,16 @@ def reduce_session_event(
         case HistoryEntryPatchedEvent(entry_id=entry_id, entry_index=entry_index, patches=patches):
             if state.history is None:
                 return state
-            previous = next(
-                (candidate for candidate in state.history.items if candidate.id == entry_id),
-                None,
+            previous = (
+                _entry_at(state.history.items, entry_id, entry_index)
+                if _is_well_formed(state.history)
+                else None
             )
+            if previous is None:
+                previous = next(
+                    (candidate for candidate in state.history.items if candidate.id == entry_id),
+                    None,
+                )
             if previous is None:
                 raise SessionEventSequenceError(f"History patch targets unknown entry: {entry_id}")
             if previous.index != entry_index:
@@ -103,7 +126,9 @@ def reduce_session_event(
         case HistoryRewoundEvent(
             from_entry_id=from_entry_id, from_index=from_index, removed_turn_ids=removed_turn_ids
         ):
-            return _rewind(state, from_entry_id, from_index, frozenset(removed_turn_ids))
+            return _rewind(
+                state, from_entry_id, from_index, frozenset(removed_turn_ids), cold_entry_ids
+            )
         case TurnStartedEvent(turn=turn) | TurnUpdatedEvent(turn=turn):
             if isinstance(payload, TurnStartedEvent) and turn.started_after_event_id is None:
                 turn = turn.model_copy(update={"started_after_event_id": previous_event_id})
@@ -144,27 +169,109 @@ def reduce_session_event(
             return state
 
 
+def holds_history_entry(page: Page[HistoryEntry], entry_id: str, index: int) -> bool:
+    """Whether the page holds an entry with this ID, looked for first at this index."""
+    if _entry_at(page.items, entry_id, index) is not None:
+        return True
+    return entry_id in map(_entry_id, page.items)
+
+
 def _upsert_history(
     page: Page[HistoryEntry] | None, entry: HistoryEntry
 ) -> Page[HistoryEntry] | None:
+    """The page with ``entry`` in place of the entry with its ID, the items sorted by index.
+
+    Entries with equal indexes keep their arrival order, the upserted entry last. On a page
+    sorted by index with each ID once, a binary search on the index finds the entry, which is
+    replaced in a shallow copy of the items: a streamed delta costs no scan by ID and no sort. A
+    new entry is inserted the same way once a pass over the IDs shows it is new. An entry whose
+    index changed, or any other page, takes the general path: filter by ID, append and sort.
+    """
     if page is None:
         return None
-    items = [candidate for candidate in page.items if candidate.id != entry.id]
-    items.append(entry)
-    items.sort(key=lambda candidate: candidate.index)
-    return page.model_copy(update={"items": items})
+    items = page.items
+    if _is_well_formed(page):
+        start, end = _index_bounds(items, entry.index)
+        position = _position_between(items, entry.id, start, end)
+        if position is not None:
+            updated = list(items)
+            updated[position:end] = [*items[position + 1 : end], entry]
+            return _remember_well_formed(page.model_copy(update={"items": updated}))
+        if entry.id not in map(_entry_id, items):
+            updated = list(items)
+            updated.insert(end, entry)
+            return _remember_well_formed(page.model_copy(update={"items": updated}))
+    updated = [candidate for candidate in items if candidate.id != entry.id]
+    updated.append(entry)
+    updated.sort(key=_entry_index)
+    return page.model_copy(update={"items": updated})
+
+
+def _is_well_formed(page: Page[HistoryEntry]) -> bool:
+    """Whether the page's items are sorted by index and hold each ID once.
+
+    The check passes over every item once per page: a page this module built, or checked
+    before, is remembered, so a streamed delta never repeats it.
+    """
+    key = (id(page), id(page.items))
+    if _well_formed_pages.get(key) is page:
+        return True
+    items = page.items
+    indexes = list(map(_entry_index, items))
+    if not all(map(le, indexes, islice(indexes, 1, None))):
+        return False
+    if len(set(map(_entry_id, items))) != len(items):
+        return False
+    _well_formed_pages[key] = page
+    return True
+
+
+def _remember_well_formed(page: Page[HistoryEntry]) -> Page[HistoryEntry]:
+    _well_formed_pages[(id(page), id(page.items))] = page
+    return page
+
+
+def _entry_at(items: list[HistoryEntry], entry_id: str, index: int) -> HistoryEntry | None:
+    """The entry with this ID among the entries at this index, when the items are sorted."""
+    start, end = _index_bounds(items, index)
+    position = _position_between(items, entry_id, start, end)
+    return None if position is None else items[position]
+
+
+def _index_bounds(items: list[HistoryEntry], index: int) -> tuple[int, int]:
+    """The slice of sorted items whose index is ``index``: empty where such an entry goes."""
+    start = bisect_left(items, index, key=_entry_index)
+    return start, bisect_right(items, index, lo=start, key=_entry_index)
+
+
+def _position_between(items: list[HistoryEntry], entry_id: str, start: int, end: int) -> int | None:
+    return next(
+        (position for position in range(start, end) if items[position].id == entry_id), None
+    )
+
+
+_entry_id = attrgetter("id")
+_entry_index = attrgetter("index")
+# The pages `_is_well_formed` holds true for, keyed by the identities of the page and its items
+# list. The fact lasts as long as the page only because no state is changed in place (see
+# `reduce_session_event`); the entry leaves with the page.
+_well_formed_pages: WeakValueDictionary[tuple[int, int], Page[HistoryEntry]] = WeakValueDictionary()
 
 
 def _rewind(
-    state: SessionState, from_entry_id: str, from_index: int, removed_turn_ids: frozenset[str]
+    state: SessionState,
+    from_entry_id: str,
+    from_index: int,
+    removed_turn_ids: frozenset[str],
+    cold_entry_ids: frozenset[str],
 ) -> SessionState:
     """Drop every history entry from `from_index` on, and the removed Turns."""
     history = state.history
     removed_entry_ids: set[str] = set()
-    kept_entry_ids: set[str] = set()
+    kept_entry_ids: set[str] = set(cold_entry_ids)
     if history is not None:
         removed_entry_ids = {entry.id for entry in history.items if entry.index >= from_index}
-        kept_entry_ids = {entry.id for entry in history.items if entry.index < from_index}
+        kept_entry_ids |= {entry.id for entry in history.items if entry.index < from_index}
         history = history.model_copy(
             update={"items": [entry for entry in history.items if entry.index < from_index]}
         )
@@ -202,11 +309,12 @@ def _kept_turn_entries(
 ) -> list[str]:
     """The entries a kept Turn holds after a rewind.
 
-    An entry the reader's history shows is kept when its index comes before the rewind's. A
-    Turn the rewind cut in its middle, at a steer, may list a kept entry after the steering
-    message, as a reply whose index it took before the steer arrived. For an entry the reader's
-    history page lacks, the Turn's order decides: the entries listed before the steering
-    message are kept.
+    An entry the reader's history shows is kept when its index comes before the rewind's, and
+    so is every entry left on disk, which ``kept_entry_ids`` holds too. A Turn the rewind cut
+    in its middle, at a steer, may list a kept entry after the steering message, as a reply
+    whose index it took before the steer arrived. For an entry the reader's history page lacks
+    and the disk does not hold, the Turn's order decides: the entries listed before the
+    steering message are kept.
     """
     position = entry_ids.index(from_entry_id) if from_entry_id in entry_ids else len(entry_ids)
     return [
@@ -262,7 +370,8 @@ def _apply_json_patch(
     document: dict[str, JsonValue],
     patches: list[JsonPatchOperation],
 ) -> dict[str, JsonValue]:
-    current = cast(dict[str, JsonValue], deepcopy(document))
+    """Apply the patches to ``document``, which an append changes in place."""
+    current = document
     for patch in patches:
         if isinstance(patch, JsonPatchAppendOperation):
             _apply_append_patch(current, patch)
@@ -326,4 +435,9 @@ def _parse_json_pointer_index(token: str, length: int) -> int:
     return index
 
 
-__all__ = ["SessionEventSequenceError", "reduce_session_event", "with_turn"]
+__all__ = [
+    "SessionEventSequenceError",
+    "holds_history_entry",
+    "reduce_session_event",
+    "with_turn",
+]

@@ -12,6 +12,7 @@ import weakref
 from typing import TYPE_CHECKING, Any
 
 from ... import errors
+from ...settings.settings import LAUNCH_ID_ENV
 
 if TYPE_CHECKING:
     from ..run import Run
@@ -78,6 +79,12 @@ def attach_producer(
     else:
         handle = client.attach_run_without_request(run_ref, write_epoch=write_epoch)
         should_sample_hardware = False
+    launch_id = os.environ.get(LAUNCH_ID_ENV, "").strip()
+    if is_local and launch_id and not client.settings.token:
+        from ...delivery.offline import start_token_wait
+
+        # A Ray worker of a deferred launch: its token comes through Ray's KV once the run's create lands (E9).
+        start_token_wait(client, handle, launch_id)
     from .samples import RunSamples
 
     handle.__dict__["_samples_view"] = RunSamples(handle, producer)

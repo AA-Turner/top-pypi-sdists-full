@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import hashlib
 import re
 from collections.abc import Mapping, Sequence
 from urllib.parse import quote, unquote
@@ -37,8 +38,11 @@ from ...core.protocol import (
     UserMessage,
     tool_call_wire_arguments,
 )
-from ..content import says_nothing
+from ..content import embedded_file_label, says_nothing
+from ..image_sources import image_source_uri
+from ..logging import get_logger
 from .connector_references import MountedConnector, show_connector_references
+from .history_metrics import ReconcileOutcome, record_reconcile
 from .models import (
     AgentCompletionRequest,
     AutomaticCompactionCompletionRequest,
@@ -67,7 +71,15 @@ from .models import (
     ManualCompactionCompletionRequest,
     UnsupportedCompletionRequestError,
 )
-from .state import CompletionHistoryHead, CompletionHistoryRequest, ModelInputCache
+from .state import (
+    CompletionHistoryHead,
+    CompletionHistoryPrefix,
+    CompletionHistoryRef,
+    CompletionHistoryRequest,
+    ModelInputCache,
+)
+
+logger = get_logger(__name__)
 
 
 def materialize_completion_request(
@@ -83,7 +95,6 @@ def materialize_completion_request(
     connector links in user messages name.
     """
     message_update = update.messages
-    message_key = message_update.model_dump_json(exclude_none=False)
     if isinstance(message_update, ModelMessageReplace):
         cache.messages = list(message_update.messages)
         cache.message_revision = message_update.revision
@@ -94,13 +105,11 @@ def materialize_completion_request(
         cache.message_revision = message_update.revision
     else:
         raise AssertionError(f"unsupported model-message update: {message_update!r}")
-    cache.message_update_key = message_key
 
     tool_update = update.tool_catalog
     if isinstance(tool_update, ModelToolCatalogReplace):
         cache.tools = list(tool_update.tools)
         cache.tool_revision = tool_update.revision
-        cache.tool_update_key = tool_update.model_dump_json(exclude_none=False)
     elif isinstance(tool_update, ModelToolCatalogKeep):
         if cache.tool_revision != tool_update.revision:
             raise RuntimeError("Harness model-tool cache requires resynchronization")
@@ -152,6 +161,65 @@ def render_completion_messages(
     ]
 
 
+def advance_completion_history_digest(base_digest: str | None, messages: Sequence[Message]) -> str:
+    """Return the rolling SHA-256 hex digest after appending `messages` to `base_digest`."""
+    digest = base_digest or ""
+    for message in messages:
+        digest = hashlib.sha256(
+            f"{digest}\n".encode() + message.model_dump_json(by_alias=True).encode()
+        ).hexdigest()
+    return digest
+
+
+def completion_history_head_after(
+    plan: CompletionHistoryRequest,
+    ref: CompletionHistoryRef,
+) -> CompletionHistoryHead:
+    """Build the next `CompletionHistoryHead` after appending `plan` to produce `ref`."""
+    if plan.base is None:
+        prefix: CompletionHistoryPrefix | None = CompletionHistoryPrefix(
+            message_count=len(plan.messages),
+            sha256=advance_completion_history_digest(None, plan.messages),
+        )
+    elif plan.base.prefix is not None:
+        prefix = CompletionHistoryPrefix(
+            message_count=plan.base.prefix.message_count + len(plan.messages),
+            sha256=advance_completion_history_digest(plan.base.prefix.sha256, plan.messages),
+        )
+    else:
+        prefix = None
+    return CompletionHistoryHead(
+        ref=ref,
+        revision=plan.revision,
+        prefix=prefix,
+    )
+
+
+def _prefix_matches(prefix: CompletionHistoryPrefix, messages: Sequence[Message]) -> bool:
+    if prefix.message_count > len(messages):
+        outcome: ReconcileOutcome = "count_exceeded"
+    elif advance_completion_history_digest(None, messages[: prefix.message_count]) == prefix.sha256:
+        outcome = "matched"
+    else:
+        outcome = "digest_mismatch"
+    record_reconcile(outcome)
+    if outcome == "matched":
+        logger.info(
+            "Completion history head reconciled",
+            outcome=outcome,
+            head_message_count=prefix.message_count,
+            delta_message_count=len(messages) - prefix.message_count,
+        )
+        return True
+    logger.warning(
+        "Completion history head reconcile missed",
+        outcome=outcome,
+        head_message_count=prefix.message_count,
+        cache_message_count=len(messages),
+    )
+    return False
+
+
 def plan_completion_history(
     head: CompletionHistoryHead | None,
     update: ModelMessageUpdate,
@@ -160,17 +228,28 @@ def plan_completion_history(
     connectors: Mapping[UUID, MountedConnector],
     sequence_key: str,
     append: bool,
+    reconcile_head: bool = False,
 ) -> CompletionHistoryRequest:
     """Build the completion history plan for a materialized model call."""
     if cache.message_revision is None:
         raise RuntimeError("Harness model-message cache has no revision")
     if (
-        isinstance(update, ModelMessageAppend)
+        not reconcile_head
+        and isinstance(update, ModelMessageAppend)
         and head is not None
         and update.base_revision == head.revision
     ):
         base: CompletionHistoryHead | None = head
         messages = list(update.messages)
+    elif (
+        reconcile_head
+        and append
+        and head is not None
+        and head.prefix is not None
+        and _prefix_matches(head.prefix, cache.messages)
+    ):
+        base = head
+        messages = list(cache.messages[head.prefix.message_count :])
     else:
         base = None
         messages = list(cache.messages)
@@ -213,16 +292,36 @@ def _wrap_context(contexts: Sequence[UserMessage]) -> list[ContentBlock]:
     content: list[ContentBlock] = []
     for context in contexts:
         content.append(TextContentBlock(text="<Context>\n"))
-        content.extend(_escape_context_end_tag(block) for block in context.content)
+        content.extend(_escape_block(block) for block in _join_adjacent_text(context.content))
         content.append(TextContentBlock(text="\n</Context>"))
     return content
 
 
+def _join_adjacent_text(content: Sequence[ContentBlock]) -> list[ContentBlock]:
+    """Join adjacent text blocks with a newline, as a message of text alone is joined.
+
+    An end tag split across two text blocks is then escaped too, even when the context
+    also holds an image and its text blocks reach the model as separate parts.
+    """
+    joined: list[ContentBlock] = []
+    for block in content:
+        previous = joined[-1] if joined else None
+        if isinstance(block, TextContentBlock) and isinstance(previous, TextContentBlock):
+            joined[-1] = previous.model_copy(update={"text": f"{previous.text}\n{block.text}"})
+        else:
+            joined.append(block)
+    return joined
+
+
 # The start of the tag that closes a `<Context>` block, in any case.
+# TODO: remove the Agents SDK's Channels copies of this escape (`channels/handling.py`
+# and `channels/_prompts.py`). They are redundant, since the SDK pins this Harness, and they
+# store the escaped text in history; removing them changes that history, so it is a change of
+# its own.
 _CONTEXT_END_TAG = re.compile(r"</(?=context)", re.IGNORECASE)
 
 
-def _escape_context_end_tag(block: ContentBlock) -> ContentBlock:
+def _escape_block(block: ContentBlock) -> ContentBlock:
     r"""Write each `</Context` in a context's text, a file's text or URI, or what a link says about
     its resource, as `<\/Context`.
 
@@ -230,34 +329,41 @@ def _escape_context_end_tag(block: ContentBlock) -> ContentBlock:
     read what follows as the user's words. Text escaped this way already stays as it is.
     """
     if isinstance(block, TextContentBlock):
-        return block.model_copy(update={"text": _CONTEXT_END_TAG.sub(r"<\/", block.text)})
+        return block.model_copy(update={"text": _escape_end_tag(block.text)})
     if isinstance(block, ResourceLinkContentBlock):
         details = {
-            field: _CONTEXT_END_TAG.sub(r"<\/", value)
+            field: _escape_end_tag(value)
             for field in ("name", "title", "description", "mime_type")
             if (value := getattr(block, field)) is not None
         }
-        return block.model_copy(update={"uri": _escaped_uri(block.uri), **details})
+        return block.model_copy(update={"uri": _escape_end_tag(block.uri), **details})
     if isinstance(block, EmbeddedResourceContentBlock):
-        update: dict[str, str] = {"uri": _escaped_uri(block.resource.uri)}
-        if isinstance(block.resource, TextResourceContents):
-            update["text"] = _CONTEXT_END_TAG.sub(r"<\/", block.resource.text)
-        return block.model_copy(update={"resource": block.resource.model_copy(update=update)})
+        resource = block.resource
+        update = (
+            {"uri": _escape_file_uri(resource.uri), "text": _escape_end_tag(resource.text)}
+            if isinstance(resource, TextResourceContents)
+            else {"uri": _escape_end_tag(resource.uri)}
+        )
+        return block.model_copy(update={"resource": resource.model_copy(update=update)})
     return block
 
 
-def _escaped_uri(uri: str) -> str:
-    """Escape the end tag in a URI as written, and in its last segment once decoded.
+def _escape_file_uri(uri: str) -> str:
+    """Escape the end tag in an embedded text file's URI as written and in the name it shows.
 
-    The text shown for a file names it by its last segment, percent-decoded, so
-    `x%3C%2FContext%3E.txt` would show as `x</Context>.txt`.
+    The model reads the file under its `embedded_file_label`, which may decode the URI, so
+    `x%3C%2FContext%3E.txt` would show as `x</Context>.txt`. A link or a blob shows its URI
+    as written.
     """
-    uri = _CONTEXT_END_TAG.sub(r"<\/", uri)
-    head, separator, name = uri.rpartition("/")
-    decoded = unquote(name)
-    if not _CONTEXT_END_TAG.search(decoded):
+    uri = _escape_end_tag(uri)
+    if not _CONTEXT_END_TAG.search(embedded_file_label(uri)):
         return uri
-    return head + separator + quote(_CONTEXT_END_TAG.sub(r"<\/", decoded), safe="")
+    head, separator, name = uri.rpartition("/")
+    return head + separator + quote(_escape_end_tag(unquote(name)), safe="")
+
+
+def _escape_end_tag(text: str) -> str:
+    return _CONTEXT_END_TAG.sub(r"<\/", text)
 
 
 def _build_completion_message(message: Message) -> CompletionMessage:
@@ -358,6 +464,12 @@ def _build_completion_content(content: Sequence[object]) -> CompletionMessageCon
 
 
 def _build_completion_image_part(block: ImageContentBlock) -> CompletionImageContentPart:
+    source = image_source_uri(block)
+    if source is not None:
+        # Its bytes are put in before the provider call (`image_source_resolution`).
+        return CompletionImageContentPart(
+            image_url=CompletionImageURL(url=f"data:{block.mime_type};base64,"), source=source
+        )
     try:
         base64.b64decode(block.data, validate=True)
     except (ValueError, binascii.Error) as error:
@@ -412,6 +524,8 @@ def _build_completion_embedded_resource_part(
 
 
 __all__ = [
+    "advance_completion_history_digest",
+    "completion_history_head_after",
     "materialize_completion_request",
     "plan_completion_history",
     "render_completion_messages",

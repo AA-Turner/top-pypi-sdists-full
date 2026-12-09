@@ -14,10 +14,8 @@ from .core.config.config import (
     TemporalConfig,
     WorkerConfig,
     WorkerVersioningConfig,
+    WorkflowsConfig,
     config,
-)
-from .core.config.config import (
-    AppConfig as WorkflowsConfig,
 )
 from .core.definition._workflow_preparation import prepare_workflows
 from .core.definition.workflow_definition import get_workflow_definition

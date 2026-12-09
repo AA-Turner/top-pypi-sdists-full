@@ -1671,11 +1671,17 @@ class Client:
 
         return _http.ApiClient(self._config.api_key, self._config.endpoint)
 
-    def get_trace(self, trace_id: str) -> dict[str, Any]:
-        """Fetch one trace and its spans."""
+    def get_trace(self, trace_id: str, *, expand: bool = False) -> dict[str, Any]:
+        """Fetch one trace and every span, walking the route's pages.
+
+        Returns ``{"schema_version": 3, "trace": {...}, "spans": [...],
+        "changes_token": ...}``. Span bodies are as stored: a value an earlier
+        span recorded is a ``_same_as`` or ``_extends`` reference to it.
+        ``expand=True`` resolves every reference.
+        """
         self._check_active()
         _exporter_pool.flush(self._config)
-        return _traces.show(trace_id, api_key=self._config.api_key, endpoint=self._config.endpoint)
+        return _traces.show(trace_id, expand=expand, api_key=self._config.api_key, endpoint=self._config.endpoint)
 
     def create_assessment(
         self,

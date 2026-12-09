@@ -65,7 +65,7 @@ inputs:
     required: false
     default: ""
   language:
-    description: "The workflow's key under the map's jobs: rust, python, golang, typescript or iac."
+    description: "The workflow's key under the map's jobs: rust, python, golang, typescript or iac. Empty skips the runner map, for a caller whose jobs pick their own runners."
     required: false
     default: ""
   ignored-runner-inputs:
@@ -147,6 +147,9 @@ outputs:
   has-os-legs:
     description: "'true' iff build.rust.targets lists a Windows or macOS target"
     value: ${{ steps.targets.outputs.has-os-legs }}
+  plain-release:
+    description: "'true' iff a release of the Rust repo runs no PGO: no bin target and no maturin binding, or no PGO workload. It then builds plain with no PGO or BOLT jobs. 'false' for any other language"
+    value: ${{ steps.shape.outputs.plain-release }}
   runner-mode:
     description: "free or self-hosted -- the mode every later job of the run routes by"
     value: ${{ steps.mode.outputs.runner-mode }}
@@ -639,6 +642,14 @@ runs:
         CONFIG_PYTHON: ${{ steps.reader.outputs.python }}
       run: $CONFIG_PYTHON "$GITHUB_ACTION_PATH/rust_targets.py"
 
+    - name: Read what the Rust repo ships
+      # rust-ci.yml skips the PGO and BOLT jobs when a release would run no PGO (#1038, #1050).
+      id: shape
+      shell: bash
+      env:
+        CONFIG_PYTHON: ${{ steps.reader.outputs.python }}
+      run: $CONFIG_PYTHON "$GITHUB_ACTION_PATH/crate_shape.py"
+
     - name: Resolve the runner mode
       id: mode
       shell: bash
@@ -653,6 +664,7 @@ runs:
       # Fails the Plan on a missing map entry, and on a private repo that could
       # land on a GitHub-hosted label without allow_paid.
       id: runners
+      if: inputs.language != ''
       shell: bash
       env:
         REPO_PRIVATE: ${{ github.event.repository.private }}

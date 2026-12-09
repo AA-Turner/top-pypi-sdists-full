@@ -29,6 +29,7 @@ from ...app_server.session.models.history import (
     HistoryEntry,
     InputContextMessageHistoryEntry,
     MessageHistoryEntry,
+    NoticeHistoryEntry,
 )
 from ...app_server.session.models.state import (
     CancelledTermination,
@@ -54,6 +55,8 @@ class RewindPlan:
     """Where a rewind cuts, read from the public history before it changes."""
 
     anchor: MessageHistoryEntry
+    # Lowest history index removed (may precede `anchor.index` for pre-turn hook notices).
+    from_index: int
     # The Turns left with no entry, in history order.
     removed_turn_ids: tuple[str, ...]
     # The messages Core may hold as user messages since the latest compaction, or since the
@@ -133,13 +136,30 @@ def plan_rewind(
             f"History entry {before_message_entry_id!r} is not a user message",
         )
     assert isinstance(anchor, MessageHistoryEntry)
-    removed = entries[position:]
+    anchor_turn = next((turn for turn in turns if turn.id == anchor.turn_id), None)
+    cut_position = position
+    if (
+        anchor.turn_id is not None
+        and anchor_turn is not None
+        and anchor_turn.history_entry_ids
+        and anchor_turn.history_entry_ids[0] == anchor.id
+    ):
+        anchor_turn_ids = set(anchor_turn.history_entry_ids)
+        cut_position = min(
+            (
+                idx
+                for idx, entry in enumerate(entries[:position])
+                if isinstance(entry, NoticeHistoryEntry) and entry.id in anchor_turn_ids
+            ),
+            default=position,
+        )
+    removed = entries[cut_position:]
     if any(_is_compaction(entry) for entry in removed):
         raise RewindRefusedError(
             "before_compaction",
             "A rewind cannot go back before the Session's latest compaction",
         )
-    kept_ids = {entry.id for entry in entries[:position]}
+    kept_ids = {entry.id for entry in entries[:cut_position]}
     removed_turn_ids = tuple(
         turn.id
         for turn in turns
@@ -150,6 +170,7 @@ def plan_rewind(
     since = compactions[-1] + 1 if compactions else 0
     return RewindPlan(
         anchor=anchor,
+        from_index=entries[cut_position].index,
         removed_turn_ids=removed_turn_ids,
         core_user_messages=tuple(
             CoreUserMessage(
@@ -167,8 +188,8 @@ def plan_rewind(
         ),
         compacted=bool(compactions),
         rewrites_possible=rewrites_possible,
-        removed_capability_sources=_kept_capability_texts(entries[:position], removed),
-        kept_preview=_preview(entries[:position]),
+        removed_capability_sources=_kept_capability_texts(entries[:cut_position], removed),
+        kept_preview=_preview(entries[:cut_position]),
     )
 
 

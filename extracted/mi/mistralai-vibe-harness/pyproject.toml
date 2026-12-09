@@ -1,6 +1,6 @@
 [project]
 name = "mistralai-vibe-harness"
-version = "0.1.37"
+version = "0.1.39"
 description = "Mistral Vibe Harness runtime & bindings"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -75,6 +75,7 @@ dev = [
     "pyright==1.1.408",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
+    "pytest-timeout>=2.4.0",
     "ruff==0.14.5",
     "ziglang==0.16.0; sys_platform == 'linux'",
     # Compresses a sealed value above 64 KiB, as on an Agents SDK worker, which installs it.
@@ -93,6 +94,9 @@ extraPaths = ["../.."]
 [tool.pytest.ini_options]
 addopts = "--strict-markers"
 asyncio_mode = "auto"
+# A test that runs longer than this fails with its name and the run goes on, instead of a hang
+# stalling the run until CI stops the whole step. In a green run, no test takes over about 90 s.
+timeout = 300
 markers = [
     "platform: host-OS-sensitive tests rerun on macOS in addition to the primary Linux suite",
 ]

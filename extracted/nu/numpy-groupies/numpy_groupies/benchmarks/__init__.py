@@ -11,8 +11,9 @@ own - the plain functions on clean values, the nan ones with a fifth of them
 NaT - one block per dtype in the same table.
 
 ``python -m numpy_groupies.benchmarks.mt`` is a tool of its own: it
-measures the parallel variant of the numba kernels against the sequential
-one and fits the cost model that decides between them.
+measures the parallel paths of the numba kernels against the sequential
+ones and holds the measurements against the cost models that decide between
+them.
 """
 
 import argparse
@@ -28,10 +29,10 @@ from numpy_groupies import npg_numpy, npg_purepy
 from numpy_groupies.benchmarks import _ufunc
 from numpy_groupies.dtypes import TEMPORAL_KINDS
 from numpy_groupies.npg_numba import mt as npg_mt
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.registry import (
     funcs_collecting,
 )
-from numpy_groupies.tests.reference import aggregate_ref
 
 # ---------------------------------------------------------------------------
 # the cleanup of the tools: an interrupt ends the run without the shutdown
@@ -85,18 +86,24 @@ try:
     from numpy_groupies import npg_numba
 except ImportError:
     npg_numba = None
+# why an optional participant is not there: the library is missing, or it is
+# one the participant cannot answer the package with
+_MISSING_PARTICIPANTS: dict[str, str] = {}
 try:
     from numpy_groupies.benchmarks import _numbagg
-except ImportError:
+except ImportError as error:
     _numbagg = None
+    _MISSING_PARTICIPANTS["numbagg"] = str(error)
 try:
     from numpy_groupies.benchmarks import _pandas
-except ImportError:
+except ImportError as error:
     _pandas = None
+    _MISSING_PARTICIPANTS["pandas"] = str(error)
 try:
     from numpy_groupies.benchmarks import _polars
-except ImportError:
+except ImportError as error:
     _polars = None
+    _MISSING_PARTICIPANTS["polars"] = str(error)
 
 
 def arbitrary(iterator):
@@ -246,6 +253,13 @@ def benchmark_data(size=5e5, seed=100, groups=1000):
     a[a > 0.8] = 0
     nana = a.copy()
     nana[(nana < 0.2) & (nana != 0)] = np.nan
+    if groups >= 100:
+        # a group of nans alone and a group without one: what a participant
+        # answers for the two tells a function that leaves the nans out from
+        # one that does something else with them.  Not with a handful of
+        # groups, where one of them is a share of the values that counts
+        nana[group_idx == 0] = np.nan
+        nana[group_idx == 1] = a[group_idx == 1]
     nan_share = np.mean(np.isnan(nana))
     assert 0.15 < nan_share < 0.25, f"{nan_share * 100:3f}% nans"
     return a, nana, group_idx
@@ -448,17 +462,12 @@ def single_run(
                     # own, and None where their library refuses
                     cells.append("FAIL")
                 else:
-                    # An untimed call that wakes the threads of the pool up:
-                    # the threads of a parallel implementation spin for a
-                    # moment after their region and sleep afterwards, and the
-                    # first call after that pays for the waking up - which
-                    # would tell nothing about the work.  The timed calls
-                    # follow each other without a pause, so that the threads
-                    # stay awake, and the fastest of them is the one that
-                    # counts: a call that the scheduler moves to another core
-                    # or that pays for the waking of a pool is slower than
-                    # the work itself and says nothing about it.
-                    aggregate_fn(group_idx, used_a, func=func)
+                    # The timed calls follow each other without a pause, and
+                    # the fastest of them is the one that counts: a call that
+                    # wakes the threads of a pool, or that the scheduler moves
+                    # to another core, is slower than the work itself and
+                    # says nothing about it - and a parallel implementation
+                    # needs a few calls in a row before it runs at its speed
                     timer = timeit.Timer(lambda: aggregate_fn(group_idx, used_a, func=func))
                     number = min(repeat, MAX_REPEAT.get(name, repeat))
                     t0 = min(timer.repeat(repeat=number, number=1))
@@ -563,6 +572,41 @@ def _version_of(package):
     return getattr(package, "__version__", "unknown")
 
 
+def read_cpu_model() -> str:
+    """The name the processor of the machine goes by."""
+    try:
+        with open("/proc/cpuinfo") as info:
+            for line in info:
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or "unknown"
+
+
+def compose_threads_note(implementation_names: list[str]) -> str:
+    """The threads the participants of a run worked with, as far as they
+    have a pool: the team a call of the numba backend takes of its pool, the
+    pool of polars.  The other columns work on one thread."""
+    notes = []
+    if "numba" in implementation_names:
+        pool = numba.get_num_threads()
+        team = npg_mt.mt_thread_count()
+        notes.append(f"numba {team} threads" if team == pool else f"numba up to {team} of {pool} threads")
+    if "polars" in implementation_names:
+        notes.append(f"polars {polars.thread_pool_size()} threads")
+    return ", ".join(notes)
+
+
+def compose_machine_note() -> str:
+    """The machine of a run and the software every run has: the processor,
+    its cores and hardware threads, the system, Python and NumPy."""
+    return (
+        f"{read_cpu_model()}, {npg_mt.physical_core_count()} cores, {npg_mt.logical_core_count()} hardware threads; "
+        f"{platform.system()}({platform.machine()}), Python {sys.version.split()[0]}, Numpy {np.version.version}"
+    )
+
+
 def _versions_line(implementations):
     """The setup of this run as an italic Markdown paragraph."""
     implementation_names = [name for name, _ in implementations]
@@ -575,22 +619,12 @@ def _versions_line(implementations):
         postfix += f", Pandas {_version_of(pandas)}"
     if "polars" in implementation_names:
         postfix += f", Polars {_version_of(polars)}"
-    # the threads the implementations had at their disposal
-    threads: list[tuple[str, int]] = []
-    if "numba" in implementation_names:
-        threads.append(("numba", numba.get_num_threads()))
-    if "polars" in implementation_names:
-        threads.append(("polars", polars.thread_pool_size()))
+    threads = compose_threads_note(implementation_names)
     if threads:
-        counts = [count for _, count in threads]
-        if len(set(counts)) == 1:
-            postfix += f" ({counts[0]} threads max)"
-        else:
-            postfix += " (" + ", ".join(f"{name} {count}" for name, count in threads) + " threads max)"
-    return (
-        f"*{platform.system()}({platform.machine()}), Python {sys.version.split()[0]}, "
-        f"Numpy {np.version.version}{postfix}*"
-    )
+        postfix += f"; {threads}"
+    # a line of its own below the table: Markdown takes a line that follows a
+    # table without an empty one for a row of it
+    return f"\n*{compose_machine_note()}{postfix}*"
 
 
 def select_funcs(names: str | None) -> tuple[Any, ...]:
@@ -633,7 +667,7 @@ def select_temporal_funcs(names: str | None) -> dict[str, tuple[Any, ...]]:
     }
 
 
-def benchmark(implementations, repeat=5, size=5e5, seed=100, groups=1000, raise_errors=False, runs=1, funcs=None):
+def benchmark(implementations, repeat=10, size=5e5, seed=100, groups=1000, raise_errors=False, runs=1, funcs=None):
     _warm_up_allocator()
     a, nana, group_idx = benchmark_data(size=size, seed=seed, groups=groups)
     # the data as it is now: the participants must not write into it, and the
@@ -683,7 +717,7 @@ def benchmark(implementations, repeat=5, size=5e5, seed=100, groups=1000, raise_
 SORT_GROUPS = (100, 1_000, 10_000, 100_000)
 
 
-def sort_benchmark(implementations, *, repeat=5, size=5e5, seed=100, raise_errors=False, runs=1):
+def sort_benchmark(implementations, *, repeat=10, size=5e5, seed=100, raise_errors=False, runs=1):
     """Measure ``func='sort'`` alone, over the group counts of ``SORT_GROUPS``."""
     _warm_up_allocator()
     labels = [str(groups) for groups in SORT_GROUPS]
@@ -774,16 +808,15 @@ def _mt_case(
         # the threads are forced: the table measures what a number of threads
         # does, and not what the model of the cost decides about it
         with npg_mt.forced_threads(threads):
-            # an untimed call first: the threads of the pool wake up in the
-            # first one, and that would be measured instead of the work
-            aggregate(group_idx, a, func="sum")
+            # the fastest of the calls in a row counts, the waking of the
+            # pool in the first one is none of it
             timer = timeit.Timer(lambda: aggregate(group_idx, a, func="sum"))
             best = min(timer.repeat(repeat=repeat, number=1))
         cells.append(best * 1000)
     return cells
 
 
-def mt_benchmark(aggregate: Any, *, repeat: int = 5, seed: int = 100, max_threads: int | None = None) -> None:
+def mt_benchmark(aggregate: Any, *, repeat: int = 10, seed: int = 100, max_threads: int | None = None) -> None:
     """The table of the thread counts: the sum of every case over the counts.
 
     The sum is the kernel the table is about - it scatters every value into
@@ -810,17 +843,14 @@ def mt_benchmark(aggregate: Any, *, repeat: int = 5, seed: int = 100, max_thread
         print(_table_row(label, cells, label_width), flush=True)
         gc.collect()
 
-    print(
-        f"*{platform.system()}({platform.machine()}), Python {sys.version.split()[0]}, "
-        f"Numpy {np.version.version}, Numba {numba.__version__} ({max_threads} threads max)*"
-    )
+    print(f"\n*{compose_machine_note()}, Numba {numba.__version__}; the thread counts forced, up to {max_threads}*")
 
 
 def temporal_benchmark(
-    implementations, *, repeat=5, size=5e5, seed=100, groups=1000, raise_errors=False, runs=1, funcs=None
+    implementations, *, repeat=10, size=5e5, seed=100, groups=1000, raise_errors=False, runs=1, funcs=None
 ):
     """Measure the temporal functions of ``TEMPORAL_TABLE``, one block of rows
-    per dtype: the datetime64 questions on the ticks of the year 2020, the
+    per dtype: the datetime64 questions on ticks one day after the epoch, the
     timedelta64 ones on the durations below a millisecond - ``funcs`` narrows
     both blocks by name, the way ``--funcs`` names them.
 
@@ -903,7 +933,8 @@ def _build_implementations(args):
             continue
         aggregate = aggregates[name]
         if aggregate is None:
-            raise SystemExit(f"--{name} needs the optional {name} package installed")
+            reason = _MISSING_PARTICIPANTS.get(name, f"the optional {name} package is not installed")
+            raise SystemExit(f"--{name} is not available: {reason}")
         impls.append((name, aggregate))
     return impls
 
@@ -918,12 +949,11 @@ has no such function, and a line naming the versions it was measured with.  A
 single run prints its rows as they are measured; a repeated run replaces them
 with a counter and prints the fastest measurement of all runs once at the end.
 
-numbagg ships nan-guarded reductions only, so its numbers for the plain
-functions are those of the nan twins - on the nan-free data of this benchmark
-the two coincide.  The threads of the machine are numbagg's own business: it
-compiles its grouped reductions to parallel targets and uses the pool where
-there is anything to split - and on a one-dimensional input there is
-nothing, the whole array being the core of the kernel.""",
+Every participant answers what this package answers: a plain function answers
+a group that holds a nan with the nan, a nan function leaves the nans out.
+numbagg ships nan-guarded reductions only: its column is the nan functions,
+and of the plain ones the few it answers by its own means.  Its grouped
+reductions have nothing to split over the threads on flat values.""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--all", action="store_true", help="include every optional column listed below")
@@ -977,11 +1007,11 @@ nothing, the whole array being the core of the kernel.""",
     parser.add_argument(
         "--repeat",
         type=int,
-        default=5,
+        default=10,
         help=(
             "timed executions per cell, the fastest of them counts, "
             "except for the pure-Python and "
-            "the group-loop column (default: 5)"
+            "the group-loop column (default: 10)"
         ),
     )
     parser.add_argument("--size", type=float, default=5e5, help="number of values in the benchmark data (default: 5e5)")

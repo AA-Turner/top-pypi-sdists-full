@@ -42,7 +42,10 @@ mod pack_names;
 pub mod pack_tools;
 #[doc(hidden)]
 pub mod pack_admission {
-    pub use crate::pack::{EmbeddedRuleDocFact, embedded_rule_doc_facts};
+    pub use crate::pack::{
+        EmbeddedRuleDocFact, embedded_package_check_ids, embedded_rule_doc_facts,
+        package_check_severity,
+    };
     pub use crate::pack_tools::scan_sample_for_rule;
 }
 mod package_check;
@@ -50,6 +53,7 @@ mod preprocessing_coverage;
 mod private;
 mod project;
 mod python_ast;
+mod python_effects;
 mod python_outline;
 mod recipe;
 mod reference_rules;

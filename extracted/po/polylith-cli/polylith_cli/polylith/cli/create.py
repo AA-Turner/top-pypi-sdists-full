@@ -1,11 +1,11 @@
 from pathlib import Path
+from typing import Annotated
+from typer import Exit, Option, Typer
 from polylith_cli.polylith import interactive, project
 from polylith_cli.polylith.bricks import create_base, create_component
 from polylith_cli.polylith.cli import options
 from polylith_cli.polylith.commands.create import create
 from polylith_cli.polylith.workspace.create import create_workspace
-from typer import Exit, Option, Typer
-from typing_extensions import Annotated
 app = Typer()
 
 def _try_create(name: str, description: str, fn):

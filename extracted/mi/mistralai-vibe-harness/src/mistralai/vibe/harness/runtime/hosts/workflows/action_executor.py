@@ -18,8 +18,9 @@ from ...completion.metadata import with_host_completion_metadata
 from ...completion.models import CompletionExecutionFailed, CompletionPurpose
 from ...completion.policy import DEFAULT_COMPLETION_REQUEST_POLICY, CompletionRequestPolicy
 from ...completion.profile.stream_guard import STREAM_IDLE_SECONDS, StreamStalledError
+from ...completion.request import completion_history_head_after
 from ...completion.route_catalogue import CompactionRoute
-from ...completion.state import CompletionCatalogueSnapshot, CompletionHistoryHead
+from ...completion.state import CompletionCatalogueSnapshot
 from ...completion.structured_output import (
     OutputTypeUnsupportedError,
     agent_request_response_format,
@@ -152,7 +153,9 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
             decode_history_unavailable_fallback,
             model_completion,
             oversized_completion_input,
-            with_shown_tool_calls,
+            with_carried_text,
+            with_shown_entries,
+            without_carried_text,
         )
 
         completion_events = live_output.completion_event_state(pending.action.action_id)
@@ -197,6 +200,13 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
                     completion_events=completion_events,
                 )
         history = pending.completion_history
+        # Older activity workers forbid unknown fields on CompletionHistoryHead and only read
+        # `base.ref`, so strip workflow-only reconciliation fields before scheduling the activity.
+        activity_history = (
+            history.model_copy(update={"base": history.base.model_copy(update={"prefix": None})})
+            if history is not None and history.base is not None
+            else history
+        )
         activity_request = WorkflowCompletionActivityRequest(
             request=(
                 completion_request.model_copy(update={"messages": []})
@@ -221,7 +231,7 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
             catalogue=catalogue,
             genai_parent=pending.genai_parent,
             completion_policy=self._completion_policy,
-            history=history,
+            history=activity_history,
         )
         # Temporal would retry a Workflow task that schedules a too-large request forever.
         oversized = oversized_completion_input(activity_request)
@@ -232,35 +242,36 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
                 completion_events=completion_events,
             )
         self._model_call_scheduled(pending.action.turn_id, completion_request.purpose)
+        # The entries an earlier attempt showed, which a resend carries without showing them again.
+        carried: Sequence[WorkflowStartedHistoryTask] = ()
+        started: Sequence[WorkflowStartedHistoryTask] = ()
         try:
             try:
                 activity_result = await model_completion(activity_request)
             except (CompletionHistoryUnavailableError, ApplicationError, ActivityError) as error:
                 if history is None or not is_completion_history_unavailable(error):
                     raise
+                fallback = decode_history_unavailable_fallback(error)
+                carried = fallback.shown_entries
                 if task_is_cancelling():
-                    # The Session retired this Action while the call read its history: nothing
-                    # reads the retired Action's result, so the tool call entries an earlier
-                    # attempt showed complete here.
-                    await self._complete_entries_of_retired_call(
-                        decode_history_unavailable_fallback(error).shown_tool_calls
-                    )
+                    # The Session retired this Action while the call read its history.
                     raise asyncio.CancelledError from None
                 history = None
-                fallback = decode_history_unavailable_fallback(error)
                 fallback_event_target = activity_request.event_target
                 fallback_observation_context = activity_request.observation_context
-                if fallback.shown_tool_calls:
+                if fallback.shown_entries:
                     if self._session_event_publisher is not None:
                         self._session_event_publisher.adopt_started_history_tasks(
-                            fallback.shown_tool_calls
+                            fallback.shown_entries
                         )
                     if completion_events is not None:
-                        completion_events = with_shown_tool_calls(
-                            completion_events, fallback.shown_tool_calls
+                        completion_events = with_shown_entries(
+                            completion_events, fallback.shown_entries
                         )
                         fallback_event_target = (
-                            self._session_event_publisher.completion_event_target(completion_events)
+                            self._session_event_publisher.completion_event_target(
+                                without_carried_text(completion_events)
+                            )
                             if self._session_event_publisher is not None
                             else None
                         )
@@ -302,6 +313,16 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
                         completion_events=completion_events,
                     )
                 activity_result = await model_completion(fallback_request)
+                if completion_events is not None and activity_result.completion_events is not None:
+                    # A discard closes the carried entries with the text clients saw.
+                    activity_result = activity_result.model_copy(
+                        update={
+                            "completion_events": with_carried_text(
+                                activity_result.completion_events, completion_events
+                            )
+                        }
+                    )
+            started = activity_result.started_history_tasks
         except StreamStalledError as error:
             # Outside Temporal, the activity wrapper re-raises the last attempt's error.
             return _stream_timeout_result(pending, str(error), completion_events)
@@ -311,18 +332,18 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
                 CompletionExecutionFailed(failure=build_completion_failure(error)),
                 completion_events=completion_events,
             )
-        if task_is_cancelling():
-            # The call finished before the cancel of its Action reached it (an activity sees a
-            # cancel only on a heartbeat). Nothing reads a retired Action's result, so its entries
-            # complete here. A result the Runtime took just before the stop committed is not
-            # covered.
-            await self._complete_entries_of_retired_call(activity_result.started_history_tasks)
-        elif self._session_event_publisher is not None:
-            self._session_event_publisher.adopt_started_history_tasks(
-                activity_result.started_history_tasks,
-            )
+        finally:
+            if task_is_cancelling() and (carried or started):
+                # Nothing reads a retired Action's result, so the entries its call started complete
+                # here, with the carried ones: a resend never learns of them. The call may also
+                # have finished before the cancel reached it (an activity sees a cancel only on a
+                # heartbeat). A result the Runtime took just before the stop committed is not
+                # covered.
+                await self._complete_entries_of_retired_call([*carried, *started])
+        if not task_is_cancelling() and self._session_event_publisher is not None:
+            self._session_event_publisher.adopt_started_history_tasks(started)
         completion_history = (
-            CompletionHistoryHead(ref=activity_result.history_ref, revision=history.revision)
+            completion_history_head_after(history, activity_result.history_ref)
             if history is not None and activity_result.history_ref is not None
             else None
         )

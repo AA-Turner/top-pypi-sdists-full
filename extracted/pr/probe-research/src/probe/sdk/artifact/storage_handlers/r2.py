@@ -38,8 +38,8 @@ _missing: dict[str, float] = {}
 #: (Base URL, credential) whose direct links this process could not use.
 _no_direct: set[str] = set()
 _missing_lock = threading.Lock()
-#: httpx connect/DNS/TLS failures, matched by name: the outbox never imports httpx.
-_CONNECT_FAILURES = frozenset({"ConnectError", "ConnectTimeout"})
+#: httpx connect/DNS/TLS failures and a proxy refusing the tunnel, matched by name: the outbox never imports httpx.
+_CONNECT_FAILURES = frozenset({"ConnectError", "ConnectTimeout", "ProxyError"})
 
 
 @dataclass(frozen=True)

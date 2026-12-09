@@ -136,6 +136,11 @@ class BlokhusRootSandboxReference(RuntimeModel):
     provider: Literal["blokhus"]
     sandbox_id: str = Field(min_length=1)
     workdir: str = Field(min_length=1)
+    # Blokhus serves a sandbox only to the identity that created it, so a child attaches as this
+    # one. Left out at "deployment", the identity of every root before "auto", for older readers.
+    run_as: Literal["deployment", "auto"] = Field(
+        default="deployment", exclude_if=lambda value: value == "deployment"
+    )
 
 
 def _root_sandbox_provider(value: object) -> str:

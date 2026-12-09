@@ -38,8 +38,9 @@ from ..agents.models import (
     IdleChild,
     RunningChild,
 )
-from ..capabilities.models import SessionMaterialization
+from ..capabilities.models import HookNotice, SessionMaterialization
 from ..capabilities.plugins.mistral_connectors import REQUEST_SIGN_IN_TOOL
+from ..completion.history_metrics import ReconcileOutcome, record_reconcile
 from ..completion.profile import CompletionWarning
 from ..completion.state import CompletionCatalogueSnapshot, CompletionHistoryMode
 from ..errors import HarnessCommandRejectedError, RuntimeCommitError
@@ -52,6 +53,7 @@ from ..genai import (
     derive_span_id,
 )
 from ..logging import get_logger
+from ..model import keep_unknown_fields, without_unknown_fields
 from ..processes import (
     DELIVERED_PROCESS_RECORD_LIMIT,
     ProcessStateUpdate,
@@ -59,6 +61,7 @@ from ..processes import (
     build_abandoned_process_start,
 )
 from .actions.materialization import (
+    HistoryPlanningMode,
     build_pending_action,
     build_pending_actions,
     publish_completion_failure,
@@ -80,6 +83,7 @@ from .events.production import (
     build_plugins_change_checkpoint_event,
     build_relocation_checkpoint_event,
     build_rewind_events,
+    build_session_notice_event,
     project_held_input,
     project_transition,
     publish_usage_change,
@@ -167,8 +171,10 @@ class SessionTransaction:
         # Whether process records get a start time and changes queue the public list event.
         self._report_processes = report_processes
         self._completion_history_mode = CompletionHistoryMode.OFF
-        # Carried pre-restore LLM actions hold pre-restore message revisions, so their results
-        # cannot promote a completion history head after Core resets its revision to 0 on restore.
+        # True while the kept head's revision belongs to the pre-restore Core and must be
+        # reconciled by prefix digest on the first post-restore ModelMessageReplace.
+        self._completion_history_needs_reconcile = False
+        # Carried pre-restore LLM actions cannot promote a completion history head after restore.
         self._pre_restore_llm_action_ids: set[str] = set()
         self._next_core_input_id = 1
         self._ended_turn_times: dict[str, tuple[int, int]] = {}
@@ -331,9 +337,34 @@ class SessionTransaction:
         restored.base_config = base_config
         restored.config = effective_config
         if restored_state is not None:
-            # Core resets its model-context message revision to 0 on restore, so pre-restore
-            # history heads and carried pre-restore LLM action results cannot match later calls.
-            restored.completion_history = None
+            restored_inspection = transaction.inspection
+            saved_config = (
+                checkpoint_config if checkpoint_config is not None else restored_state.config
+            )
+            can_keep_history = effective_config == saved_config
+            head = restored.completion_history
+            if head is not None:
+                drop_outcome: ReconcileOutcome | None = None
+                if not can_keep_history:
+                    drop_outcome = "config_changed"
+                elif head.prefix is None:
+                    drop_outcome = "missing_metadata"
+                if drop_outcome is None:
+                    # Only CompletionHistoryMode.ON persists a head; stage_action_result clears it
+                    # for any other mode.
+                    transaction._completion_history_mode = CompletionHistoryMode.ON
+                    transaction._completion_history_needs_reconcile = True
+                else:
+                    restored.completion_history = None
+                    record_reconcile(drop_outcome)
+                    logger.info(
+                        "Completion history head cleared on restore",
+                        outcome=drop_outcome,
+                        head_message_count=(
+                            head.prefix.message_count if head.prefix is not None else None
+                        ),
+                        restored_message_count=restored_inspection.message_count,
+                    )
             if (
                 restored.pending_command is not None
                 and restored.pending_command.completion_history is not None
@@ -341,6 +372,8 @@ class SessionTransaction:
                 restored.pending_command = restored.pending_command.model_copy(
                     update={"completion_history": None}
                 )
+            if not can_keep_history:
+                _clear_pending_history_plans(restored, restored_inspection)
             transaction._pre_restore_llm_action_ids = {
                 pending.action.action_id
                 for pending in restored.pending_actions
@@ -539,6 +572,8 @@ class SessionTransaction:
         transitions: list[core_protocol.SessionTransition] = []
         settled_core_tools: set[str] = set()
         ended_turn_times: dict[str, tuple[int, int]] = {}
+        # Only applies while a restored head is still set (cleared when a new head promotes).
+        reconcile_history = self._completion_history_needs_reconcile
         try:
             if admitted_turn_id is not None:
                 # A `pre_agent_turn` Hook delays Core's TurnStarted until it resolves: the
@@ -594,6 +629,7 @@ class SessionTransaction:
                         and consumed_action_id not in self._pre_restore_llm_action_ids
                     ):
                         draft.completion_history = pending_command.completion_history
+                        reconcile_history = False
                     draft.pending_command = None
                     session_grant_key = pending_command.session_grant_key
                     if (
@@ -628,11 +664,17 @@ class SessionTransaction:
                     result.transition,
                     time_unix_ms=determinism.time_unix_ms,
                 )
+                if self._completion_history_mode is not CompletionHistoryMode.ON:
+                    history_planning: HistoryPlanningMode = "off"
+                elif reconcile_history and draft.completion_history is not None:
+                    history_planning = "reconcile"
+                else:
+                    history_planning = "active"
                 draft.pending_actions = build_pending_actions(
                     draft,
                     result.transition,
                     time_unix_ms=determinism.time_unix_ms,
-                    plan_history=self._completion_history_mode is CompletionHistoryMode.ON,
+                    history_planning=history_planning,
                 )
                 if consumed_approval is not None and consumed_action_id is not None:
                     draft.pending_actions = _record_tool_approval(
@@ -708,6 +750,7 @@ class SessionTransaction:
         self._has_pending_model_input = has_pending_model_input
         self._ended_turn_times = ended_turn_times
         self._next_core_input_id += applied
+        self._completion_history_needs_reconcile = reconcile_history
         if self._pre_restore_llm_action_ids:
             self._pre_restore_llm_action_ids &= {
                 pending.action.action_id for pending in self._state.pending_actions
@@ -844,6 +887,33 @@ class SessionTransaction:
         if draft != self._state:
             await self._save(draft)
 
+    async def append_hook_notice(
+        self,
+        notice: HookNotice,
+        *,
+        emitted_at: int,
+        turn_id: str | None = None,
+    ) -> bool:
+        """Commit one hook notice as a durable NoticeHistoryEntry.
+
+        Returns True when cancelled during the shielded save so the caller can
+        publish the committed outbox batch before propagating cancellation.
+        """
+
+        self._ensure_open()
+        draft = self._state.copy_for_commit()
+        event = build_session_notice_event(
+            draft,
+            message=notice.message,
+            details=notice.details,
+            annotations=notice.annotations,
+            emitted_at=emitted_at,
+            level=notice.level,
+            turn_id=turn_id,
+        )
+        append_event_batch(draft, [event], emitted_at=emitted_at)
+        return await _save_through_cancellation(self._save(draft))
+
     async def install_capability_materialization(
         self,
         materialization: SessionMaterialization,
@@ -856,6 +926,7 @@ class SessionTransaction:
         replaces_completion_catalogue: bool = False,
         model_change: str | None = None,
         relocation: SessionRelocation | None = None,
+        non_quiescent_action_ids: frozenset[str] = frozenset(),
     ) -> None:
         """Restore the same Core checkpoint under a newly prepared capability catalog.
 
@@ -875,11 +946,22 @@ class SessionTransaction:
             != self._state.base_config.settings.tools.permissions
         ):
             raise ValueError("refresh cannot change permission policy")
+        # The Host builds the configuration without the fields a newer build saved: keep them
+        # (ADR 0050), each from its own saved configuration, on copies, as the Host may share
+        # parts of it with its other Sessions. The Runtime's own refreshes pass a copy of the
+        # saved `base_config`, which carries its fields, so `config` and the capability set the
+        # refresh prepared, which is new, start from none.
+        next_base_config = keep_unknown_fields(
+            base_config.model_copy(deep=True), self._state.base_config, nested=True
+        )
+        written = without_unknown_fields(base_config.model_copy(deep=True))
         # As the open's: the refreshed plugins reach Core with the refreshed capabilities.
-        effective_config = base_config.model_copy(
+        effective_config = keep_unknown_fields(written, self._state.config, nested=True).model_copy(
             update={
-                "capabilities": materialization.core_capabilities,
-                "plugins": [*base_config.plugins, *materialization.core_plugins],
+                "capabilities": without_unknown_fields(
+                    materialization.core_capabilities.model_copy(deep=True)
+                ),
+                "plugins": [*written.plugins, *materialization.core_plugins],
                 "skill_catalog_fingerprint": materialization.skill_catalog_fingerprint,
             }
         )
@@ -892,90 +974,91 @@ class SessionTransaction:
             moved_from_json=_moved_from_context_json(self._state.config),
         )
         try:
-            candidate_checkpoint = candidate_core.checkpoint()
-        except BaseException:
-            candidate_core.close()
-            raise
-        draft = self._state.copy_for_commit()
-        draft.core_checkpoint = candidate_checkpoint
-        draft.base_config = base_config
-        draft.config = effective_config
-        draft.active_capability_revision = materialization.revision
-        draft.next_capability_revision = materialization.revision + 1
-        draft.capability_materializations[materialization.revision] = materialization
-        if materialization.stdio_sources():
-            draft.had_stdio_mcp_source = True
-        if agent_definition is not None:
-            draft.agent_definitions[materialization.revision] = agent_definition
-        if completion_catalogue is not None or replaces_completion_catalogue:
-            draft.completion_catalogue = completion_catalogue
-        # Before the refresh's notices: a warning about the new model follows the change.
-        if relocation is not None:
-            append_event_batch(
-                draft,
-                [
-                    build_relocation_checkpoint_event(
-                        draft, relocation=relocation, emitted_at=emitted_at
-                    )
-                ],
-                emitted_at=emitted_at,
+            draft = self._state.copy_for_commit()
+            draft.base_config = next_base_config
+            draft.config = effective_config
+            draft.active_capability_revision = materialization.revision
+            draft.next_capability_revision = materialization.revision + 1
+            draft.capability_materializations[materialization.revision] = materialization
+            if materialization.stdio_sources():
+                draft.had_stdio_mcp_source = True
+            if agent_definition is not None:
+                draft.agent_definitions[materialization.revision] = agent_definition
+            if completion_catalogue is not None or replaces_completion_catalogue:
+                draft.completion_catalogue = completion_catalogue
+            # Before the refresh's notices: a warning about the new model follows the change.
+            if relocation is not None:
+                append_event_batch(
+                    draft,
+                    [
+                        build_relocation_checkpoint_event(
+                            draft, relocation=relocation, emitted_at=emitted_at
+                        )
+                    ],
+                    emitted_at=emitted_at,
+                )
+            if model_change is not None:
+                append_event_batch(
+                    draft,
+                    [
+                        build_model_change_checkpoint_event(
+                            draft, model=model_change, emitted_at=emitted_at
+                        )
+                    ],
+                    emitted_at=emitted_at,
+                )
+            previous = self._state.capability_materializations.get(
+                self._state.active_capability_revision
             )
-        if model_change is not None:
-            append_event_batch(
-                draft,
-                [
-                    build_model_change_checkpoint_event(
-                        draft, model=model_change, emitted_at=emitted_at
-                    )
-                ],
-                emitted_at=emitted_at,
+            plugins_before = _plugin_versions(previous) if previous is not None else []
+            plugins_after = _plugin_versions(materialization)
+            if previous is not None and plugins_before != plugins_after:
+                append_event_batch(
+                    draft,
+                    [
+                        build_plugins_change_checkpoint_event(
+                            draft, before=plugins_before, after=plugins_after, emitted_at=emitted_at
+                        )
+                    ],
+                    emitted_at=emitted_at,
+                )
+            replace_capability_notices(draft, materialization, emitted_at=emitted_at)
+            append_completion_warning_notices(draft, completion_warnings, emitted_at=emitted_at)
+            warn_when_history_images_are_replaced(draft, candidate_core, emitted_at=emitted_at)
+            candidate_inspection = core_protocol.SessionInspection.model_validate_json(
+                candidate_core.inspect()
             )
-        previous = self._state.capability_materializations.get(
-            self._state.active_capability_revision
-        )
-        plugins_before = _plugin_versions(previous) if previous is not None else []
-        plugins_after = _plugin_versions(materialization)
-        if previous is not None and plugins_before != plugins_after:
-            append_event_batch(
-                draft,
-                [
-                    build_plugins_change_checkpoint_event(
-                        draft, before=plugins_before, after=plugins_after, emitted_at=emitted_at
-                    )
-                ],
-                emitted_at=emitted_at,
+            publish_usage_change(draft, candidate_inspection, emitted_at)
+            # Rebuilding Core under new capabilities can change the system prompt or projections,
+            # so clear stored heads and rebuild carried unstaged LLM requests against the new Core.
+            draft.completion_history = None
+            if (
+                draft.pending_command is not None
+                and draft.pending_command.completion_history is not None
+            ):
+                draft.pending_command = draft.pending_command.model_copy(
+                    update={"completion_history": None}
+                )
+            pre_refresh_llm_action_ids = {
+                pending.action.action_id
+                for pending in self._state.pending_actions
+                if isinstance(pending, PendingLLMAction) and pending.completion_history is not None
+            }
+            _clear_pending_history_plans(
+                draft, candidate_inspection, keep_ids=non_quiescent_action_ids
             )
-        replace_capability_notices(draft, materialization, emitted_at=emitted_at)
-        append_completion_warning_notices(draft, completion_warnings, emitted_at=emitted_at)
-        warn_when_history_images_are_replaced(draft, candidate_core, emitted_at=emitted_at)
-        publish_usage_change(
-            draft,
-            core_protocol.SessionInspection.model_validate_json(candidate_core.inspect()),
-            emitted_at,
-        )
-        # Restoring Core resets its model-context message revision to 0, so a pre-restore
-        # completion history head cannot match later calls.
-        draft.completion_history = None
-        if (
-            draft.pending_command is not None
-            and draft.pending_command.completion_history is not None
-        ):
-            draft.pending_command = draft.pending_command.model_copy(
-                update={"completion_history": None}
+            next_input_id = _rebuild_model_call_requests(
+                draft, candidate_core, time_unix_ms=emitted_at
             )
-        try:
+            draft.core_checkpoint = candidate_core.checkpoint()
             await self._save(draft)
         except BaseException:
             candidate_core.close()
             raise
         previous_core = self._core
         self._core = candidate_core
-        self._next_core_input_id = 1
-        self._pre_restore_llm_action_ids.update(
-            pending.action.action_id
-            for pending in draft.pending_actions
-            if isinstance(pending, PendingLLMAction) and pending.completion_history is not None
-        )
+        self._next_core_input_id = next_input_id
+        self._pre_restore_llm_action_ids.update(pre_refresh_llm_action_ids)
         previous_core.close()
 
     async def rewind_context(self, plan: RewindPlan, *, emitted_at: int) -> bool:
@@ -1033,7 +1116,7 @@ class SessionTransaction:
                 build_rewind_events(
                     draft,
                     from_entry_id=plan.anchor.id,
-                    from_index=plan.anchor.index,
+                    from_index=plan.from_index,
                     removed_turn_ids=plan.removed_turn_ids,
                     preview=plan.kept_preview,
                     inspection=core_protocol.SessionInspection.model_validate_json(
@@ -1043,8 +1126,7 @@ class SessionTransaction:
                 ),
                 emitted_at=emitted_at,
             )
-            # Restoring Core resets its model-context message revision to 0, so a pre-restore
-            # completion history head cannot match later calls.
+            # Rewinding rewrote history, so any pre-rewind completion history head must be cleared.
             draft.completion_history = None
             if (
                 draft.pending_command is not None
@@ -1133,6 +1215,10 @@ class SessionTransaction:
         """Commit completed external work before Core is allowed to consume it."""
 
         draft = self._state.copy_for_commit()
+        mode_left_on = (
+            result.completion_history_mode is not None
+            and result.completion_history_mode is not CompletionHistoryMode.ON
+        )
         draft.pending_command = PendingCoreCommand(
             action_id=result.action_id,
             command=result.command,
@@ -1145,7 +1231,7 @@ class SessionTransaction:
             interruption_cause=result.interruption_cause,
             completion_history=(
                 None
-                if result.action_id in self._pre_restore_llm_action_ids
+                if mode_left_on or result.action_id in self._pre_restore_llm_action_ids
                 else result.completion_history
             ),
         )
@@ -1161,6 +1247,8 @@ class SessionTransaction:
                 report=self._report_processes,
             )
         stage_child_operation_result(draft, result)
+        if mode_left_on:
+            draft.completion_history = None
         await self._save(draft)
         if result.completion_history_mode is not None:
             self._completion_history_mode = result.completion_history_mode
@@ -1498,8 +1586,9 @@ class SessionTransaction:
             state.core_checkpoint,
         )
         self._next_core_input_id = 1
-        # Restoring Core resets its model-context message revision to 0, so a pre-restore
-        # completion history head cannot match later calls even after a failed save rollback.
+        # Rolling back a failed save restores Core from the checkpoint, which restarts Core's
+        # message revisions; clear any completion history head so the next model call starts from a
+        # clean full-list replacement.
         pending_command = (
             state.pending_command.model_copy(update={"completion_history": None})
             if state.pending_command is not None
@@ -2009,6 +2098,35 @@ def moved_checkpoint(
         return core.checkpoint()
     finally:
         core.close()
+
+
+def _clear_pending_history_plans(
+    state: RuntimeSessionState,
+    inspection: core_protocol.SessionInspection,
+    *,
+    keep_ids: frozenset[str] = frozenset(),
+) -> None:
+    """Drop carried completion-history plans and mark rebuildable LLM requests for resync."""
+    staged_action_id = (
+        state.pending_command.action_id if state.pending_command is not None else None
+    )
+    rebuildable_ids = {
+        pending.action_id
+        for pending in inspection.pending_actions
+        if pending.action_id != staged_action_id
+    }
+    cleaned_actions: list[PendingAction] = []
+    for pending in state.pending_actions:
+        if not isinstance(pending, PendingLLMAction) or pending.action.action_id in keep_ids:
+            cleaned_actions.append(pending)
+            continue
+        updates: dict[str, object] = {}
+        if pending.completion_history is not None:
+            updates["completion_history"] = None
+        if pending.action.action_id in rebuildable_ids and pending.completion_request is not None:
+            updates["completion_request"] = None
+        cleaned_actions.append(pending.model_copy(update=updates) if updates else pending)
+    state.pending_actions = cleaned_actions
 
 
 def _rebuild_model_call_requests(

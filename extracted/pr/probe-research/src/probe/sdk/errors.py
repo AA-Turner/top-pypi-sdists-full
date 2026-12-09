@@ -117,6 +117,28 @@ class OfflineRunNotCreated(RosError):
     names the fix."""
 
 
+class WaitsInOutbox(RosError):
+    """A write queued without a send (outbox T9.13): it names a project or experiment whose create waits in this
+    outbox, so it is sent after that create and bound to what it made, never to another row holding the slug; its
+    experiment is unplaced (`~`), which only the drain places; or a version of a dataset it registers or reads is
+    queued here, so it lands after that version (T9.22). Raised by a lookup of such a slug too."""
+
+
+class HeldInDaemonOutbox(RosError):
+    """A jailed daemon child's lookup of a project or experiment whose create waits in the daemon's outbox (review
+    of #6849 R3-2): never looked up live, and a lookup cannot queue, so the command exits 1. A write naming the slug
+    with no lookup queues instead (`errors.WaitsInOutbox`), kept behind that create (review of #6869)."""
+
+
+class CreateRefused(RosError):
+    """A write that names a project or experiment by the slug of a create Probe refused from this outbox, made
+    while Probe did not answer (review of #6849 E2): not queued, since by the slug it would reach whoever holds it.
+    Raised at append, before anything is written."""
+
+    def __init__(self, message: str):
+        super().__init__(message, status=409)
+
+
 class AuthError(RosError):
     """401 - missing / invalid / revoked / expired credential, or membership gone."""
 
@@ -433,6 +455,11 @@ class DocumentNotWritten(RosError):
 
 class ValidationError(RosError):
     """422 - request validation (missing question, caps, malformed cursor, ...)."""
+
+
+class TeamFilesReadOnly(RosError):
+    """A new file, version or move into the workspace or Shared (outside team datasets), refused here before
+    anything is sent or queued: the server's files freeze (C6) refuses every one (`anchors.refuse_team_file_write`)."""
 
 
 class KeyExpired(ValidationError):

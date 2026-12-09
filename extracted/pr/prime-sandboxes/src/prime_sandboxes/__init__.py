@@ -18,9 +18,12 @@ from .exceptions import (
     CommandTimeoutError,
     DownloadTimeoutError,
     ProcessOutputLostError,
+    ReadFileTimeoutError,
     SandboxDiskFullError,
+    SandboxError,
     SandboxFileNotFoundError,
     SandboxFileTooLargeError,
+    SandboxGoneAPIError,
     SandboxImagePullError,
     SandboxNotRunningError,
     SandboxOOMError,
@@ -43,6 +46,7 @@ from .models import (
     BulkDeleteSandboxRequest,
     BulkDeleteSandboxResponse,
     CheckpointDeleteError,
+    CheckpointFailureReason,
     CheckpointLookupError,
     CheckpointStorage,
     CommandResponse,
@@ -79,6 +83,9 @@ from .models import (
     Sandbox,
     SandboxCheckpoint,
     SandboxEgressPolicy,
+    SandboxErrorCode,
+    SandboxErrorContext,
+    SandboxEvent,
     SandboxListResponse,
     SandboxStatus,
     SandboxStatusLookupError,
@@ -88,6 +95,7 @@ from .models import (
     SSHSession,
     StartCommand,
     TeamImageOwner,
+    TerminationReason,
     UpdateImagesRequest,
     UpdateImagesResponse,
     Volume,
@@ -99,7 +107,7 @@ from .models import (
 from .process import AsyncSandboxProcess
 from .sandbox import AsyncSandboxClient, SandboxClient
 
-__version__ = "0.5.21"
+__version__ = "0.5.22"
 
 # Deprecated alias for backward compatibility
 TimeoutError = APITimeoutError
@@ -123,7 +131,12 @@ __all__ = [
     "SandboxCheckpoint",
     "CheckpointStorage",
     "SandboxEgressPolicy",
+    "SandboxErrorCode",
+    "CheckpointFailureReason",
+    "SandboxErrorContext",
+    "SandboxEvent",
     "SandboxStatus",
+    "TerminationReason",
     "SandboxListResponse",
     "CreateSandboxRequest",
     "StartCommand",
@@ -185,6 +198,7 @@ __all__ = [
     "BatchStatusUnsupportedError",
     "UnauthorizedError",
     "PaymentRequiredError",
+    "SandboxError",
     "SandboxDiskFullError",
     "SandboxFileNotFoundError",
     "SandboxFileTooLargeError",
@@ -194,9 +208,11 @@ __all__ = [
     "SandboxTimeoutError",
     "SandboxImagePullError",
     "SandboxNotRunningError",
+    "SandboxGoneAPIError",
     "CommandTimeoutError",
     "UploadTimeoutError",
     "DownloadTimeoutError",
+    "ReadFileTimeoutError",
     "ProcessOutputLostError",
     "VolumeSyncFailedError",
     "VolumeSyncSupersededError",

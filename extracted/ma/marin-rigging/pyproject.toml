@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "marin-rigging"
-version = "0.2.437.dev47881034697"
+version = "0.2.448.dev48357010101"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     # Imported directly by rigging.filesystem.s3_compat, which subclasses
@@ -37,6 +37,7 @@ dependencies = [
 
 [project.scripts]
 fsutil = "rigging.fsutil.cli:main"
+marin-cw-creds = "rigging.cw_oidc:main"
 
 [project.optional-dependencies]
 # Interactive desktop-OAuth login for IAP (run_iap_desktop_login). Only the

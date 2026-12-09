@@ -96,25 +96,28 @@ _STORY_NEW = {"writes": "writes", "signed_in_only": True}   # every new stories 
 
 REGISTRY: tuple[RegisteredCommand, ...] = (
     _command("references", "search", STAFF, "reference_search", "Find References by the words in their title, authors, address, summary or captured text, best first. Every word must appear; each hit says whether it matched in the title or the text. By default human star ratings, the Cyclotron's predicted accept probability and freshness count together; sort picks one order. Each hit carries lineageId, id (the expectedCurrentVersionId for references approve, references reject and references set-rating), updatedAt (the expectedRevision), starRating, status, sourceUri, title and the prediction. Served from the site's search document.", {"query": STRING}, REFERENCE_DISCOVERY),
-    _command("references", "show", STAFF, "reference_get", "Read a current Reference: lineageId, id (the expectedCurrentVersionId for references approve, references reject and references set-rating), updatedAt (also revision: the expectedRevision), starRating, curationStatus, sourceUri, title and the Cyclotron prediction (predictedAcceptProbability, predictionDecidedAt).", LINEAGE),
-    _command("references", "concept-search", STAFF, "concept_search", "Find concepts matching a phrase, or list them all.", {}, {"query": STRING, "list": {"type": "boolean"}, **PAGE}),
-    _command("references", "concept-get", STAFF, "concept_get", "Read a concept.", {"id": STRING}),
+    _command("references", "show", STAFF, "reference_get", "Read a current Reference: lineageId, id (the expectedCurrentVersionId for references approve, references reject and references set-rating), updatedAt (also revision: the expectedRevision), starRating, curationStatus, section ({id, title} or null), sourceUri, title, the Cyclotron prediction (predictedAcceptProbability, predictionDecidedAt) and intake (capture, prediction and whether they continue).", LINEAGE),
+    _command("knowledge", "concepts-search", STAFF, "knowledge_concept_search", "Find concepts matching a phrase, or list them all.", {}, {"query": STRING, "list": {"type": "boolean"}, **PAGE}),
+    _command("knowledge", "concepts-show", STAFF, "knowledge_concept_show", "Read a concept.", {"id": STRING}),
     _command("stories", "search", STAFF, "story_search", "Find Stories by the words in their title, headline, dek, subtitle, blurb, address or text, best first. Every word must appear; each hit says whether it matched in the title or the text. By default human star ratings and freshness count together; sort picks one order. Spiked and retired Stories are left out unless includeArchived is true. Translations are left out unless language names their language (for example es-419) or is all. Served from the site's search document.", {"query": STRING}, STORY_DISCOVERY),
     _command("stories", "show", STAFF, "story_get", "Read the current version of a Story with its editorial metadata, linked References and Concepts. Pass version to read one saved version's text instead.", LINEAGE, {"version": {"type": "integer", "minimum": 1}, "bucket": {"type": "string", "enum": ["day", "week", "none"]}}),
-    _command("stories", "versions", STAFF, "story_versions", "List a Story's saved versions: who saved each, when, why and where it stood, without the text (read a version's text with stories show and --version).", LINEAGE),
-    _command("stories", "evidence", STAFF, "story_evidence", "Read the evidence linked to a Story.", LINEAGE, PAGE),
-    _command("stories", "next", STAFF, "story_next", "Read where a Story stands in the procedure and the next step, briefly. Pass verbose for each step's role and status.", LINEAGE, {"verbose": {"type": "boolean"}}),
+    _command("stories", "list-versions", STAFF, "story_list_versions", "List a Story's saved versions: who saved each, when, why and where it stood, without the text (read a version's text with stories show and --version).", LINEAGE),
+    _command("stories", "list-evidence", STAFF, "story_list_evidence", "Read the evidence linked to a Story.", LINEAGE, PAGE),
+    _command("stories", "next-steps", STAFF, "story_next_steps", "Read where a Story stands in the procedure and the next step, briefly. Pass verbose for each step's role and status.", LINEAGE, {"verbose": {"type": "boolean"}}),
     # PPY-50ce3b: the Story is optional here and required of anyone who is not an operator (the handler says so); queue, status, type and section narrow one Story's list.
     _command("assignments", "list", STAFF, "assignments_list", "List Assignments.", {}, {"storyLineageId": STRING, "queue": STRING, "status": STRING, "type": STRING, "section": STRING, **PAGE},
              operator_extra={"backend": STRING}),
     _command("assignments", "show", STAFF, "assignment_get", "Read an Assignment.", {"id": STRING}, cli_flag_aliases={"id": "assignment"}),
-    _command("stories", "save-draft", STAFF, "story_save_draft", "Save a new immutable Story draft.",
+    _command("stories", "save-revision", STAFF, "story_save_revision", "Save a new immutable Story draft.",
              {**VERSION, "body": STRING, "reason": STRING}, {"frontMatter": {"type": "string"}}, writes="writes"),
-    _command("references", "decide", STAFF, "reference_decide", "Accept or reject a Reference.",
+    _command("references", "approve", STAFF, "reference_approve", "Accept a Reference.",
              {**REVISION, "decision": {"type": "string", "enum": ["accept", "reject"]}},
              {"note": STRING, "reasonCode": {"type": "string", "enum": sorted(REFERENCE_REJECTION_REASON_CODES)}}, writes="writes"),
-    _command("references", "set-stars", STAFF, "reference_star", "Rate a Reference with stars.", {**REVISION, "stars": STARS}, writes="writes"),
-    _command("stories", "set-stars", STAFF, "story_star", "Rate a Story with stars.", {**REVISION, "stars": STARS}, {"dryRun": {"type": "boolean"}, "agentLabel": STRING},
+    _command("references", "reject", STAFF, "reference_reject", "Reject a Reference.",
+             {**REVISION, "decision": {"type": "string", "enum": ["accept", "reject"]}},
+             {"note": STRING, "reasonCode": {"type": "string", "enum": sorted(REFERENCE_REJECTION_REASON_CODES)}}, writes="writes"),
+    _command("references", "set-rating", STAFF, "reference_set_rating", "Rate a Reference with stars.", {**REVISION, "stars": STARS}, writes="writes"),
+    _command("stories", "set-rating", STAFF, "story_set_rating", "Rate a Story with stars.", {**REVISION, "stars": STARS}, {"dryRun": {"type": "boolean"}, "agentLabel": STRING},
              writes="writes"),
     # PPY-50ce3b: the subject is optional here and required of anyone who is not an operator, except for publish approvals (the handler says so); kind narrows by what raised the review.
     _command("reviews", "list", STAFF, "reviews_list", "List review requests.", {},
@@ -128,7 +131,7 @@ REGISTRY: tuple[RegisteredCommand, ...] = (
     # --- CLI front end (PPY-6326a5 slice): reached by their words ---
     _command("sites", "list", STAFF, "sites_list", "List the sites you can work on, with your role on each."),
     _command("today", "show", STAFF, "today", "What needs a person today, what the agents did and what it cost.", {},
-             {"day": STRING, "timeZone": STRING, "runs": {"type": "boolean"}}),
+             {"day": STRING, "timeZone": STRING, "runs": {"type": "boolean"}, "attentionLimit": {"type": "integer", "minimum": 1, "maximum": 200}, "attentionNextToken": STRING}),
     # --- stories group (PPY-617c64, PPY-802c06): grammar-only commands; the others of the group keep their names ---
     _command("stories", "create", STAFF, "story_create", "Create a Story.", {"title": STRING}, {"type": STRING, "section": STRING, "stage": STAGE3, "summary": STRING, "reference": STRING, "withAssignment": {"type": "boolean"}}, **_STORY_NEW),
     _command("stories", "update", STAFF, "story_update", "Change a Story's title, subtitle, blurb, slug, section or type in a new version.", REVISION,
@@ -150,7 +153,10 @@ REGISTRY: tuple[RegisteredCommand, ...] = (
     _command("stories", "unlink-story", STAFF, "story_unlink_story", "Take a see-also link between two Stories back.", {**LINEAGE, "to": STRING}, **_STORY_NEW),
     _command("stories", "schedule-publish", STAFF, "story_schedule_publish", "Schedule a Story's version to publish at a time.", {**VERSION, "at": STRING}, **_STORY_NEW),
     _command("stories", "cancel-schedule", STAFF, "story_cancel_schedule", "Remove a Story's schedule.", LINEAGE, **_STORY_NEW),
-    _command("stories", "publish", STAFF, "story_publish", "Publish a Story's current version (a person must have approved it).", VERSION, **_STORY_NEW),
+    _command("stories", "publish", STAFF, "story_publish", "Publish a Story's current version under the site's approval rules.", VERSION,
+             {"publicCorrection": STRING, "publicEvidenceUrl": STRING, "publicEvidenceLabel": STRING}, **_STORY_NEW),
+    _command("stories", "suppress-history", STAFF, "story_suppress_history", "Withhold all snapshots preceding a dated correction.",
+             {**LINEAGE, "correctionId": STRING}, {"assetSha256": STRING}, **_STORY_NEW),
     _command("stories", "unpublish", STAFF, "story_unpublish", "Take a published Story's page down.", {**VERSION, "reason": REASON}, **_STORY_NEW),
     _command("stories", "refresh-page", STAFF, "story_refresh_page", "Make a Story's page show its latest text now.", LINEAGE, {"confirm": {"type": "boolean"}}, **_STORY_NEW),
     _command("stories", "spike", STAFF, "story_spike", "Spike a Story that is not published.", {**REVISION, "reason": REASON}, **_STORY_NEW),
@@ -175,8 +181,8 @@ REGISTRY: tuple[RegisteredCommand, ...] = (
              {"offset": {"type": "integer", "minimum": 0}, "length": {"type": "integer", "minimum": 1, "maximum": 50000}}),
     _command("references", "add", STAFF, "reference_add", "Add a source by its address; it is approved at once.",
              {"url": {**STRING, "maxLength": 4096}, "title": {**STRING, "maxLength": 1000}, "rationale": {**STRING, "maxLength": 4000}},
-             {"rating": STARS}, writes="writes"),
-    _command("references", "clear-stars", STAFF, "reference_clear_stars", "Clear a Reference's star rating.", REVISION, writes="writes"),
+             {"stars": STARS, "section": STRING}, writes="writes"),
+    _command("references", "clear-rating", STAFF, "reference_clear_rating", "Clear a Reference's star rating.", REVISION, writes="writes"),
     _command("references", "set-section", STAFF, "reference_set_section", "Set or clear an accepted Reference's section.", REVISION,
              {"section": STRING, "clear": {"type": "boolean"}}, writes="writes"),
     _command("references", "link-concept", STAFF, "reference_link_concept", "Tag a Reference with an accepted Concept.",
@@ -334,6 +340,17 @@ class Verb:
     # True: the verb runs before the checkout root guard and before any --site check (login, logout, whoami, doctor and links always did).
     before_site_checks: bool = False
     # --- end operator and session groups ---
+    # An operator verb that can also run entirely on this machine: given this flag (and none of ``cloud_with``), it reads and writes only local files, so it needs no
+    # AWS credentials (system pages project --from-dir DIR --out DIR).
+    local_with: str = ""
+    cloud_with: tuple[str, ...] = ()
+
+    def runs_locally(self, argv) -> bool:
+        """True when this run touches nothing but local files: a local verb, or ``local_with`` given without any of ``cloud_with``."""
+        if self.local:
+            return True
+        flags = {str(word).split("=", 1)[0] for word in (argv or ()) if str(word).startswith("--")}
+        return bool(self.local_with) and self.local_with in flags and not flags & set(self.cloud_with)
 
     @property
     def path(self) -> tuple[str, ...]:

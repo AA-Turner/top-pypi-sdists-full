@@ -37,8 +37,7 @@ def _get_response_headers(model: BaseModel) -> httpx.Headers:
 
 
 # Model types. "s3-pro-free" is the free tier of S3 Pro (fair-use limits).
-# "s2.1-pro-free" is its earlier name: the API still accepts it and serves it
-# with s3-pro-free.
+# It replaces "s2.1-pro-free": send "s3-pro-free" instead.
 Model = Literal[
     "s1", "s2-pro", "s2.1-pro", "s2.1-pro-free", "drama-3", "s3-pro", "s3-pro-free"
 ]
@@ -155,7 +154,7 @@ AudioFormat = Literal["wav", "pcm", "mp3", "opus"]
 Visibility = Literal["public", "unlist", "private"]
 
 # Training mode types
-TrainMode = Literal["fast"]
+TrainMode = Literal["fast", "full"]
 
 # Model state types
 ModelState = Literal["created", "training", "trained", "failed"]

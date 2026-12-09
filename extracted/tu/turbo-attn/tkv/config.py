@@ -667,6 +667,7 @@ class TkvFlags:
     verify_mma: str = "1"
     mma_precision: str = "fast"
     verify_mma_max_k: int | None = None
+    mixed_verify_split: str = "on"
     verify_route: str = "auto"
     mma_layout_strict: bool = True
     verify_tile_strict: bool = True

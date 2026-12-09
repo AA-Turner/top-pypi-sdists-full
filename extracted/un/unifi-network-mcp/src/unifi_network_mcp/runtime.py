@@ -28,7 +28,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from unifi_core.auth import UniFiAuth
 from unifi_core.operation_gate import GateKey, GateSettings, OperationGate, gate_registry
 from unifi_core.tls import server_ssl_setting
-from unifi_mcp_shared.bootstrap import credential_cut_hint, resolve_env
+from unifi_mcp_shared.bootstrap import credential_cut_hint, parse_verify_ssl, resolve_env
 from unifi_mcp_shared.metadata import PROJECT_WEBSITE_URL, configure_mcp_server_metadata
 from unifi_mcp_shared.response_policy import resolve_mcp_content_mode, should_redact_response_sensitive_fields
 from unifi_mcp_shared.server import UniFiMCPServer, resolve_allowed_hosts
@@ -56,6 +56,7 @@ from unifi_core.network.managers.event_manager import EventManager
 from unifi_core.network.managers.firewall_manager import FirewallManager
 from unifi_core.network.managers.gateway_settings_manager import GatewaySettingsManager
 from unifi_core.network.managers.hotspot_manager import HotspotManager
+from unifi_core.network.managers.matter_manager import MatterManager
 from unifi_core.network.managers.nat_manager import NatManager
 from unifi_core.network.managers.network_manager import NetworkManager
 from unifi_core.network.managers.oon_manager import OonManager
@@ -169,7 +170,9 @@ def _ssl_fingerprint(cfg: Any, key: str = "ssl_fingerprint") -> str | None:
 @lru_cache
 def get_connection_manager() -> ConnectionManager:
     cfg = _unifi_settings()
-    verify_ssl = str(cfg.verify_ssl).lower() in ("true", "1", "yes")
+    verify_ssl = parse_verify_ssl(
+        str(cfg.verify_ssl or False), key_name="unifi.verify_ssl in the config file", logger=logger
+    )
     fingerprint = _ssl_fingerprint(cfg)
     server_ssl_setting(logger, verify_ssl, fingerprint, product="Network", env_prefix="NETWORK")
     return ConnectionManager(
@@ -292,6 +295,11 @@ def get_hotspot_manager() -> HotspotManager:
 
 
 @lru_cache
+def get_matter_manager() -> MatterManager:
+    return MatterManager(get_connection_manager())
+
+
+@lru_cache
 def get_usergroup_manager() -> UsergroupManager:
     return UsergroupManager(get_connection_manager())
 
@@ -397,6 +405,7 @@ firewall_manager = get_firewall_manager()
 gateway_settings_manager = get_gateway_settings_manager()
 event_manager = get_event_manager()
 hotspot_manager = get_hotspot_manager()
+matter_manager = get_matter_manager()
 usergroup_manager = get_usergroup_manager()
 routing_manager = get_routing_manager()
 nat_manager = get_nat_manager()

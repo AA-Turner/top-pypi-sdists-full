@@ -24,6 +24,7 @@ Usage::
         ListResourcesPaginator,
         ListServiceEventsPaginator,
         ListServiceFunctionsPaginator,
+        ListServiceScoreEventsPaginator,
         ListServiceTopologyEdgesPaginator,
         ListServicesPaginator,
         ListSystemEventsPaginator,
@@ -54,6 +55,7 @@ Usage::
     list_resources_paginator: ListResourcesPaginator = client.get_paginator("list_resources")
     list_service_events_paginator: ListServiceEventsPaginator = client.get_paginator("list_service_events")
     list_service_functions_paginator: ListServiceFunctionsPaginator = client.get_paginator("list_service_functions")
+    list_service_score_events_paginator: ListServiceScoreEventsPaginator = client.get_paginator("list_service_score_events")
     list_service_topology_edges_paginator: ListServiceTopologyEdgesPaginator = client.get_paginator("list_service_topology_edges")
     list_services_paginator: ListServicesPaginator = client.get_paginator("list_services")
     list_system_events_paginator: ListSystemEventsPaginator = client.get_paginator("list_system_events")
@@ -102,6 +104,8 @@ from .type_defs import (
     ListServiceEventsResponseTypeDef,
     ListServiceFunctionsRequestPaginateTypeDef,
     ListServiceFunctionsResponseTypeDef,
+    ListServiceScoreEventsRequestPaginateTypeDef,
+    ListServiceScoreEventsResponseTypeDef,
     ListServicesRequestPaginateTypeDef,
     ListServicesResponseTypeDef,
     ListServiceTopologyEdgesRequestPaginateTypeDef,
@@ -148,6 +152,7 @@ __all__ = (
     "ListResourcesPaginator",
     "ListServiceEventsPaginator",
     "ListServiceFunctionsPaginator",
+    "ListServiceScoreEventsPaginator",
     "ListServiceTopologyEdgesPaginator",
     "ListServicesPaginator",
     "ListSystemEventsPaginator",
@@ -379,6 +384,24 @@ class ListServiceFunctionsPaginator(_ListServiceFunctionsPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/paginator/ListServiceFunctions.html#ResilienceHubV2.Paginator.ListServiceFunctions.paginate)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/paginators/#listservicefunctionspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListServiceScoreEventsPaginatorBase = Paginator[ListServiceScoreEventsResponseTypeDef]
+else:
+    _ListServiceScoreEventsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListServiceScoreEventsPaginator(_ListServiceScoreEventsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/paginator/ListServiceScoreEvents.html#ResilienceHubV2.Paginator.ListServiceScoreEvents)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/paginators/#listservicescoreeventspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListServiceScoreEventsRequestPaginateTypeDef]
+    ) -> PageIterator[ListServiceScoreEventsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/paginator/ListServiceScoreEvents.html#ResilienceHubV2.Paginator.ListServiceScoreEvents.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/paginators/#listservicescoreeventspaginator)
         """
 
 if TYPE_CHECKING:

@@ -123,10 +123,23 @@ class MonetaryPolicy:
             if not callable(getattr(self.ledger, method, None)):
                 raise TypeError("ledger must implement the complete SpendLedger contract")
 
+    def spent(self, now: datetime) -> bool:
+        """Read-only: the allocation cannot cover one more turn (what `reserve` would refuse as `allocation_spent`).
+        A ledger without `is_spent` reads as not spent: the send-time refusal stays the authority."""
+        check = getattr(self.ledger, "is_spent", None)
+        return bool(check(self.config.allocation_id, self.config.ceiling_micro_usd, now=now)) if callable(check) else False
+
     def request(self, actor: Any, thread: Any, turn: Any) -> SpendRequest:
-        model_label = getattr(getattr(actor, "_meta", None), "label_lower", "actor")
-        owner_id = f"{model_label}:{actor.pk}"
-        tenant_id = self.tenant_for(actor, thread) if self.tenant_for is not None else owner_id
+        visitor = getattr(thread, "visitor", "") if actor is None else ""
+        if actor is None and not visitor:
+            raise SpendDenied("invalid_identity")
+        if visitor:
+            # A visitor's turn: the thread's visitor key (an HMAC, never the token) is its owner and its private tenant.
+            owner_id = tenant_id = f"visitor:{visitor}"
+        else:
+            model_label = getattr(getattr(actor, "_meta", None), "label_lower", "actor")
+            owner_id = f"{model_label}:{actor.pk}"
+            tenant_id = self.tenant_for(actor, thread) if self.tenant_for is not None else owner_id
         return SpendRequest(
             identity=SpendIdentity(
                 allocation_id=self.config.allocation_id,

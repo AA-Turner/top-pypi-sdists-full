@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pyDEXPI
-Version: 2.1.0
+Version: 2.2.0
 Summary: Engineering toolkit for loading, analysing, validating, visualising and exporting DEXPI models, with Python, CLI, and MCP interfaces.
 Project-URL: Homepage, https://www.pi-research.org/
 Project-URL: Documentation, https://www.pydexpi.org/
@@ -31,7 +31,8 @@ Requires-Dist: pre-commit>=4.6.0; extra == 'dev'
 Requires-Dist: pytest-cov>=7.1.0; extra == 'dev'
 Requires-Dist: pytest-xdist>=3.8.0; extra == 'dev'
 Requires-Dist: pytest>=9.0.3; extra == 'dev'
-Requires-Dist: ruff==0.17.3; extra == 'dev'
+Requires-Dist: pyyaml>=6.0.2; extra == 'dev'
+Requires-Dist: ruff==0.17.6; extra == 'dev'
 Requires-Dist: types-networkx>=3.6.1; extra == 'dev'
 Provides-Extra: docs
 Requires-Dist: mkdocs-material>=9.7.6; extra == 'docs'
@@ -44,7 +45,7 @@ Requires-Dist: svglib>=1.6.0; extra == 'export'
 Provides-Extra: lint
 Requires-Dist: mypy>=2.3.0; extra == 'lint'
 Requires-Dist: pre-commit>=4.6.0; extra == 'lint'
-Requires-Dist: ruff==0.17.3; extra == 'lint'
+Requires-Dist: ruff==0.17.6; extra == 'lint'
 Requires-Dist: types-networkx>=3.6.1; extra == 'lint'
 Provides-Extra: mcp
 Requires-Dist: mcp<3,>=2.3; extra == 'mcp'
@@ -55,6 +56,9 @@ Provides-Extra: png
 Requires-Dist: resvg>=0.2.0; extra == 'png'
 Provides-Extra: test
 Requires-Dist: pytest>=9.0.3; extra == 'test'
+Requires-Dist: pyyaml>=6.0.2; extra == 'test'
+Provides-Extra: yaml
+Requires-Dist: pyyaml>=6.0.2; extra == 'yaml'
 Description-Content-Type: text/markdown
 
 <!-- omit from toc -->

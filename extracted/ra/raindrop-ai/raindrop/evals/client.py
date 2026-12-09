@@ -5,13 +5,45 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from typing import Any
+from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 import httpx
 
 DEFAULT_QUERY_URL = "https://query.raindrop.ai"
 DEFAULT_REPLAY_INGEST_URL = "https://backend.raindrop.ai/api/replays/ingest/"
+
+
+# CI marker, commit variable, then branch variables in order of preference. On a GitHub
+# pull request GITHUB_REF_NAME is "<number>/merge"; GITHUB_HEAD_REF names the branch.
+# Only a pull_request job builds that head: pull_request_target runs the base branch with
+# the repository's secrets, and the head name is whatever the pull request's author chose.
+CI_GIT_SOURCES = (
+    ("GITHUB_ACTIONS", "GITHUB_SHA", ("GITHUB_HEAD_REF", "GITHUB_REF_NAME")),
+    ("GITLAB_CI", "CI_COMMIT_SHA", ("CI_COMMIT_REF_NAME",)),
+    ("CIRCLECI", "CIRCLE_SHA1", ("CIRCLE_BRANCH",)),
+)
+
+
+def ci_git(environ: Mapping[str, str]) -> tuple[str | None, str | None]:
+    """The commit and branch a CI job builds, or None for each it does not name."""
+    for marker, sha_key, branch_keys in CI_GIT_SOURCES:
+        if environ.get(marker, "").strip().lower() in ("", "0", "false", "no", "off"):
+            continue
+        branch = next(
+            (
+                environ[key].strip()
+                for key in branch_keys
+                if environ.get(key, "").strip()
+                and (
+                    key != "GITHUB_HEAD_REF"
+                    or environ.get("GITHUB_EVENT_NAME") == "pull_request"
+                )
+            ),
+            None,
+        )
+        return environ.get(sha_key, "").strip() or None, branch
+    return None, None
 
 
 class EvalAPIError(RuntimeError):
@@ -62,6 +94,10 @@ class EvalClient:
         from raindrop.app_git import prepare_app_git
 
         self.app_git_snapshot, self.app_git_plan, _ = prepare_app_git(app_git)
+        self.ci_git = ci_git(os.environ) if app_git is not False else (None, None)
+        self.source_selected = (
+            self.app_git_plan is not None and self.app_git_plan.selected_source_directory
+        )
         self.api_key = api_key or os.getenv("RAINDROP_QUERY_API_KEY", "")
         if not self.api_key.strip():
             raise ValueError(
@@ -86,11 +122,30 @@ class EvalClient:
                 self.app_git_snapshot = discovered
             self.app_git_plan = None
         fields = self.app_git_snapshot.properties
+        explicit = set(fields) - self.app_git_snapshot.inferred_keys
         sha = fields.get("raindrop.app.commit_sha")
+        dirty = fields.get("raindrop.app.commit_dirty")
+        branch = fields.get("raindrop.app.branch")
+        # A run's branch is what a later run's baseline finds it by, so the CI job's own
+        # commit and branch fill whatever RAINDROP_COMMIT_SHA / RAINDROP_BRANCH leave out.
+        ci_sha, ci_branch = self.ci_git
+        # A selected source directory names the application's checkout, so its commit stands.
+        # The job's branch describes it only when the job names that same commit; otherwise
+        # the checkout may be another repository's, and no branch is safer than a wrong one.
+        if self.source_selected:
+            if ci_sha != sha or branch:
+                ci_branch = None
+            ci_sha = None
+        if ci_sha and "raindrop.app.commit_sha" not in explicit and ci_sha != sha:
+            sha = ci_sha
+            if "raindrop.app.commit_dirty" not in explicit:
+                dirty = None
+        if ci_branch and "raindrop.app.branch" not in explicit:
+            branch = ci_branch
         return {
             "commit_sha": sha,
-            "commit_dirty": fields.get("raindrop.app.commit_dirty") if sha else None,
-            "commit_branch": fields.get("raindrop.app.branch"),
+            "commit_dirty": dirty if sha else None,
+            "commit_branch": branch,
         }
 
     async def request(

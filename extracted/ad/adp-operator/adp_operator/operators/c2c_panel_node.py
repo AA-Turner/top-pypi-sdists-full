@@ -604,6 +604,11 @@ class C2CPanelNode(PermanentOperator):
                         instance_id, member.get("operator_name")
                     )) or {}
                 ).get("member_removed")
+                or float(peer.get("announced_at") or 0) >= float((
+                    self.generation_states.get((
+                        instance_id, member.get("operator_name")
+                    )) or {}
+                ).get("observed_at") or 0)
             ]
             known_operators = {
                 member.get("operator_name") for member in members
@@ -623,7 +628,11 @@ class C2CPanelNode(PermanentOperator):
                     instance_id,
                     member.get("operator_name"),
                 ))
-                if state is None:
+                if state is None or (
+                    member.get("business") is not None
+                    and float(peer.get("announced_at") or 0)
+                    >= float(state.get("observed_at") or 0)
+                ):
                     continue
                 business = state.get("business") or {
                     "current": None,

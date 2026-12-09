@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from ._tbl_data import Agnostic, _get_cell, _set_cells, is_na
+from ._text import _latex_escape, process_string
 
 if TYPE_CHECKING:
     from ._gt_data import Body, GTData
@@ -228,6 +229,34 @@ def _resolve_conditional_sections(text: str) -> str:
     return text
 
 
+def _escape_merge_pattern_latex(pattern: str) -> str:
+    """Escape the literal parts of a merge pattern for LaTeX.
+
+    The `{n}` placeholders and the `<<`/`>>` markers of conditional sections are left untouched.
+    The markers are found as `_resolve_conditional_sections()` finds them (the last `<<`, then the
+    first `>>` after it), so a `<` or `>` that isn't part of one (as in `"{0} >> {1}"`, or the first
+    `<` of `<<<`) is escaped like any other text.
+    """
+    # Mark each section's `<<` and `>>` with characters a pattern doesn't have, so they're kept
+    text = pattern
+    while True:
+        open_idx = text.rfind("<<")
+        close_idx = text.find(">>", open_idx) if open_idx != -1 else -1
+        if close_idx == -1:
+            break
+        text = (
+            text[:open_idx]
+            + "\x00\x00"
+            + text[open_idx + 2 : close_idx]
+            + "\x01\x01"
+            + text[close_idx + 2 :]
+        )
+
+    escaped = process_string(text, r"(\{\d+\}|\x00|\x01)", _latex_escape)
+
+    return escaped.replace("\x00", "<").replace("\x01", ">")
+
+
 def merge_pattern(pattern: str, *values: Any) -> str:
     """Merge values into a pattern string.
 
@@ -333,7 +362,16 @@ def _apply_single_col_merge(
     if col_merge.type == "merge":
         col_merge.validate_pattern()
 
+        # The literal parts of the pattern are plain text, so special characters in them are
+        # escaped for LaTeX (the `{n}` placeholders and `<<`/`>>` markers are left as is)
+        if context == "latex":
+            col_merge = replace(col_merge, pattern=_escape_merge_pattern_latex(col_merge.pattern))
+
     target_column = col_merge.vars[0]
+
+    # The separator is plain text, so special characters in it are escaped for LaTeX (as is done
+    # for the literal parts of a formatter's `pattern=`)
+    sep = _latex_escape(col_merge.sep) if context == "latex" else col_merge.sep
 
     # The merged values, set in one go once every row is merged (each row only reads its own cells)
     merged_values: dict[int, str] = {}
@@ -364,11 +402,9 @@ def _apply_single_col_merge(
         if col_merge.type == "merge":
             merged_value = col_merge.merge(*values)
         elif col_merge.type == "merge_uncert":
-            merged_value = _merge_uncert(
-                values, col_merge.sep, context, tbl_data, col_merge.vars, row_idx
-            )
+            merged_value = _merge_uncert(values, sep, context, tbl_data, col_merge.vars, row_idx)
         elif col_merge.type == "merge_range":
-            merged_value = _merge_range(values, col_merge.sep)
+            merged_value = _merge_range(values, sep)
         else:  # "merge_n_pct"
             merged_value = _merge_n_pct(values, tbl_data, col_merge.vars, row_idx)
 

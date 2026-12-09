@@ -118,6 +118,7 @@ class MTPFusedAttend:
         tokens_per_seq,
         *,
         lse_out: torch.Tensor | None = None,
+        fuse_oscar_output: bool = True,
     ) -> bool:
         """Run the MTP fused decode kernel and write into ``out_3d``.
 
@@ -224,7 +225,7 @@ class MTPFusedAttend:
             if core._rotation_state is None:
                 core._build_rotation_state(q_4d.device)
             oscar_q = core._rotation_state.oscar_q_matrix(q_4d.dtype)
-            if not core._o_proj_folded:
+            if fuse_oscar_output and not core._o_proj_folded:
                 oscar_out = core._rotation_state.oscar_output_matrix(q_4d.dtype)
 
         # Strict dispatch: split-K MTP for tokens_per_seq in

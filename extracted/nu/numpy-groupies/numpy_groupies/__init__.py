@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, cast
 from numpy_groupies import npg_purepy
 from numpy_groupies.cache import purge_cache
 from numpy_groupies.functions import bind_functions
+from numpy_groupies.gathering import bind_uaggregate
 from numpy_groupies.registry import function_names
 
 if TYPE_CHECKING:
@@ -37,6 +38,8 @@ if TYPE_CHECKING:
 
     import numpy.typing as npt
 
+    from numpy_groupies.grouping import GroupBy
+    from numpy_groupies.npg_numpy.labeling import Factorization
     from numpy_groupies.registry import FuncName
     from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 
@@ -85,15 +88,35 @@ if TYPE_CHECKING:
     # python (without numpy) into a list
     def unpack(group_idx: npt.NDArray[np.integer], ret: AResult | list[Any]) -> AResult | list[Any]: ...
 
+    class ToLabels(Protocol):
+        """The labelling of the values into the group labels the aggregations take.
+
+        The signature of the public ``to_labels`` (bound to the best
+        implementation at import time).
+        """
+
+        def __call__(self, values: npt.ArrayLike, *, sort: bool = False) -> Factorization: ...
+
     # tools needing a package the caller may not have: None where absent
     unpack_into: Callable[[npt.NDArray[np.integer], AResult, AResult], AResult] | None
     step_count: Callable[[npt.NDArray[np.integer]], int] | None
     step_indices: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     multi_arange: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
+    label_contiguous: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
+    relabel_dense: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
+    relabel_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
+    to_labels: ToLabels | None
+    factorize: ToLabels | None
+    to_labels_np: ToLabels | None
+    to_labels_nb: ToLabels | None
+    # the names the functions of the group indices had before
     label_contiguous_1d: Callable[[npt.NDArray[np.number]], npt.NDArray[np.intp]] | None
     relabel_groups_unique: Callable[[npt.NDArray[np.integer]], npt.NDArray[np.intp]] | None
     relabel_groups_masked: Callable[[npt.NDArray[np.integer], npt.NDArray[np.bool_]], npt.NDArray[np.intp]] | None
+    combine_labels: Callable[[Sequence[npt.ArrayLike]], npt.NDArray[np.int64]] | None
+    label_periods: Callable[..., Factorization] | None
     default_fill_value: Callable[..., AFillValue] | None
+    groupby: Callable[..., GroupBy[Any]] | None
 
 
 # ---------------------------------------------------------------------------
@@ -126,10 +149,22 @@ except ImportError:
     npg_numpy = None
     aggregate_np = None
     aggregate_numpy = None
-    multi_arange = label_contiguous_1d = None
-    relabel_groups_masked = relabel_groups_unique = None
+    multi_arange = None
+    label_contiguous = None
+    relabel_dense = None
+    relabel_masked = None
+    combine_labels = None
+    label_periods = None
+    to_labels = cast("ToLabels", None)
+    factorize = cast("ToLabels", None)
+    to_labels_np = None
+    label_contiguous_1d = None
+    relabel_groups_unique = None
+    relabel_groups_masked = None
     default_fill_value = None
-    step_count = step_indices = None
+    groupby = None
+    step_count = None
+    step_indices = None
 
     # pure python is the only backend: it answers with a list and gathers a list
     aggregate = cast("Aggregate", aggregate_py)
@@ -145,12 +180,21 @@ else:
         sys.modules["numpy_groupies.aggregate_numpy"] = npg_numpy
 
     from numpy_groupies.fills import default_fill_value
-    from numpy_groupies.groups import (
+    from numpy_groupies.npg_numpy.labeling import (
+        combine_labels,
+        factorize,
+        label_contiguous,
         label_contiguous_1d,
-        multi_arange,
+        label_periods,
+        relabel_dense,
         relabel_groups_masked,
         relabel_groups_unique,
+        relabel_masked,
+        to_labels,
     )
+    from numpy_groupies.npg_numpy.steps import multi_arange
+
+    to_labels_np = to_labels
 
 try:
     import numba
@@ -160,51 +204,24 @@ except ImportError:
     aggregate_nb = None
     aggregate_numba = None
     unpack_into = None
+    to_labels_nb = None
 else:
     # importing the module also sets it as the package attribute
     from numpy_groupies import npg_numba
     from numpy_groupies.npg_numba import aggregate, step_count, step_indices, unpack, unpack_into
+    from numpy_groupies.npg_numba.labeling import factorize, to_labels
 
     # numba wins as the aggregate of the package
     aggregate_nb = aggregate
     aggregate_numba = npg_numba
+    to_labels_nb = to_labels
     if npg_numba is not None:
         sys.modules["numpy_groupies.aggregate_numba"] = npg_numba
 
 
-def uaggregate(
-    group_idx: npt.NDArray[np.integer],
-    a: AValue,
-    out: AResult | None = None,
-    **kwargs: Any,
-) -> AResult | list[Any]:
-    """
-    Aggregate the values of ``a`` by the groups in ``group_idx`` and broadcast the result
-    back to the size of ``a``, so that every element carries the result of its own group.
-    This is equivalent to ``unpack(group_idx, aggregate(group_idx, a, ...))``, i.e.
-    ``aggregate(...)[group_idx]``, and takes the same arguments as ``aggregate``.
-
-    By example:
-
-        group_idx = [3, 0, 0, 1, 0, 3, 5, 5, 0, 4]
-        a         = [13.2, 3.5, 3.5, -8.2, 3.0, 13.4, 99.2, -7.1, 0.0, 53.7]
-        ret       = [13.3, 2.5, 2.5, -8.2, 2.5, 13.3, 46.05, 46.05,  2.5 , 53.7]
-
-    with ``func='mean'``. A typical use is demeaning within each group, as in
-    ``a - uaggregate(group_idx, a, func='mean')``.
-
-    Pass ``out`` to gather into an array provided by the caller, which must match the
-    shape of ``ret[group_idx]`` and the dtype of ``ret``. Only the numba implementation
-    supports this, the others raise ``NotImplementedError``.
-
-    See also ``aggregate``, ``unpack``, ``unpack_into``.
-    """
-    ret = aggregate(group_idx, a, **kwargs)
-    if out is None:
-        return unpack(group_idx, ret)
-    if unpack_into is None or aggregate_nb is None or aggregate is not aggregate_nb:
-        raise NotImplementedError("out= is only supported by the numba implementation")
-    return unpack_into(group_idx, ret, out)
+# the aggregation broadcast back to the items, gathered into an array of the
+# caller only where the aggregate of the package is the numba one
+uaggregate = bind_uaggregate(aggregate, unpack, unpack_into if aggregate is aggregate_nb else None)
 
 
 # ---------------------------------------------------------------------------
@@ -216,6 +233,26 @@ def uaggregate(
 
 _functions = bind_functions(aggregate, function_names())
 globals().update(_functions)
+
+# the names a pandas user looks for: ``count`` and ``size`` are the ``len`` -
+# every value of the group, the nans as well (``nanlen`` leaves them out)
+agg = aggregate
+count = _functions["len"]
+size = _functions["len"]
+
+# the groupby over named columns; it calls the aggregate and the labelling
+# bound above, so it is imported behind them
+if npg_numpy is not None:
+    from numpy_groupies.grouping import groupby
+
+    # pandas and polars are no dependencies and are not imported here.  Where
+    # the caller has imported one already, its objects get the ``npg`` accessor
+    # now; otherwise with the first of its objects grouped, or by the import of
+    # ``numpy_groupies.pandas_flavor`` or ``numpy_groupies.polars_flavor``
+    if "pandas" in sys.modules:
+        from numpy_groupies import pandas_flavor
+    if "polars" in sys.modules:
+        from numpy_groupies import polars_flavor
 
 if TYPE_CHECKING:
     sum: EntryPoint

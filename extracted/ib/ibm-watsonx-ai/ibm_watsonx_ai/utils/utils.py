@@ -1357,13 +1357,46 @@ def get_from_json(json_object: Any, key_chain: list[Any], default: Any = None) -
     return json_object
 
 
+# Matches a colon that is not escaped with a backslash (``\:``), see _split_mrn.
+_MRN_SEPARATOR_REGEX = re.compile(r"(?<!\\)(?:\\\\)*:")
+
+
+def _split_mrn(model_id: str) -> list[str] | None:
+    """Split a Model Gateway MRN into its colon-separated segments.
+
+    A Model Gateway MRN has the format
+    ``mrn:<version>:<stage>:<ctype>:<cname>:<location>:<scope>:<deploymentType>:<resource>:<baseModelId>:<modelResourceKey>:<providerType>``,
+    where colons inside ``baseModelId`` are escaped with a backslash, e.g.
+    ``mrn:v1:dev:saas:ibmcloud:us:g:gateway-model:gateway-model:cohere/north-mini-code\\:free::openai/openrouter``.
+    Fields can be empty, and the trailing ``modelResourceKey`` and ``providerType`` can be missing.
+
+    :param model_id: model id or MRN
+    :type model_id: str
+
+    :return: list of segments (starting with ``mrn``), or ``None`` if the value is not a valid MRN
+    :rtype: list[str] | None
+    """
+    if not isinstance(model_id, str) or not model_id.startswith("mrn:"):
+        return None
+
+    segments = _MRN_SEPARATOR_REGEX.split(model_id)
+    if not 10 <= len(segments) <= 12:
+        return None
+
+    return segments
+
+
 def _parse_model_id_from_mrn(model_id: str) -> str:
-    """Extract the plain model id from a Model Gateway MRN.
+    """Extract the plain model id (``baseModelId``) from a Model Gateway MRN.
 
     Example: ``mrn:v1-beta:test:software:cpd:us-south:g:gateway-model:gateway-model:ibm/granite-embedding-278m-multilingual::watsonxai/wxai``
     gives ``ibm/granite-embedding-278m-multilingual``.
 
-    Values that are not MRNs are returned unchanged.
+    Prefix fields can be empty, e.g. ``mrn:v1::software:cpd:us-south:g:gateway-model:gateway-model:granite-embedding-278m-multilingual::redhatai/Red Hat Avi DND``
+    gives ``granite-embedding-278m-multilingual``. Escaped colons in the model id are unescaped,
+    e.g. ``llama3\\:8b`` gives ``llama3:8b``.
+
+    Values that are not valid MRNs are returned unchanged.
 
     :param model_id: model id or MRN
     :type model_id: str
@@ -1371,17 +1404,15 @@ def _parse_model_id_from_mrn(model_id: str) -> str:
     :return: plain model id
     :rtype: str
     """
-    if not isinstance(model_id, str) or not model_id.startswith("mrn:"):
+    segments = _split_mrn(model_id)
+    if segments is None:
         return model_id
 
-    # An MRN has 9 colon-separated prefix fields, the model id is everything after them
-    # (so it may itself contain colons, e.g. ``llama3:8b``).
-    resource_part = model_id.split("::", 1)[0]
-    return resource_part.split(":", 9)[-1]
+    return segments[9].replace("\\:", ":")
 
 
-def _parse_model_resource_key_from_mrn(model_id: str) -> str | None:
-    """Extract the model resource key (``<provider type>/<provider name>``) from a Model Gateway MRN.
+def _parse_provider_type_from_mrn(model_id: str) -> str | None:
+    """Extract the provider type (``<provider type>/<provider name>``) from a Model Gateway MRN.
 
     Example: ``mrn:v1-beta:test:software:cpd:us-south:g:gateway-model:gateway-model:ibm/granite-embedding-278m-multilingual::watsonxai/wxai``
     gives ``watsonxai/wxai``.
@@ -1389,21 +1420,21 @@ def _parse_model_resource_key_from_mrn(model_id: str) -> str | None:
     :param model_id: model id or MRN
     :type model_id: str
 
-    :return: model resource key, or ``None`` if the value is not an MRN or has no resource key
+    :return: provider type, or ``None`` if the value is not a valid MRN or has no provider type
     :rtype: str | None
     """
-    if not isinstance(model_id, str) or not model_id.startswith("mrn:"):
+    segments = _split_mrn(model_id)
+    if segments is None or len(segments) < 12:
         return None
 
-    _, separator, resource_key = model_id.partition("::")
-    return resource_key if separator and resource_key else None
+    return segments[11] or None
 
 
 def _resolve_gateway_model_name_from_mrn(gateway: Gateway, model_id: str) -> str:
     """Get the name under which a model is called in Model Gateway, based on its MRN.
 
     An MRN identifies the model by its id (``baseModelId``) and by the provider it comes from
-    (``modelResourceKey``, which is the provider's ``owned_by`` with ``:`` replaced by ``/``).
+    (``providerType``, which is the provider's ``owned_by`` with ``:`` replaced by ``/``).
     The Model Gateway model with matching id and provider is called by its alias, or by its id
     when it has no alias.
 
@@ -1420,14 +1451,14 @@ def _resolve_gateway_model_name_from_mrn(gateway: Gateway, model_id: str) -> str
     :rtype: str
     """
     plain_model_id = _parse_model_id_from_mrn(model_id)
-    resource_key = _parse_model_resource_key_from_mrn(model_id)
-    if resource_key is None:
+    provider_type = _parse_provider_type_from_mrn(model_id)
+    if provider_type is None:
         return plain_model_id
 
     for model in gateway.models.get_details().get("data") or []:
         if (
             model.get("id") == plain_model_id
-            and (model.get("owned_by") or "").replace(":", "/") == resource_key
+            and (model.get("owned_by") or "").replace(":", "/") == provider_type
         ):
             return model.get("alias") or plain_model_id
 
@@ -1436,6 +1467,6 @@ def _resolve_gateway_model_name_from_mrn(gateway: Gateway, model_id: str) -> str
         "Falling back to the plain model id, which fails if the model is registered under an alias.",
         model_id,
         plain_model_id,
-        resource_key,
+        provider_type,
     )
     return plain_model_id

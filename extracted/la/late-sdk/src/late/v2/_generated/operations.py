@@ -236,6 +236,12 @@ OPERATIONS: dict[str, OperationSpec] = {
     "getYouTubeVideoCaptions": OperationSpec(
         method="GET", path="/accounts/{accountId}/youtube-videos/{videoId}/captions"
     ),
+    "parkAccounts": OperationSpec(
+        method="POST", path="/accounts/park", idempotency_required=True
+    ),
+    "unparkAccounts": OperationSpec(
+        method="POST", path="/accounts/unpark", idempotency_required=True
+    ),
     "createAccountProfileMove": OperationSpec(
         method="POST",
         path="/accounts/{accountId}/profile-moves",
@@ -726,6 +732,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     "getAdUrlTags": OperationSpec(method="GET", path="/ads/{adId}/url-tags"),
     "updateAdUrlTags": OperationSpec(method="PATCH", path="/ads/{adId}/url-tags"),
     "listAdAccounts": OperationSpec(method="GET", path="/ad-accounts", cursor="query"),
+    "createAdAccount": OperationSpec(
+        method="POST", path="/ad-accounts", idempotency_required=True
+    ),
     "listAdAccountAds": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/ads", cursor="query"
     ),
@@ -819,18 +828,50 @@ OPERATIONS: dict[str, OperationSpec] = {
         method="GET", path="/accounts/{accountId}/catalogs"
     ),
     "getCatalog": OperationSpec(method="GET", path="/catalogs/{catalogId}"),
+    "deleteCatalog": OperationSpec(method="DELETE", path="/catalogs/{catalogId}"),
     "listCatalogProducts": OperationSpec(
         method="GET", path="/catalogs/{catalogId}/products", cursor="query"
     ),
+    "createCatalogProduct": OperationSpec(
+        method="POST", path="/catalogs/{catalogId}/products", idempotency_required=True
+    ),
     "getCatalogProduct": OperationSpec(
         method="GET", path="/catalogs/{catalogId}/products/{productId}"
+    ),
+    "updateCatalogProduct": OperationSpec(
+        method="PATCH", path="/catalogs/{catalogId}/products/{productId}"
+    ),
+    "deleteCatalogProduct": OperationSpec(
+        method="DELETE", path="/catalogs/{catalogId}/products/{productId}"
     ),
     "listCatalogProductSets": OperationSpec(
         method="GET", path="/catalogs/{catalogId}/product-sets"
     ),
     "listCatalogFeeds": OperationSpec(method="GET", path="/catalogs/{catalogId}/feeds"),
+    "createCatalogFeed": OperationSpec(
+        method="POST", path="/catalogs/{catalogId}/feeds", idempotency_required=True
+    ),
     "getCatalogBatch": OperationSpec(
         method="GET", path="/catalogs/{catalogId}/batches/{handle}"
+    ),
+    "createCatalogProductOperations": OperationSpec(
+        method="POST",
+        path="/catalogs/{catalogId}/product-operations",
+        idempotency_required=True,
+    ),
+    "listCatalogFeedUploads": OperationSpec(
+        method="GET", path="/catalogs/{catalogId}/feeds/{feedId}/uploads"
+    ),
+    "createCatalogFeedUpload": OperationSpec(
+        method="POST",
+        path="/catalogs/{catalogId}/feeds/{feedId}/uploads",
+        idempotency_required=True,
+    ),
+    "updateCatalogProductSet": OperationSpec(
+        method="PATCH", path="/catalogs/{catalogId}/product-sets/{productSetId}"
+    ),
+    "deleteCatalogProductSet": OperationSpec(
+        method="DELETE", path="/catalogs/{catalogId}/product-sets/{productSetId}"
     ),
     "listAdAccountImages": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/images", cursor="query"
@@ -863,11 +904,72 @@ OPERATIONS: dict[str, OperationSpec] = {
     "getManagedAdAccountPage": OperationSpec(
         method="GET", path="/ads/managed-accounts/{managedAdAccountId}/page"
     ),
+    "startManagedAdAccountPageShare": OperationSpec(
+        method="POST",
+        path="/ads/managed-accounts/{managedAdAccountId}/page",
+        idempotency_required=True,
+    ),
     "getManagedAdAccountMerchantCenter": OperationSpec(
         method="GET", path="/ads/managed-accounts/{managedAdAccountId}/merchant-center"
     ),
+    "startManagedAdAccountMerchantCenter": OperationSpec(
+        method="POST",
+        path="/ads/managed-accounts/{managedAdAccountId}/merchant-center",
+        idempotency_required=True,
+    ),
     "getAdAccountAppAuthorization": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/app-authorizations/{appId}"
+    ),
+    "createManagedAdReviewRecheck": OperationSpec(
+        method="POST",
+        path="/ads/managed-reviews/{adId}/rechecks",
+        idempotency_required=True,
+        job=True,
+    ),
+    "createManagedAdReviewDispute": OperationSpec(
+        method="POST", path="/ads/managed-reviews/{adId}/disputes"
+    ),
+    "createManagedAdAccountPageCheck": OperationSpec(
+        method="POST", path="/ads/managed-accounts/{managedAdAccountId}/page/checks"
+    ),
+    "createManagedAdAccountPagePortfolio": OperationSpec(
+        method="POST",
+        path="/ads/managed-accounts/{managedAdAccountId}/page/portfolios",
+        idempotency_required=True,
+    ),
+    "createManagedAdAccountMerchantCenterCheck": OperationSpec(
+        method="POST",
+        path="/ads/managed-accounts/{managedAdAccountId}/merchant-center/checks",
+    ),
+    "createManagedAdAccountConversionLink": OperationSpec(
+        method="POST",
+        path="/ads/managed-accounts/{managedAdAccountId}/conversion-links",
+    ),
+    "pauseManagedAdAccount": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/pause",
+        idempotency_required=True,
+        job=True,
+    ),
+    "resumeManagedAdAccount": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/resume",
+        idempotency_required=True,
+    ),
+    "stopManagedAdAccountSpend": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/spend-stops",
+        idempotency_required=True,
+        job=True,
+    ),
+    "keepManagedAdAccount": OperationSpec(
+        method="POST", path="/ad-accounts/{adAccountId}/keep", idempotency_required=True
+    ),
+    "closeManagedAdAccount": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/close",
+        idempotency_required=True,
+        job=True,
     ),
     "setAdAccountMonthlyCap": OperationSpec(
         method="PATCH",
@@ -883,6 +985,15 @@ OPERATIONS: dict[str, OperationSpec] = {
         method="POST",
         path="/ad-accounts/{adAccountId}/high-demand-periods",
         idempotency_required=True,
+    ),
+    "listAdAccountLiveCampaigns": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/live-campaigns", cursor="query"
+    ),
+    "listAdAccountLiveAdSets": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/live-ad-sets", cursor="query"
+    ),
+    "listAdAccountActivity": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/activity", cursor="query"
     ),
     "listAdAccountValueRuleSets": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/value-rule-sets", cursor="query"
@@ -902,9 +1013,63 @@ OPERATIONS: dict[str, OperationSpec] = {
     "listAdAccountDsaRecommendations": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/dsa-recommendations"
     ),
+    "listAdAccountPresets": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/presets"
+    ),
+    "listAdAccountRecommendations": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/recommendations", cursor="query"
+    ),
+    "applyAdAccountRecommendations": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/recommendations/applications",
+        idempotency_required=True,
+    ),
+    "dismissAdAccountRecommendations": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/recommendations/dismissals",
+        idempotency_required=True,
+    ),
+    "listAdAccountBidStrategies": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/bid-strategies", cursor="query"
+    ),
+    "createAdAccountBidStrategy": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/bid-strategies",
+        idempotency_required=True,
+    ),
+    "updateAdAccountBidStrategy": OperationSpec(
+        method="PATCH",
+        path="/ad-accounts/{adAccountId}/bid-strategies/{strategyId}",
+        idempotency_required=True,
+    ),
+    "listAdAccountSharedBudgets": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/shared-budgets", cursor="query"
+    ),
+    "createAdAccountSharedBudget": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/shared-budgets",
+        idempotency_required=True,
+    ),
+    "listAdAccountConversionActions": OperationSpec(
+        method="GET",
+        path="/ad-accounts/{adAccountId}/conversion-actions",
+        cursor="query",
+    ),
     "getAdAccount": OperationSpec(method="GET", path="/ad-accounts/{adAccountId}"),
+    "updateAdAccount": OperationSpec(method="PATCH", path="/ad-accounts/{adAccountId}"),
     "createAdAccountFinanceRefresh": OperationSpec(
         method="POST", path="/ad-accounts/{adAccountId}/finance-refreshes"
+    ),
+    "getAdAccountHealth": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/health"
+    ),
+    "createAdAccountHealthCheck": OperationSpec(
+        method="POST", path="/ad-accounts/{adAccountId}/health-checks"
+    ),
+    "listAdAccountTikTokIdentities": OperationSpec(
+        method="GET",
+        path="/ad-accounts/{adAccountId}/tiktok-identities",
+        cursor="query",
     ),
     "listAdAccountKeywords": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/keywords", cursor="query"
@@ -919,6 +1084,18 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "readKeywordHistoricalMetrics": OperationSpec(
         method="POST", path="/ad-accounts/{adAccountId}/keyword-historical-metrics"
+    ),
+    "listAdAccountSearchTerms": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/search-terms", cursor="query"
+    ),
+    "listAdAccountLocalServicesLeads": OperationSpec(
+        method="GET",
+        path="/ad-accounts/{adAccountId}/local-services-leads",
+        cursor="query",
+    ),
+    "listAdAccountLocalServicesLeadConversations": OperationSpec(
+        method="GET",
+        path="/ad-accounts/{adAccountId}/local-services-leads/{leadId}/conversations",
     ),
     "updateKeyword": OperationSpec(method="PATCH", path="/keywords/{keywordId}"),
     "deleteKeyword": OperationSpec(method="DELETE", path="/keywords/{keywordId}"),
@@ -977,6 +1154,11 @@ OPERATIONS: dict[str, OperationSpec] = {
         method="DELETE",
         path="/ad-accounts/{adAccountId}/negative-keyword-lists/{listId}",
     ),
+    "updateAdAccountNegativeKeywordListKeywords": OperationSpec(
+        method="PATCH",
+        path="/ad-accounts/{adAccountId}/negative-keyword-lists/{listId}/keywords",
+        idempotency_required=True,
+    ),
     "listAdAccountUserInvitations": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/user-invitations", cursor="query"
     ),
@@ -1006,6 +1188,17 @@ OPERATIONS: dict[str, OperationSpec] = {
     "updateAdAccountManagerLink": OperationSpec(
         method="PATCH", path="/ad-accounts/{adAccountId}/manager-links/{managerLinkId}"
     ),
+    "getAdAccountHierarchy": OperationSpec(
+        method="GET", path="/accounts/{accountId}/ad-account-hierarchy"
+    ),
+    "getAdAccountBilling": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/billing"
+    ),
+    "createAdAccountBillingSetup": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/billing-setups",
+        idempotency_required=True,
+    ),
     "validateAdAccountAd": OperationSpec(
         method="POST", path="/ad-accounts/{adAccountId}/ads/validations"
     ),
@@ -1030,6 +1223,7 @@ OPERATIONS: dict[str, OperationSpec] = {
     "listConnectionAdAccounts": OperationSpec(
         method="GET", path="/accounts/{accountId}/ad-accounts"
     ),
+    "validateAdAccount": OperationSpec(method="POST", path="/ad-accounts/validations"),
     "listBusinesses": OperationSpec(
         method="GET", path="/accounts/{accountId}/businesses", cursor="query"
     ),
@@ -1066,6 +1260,11 @@ OPERATIONS: dict[str, OperationSpec] = {
         method="POST", path="/ad-accounts/{adAccountId}/campaigns/validations"
     ),
     "listLeads": OperationSpec(method="GET", path="/leads", cursor="query"),
+    "createLead": OperationSpec(
+        method="POST", path="/leads", idempotency_required=True
+    ),
+    "updateLead": OperationSpec(method="PATCH", path="/leads/{leadId}"),
+    "deleteLead": OperationSpec(method="DELETE", path="/leads/{leadId}"),
     "listFormLeads": OperationSpec(
         method="GET", path="/lead-forms/{formId}/leads", cursor="query"
     ),
@@ -1127,6 +1326,10 @@ OPERATIONS: dict[str, OperationSpec] = {
     "listAdAccountSavedAudiences": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/saved-audiences", cursor="query"
     ),
+    "getAdAccountSavedAudience": OperationSpec(
+        method="GET",
+        path="/ad-accounts/{adAccountId}/saved-audiences/{savedAudienceId}",
+    ),
     "listTargetingPresets": OperationSpec(
         method="GET", path="/targeting-presets", cursor="query"
     ),
@@ -1168,9 +1371,85 @@ OPERATIONS: dict[str, OperationSpec] = {
     "updateCampaignTargeting": OperationSpec(
         method="PATCH", path="/campaigns/{campaignId}/targeting"
     ),
+    "listAssetGroups": OperationSpec(method="GET", path="/asset-groups"),
+    "createAssetGroup": OperationSpec(
+        method="POST", path="/asset-groups", idempotency_required=True
+    ),
+    "getAssetGroup": OperationSpec(method="GET", path="/asset-groups/{assetGroupId}"),
+    "updateAssetGroup": OperationSpec(
+        method="PATCH", path="/asset-groups/{assetGroupId}"
+    ),
+    "deleteAssetGroup": OperationSpec(
+        method="DELETE", path="/asset-groups/{assetGroupId}"
+    ),
+    "createAssetGroupAssets": OperationSpec(
+        method="POST",
+        path="/asset-groups/{assetGroupId}/assets",
+        idempotency_required=True,
+    ),
+    "updateAssetGroupListingGroupFilters": OperationSpec(
+        method="PATCH", path="/asset-groups/{assetGroupId}/listing-group-filters"
+    ),
+    "createAdSet": OperationSpec(
+        method="POST", path="/ad-sets", idempotency_required=True
+    ),
+    "listAdSetAssets": OperationSpec(method="GET", path="/ad-sets/{adSetId}/assets"),
+    "createAdSetAssets": OperationSpec(
+        method="POST", path="/ad-sets/{adSetId}/assets", idempotency_required=True
+    ),
+    "updateAdSetAssets": OperationSpec(
+        method="PATCH", path="/ad-sets/{adSetId}/assets"
+    ),
+    "deleteAdSetAssets": OperationSpec(
+        method="DELETE", path="/ad-sets/{adSetId}/assets"
+    ),
+    "getCampaignAdSchedule": OperationSpec(
+        method="GET", path="/campaigns/{campaignId}/ad-schedule"
+    ),
+    "updateCampaignAdSchedule": OperationSpec(
+        method="PATCH", path="/campaigns/{campaignId}/ad-schedule"
+    ),
+    "getCampaignBidding": OperationSpec(
+        method="GET", path="/campaigns/{campaignId}/bidding"
+    ),
+    "listCampaignNegativeKeywordLists": OperationSpec(
+        method="GET", path="/campaigns/{campaignId}/negative-keyword-lists"
+    ),
+    "updateCampaignNegativeKeywordLists": OperationSpec(
+        method="PATCH", path="/campaigns/{campaignId}/negative-keyword-lists"
+    ),
+    "getCampaignConversionGoals": OperationSpec(
+        method="GET", path="/campaigns/{campaignId}/conversion-goals"
+    ),
+    "updateCampaignConversionGoals": OperationSpec(
+        method="PATCH", path="/campaigns/{campaignId}/conversion-goals"
+    ),
+    "listCampaignAssets": OperationSpec(
+        method="GET", path="/campaigns/{campaignId}/assets"
+    ),
+    "createCampaignAssets": OperationSpec(
+        method="POST", path="/campaigns/{campaignId}/assets", idempotency_required=True
+    ),
+    "updateCampaignAssets": OperationSpec(
+        method="PATCH", path="/campaigns/{campaignId}/assets"
+    ),
+    "deleteCampaignAssets": OperationSpec(
+        method="DELETE", path="/campaigns/{campaignId}/assets"
+    ),
+    "listCampaignNegativeKeywords": OperationSpec(
+        method="GET", path="/campaigns/{campaignId}/negative-keywords", cursor="query"
+    ),
+    "updateCampaignNegativeKeywords": OperationSpec(
+        method="PATCH",
+        path="/campaigns/{campaignId}/negative-keywords",
+        idempotency_required=True,
+    ),
     "getAdSet": OperationSpec(method="GET", path="/ad-sets/{adSetId}"),
     "updateAdSet": OperationSpec(method="PATCH", path="/ad-sets/{adSetId}"),
     "deleteAdSet": OperationSpec(method="DELETE", path="/ad-sets/{adSetId}"),
+    "getAdSetTargeting": OperationSpec(
+        method="GET", path="/ad-sets/{adSetId}/targeting"
+    ),
     "validateAdSetUpdate": OperationSpec(
         method="POST", path="/ad-sets/{adSetId}/validations"
     ),
@@ -1218,6 +1497,14 @@ OPERATIONS: dict[str, OperationSpec] = {
     "createSearchConsoleUrlInspection": OperationSpec(
         method="POST",
         path="/metrics/platform-queries/google-search-console/url-inspections",
+    ),
+    "getCampaignManagerStandardReport": OperationSpec(
+        method="GET",
+        path="/metrics/platform-queries/campaign-manager-360/standard-report",
+    ),
+    "getCampaignManagerFloodlightReport": OperationSpec(
+        method="GET",
+        path="/metrics/platform-queries/campaign-manager-360/floodlight-report",
     ),
     "createMetricReport": OperationSpec(
         method="POST", path="/metrics/jobs", idempotency_required=True, job=True
@@ -1375,6 +1662,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "createBlogArticle": OperationSpec(
         method="POST", path="/blogs/{blogId}/articles", idempotency_required=True
+    ),
+    "listBlogDrafts": OperationSpec(
+        method="GET", path="/blogs/{blogId}/drafts", cursor="query"
     ),
     "getBlogArticle": OperationSpec(
         method="GET", path="/blogs/{blogId}/articles/{articleId}"
@@ -1992,7 +2282,9 @@ OPERATIONS: dict[str, OperationSpec] = {
         method="DELETE", path="/accounts/{accountId}/posts/{postId}/like"
     ),
     "listMentions": OperationSpec(method="GET", path="/mentions", cursor="query"),
-    "syncMentions": OperationSpec(method="POST", path="/mentions/syncs"),
+    "syncMentions": OperationSpec(
+        method="POST", path="/mentions/syncs", idempotency_required=True, job=True
+    ),
     "createMentionReply": OperationSpec(
         method="POST", path="/mentions/{mentionId}/replies", idempotency_required=True
     ),
@@ -2753,8 +3045,14 @@ OPERATIONS: dict[str, OperationSpec] = {
     "getWebhook": OperationSpec(method="GET", path="/webhooks/{webhookId}"),
     "updateWebhook": OperationSpec(method="PATCH", path="/webhooks/{webhookId}"),
     "deleteWebhook": OperationSpec(method="DELETE", path="/webhooks/{webhookId}"),
+    "getWebhookCredentials": OperationSpec(
+        method="GET", path="/webhooks/{webhookId}/credentials"
+    ),
     "createWebhookTest": OperationSpec(
         method="POST", path="/webhooks/{webhookId}/tests"
+    ),
+    "listTeamWebhookDeliveries": OperationSpec(
+        method="GET", path="/webhook-deliveries", cursor="query"
     ),
     "listWebhookDeliveries": OperationSpec(
         method="GET", path="/webhooks/{webhookId}/deliveries", cursor="query"
@@ -2764,10 +3062,21 @@ OPERATIONS: dict[str, OperationSpec] = {
         path="/webhooks/{webhookId}/deliveries/{deliveryId}/redeliveries",
         idempotency_required=True,
     ),
+    "getWebhookDeliveryStats": OperationSpec(
+        method="GET", path="/metrics/webhook-deliveries/per-webhook"
+    ),
+    "getWebhookDeliveryTimeseries": OperationSpec(
+        method="GET", path="/metrics/webhook-deliveries/timeseries"
+    ),
+    "getWebhookDeliveryBreakdown": OperationSpec(
+        method="GET", path="/metrics/webhook-deliveries/breakdown"
+    ),
     "listLogs": OperationSpec(method="GET", path="/logs", cursor="query"),
     "listPostLogs": OperationSpec(
         method="GET", path="/posts/{postId}/logs", cursor="query"
     ),
+    "getLogTimeseries": OperationSpec(method="GET", path="/metrics/logs/timeseries"),
+    "getLogBreakdown": OperationSpec(method="GET", path="/metrics/logs/breakdown"),
     "verifyAuth": OperationSpec(method="GET", path="/auth/verify"),
     "listTeamMembers": OperationSpec(
         method="GET", path="/team/members", cursor="query"
@@ -2778,17 +3087,35 @@ OPERATIONS: dict[str, OperationSpec] = {
         idempotency_required=True,
         job=True,
     ),
+    "changeTeamMemberRole": OperationSpec(
+        method="PATCH", path="/team/members/{userId}/role"
+    ),
     "createTeamInvitations": OperationSpec(
         method="POST", path="/team/invitations", idempotency_required=True
     ),
+    "resendTeamInvitation": OperationSpec(
+        method="POST",
+        path="/team/invitations/{invitationId}/resend",
+        idempotency_required=True,
+    ),
+    "listTeamAuditLog": OperationSpec(
+        method="GET", path="/team/audit-log", cursor="query"
+    ),
     "listApiKeys": OperationSpec(method="GET", path="/api-keys", cursor="query"),
     "createApiKey": OperationSpec(method="POST", path="/api-keys"),
+    "getApiKey": OperationSpec(method="GET", path="/api-keys/{keyId}"),
     "deleteApiKey": OperationSpec(method="DELETE", path="/api-keys/{keyId}"),
     "getUsage": OperationSpec(method="GET", path="/usage"),
     "getCallUsage": OperationSpec(method="GET", path="/usage/calls"),
     "getMessageUsage": OperationSpec(method="GET", path="/usage/messages"),
     "getBilling": OperationSpec(method="GET", path="/billing"),
     "getXPricing": OperationSpec(method="GET", path="/billing/x-pricing"),
+    "listBillingInvoices": OperationSpec(
+        method="GET", path="/billing/invoices", cursor="query"
+    ),
+    "getBillingInvoiceReceipt": OperationSpec(
+        method="GET", path="/billing/invoices/{invoiceId}/receipt"
+    ),
     "createFeedback": OperationSpec(method="POST", path="/feedback"),
     "listConnectedApps": OperationSpec(method="GET", path="/connected-apps"),
     "deleteConnectedApp": OperationSpec(
@@ -2853,7 +3180,12 @@ OPERATIONS: dict[str, OperationSpec] = {
         method="DELETE", path="/posts/{postId}/recycling"
     ),
     "getJob": OperationSpec(method="GET", path="/jobs/{jobId}"),
-    "validatePostJob": OperationSpec(method="POST", path="/post-jobs/validations"),
+    "validatePostJob": OperationSpec(
+        method="POST",
+        path="/post-jobs/validations",
+        idempotency_required=True,
+        job=True,
+    ),
     "createPostJob": OperationSpec(
         method="POST", path="/post-jobs", idempotency_required=True, job=True
     ),
@@ -3057,6 +3389,16 @@ OPERATIONS: dict[str, OperationSpec] = {
     "getEventsDeliveryAccuracy": OperationSpec(
         method="GET", path="/metrics/events/delivery-accuracy"
     ),
+    "getEventsConversionPaths": OperationSpec(
+        method="GET", path="/metrics/events/conversion-paths"
+    ),
+    "getEventsSurveyAnswers": OperationSpec(
+        method="GET", path="/metrics/events/survey-answers"
+    ),
+    "getEventsLtvCohorts": OperationSpec(
+        method="GET", path="/metrics/events/ltv-cohorts"
+    ),
+    "listEventNames": OperationSpec(method="GET", path="/metrics/events/names"),
     "createConversionAudit": OperationSpec(
         method="POST", path="/tracking/audits", idempotency_required=True, job=True
     ),

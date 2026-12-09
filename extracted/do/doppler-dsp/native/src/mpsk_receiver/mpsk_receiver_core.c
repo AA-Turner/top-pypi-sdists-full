@@ -19,6 +19,9 @@
  * rates, why the symbol rather than the filter input is rotated) live there.
  */
 #include "doppler/mpsk_receiver/mpsk_receiver_core.h"
+#include "doppler/RateConverter/RateConverter_private.h"
+#include "doppler/ddc/ddc_private.h"
+#include "doppler/mpsk_receiver/mpsk_receiver_private.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -333,10 +336,17 @@ mpsk_rx_create_impl (int real, int m, double sps, size_t m_out, int pulse,
                      double rrc_beta, int rrc_span, double bn_carrier,
                      double zeta, double bn_timing, double lock_thresh,
                      double init_norm_freq, int differential,
-                     size_t num_phases, int agc, double bn_agc_ratio)
+                     size_t num_phases, int agc, double bn_agc_ratio, int ted)
 {
   if (m != 2 && m != 4 && m != 8)
     return NULL; /* only BPSK / QPSK / 8PSK */
+  if (ted != RATESYNC_TED_GARDNER && ted != RATESYNC_TED_DTTL)
+    return NULL;
+  /* DTTL decides each rail by its sign. That is the nearest decision for
+     BPSK and QPSK and not for 8PSK, so the decision-directed error is wrong
+     at m = 8 (async-dsss-receiver-measurements.md D9 §1). */
+  if (ted == RATESYNC_TED_DTTL && m == 8)
+    return NULL;
   if (pulse != MPSK_RX_PULSE_IANDD && pulse != MPSK_RX_PULSE_RRC)
     return NULL;
 
@@ -420,8 +430,8 @@ mpsk_rx_create_impl (int real, int m, double sps, size_t m_out, int pulse,
      `sps/2`. That is the whole reason dp_mpsk_rx_loops_init() takes lo_sps
      separately from sps rather than assuming they are equal. */
   dp_mpsk_rx_loops_init (&rx->l, m, sps, real ? 0.5 * sps : sps, m_out,
-                         bn_carrier, zeta, bn_timing, bn_agc_ratio,
-                         RATESYNC_TED_GARDNER, lock_thresh, differential);
+                         bn_carrier, zeta, bn_timing, bn_agc_ratio, ted,
+                         lock_thresh, differential);
   dp_ratesync_loop_bind_cascade (&rx->l.timing, mpsk_rx_fe_rc (rx));
 
   /* The front end levels itself so the TED's construct-time slope means what
@@ -452,7 +462,21 @@ dp_mpsk_receiver_create (int m, double sps, size_t m_out, int pulse,
   return mpsk_rx_create_impl (0, m, sps, m_out, pulse, rrc_beta, rrc_span,
                               bn_carrier, zeta, bn_timing, lock_thresh,
                               init_norm_freq, differential, num_phases, agc,
-                              bn_agc_ratio);
+                              bn_agc_ratio, RATESYNC_TED_GARDNER);
+}
+
+dp_mpsk_receiver_state_t *
+dp__mpsk_receiver_create_ted (int m, double sps, size_t m_out, int pulse,
+                              double rrc_beta, int rrc_span, double bn_carrier,
+                              double zeta, double bn_timing,
+                              double lock_thresh, double init_norm_freq,
+                              int differential, size_t num_phases, int agc,
+                              double bn_agc_ratio, int ted)
+{
+  return mpsk_rx_create_impl (0, m, sps, m_out, pulse, rrc_beta, rrc_span,
+                              bn_carrier, zeta, bn_timing, lock_thresh,
+                              init_norm_freq, differential, num_phases, agc,
+                              bn_agc_ratio, ted);
 }
 
 dp_mpsk_receiver_state_t *
@@ -466,7 +490,7 @@ dp_mpsk_receiver_create_real (int m, double sps, size_t m_out, int pulse,
   return mpsk_rx_create_impl (1, m, sps, m_out, pulse, rrc_beta, rrc_span,
                               bn_carrier, zeta, bn_timing, lock_thresh,
                               init_norm_freq, differential, num_phases, agc,
-                              bn_agc_ratio);
+                              bn_agc_ratio, RATESYNC_TED_GARDNER);
 }
 
 double
@@ -537,20 +561,49 @@ dp_mpsk_receiver_reset (dp_mpsk_receiver_state_t *state)
  * telemetry hoist, its own capacity guard and its own comment about both. */
 JM_FORCEINLINE static int
 mpsk_rx_step_at (dp_mpsk_receiver_state_t *s, const void *x, size_t i,
-                 float _Complex *y, int real)
+                 float _Complex *y, int real, double *t, double decim,
+                 double gd)
 {
-  return real ? mpsk_receiver_step_real_ted (s, ((const float *)x)[i], y,
-                                             RATESYNC_TED_GARDNER)
-              : mpsk_receiver_step_ted (s, ((const float _Complex *)x)[i], y,
-                                        RATESYNC_TED_GARDNER);
+  /* `t` is NULL on the real face: its R2C stage has no place to report
+     yet, and no entry asks it for one (#3564). */
+  if (real)
+    return mpsk_receiver_step_real_ted (s, ((const float *)x)[i], y,
+                                        s->l.timing.ted);
+  if (!t)
+    return mpsk_receiver_step_ted (s, ((const float _Complex *)x)[i], y,
+                                   s->l.timing.ted);
+  /* mpsk_receiver_step_ted() with each output's place kept (doppler#3177):
+     the same push (the tap form's, through the one ddc_push_impl) and the
+     one fold, so the symbol is the same bit for bit. The strobe's time is
+     the emitted output's place on this sample's input clock. */
+  float _Complex ys[RATESYNC_FOLD_MAX];
+  double       pos[RATESYNC_FOLD_MAX];
+  double       p = NAN;
+  const size_t n = dp__ddc_execute_ctrl_push_pos (
+      s->fe.c, ((const float _Complex *)x)[i], s->l.timing.ctrl,
+      s->l.freq_ctrl, ys, pos, RATESYNC_FOLD_MAX);
+  const int took = mpsk_rx_fold (&s->l, ys, n, y, s->l.timing.ted, pos, &p);
+  *t             = (double)i + dp__RateConverter_pos_to_input (p, decim, gd);
+  return took;
 }
 
 JM_FORCEINLINE static size_t
 mpsk_rx_steps_impl (dp_mpsk_receiver_state_t *state, const void *x,
                     size_t x_len, float _Complex *out, size_t max_out,
-                    int real)
+                    int real, double *at)
 {
   size_t emitted = 0;
+  /* With `at` (a literal NULL from every public entry, so all of this folds
+     away there): the conversion's two constants, read once a call -- neither
+     moves while the cascade's plan stands, and nothing in a call re-plans
+     it. */
+  double decim = 0.0, gd = 0.0;
+  if (at && !real)
+    {
+      const dp_RateConverter_state_t *rc = mpsk_rx_fe_rc (state);
+      decim                              = dp__RateConverter_pre_decim (rc);
+      gd = dp_RateConverter_get_group_delay (rc);
+    }
   /* Telemetry hoisted to loop entry (attach is setup-time only): the detached
      loop carries no call site, so the compiler keeps the hot loop state in
      registers — an extern call per iteration forces everything to memory
@@ -560,8 +613,15 @@ mpsk_rx_steps_impl (dp_mpsk_receiver_state_t *state, const void *x,
       for (size_t i = 0; i < x_len; i++)
         {
           float _Complex y = 0.0f; /* written when the step returns 1 */
-          if (mpsk_rx_step_at (state, x, i, &y, real) && emitted < max_out)
-            out[emitted++] = y;
+          double t         = 0.0;
+          if (mpsk_rx_step_at (state, x, i, &y, real, at ? &t : NULL, decim,
+                               gd)
+              && emitted < max_out)
+            {
+              if (at)
+                at[emitted] = t;
+              out[emitted++] = y;
+            }
         }
     }
   else
@@ -569,10 +629,16 @@ mpsk_rx_steps_impl (dp_mpsk_receiver_state_t *state, const void *x,
       for (size_t i = 0; i < x_len; i++)
         {
           float _Complex y = 0.0f; /* written when the step returns 1 */
-          if (mpsk_rx_step_at (state, x, i, &y, real))
+          double t         = 0.0;
+          if (mpsk_rx_step_at (state, x, i, &y, real, at ? &t : NULL, decim,
+                               gd))
             {
               if (emitted < max_out)
-                out[emitted++] = y;
+                {
+                  if (at)
+                    at[emitted] = t;
+                  out[emitted++] = y;
+                }
               dp_mpsk_rx_tlm_flush (&state->l, y);
             }
         }
@@ -590,7 +656,7 @@ mpsk_rx_bits_impl (dp_mpsk_receiver_state_t *state, const void *x,
   for (size_t i = 0; i < x_len; i++)
     {
       float _Complex y;
-      if (!mpsk_rx_step_at (state, x, i, &y, real))
+      if (!mpsk_rx_step_at (state, x, i, &y, real, NULL, 0.0, 0.0))
         continue;
       if (state->l.tlm.ctx)
         dp_mpsk_rx_tlm_flush (&state->l, y);
@@ -614,7 +680,17 @@ dp_mpsk_receiver_steps (dp_mpsk_receiver_state_t *state,
                         const float _Complex *x, size_t x_len,
                         float _Complex *out, size_t max_out)
 {
-  return mpsk_rx_steps_impl (state, x, x_len, out, max_out, 0);
+  return mpsk_rx_steps_impl (state, x, x_len, out, max_out, 0, NULL);
+}
+
+size_t
+dp__mpsk_receiver_steps_at (dp_mpsk_receiver_state_t *state,
+                            const float _Complex *x, size_t x_len,
+                            float _Complex *out, double *at, size_t max_out)
+{
+  /* dp_mpsk_receiver_steps() with `at`: the one body, so the symbols and the
+     loops' telemetry are its own. */
+  return mpsk_rx_steps_impl (state, x, x_len, out, max_out, 0, at);
 }
 
 size_t
@@ -628,7 +704,7 @@ size_t
 dp_mpsk_receiver_steps_real (dp_mpsk_receiver_state_t *state, const float *x,
                              size_t x_len, float _Complex *out, size_t max_out)
 {
-  return mpsk_rx_steps_impl (state, x, x_len, out, max_out, 1);
+  return mpsk_rx_steps_impl (state, x, x_len, out, max_out, 1, NULL);
 }
 
 size_t

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import re
 import secrets
 from collections.abc import Callable, Mapping, Sequence
@@ -43,6 +44,7 @@ from mpp.errors import (
     PaymentError,
     PaymentExpiredError,
     PaymentOutcomeUnknownError,
+    VerificationError,
     VerificationFailedError,
 )
 from mpp.events import CHALLENGE_CREATED, PAYMENT_FAILED, PAYMENT_SUCCESS, EventDispatcher
@@ -79,6 +81,27 @@ async def _settle(intent: Any, credential: Credential, request: dict[str, Any]) 
     )
 
 
+async def _recover_settled(intent: Any, credential: Credential, *, take: bool) -> Receipt | None:
+    """The Receipt a route intent recovers for an already settled ``credential``, if any.
+
+    Only route intents that can recover a payment (``recover_settled``) ever return one.
+    """
+    recover = getattr(intent, "recover_settled", None)
+    if recover is None:
+        return None
+    return await recover(credential, take=take)
+
+
+async def _recover_expired(
+    intent: Any, credential: Credential, request: dict[str, Any]
+) -> Receipt | None:
+    """Recover an expired Challenge's settled payment once its payload and payment check pass."""
+    recover = getattr(intent, "recover_expired", None)
+    if recover is None:
+        return None
+    return await recover(credential, request)
+
+
 async def verify_or_challenge(
     *,
     authorization: str | None,
@@ -99,7 +122,10 @@ async def verify_or_challenge(
 ) -> Challenge | tuple[Credential, Receipt]:
     """Verify a payment credential or generate a new challenge.
 
-    Set ``unique_challenges=False`` only for a verifier-first rolling upgrade.
+    Set ``unique_challenges=False`` only for a verifier-first rolling upgrade. Tempo charge
+    then accepts only pull (transaction) credentials, so set its ``supported_modes`` to
+    ``["pull"]``. A zero-amount Tempo charge accepts only proof credentials, so it needs
+    ``unique_challenges=True``.
 
     This is the core server-side function for handling payment authentication.
     It checks for an Authorization header, verifies the credential if present,
@@ -257,11 +283,12 @@ async def _verify_or_challenge(
             f"{method_name}.{intent.name}", f"{type(intent).__name__}(store=...)"
         )
 
-    async def new_challenge() -> Challenge:
+    async def new_challenge(offered: dict[str, Any] | None = None) -> Challenge:
+        offered = request if offered is None else offered
         challenge = _create_challenge(
             method_name,
             intent.name,
-            request,
+            offered,
             realm,
             secret_key,
             description,
@@ -279,7 +306,7 @@ async def _verify_or_challenge(
                     "challenge": challenge,
                     "intent": intent.name,
                     "method": method_name,
-                    "request": request,
+                    "request": offered,
                 },
             )
         return challenge
@@ -439,14 +466,50 @@ async def _verify_or_challenge(
         # it to an aware "now" raises TypeError. Reject it like any other
         # unparseable value so the route still fails closed.
         return await fail(InvalidChallengeError(echo.id, "invalid expires"), credential)
+    expired: PaymentExpiredError | None = None
     if _credential_expiry.is_expired(
         expires_dt, datetime.now(UTC), _credential_expiry.grace_of(intent, credential)
     ):
-        return await fail(PaymentExpiredError(echo.expires), credential)
+        expired = PaymentExpiredError(echo.expires)
+        # Unless this same Credential already paid for this request (such as when its
+        # response was lost): then it is recovered after the payment check.
+        if await _recover_settled(intent, credential, take=False) is None:
+            return await fail(expired, credential)
 
     submitted_challenge = _challenge_from_echo(echo, echo_request, echo_opaque)
+    # Set when the request recovers a payment that already settled: no new payment happened.
+    recovered = False
     try:
-        receipt = await _settle(intent, credential, request)
+        if expired is not None:
+            recovered_receipt = await _recover_expired(intent, credential, request)
+            if recovered_receipt is None:
+                return await fail(expired, credential)
+            receipt, recovered = recovered_receipt, True
+        else:
+            try:
+                receipt = await _settle(intent, credential, request)
+            except VerificationError as error:
+                # A duplicate of a Credential whose payment already settled for this request
+                # gets that payment's Receipt once instead, also when its Challenge expired
+                # while it was being verified (a method may report that expiry as a plain
+                # verification error).
+                if not isinstance(error, CredentialReplayedError) and not (
+                    _credential_expiry.is_expired(
+                        expires_dt,
+                        datetime.now(UTC),
+                        _credential_expiry.grace_of(intent, credential),
+                    )
+                ):
+                    raise
+                settled = await _recover_settled(intent, credential, take=True)
+                if settled is None:
+                    raise
+                receipt, recovered = settled, True
+            except PaymentExpiredError:
+                settled = await _recover_settled(intent, credential, take=True)
+                if settled is None:
+                    raise
+                receipt, recovered = settled, True
     except (InternalPaymentError, PaymentOutcomeUnknownError) as error:
         # The payment may have landed; a retryable 402 would invite a second one.
         await emit_failure(error, submitted_challenge, credential)
@@ -455,12 +518,20 @@ async def _verify_or_challenge(
         # 403 means the payment was valid but cannot pay for this request, so a
         # fresh challenge would only invite the client to pay again.
         if error.status != 403:
+            retry_request = getattr(error, "retry_request", None)
             error.retry_challenge = (
-                await new_challenge()
-                # A spent challenge cannot be paid again: issue a fresh one.
+                # Errors signaling refreshed route hints (such as sponsorship exhaustion)
+                # offer a fresh challenge with the hints they change.
+                await new_challenge(
+                    cast("dict[str, Any]", retry_request(request))
+                    if callable(retry_request)
+                    else None
+                )
+                # A spent challenge cannot be paid again.
                 if isinstance(
                     error, (InvalidPayloadError, PaymentExpiredError, CredentialReplayedError)
                 )
+                or getattr(error, "_refresh_challenge", False)
                 else submitted_challenge
             )
         await emit_failure(error, submitted_challenge, credential)
@@ -469,7 +540,7 @@ async def _verify_or_challenge(
         await emit_failure(error, submitted_challenge, credential)
         raise
 
-    if events is not None:
+    if events is not None and not recovered:
         await events.emit(
             PAYMENT_SUCCESS,
             {
@@ -614,7 +685,7 @@ def _create_challenge(
     if meta is not None and "_mpp_nonce" in meta:
         raise ValueError("_mpp_nonce is reserved for challenge issuance")
     issued_meta = (
-        {**(meta or {}), "_mpp_nonce": secrets.token_hex(32)} if unique_challenges else meta
+        {**(meta or {}), "_mpp_nonce": _new_challenge_nonce()} if unique_challenges else meta
     )
 
     return Challenge.create(
@@ -748,6 +819,11 @@ def _assert_sponsored_challenge_lifetime(request: dict[str, Any], expires: str) 
         )
 
 
+def _new_challenge_nonce() -> str:
+    """16 random bytes, base64url without padding: the per-issuance nonce (mppx)."""
+    return base64.urlsafe_b64encode(secrets.token_bytes(16)).rstrip(b"=").decode("ascii")
+
+
 def _body_digest_error(
     digest: str | None,
     body: str | bytes | dict[str, Any] | None,
@@ -803,16 +879,65 @@ def _extract_payment_scheme(header: str) -> str | None:
     """Extract the Payment scheme from an Authorization header.
 
     Supports comma-separated multiple schemes per RFC 9110.
-    Returns the full ``Payment ...`` string, or None if not found.
+    Returns the first full ``Payment ...`` string, or None if not found.
     Headers longer than 64 KiB are rejected before splitting.
     """
     if len(header) > MAX_AUTHORIZATION_SIZE:
         return None
-    for scheme in header.split(","):
-        scheme = scheme.strip()
-        if scheme.lower().startswith("payment "):
-            return scheme
-    return None
+    if not _has_payment_name(header):
+        return None
+    if '"' not in header:
+        # No quoted strings, so every comma separates members: find the first Payment member
+        # with plain splits and keep the quote-aware regex for values that need it.
+        for member in header.split(","):
+            if _PAYMENT_MEMBER_START_RE.match(member):
+                return member.strip()
+        return None
+    match = _FIRST_PAYMENT_MEMBER_RE.match(header)
+    return match.group(1).strip() if match else None
+
+
+# The scheme name, case-insensitively. Spelled out rather than with re.IGNORECASE, which makes
+# every other character class in the pattern case-fold each character it reads.
+_PAYMENT = "".join(f"[{c.upper()}{c}]" for c in "payment")
+
+
+# Characters of a field value lowercased at a time while looking for the scheme name.
+_NAME_SCAN_CHUNK = 4096
+
+
+def _has_payment_name(value: str) -> bool:
+    """Whether the scheme name appears anywhere in a field value, case-insensitively.
+
+    Lowercases and searches the value a chunk at a time, each one linear C-level pass, and
+    stops at the first chunk holding the name, so a long suffix after it is never
+    case-converted. An unanchored case-insensitive regex search costs several times more on
+    long values that repeat the name's first letters without it (such as
+    ``Bearer paymenXpaymenX...``). Chunks overlap by one character less than the name, so a
+    name across a chunk boundary is still found.
+    """
+    step = _NAME_SCAN_CHUNK - (len("payment") - 1)
+    for start in range(0, max(len(value) - len("payment") + 1, 1), step):
+        if "payment" in value[start : start + _NAME_SCAN_CHUNK].lower():
+            return True
+    return False
+
+
+# A complete quoted string; a backslash escapes the next character.
+_QUOTED = r'"[^"\\]*+(?:\\[\s\S][^"\\]*+)*+"'
+# The first ``Payment <token>`` member (group 1) of a comma-joined credential field value, read
+# member by member from the start, as mppx's ``Credential.paymentSchemes`` reads them: commas
+# inside quoted strings (another scheme's auth-params) don't separate members, an auth-param
+# named Payment (``Payment = x``) is not one, and a member an unterminated quoted string
+# leaves open is unfinished, so neither it nor anything after it is read. Every repeat is
+# possessive, so the engine reads each character a bounded number of times, in one C-level
+# pass with no Python work per quoted string, and it stops at the first Payment member.
+# The start of a ``Payment <token>`` member, as the regex below reads it.
+_PAYMENT_MEMBER_START_RE = re.compile(rf"\s*+{_PAYMENT}\s++[^\s=,]")
+_FIRST_PAYMENT_MEMBER_RE = re.compile(
+    rf'(?:(?!\s*+{_PAYMENT}\s++[^\s=,])(?:[^",]++|{_QUOTED})*+,)*+'
+    rf'\s*+({_PAYMENT}\s++(?=[^\s=,])(?:[^",]++|{_QUOTED})*+)(?=,|\Z)'
+)
 
 
 def _payment_credential_count(headers: Any) -> int:  # pyright: ignore[reportUnusedFunction]
@@ -828,7 +953,7 @@ def _payment_credential_count(headers: Any) -> int:  # pyright: ignore[reportUnu
         if isinstance(value := headers.get(name), str) and len(value) <= MAX_AUTHORIZATION_SIZE
     ]
     # Most requests carry no Payment scheme at all: skip the split.
-    if not any("payment" in value.lower() for value in values):
+    if not any(_has_payment_name(value) for value in values):
         return 0
     return sum(count_payment_credentials(value) for value in values)
 

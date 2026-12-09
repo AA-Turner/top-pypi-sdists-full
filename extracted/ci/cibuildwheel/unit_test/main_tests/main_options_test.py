@@ -9,11 +9,13 @@ import pytest
 
 from cibuildwheel.__main__ import main
 from cibuildwheel.environment import ParsedEnvironment
-from cibuildwheel.frontend import _split_config_settings, parse_config_settings
+from cibuildwheel.frontend import _get_config_settings_flags
 from cibuildwheel.options import BuildOptions, _get_pinned_container_images
 from cibuildwheel.selector import BuildSelector, EnableGroup
 from cibuildwheel.util import resources
 from cibuildwheel.util.packaging import DependencyConstraints
+
+from ..conftest import MOCK_PACKAGE_DIR
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -438,9 +440,12 @@ def test_config_settings(
     main()
     build_options = intercepted_build_args.args[0].build_options(identifier=None)
 
-    assert build_options.config_settings == config_settings
-
-    assert _split_config_settings(config_settings) == [
+    assert build_options.config_settings == {
+        "setting": ["value", "value2"],
+        "triplet": ["1", "2", "3"],
+        "other": "something else",
+    }
+    assert _get_config_settings_flags(build_options.config_settings) == [
         "-Csetting=value",
         "-Csetting=value2",
         "-Ctriplet=1",
@@ -448,11 +453,6 @@ def test_config_settings(
         "-Ctriplet=3",
         "-Cother=something else",
     ]
-    assert parse_config_settings(config_settings) == {
-        "setting": ["value", "value2"],
-        "triplet": ["1", "2", "3"],
-        "other": "something else",
-    }
 
 
 @pytest.mark.parametrize(
@@ -627,6 +627,32 @@ def test_enable_all(
     assert enable_groups == EnableGroup.all_groups()
 
 
+@pytest.mark.usefixtures("platform", "intercepted_build_args")
+def test_pyodide_prerelease_warning(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CIBW_ENABLE", "pyodide-prerelease")
+
+    main()
+
+    _, err = capsys.readouterr()
+    assert "'pyodide-prerelease' enable is deprecated" in err
+    assert "'cpython-prerelease' instead" in err
+
+
+@pytest.mark.usefixtures("platform", "intercepted_build_args")
+@pytest.mark.parametrize("enable", ["", "pyodide-eol", "all"])
+def test_pyodide_prerelease_no_warning(
+    enable: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CIBW_ENABLE", enable)
+
+    main()
+
+    _, err = capsys.readouterr()
+    assert "'pyodide-prerelease' enable is deprecated" not in err
+
+
 def test_enable_arg_inherits(
     intercepted_build_args: ArgsInterceptor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -683,3 +709,18 @@ def test_defaults(platform: str, intercepted_build_args: ArgsInterceptor) -> Non
         pinned_images = _get_pinned_container_images()
         default_x86_64_image = pinned_images["x86_64"][defaults["manylinux-x86_64-image"]]
         assert build_options.manylinux_images["x86_64"] == default_x86_64_image
+
+
+@pytest.mark.usefixtures("platform", "intercepted_build_args")
+@pytest.mark.parametrize("config_file_name", [None, "cibuildwheel.toml"])
+def test_config_file_in_preamble(
+    capsys: pytest.CaptureFixture[str], config_file_name: str | None
+) -> None:
+    expected = "none"
+    if config_file_name is not None:
+        MOCK_PACKAGE_DIR.joinpath(config_file_name).write_text("[tool.cibuildwheel]\n")
+        expected = str(MOCK_PACKAGE_DIR.resolve() / config_file_name)
+
+    main()
+
+    assert f"Config file: {expected}" in capsys.readouterr().out

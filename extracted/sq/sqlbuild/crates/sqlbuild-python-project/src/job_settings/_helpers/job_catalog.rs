@@ -69,12 +69,13 @@ pub(crate) fn with_job_scope<T>(
     )
 }
 
-/// Run one command with only `job` declared, as its frozen run pins it: its nodes and settings, and the selectors its snapshot recorded as written, which decide the functions that take them.
+/// Run one command with only `job` declared, as its frozen run pins it: its nodes, less the functions they call that it did not freeze, its settings, and the selectors its snapshot recorded as written, which decide the functions that take them.
 pub(crate) fn with_frozen_job<T>(
     (project_dir, selected_target): (PathBuf, Option<String>),
     FrozenJob {
         job,
         selectors,
+        exclude,
         settings,
         written,
     }: FrozenJob,
@@ -82,7 +83,7 @@ pub(crate) fn with_frozen_job<T>(
 ) -> T {
     let selection = JobSelection::Job {
         select: selectors,
-        exclude: Vec::new(),
+        exclude,
         written,
         file: None,
     };
@@ -138,6 +139,7 @@ fn pinned_catalog(
                 keys: Vec::new(),
                 written: None,
                 file: declared_file.clone(),
+                group: false,
             },
             false => JobSelection::Job {
                 select: select.clone(),
@@ -324,7 +326,7 @@ pub(crate) fn catalog_where(
     for (_, group) in &inventory.groups {
         add(
             &group.run,
-            JobSelection::Group {
+            JobSelection::JobGroup {
                 members: group
                     .jobs
                     .iter()

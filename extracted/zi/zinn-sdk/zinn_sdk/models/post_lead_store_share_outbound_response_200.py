@@ -6,7 +6,12 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
+    from ..models.post_lead_store_share_outbound_response_200_held_reasons import (
+        PostLeadStoreShareOutboundResponse200HeldReasons,
+    )
     from ..models.post_lead_store_share_outbound_response_200_refused_item import (
         PostLeadStoreShareOutboundResponse200RefusedItem,
     )
@@ -22,11 +27,17 @@ class PostLeadStoreShareOutboundResponse200:
         accepted (int):
         duplicate (int):
         refused (list[PostLeadStoreShareOutboundResponse200RefusedItem]):
+        held (int | Unset): Only present when a row was HELD: queued with a reason, never refused and never mailed until
+            released. `zh_launch_claim_store` rows from GB are held (`gb_store_held`; UK sole traders, owner decision
+            pending).
+        held_reasons (PostLeadStoreShareOutboundResponse200HeldReasons | Unset):
     """
 
     accepted: int
     duplicate: int
     refused: list[PostLeadStoreShareOutboundResponse200RefusedItem]
+    held: int | Unset = UNSET
+    held_reasons: PostLeadStoreShareOutboundResponse200HeldReasons | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -39,6 +50,12 @@ class PostLeadStoreShareOutboundResponse200:
             refused_item = refused_item_data.to_dict()
             refused.append(refused_item)
 
+        held = self.held
+
+        held_reasons: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.held_reasons, Unset):
+            held_reasons = self.held_reasons.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -48,11 +65,18 @@ class PostLeadStoreShareOutboundResponse200:
                 "refused": refused,
             }
         )
+        if held is not UNSET:
+            field_dict["held"] = held
+        if held_reasons is not UNSET:
+            field_dict["held_reasons"] = held_reasons
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.post_lead_store_share_outbound_response_200_held_reasons import (
+            PostLeadStoreShareOutboundResponse200HeldReasons,  # noqa: PLC0415
+        )
         from ..models.post_lead_store_share_outbound_response_200_refused_item import (
             PostLeadStoreShareOutboundResponse200RefusedItem,  # noqa: PLC0415
         )
@@ -69,10 +93,21 @@ class PostLeadStoreShareOutboundResponse200:
 
             refused.append(refused_item)
 
+        held = d.pop("held", UNSET)
+
+        _held_reasons = d.pop("held_reasons", UNSET)
+        held_reasons: PostLeadStoreShareOutboundResponse200HeldReasons | Unset
+        if isinstance(_held_reasons, Unset):
+            held_reasons = UNSET
+        else:
+            held_reasons = PostLeadStoreShareOutboundResponse200HeldReasons.from_dict(_held_reasons)
+
         post_lead_store_share_outbound_response_200 = cls(
             accepted=accepted,
             duplicate=duplicate,
             refused=refused,
+            held=held,
+            held_reasons=held_reasons,
         )
 
         post_lead_store_share_outbound_response_200.additional_properties = d

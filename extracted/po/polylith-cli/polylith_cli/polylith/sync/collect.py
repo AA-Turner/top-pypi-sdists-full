@@ -1,13 +1,12 @@
 from functools import partial
 from pathlib import Path
-from typing import Set
 from polylith_cli.polylith import check, configuration, deps, info
 
 def _is_empty(brick: str, bricks_path: Path) -> bool:
     path = bricks_path / brick
     return not any(path.iterdir())
 
-def _without_empty(root: Path, namespace: str, bricks: Set[str], brick_type: str) -> Set[str]:
+def _without_empty(root: Path, namespace: str, bricks: set[str], brick_type: str) -> set[str]:
     theme = configuration.get_theme_from_config(root)
     if theme == 'loose':
         bricks_path = root / f'{brick_type}/{namespace}'
@@ -15,7 +14,7 @@ def _without_empty(root: Path, namespace: str, bricks: Set[str], brick_type: str
         bricks_path = root / f'{brick_type}'
     return {brick for brick in bricks if not _is_empty(brick, bricks_path)}
 
-def _calculate(root: Path, namespace: str, project_data: dict, bases: Set[str]) -> dict:
+def _calculate(root: Path, namespace: str, project_data: dict, bases: set[str]) -> dict:
     components = set(project_data['components'])
     all_bases = info.get_bases(root, namespace)
     all_components = info.get_components(root, namespace)
@@ -39,4 +38,4 @@ def calculate_needed_bricks(root: Path, namespace: str, project_data: dict, base
     bases = {base}
     res = _calculate(root, namespace, project_data, bases)
     needed_bases = res['bases'].union(bases)
-    return {**res, **{'bases': needed_bases}}
+    return {**res, 'bases': needed_bases}

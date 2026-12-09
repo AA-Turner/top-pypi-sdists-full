@@ -148,3 +148,6 @@ staff_ws_admin/org_id,ws_id:
     - w:workspace_config/org_id,ws_id
     # uses the staff-only tools of the workspace: internal-only MCP tools, optimization, evals
     - w:workspace_staff_only/org_id,ws_id
+    # edits the Taktile (prebuilt) agents of the workspace
+    - r+w+d:workspace_prebuilt_agent_management/org_id,ws_id
+    - d:workspace_management/org_id,ws_id,{env=*,type=entity}

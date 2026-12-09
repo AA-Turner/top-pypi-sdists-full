@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Callable, Iterator
+from typing import Any, Callable, Iterator
 import uuid
 
 from probe.foundation.durable.durable import (
@@ -28,6 +28,7 @@ from probe.foundation.safe_warn import safe_warn as _diagnostics
 from probe.sdk import errors
 from probe.sdk.agent_session import queued_event_at, queued_session, run_write_origin
 from probe.sdk.artifact.anchors import Anchor
+from probe.sdk.delivery.journal.contract import is_plain_name
 # At module load, not in the drain: a module first imported while a script exits clears its
 # pending KeyboardInterrupt (tests/test_ctrlc_exit_code.py).
 from probe.sdk.values import unstorable
@@ -117,6 +118,8 @@ class AppendMixin:
             seq = max(seq, floor)
             self._seq_recovered = True
             self._seq_floor = None
+        if not is_plain_name(op_id):
+            raise ValueError("an op id that is not one plain name names no queue file")  # review of #6879 N1
         seq += 1
         write_text_atomic(seq_file, f"{seq}\n", mode=0o600, sync=sync)
         return f"{seq:012d}-{time.time_ns():020d}-{op_id}.json"
@@ -240,7 +243,16 @@ class AppendMixin:
             if routes.is_foreign_run(own_run, target):
                 raise errors.ForeignRunWrite(str(own_run), str(target))
 
-    def _append(
+    def _append(self, op: dict, **kw: Any) -> str:
+        """`_append_op`, inside the journal's ``append_watch`` when it has one: the watch sees each op before it is
+        queued and whether it was (a tokenless Ray worker's note of what it leaves here, `offline.worker_token`)."""
+        watch = self.append_watch
+        if watch is None:
+            return self._append_op(op, **kw)
+        with watch(op):
+            return self._append_op(op, **kw)
+
+    def _append_op(
         self,
         op: dict,
         *,
@@ -256,6 +268,12 @@ class AppendMixin:
         # (or was handed one `Client.write` had just scrubbed). Scrubbing the whole op again was a
         # second full pass over every metric point of every `log()` (plan 1.3).
         # scanning disabled: op.update(scrub_envelope(op))
+        if op.get("kind") in ("create_run", CHILD_CREATE_KIND) and isinstance(op.get("create"), dict):
+            # A deferred run's create naming a project or experiment whose create is queued here waits for it and
+            # is filed in what it made, never in whoever holds the slug at drain (T9.13, review of #6849 A).
+            from probe.sdk.delivery.ops.awaited import stamp_awaited
+
+            stamp_awaited(self, op)
         if not should_bound_lock:
             # Behind this process's writes still waiting for the lock (B-3): an upload never passes the span it cites,
             # nor a run's close its data. The backlog's own thread never waits on itself.
@@ -351,6 +369,8 @@ class AppendMixin:
                     self._headroom_warned = True
                     _diagnostics.warn(f"probe: dropping queued writes — {refusal}")
             raise refused
+        if op.get("queue_filename") and not is_plain_name(op["queue_filename"]):
+            raise ValueError("an op's queue file is not one plain name")  # never written outside `ops/` (N1)
         with self._lock_append_bounded() if should_bound_lock else file_lock(self.append_lock):
             # A waiting upload was stamped when it was QUEUED, by the producer that queued it; its
             # promoter is someone else.
@@ -360,6 +380,8 @@ class AppendMixin:
             try:
                 if stamping:
                     self._stamp_producer_locked(op, sync=bookkeeping)
+                if self.key_keeper is not None:
+                    self.key_keeper()
                 if before_write is not None:
                     # Runs INSIDE the lock, before the op file exists: append_upload publishes its
                     # staged blob atomically with the op that references it, so gc_blobs (same lock)
@@ -393,6 +415,11 @@ class AppendMixin:
                 # Outside the `try`: the op is on disk and queued, so nothing here may count it
                 # dropped (review of #3785, C5); `record` never raises.
                 flusher.record(path)
+            if op.get("path") == REGISTRATIONS_PATH:
+                # A dataset's registration joins the index a later use of it finds it by (T9.22, R23-5); never raises.
+                from probe.sdk.delivery.ops.awaited import index_registration_locked
+
+                index_registration_locked(self, op, path.name)
             # The count this status write just stored: status.json's previous value (which another
             # process's drain may have lowered) plus one. The op file is ON DISK here: the write is
             # queued whatever the bookkeeping does next. A volume full but for the few KB the op
@@ -429,9 +456,14 @@ class AppendMixin:
         on_late_drop: Callable[[BaseException], None] | None = None,
         should_wait_for_lock: bool = False,
         sent: SentWrite | None = None,
+        after: dict | None = None,
+        page_checkout: dict | None = None,
+        lane: str | None = None,
         _prepared: bool = False,
     ) -> str:
-        """Journal one HTTP op; returns its op id.
+        """Journal one HTTP op; returns its op id. ``after``: the earlier queued ops it needs first (`AFTER_KEY`).
+        ``lane``: a lane of its own, apart from its run's (`_lane_of`), e.g. a dataset's (`ops.get_dataset_lane`).
+        ``page_checkout``: a summary PUT's checkout (`PAGE_CHECKOUT_KEY`, `op_handlers/page_push.py`).
 
         A write to a route the server keys (`foundation.idempotency.is_covered`) is kind `keyed_http`
         with its own `idempotency_key`, sent by every attempt, so a retry after a lost reply replays
@@ -469,9 +501,7 @@ class AppendMixin:
             raise errors.ValidationError(validation_error, status=422)
         if correlation is not None:
             if not self.receipt_enabled:
-                return self.for_receipts(
-                    self.dir, context=self.context, attribution=self.attribution
-                ).append_http(
+                return self.get_receipt_queue().append_http(
                     method, path, body, run_ref=run_ref, blocking=blocking, correlation=correlation
                 )
             if (
@@ -512,6 +542,28 @@ class AppendMixin:
         op = self._base_op(kind, run_ref or routes.run_ref_of(path), path=path,
                            op_id=sent.op_id if sent is not None else None)
         op.update({"method": method, "path": path, "body": body})
+        if after:
+            op[AFTER_KEY] = dict(after)
+        if lane:
+            op["lane"] = lane
+        if page_checkout:
+            op[PAGE_CHECKOUT_KEY] = dict(page_checkout)
+        from probe.sdk.delivery.ops.awaited import can_name_scope
+
+        if validation_error is None and can_name_scope(path):
+            # A create by slug, and a write naming a slug whose create waits here, bind to that create (T9.13);
+            # one naming a slug whose create Probe refused is refused (review of #6849 E2).
+            from probe.sdk.delivery.ops.awaited import refuse_refused_slugs, stamp_awaited
+
+            refuse_refused_slugs(self, op)
+            stamp_awaited(self, op)
+        if validation_error is None:
+            # A registration rides its dataset's lane; a use of `dataset:x` (or a composition naming it) waits for
+            # x's registrations queued before it (T9.22): read as of its time, it would otherwise name the version
+            # before theirs, whose bytes go on that lane.
+            from probe.sdk.delivery.ops.awaited import stamp_read_after
+
+            stamp_read_after(self, op)
         if kind == KEYED_HTTP:
             # Lazily: the transport package loads httpx and rich, and the machine service imports this
             # module for its outbox look (`test_rss_after_a_hundred_requests_is_under_budget`).
@@ -571,8 +623,16 @@ class AppendMixin:
             self._refuse_foreign_run(str(note.get("ref") or "").removeprefix("id:"))
         note = unstorable.normalize_json(note)
         unstorable.validate_nuls(note, path="/v1/runs" if note.get("target") == "run" else "/v1/projects", method="PATCH")
-        op = self._base_op(NOTE_CHANGE, None, op_id=sent.op_id if sent is not None else None)
+        # A sub-note create or rename is a kind of its own: a worker from before it holds it (review of #6873 F4).
+        kind = SUB_NOTE_CHANGE if note.get("change") in ("create", "rename") else NOTE_CHANGE
+        op = self._base_op(kind, None, op_id=sent.op_id if sent is not None else None)
         op["note"] = note
+        # A project or experiment named by the slug of a create queued here: bound to that create, never to whoever
+        # holds the slug at drain; one whose create Probe refused is refused (review of #6849 A2, E2).
+        from probe.sdk.delivery.ops.awaited import refuse_refused_slugs, stamp_awaited
+
+        refuse_refused_slugs(self, op)
+        stamp_awaited(self, op)
         if sent is not None and sent.is_possibly_landed and note_sent is not None:
             op["note_sent"] = {"n": 1, "key": sent.key, **note_sent}
             op["attempts"] = 1
@@ -583,9 +643,26 @@ class AppendMixin:
             from .. import outbox as outbox_worker
 
             # An older live worker holds the kind in its lane; this asks it to step aside.
-            outbox_worker.ready_for(NOTE_CHANGE, str(self.dir))
+            outbox_worker.ready_for(kind, str(self.dir))
         except Exception:  # noqa: BLE001 -- a nudge, never a condition
             pass
+        return self._append(op)
+
+    def append_tag_change(self, change: dict) -> str:
+        """Journal one tag change whose read or write Probe did not answer (`op_handlers/tag_change.py`,
+        `TagChange.to_record`); returns its op id. It is read and applied when sent, so it holds no key: sent
+        twice, it changes nothing more (outbox T9.14). Raises what the append raised."""
+        _refuse_after_removal()
+        if change.get("target") == "run":
+            self._refuse_foreign_run(str(change.get("ref") or "").removeprefix("id:"))
+        op = self._base_op(TAG_CHANGE, None)
+        op["tag_change"] = unstorable.normalize_json(change)
+        # Bound to a project create queued here, or refused when Probe refused it (as a note change, T9.13).
+        from probe.sdk.delivery.ops.awaited import refuse_refused_slugs, stamp_awaited
+
+        refuse_refused_slugs(self, op)
+        stamp_awaited(self, op)
+        self._ask_worker_for(TAG_CHANGE)  # an older live worker holds the kind in its lane: it steps aside
         return self._append(op)
 
     def _append_or_park(self, op: dict, on_late_drop: Callable[[BaseException], None] | None) -> str:
@@ -618,14 +695,19 @@ class AppendMixin:
         """Where a queued catalog manifest's gzip bytes wait (`CATALOG_MANIFEST`)."""
         return self.dir / "catalog" / f"{op_id}.json.gz"
 
-    def append_catalog_manifest(self, digest: str, gz: bytes) -> str:
+    def append_catalog_manifest(
+        self, digest: str, gz: bytes, *, run_ref: str | None = None, lane: str | None = None
+    ) -> str:
         """Queue `PUT /v1/catalog/manifests/{digest}` with ``gz`` as its body. The bytes are
         written (and synced) before the op naming them, so no op points at a missing file.
-        Returns the op id."""
+        ``run_ref``: the run that made it (a `local:` run's hosted dataset, bound when its create lands);
+        ``lane``: the lane it rides (`ops.get_dataset_lane`). Returns the op id."""
         if not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
             raise errors.ValidationError(f"not a manifest digest: {digest!r}", status=422)
-        op = self._base_op(CATALOG_MANIFEST, None)
+        op = self._base_op(CATALOG_MANIFEST, run_ref)
         op["digest"] = digest
+        if lane:
+            op["lane"] = lane
         path = self.catalog_manifest_path(op["op_id"])
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
@@ -647,6 +729,49 @@ class AppendMixin:
         except Exception:  # noqa: BLE001 -- a nudge, never a condition
             pass
         return self._append(op)
+
+    def append_catalog_host(
+        self, door: dict, files: list[dict], *, after: dict, run_ref: str | None = None, lane: str | None = None
+    ) -> str:
+        """Queue a hosted dataset's bytes (`CATALOG_HOST`, outbox T9.22). ``door``: the hosting door's
+        `{name, manifest_hash}`; ``files``: one `{blob, size_bytes, relpath, path}` per distinct blob, each copied
+        into `blobs/.host-<sha256>` (`get_host_blob_name`) and checked against it; ``after``: the queued manifest it
+        follows; ``run_ref``: the run that made them (a `local:` run's); ``lane``: the lane it rides. One op names them all and publishes them with
+        itself, whatever their number. Returns its op id;
+        raises `OutboxFull` when the disk has no room for the copies, ValueError when a file changed after it was
+        hashed (nothing queued either way)."""
+        import shutil
+
+        self._ensure()  # the outbox's folders exist 0700 before the copies land in `blobs/`
+        total = sum(int(f["size_bytes"]) for f in files)
+        try:
+            room = shutil.disk_usage(self.blobs_dir).free - total - self._free_floor()
+        except OSError:
+            room = 0  # unmeasurable is no breach (`_staging_headroom`)
+        if room < 0:
+            raise OutboxFull(f"low disk: staging the dataset's {total} bytes would leave less than the "
+                             f"{self._free_floor()}-byte floor free on {self.blobs_dir} (PROBE_OUTBOX_MIN_FREE_BYTES)")
+        lead = self._base_op(CATALOG_HOST, run_ref)
+        lead[HOST_KEY] = {**door, "files": [{k: f[k] for k in ("blob", "size_bytes", "relpath")} for f in files]}
+        lead[AFTER_KEY] = dict(after)
+        if lane:
+            lead["lane"] = lane
+        staged: list[tuple[Path, str]] = []
+        try:
+            for f in files:
+                with open(f["path"], "rb") as source:
+                    staged.append((self.stage_blob(source, lead["op_id"], digest=f["blob"],
+                                                   size_bytes=int(f["size_bytes"])), f["blob"]))
+
+            def publish() -> None:
+                for staging, digest in staged:
+                    self.publish_blob(staging, get_host_blob_name(digest))
+
+            self._ask_worker_for(CATALOG_HOST)
+            return self._append(lead, before_write=publish, headroom_checked=True)
+        finally:
+            for staging, _digest in staged:
+                staging.unlink(missing_ok=True)  # published ones are renamed away; a failed append leaves no copy
 
     def append_diagnostic_bundle(self, zip_path: Path, slot: dict, *, stored_id: str | None = None) -> str:
         """Queue a debug log (`DIAGNOSTIC_BUNDLE`): a copy of the zip at ``zip_path`` staged in `blobs/` under
@@ -733,7 +858,7 @@ class AppendMixin:
             spool.file.unlink(missing_ok=True)
             spool.inflight_file.unlink(missing_ok=True)
         return imported
-from probe.sdk.delivery.ops.ops import BUNDLE_UPLOADED_KEY, CATALOG_MANIFEST, DIAGNOSTIC_BUNDLE, FIRST_SENT_KEY, KEYED_HTTP, NOTE_CHANGE, SentWrite  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import AFTER_KEY, BUNDLE_UPLOADED_KEY, CATALOG_HOST, CATALOG_MANIFEST, CHILD_CREATE_KIND, DIAGNOSTIC_BUNDLE, FIRST_SENT_KEY, HOST_KEY, KEYED_HTTP, NOTE_CHANGE, PAGE_CHECKOUT_KEY, REGISTRATIONS_PATH, SUB_NOTE_CHANGE, TAG_CHANGE, SentWrite, get_host_blob_name  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.headroom import OutboxFull  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import routes  # noqa: E402 -- pieces need each other; the front door loads this one first

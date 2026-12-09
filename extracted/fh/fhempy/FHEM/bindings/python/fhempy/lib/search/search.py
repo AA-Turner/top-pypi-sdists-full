@@ -11,11 +11,13 @@ query never waits for getAllSets of all devices.
 import asyncio
 import base64
 import binascii
+import functools
 import json
 import re
 import time
 
-from .. import fhem, generic
+from .. import fhem, generic, utils
+from ..core import catalog
 from . import engine
 
 FWEXT_KEY = "/fhempy_search"
@@ -154,6 +156,30 @@ DEVICE_FIELDS = (
 )
 
 
+# the list is read again after global events (catalog), this only limits its
+# age if no fhempy device gets them
+CATALOG_MAX_AGE = 3600
+
+
+def search_fields(info):
+    """catalog entry -> fields of DEVICE_FIELDS"""
+    attrs = info.get("attrs") or {}
+    return {
+        "NAME": info.get("NAME", ""),
+        "TYPE": info.get("TYPE", ""),
+        "FHEMPYTYPE": info.get("FHEMPYTYPE", ""),
+        "alias": attrs.get("alias", ""),
+        "room": attrs.get("room", ""),
+        "group": attrs.get("group", ""),
+        "genericDeviceType": attrs.get("genericDeviceType", ""),
+        "widgetOverride": attrs.get("widgetOverride", ""),
+        "readings": list(info.get("readings") or {}),
+        "sets": info.get("sets", ""),
+        "gets": info.get("gets", ""),
+        "attrs": info.get("attrlist", ""),
+    }
+
+
 class search(generic.FhemModule):
     def __init__(self, logger):
         super().__init__(logger)
@@ -289,17 +315,12 @@ class search(generic.FhemModule):
         return ""
 
     async def fetch_devices(self):
-        cmd = (
-            "my %r; foreach my $d (keys %defs) { my $h = $defs{$d};"
-            " next if (!$h || $h->{TEMPORARY} || defined($h->{SNIPPET}));"
-            " $r{$d} = " + DEVICE_FIELDS + " } to_json(\\%r)"
-        )
-        answer = await fhem.sendCommandHash(self.hash, cmd)
-        try:
-            return json.loads(answer)
-        except (TypeError, ValueError):
-            self.logger.error(f"Unexpected answer of FHEM: {str(answer)[:300]}")
+        """all devices from the catalog shared with the other modules: only
+        the devices changed since the last time are read again"""
+        devices = await catalog.devices(self.hash, CATALOG_MAX_AGE)
+        if not devices:
             return None
+        return {name: search_fields(info) for name, info in devices.items()}
 
     async def fetch_device(self, words):
         """the first of words which is the name or alias of a device, read
@@ -358,7 +379,10 @@ class search(generic.FhemModule):
         devices = await self.fetch_devices()
         if not devices:
             return
-        self._catalog = build_catalog(devices)
+        # about a second for many devices on a Raspberry Pi: not on the loop
+        self._catalog = await utils.run_blocking(
+            functools.partial(build_catalog, devices)
+        )
         self._catalog_time = time.time()
         self._hidden = HIDDEN_ROOMS | await self.technical_rooms()
         await fhem.readingsSingleUpdate(

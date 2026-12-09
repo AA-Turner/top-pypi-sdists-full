@@ -86,10 +86,11 @@ def capture_manifest(
     cwd: str | None = None,
     *,
     include: list[str] | None = None,
-    reference_over_bytes: int = DEFAULT_REFERENCE_OVER_BYTES,
+    reference_over_bytes: int | None = None,
     max_entries: int = DEFAULT_MAX_DIRECTORY_ENTRIES,
     scan: bool = True,
     scan_budget_bytes: int | None = DEFAULT_MAX_UPLOAD_BYTES,
+    is_uploading: bool = True,
     ignore: _ignore.IgnoreRules | None = None,
     probe_remote: bool = True,
     should_use_git: bool = True,
@@ -117,7 +118,12 @@ def capture_manifest(
     The single remaining escape is size: over ``reference_over_bytes`` a file
     becomes a FILE-PATH reference (path, host, sha256), never a git one, because
     copying a 40GB checkpoint into every run of a sweep is duplication rather
-    than reproducibility.
+    than reproducibility. Left None it is DEFAULT_REFERENCE_OVER_BYTES, lowered
+    for this capture when the files under it would pass ``scan_budget_bytes``
+    (:class:`_ContentGate`, T11); a value the caller passes is kept, and refused
+    when over. ``is_uploading=False`` picks the same threshold, so the manifest
+    is the same, and refuses nothing. Every size is read by a stat before any
+    file's bytes.
 
     ``tree_sha256`` hashes ``(path, mode, sha256)`` and deliberately excludes the
     source, so an identity minted before this change still matches the same tree
@@ -161,6 +167,7 @@ def capture_manifest(
             max_entries=max_entries,
             scan=scan,
             scan_budget_bytes=scan_budget_bytes,
+            is_uploading=is_uploading,
             ignore=ignore,
         )
 
@@ -186,7 +193,14 @@ def capture_manifest(
 
     entries: list[dict[str, Any]] = []
     named: list[dict[str, Any]] = []  # credential folders, credential-shaped or generated names
-    gate = _ContentGate(scan=scan, budget=scan_budget_bytes)
+    gate = _ContentGate(
+        scan=scan,
+        budget=scan_budget_bytes,
+        reference_over_bytes=DEFAULT_REFERENCE_OVER_BYTES if reference_over_bytes is None else reference_over_bytes,
+        is_threshold_chosen=reference_over_bytes is not None,
+        is_uploading=is_uploading,
+        root=os.path.abspath(cwd),
+    )
     ignored = _Ignored(ignore, cwd)
     # An untracked outbox or state folder in the repo (XDG_STATE_HOME inside
     # it, a dotfiles repo at $HOME): one report per folder, never its files.
@@ -237,9 +251,7 @@ def capture_manifest(
         # `ls-files --cached` still lists tracked files deleted from the worktree.
         if not os.path.isfile(full):
             continue
-        entries.append(
-            gate.entry(full, path, reference_over_bytes=reference_over_bytes, tracked=is_tracked)
-        )
+        entries.append(gate.entry(full, path, tracked=is_tracked))
     named.extend({"path": top, "reason": _owndirs.REASON} for top in sorted(own_tops))
     named.extend({"path": top, "reason": "generated"} for top in sorted(cache_tops))
 
@@ -252,7 +264,6 @@ def capture_manifest(
                 # so an include that names one again neither re-adds nor re-reports it.
                 # A `.probeignore` exclusion is not in this set: an explicit include wins.
                 {e["path"] for e in entries} | {s["path"] for s in named},
-                reference_over_bytes=reference_over_bytes,
                 gate=gate,
                 skipped=named,
                 own=own,
@@ -288,11 +299,11 @@ def capture_manifest(
             continue
         # A lockfile is content like any other: a private index URL with its
         # password in it must not ride along because the file is a lockfile.
-        entry = gate.entry(
-            full, name, reference_over_bytes=DEFAULT_MAX_LOCKFILE_BYTES, lockfile=True
-        )
-        entry["mode"] = "100644"
-        entries.append(entry)
+        entries.append(gate.entry(
+            full, name, reference_over_bytes=DEFAULT_MAX_LOCKFILE_BYTES, lockfile=True, mode="100644"
+        ))
+    gate.read_queued()
+    entries = [e for e in entries if e]  # a file gone since `ls-files`
     skipped.extend(ignored.report(entries))
     skipped.extend(gate.skipped)
     for e in entries:

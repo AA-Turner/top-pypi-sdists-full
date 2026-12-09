@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cibuildwheel
-Version: 4.3.5
+Version: 4.4.0
 Summary: Build Python wheels on CI with minimal configuration.
 Project-URL: Changelog, https://github.com/pypa/cibuildwheel#changelog
 Project-URL: Documentation, https://cibuildwheel.pypa.io
@@ -97,7 +97,7 @@ Usage
 | --------------- | ----- | ----- | ------- | -------------- | --------- | -------------- | -------------------------- | -------------------------- | -------------- |
 | GitHub Actions  | ✅    | ✅    | ✅      | ✅             | ✅        | ✅<sup>2</sup> | ✅<sup>4</sup>             | ✅<sup>3</sup>             | ✅             |
 | Azure Pipelines | ✅    | ✅    | ✅      |                | ✅        | ✅<sup>2</sup> | ✅<sup>4</sup>             | ✅<sup>3</sup>             | ✅<sup>5</sup> |
-| CircleCI        | ✅    | ✅    |         | ✅             | ✅        |                | ✅<sup>4</sup><sup>5</sup> | ✅<sup>3</sup><sup>5</sup> | ✅<sup>5</sup> |
+| CircleCI        | ✅    | ✅    | ✅      | ✅             | ✅        |                | ✅<sup>4</sup><sup>5</sup> | ✅<sup>3</sup><sup>5</sup> | ✅<sup>5</sup> |
 | GitLab CI       | ✅    | ✅    | ✅      | ✅<sup>1</sup> | ✅        |                | ✅<sup>4</sup><sup>5</sup> | ✅<sup>3</sup><sup>5</sup> | ✅<sup>5</sup> |
 
 <sup>**1** [Requires emulation](https://cibuildwheel.pypa.io/en/stable/faq/#emulation), distributed separately. Other services may also support Linux ARM through emulation or third-party build hosts, but these are not tested in our CI.</sup><br>
@@ -136,7 +136,7 @@ jobs:
       - uses: actions/setup-python@v6
 
       - name: Install cibuildwheel
-        run: python -m pip install cibuildwheel==4.3.5
+        run: python -m pip install cibuildwheel==4.4.0
 
       - name: Build wheels
         run: python -m cibuildwheel --output-dir wheelhouse
@@ -234,8 +234,8 @@ Here are some repos that use cibuildwheel.
 | [Matplotlib][]                    | ![github icon][] | ![windows icon][] ![apple icon][] ![linux icon][] ![pyodide icon][] | The venerable Matplotlib, a Python library with C++ portions |
 | [Tornado][]                       | ![github icon][] | ![linux icon][] ![apple icon][] ![windows icon][] | Tornado is a Python web framework and asynchronous networking library. Uses stable ABI for a small C extension. |
 | [MyPy][]                          | ![github icon][] | ![apple icon][] ![linux icon][] ![windows icon][] | The compiled version of MyPy using MyPyC. |
-| [Prophet][]                       | ![github icon][] | ![windows icon][] ![apple icon][] ![linux icon][] | Tool for producing high quality forecasts for time series data that has multiple seasonality with linear or non-linear growth. |
 | [Triton][]                        | ![github icon][] | ![linux icon][] | Self hosted runners |
+| [Prophet][]                       | ![github icon][] | ![windows icon][] ![apple icon][] ![linux icon][] | Tool for producing high quality forecasts for time series data that has multiple seasonality with linear or non-linear growth. |
 
 [scikit-learn]: https://github.com/scikit-learn/scikit-learn
 [duckdb]: https://github.com/duckdb/duckdb
@@ -245,8 +245,8 @@ Here are some repos that use cibuildwheel.
 [Matplotlib]: https://github.com/matplotlib/matplotlib
 [Tornado]: https://github.com/tornadoweb/tornado
 [MyPy]: https://github.com/mypyc/mypy_mypyc-wheels
-[Prophet]: https://github.com/facebook/prophet
 [Triton]: https://github.com/openai/triton
+[Prophet]: https://github.com/facebook/prophet
 
 [github icon]: docs/data/readme_icons/github.svg
 [azurepipelines icon]: docs/data/readme_icons/azurepipelines.svg
@@ -277,6 +277,27 @@ Changelog
 =========
 
 <!-- [[[cog from readme_changelog import mini_changelog; print(mini_changelog()) ]]] -->
+
+### v4.4.0
+
+_9 December 2026_
+
+- ✨ Updates PyPy 3.12 to 8.1.1. The build identifiers have not changed, but extension wheels now use the `pypy312_pp81` ABI tag. Use cibuildwheel v4.3.5 if you still want to support PyPy 8.0. (#3078)
+- ✨ Adds automatic discovery of [dedicated configuration files](https://cibuildwheel.pypa.io/en/stable/configuration/#configuration-file). Unless you pass `--config-file`, cibuildwheel now reads the first of `cibuildwheel.toml` or `.cibuildwheel.toml`, before `pyproject.toml` in the package directory. Dedicated files use the same `[tool.cibuildwheel]` table. (#3026, #3076)
+- ✨ Adds a `package` input to the GitHub Action for a project directory or source distribution. Existing workflows can keep using `package-dir`. (#3061)
+- 🐛 Fixes `uv` builds on macOS and Windows so dependencies installed by [`before-build`](https://cibuildwheel.pypa.io/en/stable/options/#before-build) are available when build isolation is disabled. Android builds also use the build environment's Python even when the project's `.python-version` selects another interpreter. (#3051, #3071)
+- 🐛 Reads assignments on every line of a multiline [`environment`](https://cibuildwheel.pypa.io/en/stable/options/#environment) value and reports unsupported shell expansions such as `${VAR:-default}` that previously produced an empty string (#3038, #3042)
+- 🐛 Accepts flags without a value in [`config-settings`](https://cibuildwheel.pypa.io/en/stable/options/#config-settings) across all build frontends, including pip and uv (#3047)
+- 🐛 Rejects misspelled option names in overrides and Linux container image options in Android, iOS, and Pyodide configuration sections (#3043, #3066)
+- 🐛 Reports configuration errors for unreadable or invalid TOML files and missing frontend or container engine names (#3044, #3070)
+- 🐛 Handles unrecognized host architectures without a traceback when selecting the build architectures automatically (#3049)
+- 🐛 Uses Google's Maven Central mirror for Android builds to avoid download failures caused by rate limiting (#3081)
+- ⚠️ Deprecates the `pyodide-prerelease` [`enable` group](https://cibuildwheel.pypa.io/en/stable/options/#enable). To build Pyodide wheels for a beta version of CPython, use `cpython-prerelease`. (#3082)
+- 🛠 The GitHub Action now pins its own dependencies by default and accepts a `constraints-file` input to override those pins. The action now requires pip 26.2 or newer in the Python installation that runs the action. Check the pip version on self-hosted runners. (#3032)
+- 🛠 Updates GraalPy to 25.2.4 for Python 3.12 and 25.6.5 for Python 3.13 on Windows and Apple Silicon, preserving the existing ABI tags and fixing Meson builds on Windows for GraalPy 3.13 (#3045, #3089)
+- 🛠 Updates Pyodide to 314.0.8 and 315.0.0a3, and pyodide-build to 0.39.4 so build backends can find Python through `pkg-config` when cross-compiling (#3056, #3080)
+- 🛠 Updates CPython to 3.14.11 and 3.15.3, refreshes the manylinux and musllinux images and build tool pins (#3033, #3062, #3090, #3095)
+- 📚 Documents MSVC setup and how to preserve implicit namespace packages when repairing Windows wheels with delvewheel (#3083, #3088)
 
 ### v4.3.5
 
@@ -309,13 +330,7 @@ _20 October 2026_
 
 - 🔐 Updates our dependency pins to certifi==2026.10.19, following the [eMudhra Intermediate CA Compromise](https://emudhra.we-have-a-problem.com/). Linux builds may still be vulnerable through manylinux images - a patch release will soon follow if so.
 
-### v4.3.1
-
-_10 October 2026_
-
-- 🛠 Updates CPython 3.15 to the final 3.15.0 release (#3009)
-
-<!-- [[[end]]] (sum: Vhdgn7F0Yw) -->
+<!-- [[[end]]] (sum: fWLxZLSx7A) -->
 
 ---
 
@@ -328,7 +343,7 @@ That's the last few versions.
 Contributing
 ============
 
-For more info on how to contribute to cibuildwheel, see the [docs](https://cibuildwheel.pypa.io/en/latest/contributing/).
+For more info on how to contribute to cibuildwheel, including our [AI policy](./AI_POLICY.md), see the [docs](https://cibuildwheel.pypa.io/en/latest/contributing/).
 
 Everyone interacting with the cibuildwheel project via codebase, issue tracker, chat rooms, or otherwise is expected to follow the [PSF Code of Conduct](https://github.com/pypa/.github/blob/main/CODE_OF_CONDUCT.md).
 

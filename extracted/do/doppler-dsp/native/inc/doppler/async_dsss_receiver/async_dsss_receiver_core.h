@@ -172,12 +172,23 @@ extern "C"
    * not. The refine stage's frozen carrier (a Costas whose update is never
    * called) reads only its seed frequency and update length.
    *
-   * 0.04 is the widest the loop has been designed at: tracking the
-   * specification's 500 Hz/s ramp with a per-period Type-II loop needs the
-   * bandwidth to keep the velocity lag (~ramp/omega_n^2) small, and at the
-   * design C/N0's rule the loop is narrower. bn is the closed loop's noise
-   * bandwidth (carrier_nda divides out its detector's slope, #3224). No
-   * FLL. */
+   * 0.04 is the widest bandwidth this loop has been designed and measured
+   * at. It binds only when the design C/N0 puts the loop-SNR rule above it.
+   * At the 415.1-B-1 floor the rule (20 dB counting the squaring loss, a
+   * phase variance of 1/200 rad^2) gives 0.00993 (2.2 GHz) and 0.00744
+   * (2.8 GHz), dp_async_dsss_receiver_carrier_bn(). The measured phase
+   * variance there is 0.00525 to 0.00527 rad^2 at 2.2 GHz and 0.00516 to
+   * 0.00517 at 2.8 GHz, about 4.1 degrees rms (`# carrier_lock`'s
+   * phase_var_meas). No ramp in the use case
+   * needs the cap: the frequency ramp the receiver meets is
+   * DP_CCSDS_415_R_ENV_HZ_S (11 Hz/s), whose lag at the rule's bandwidth is
+   * 1.16 and 1.27 degrees, and 2.15 and 2.80 at the pass model's peak
+   * rates, so the loop is noise-limited (validate_async_dsss_receiver_pullin
+   * --design prints all of these). The 500 Hz/s of
+   * docs/design/async-dsss-receiver.md is the pool's sizing point's rate
+   * bound, which sizes the search engine's coherent depth, not this loop.
+   * bn is the closed loop's noise bandwidth (carrier_nda divides out its
+   * detector's slope, #3224). No FLL. */
 #define ASYNC_DSSS_RX_BN_CARRIER 0.04
 /** The pre-despread carrier loop's least loop SNR at the design C/N0, dB
  *  (async-dsss-receiver.md §1.3): `rho S_L / (2 bn)` with `rho = C/N0 T`
@@ -439,8 +450,8 @@ extern "C"
 #define ASYNC_DSSS_RX_REFINE_DLL_SPACING 0.5
   /* The demodulator, MpskReceiver, as the track chain builds it: its
    * carrier loop's bn (symbol-rate normalised) and damping, its timing
-   * loop's bn (chosen on steady-state EVM, see the build site in
-   * async_dsss_receiver_core.c), its lock threshold, and MpskReceiver's
+   * loop's bn (see the build site in async_dsss_receiver_core.c), its lock
+   * threshold, and MpskReceiver's
    * default RRC arguments, which the integrate-and-dump pulse does not
    * read. Named once so a harness that builds the same demodulator alone
    * (native/validation/async_dsss_receiver_loss.c) cannot drift from it. */
@@ -456,6 +467,53 @@ extern "C"
 #define ASYNC_DSSS_RX_DEMOD_BN_TIMING 0.005
   /** MpskReceiver's carrier lock threshold. */
 #define ASYNC_DSSS_RX_DEMOD_LOCK_THRESH 0.3
+
+/** Longest transition-free window the code-only reference detector scans,
+ *  in decisions. configure_reference() scans min(window_len, this).
+ *
+ *  Why 126 and not the 275-symbol window: the span is the detection's
+ *  latency ceiling, and the statistic is only as strong as the decisions it
+ *  counts. A window is declared as soon as its transitions fall under the
+ *  threshold, so it can land before the span is full: in the 415 capture at
+ *  2.2 GHz it lands 85 symbols into the 275 code-only symbols, the ring then
+ *  holding 37 data symbols of the frame before. It can never land later than
+ *  126 symbols into the gap, a ring that is all gap. A longer span would
+ *  detect no earlier at the design point and no more reliably; the threshold
+ *  above sets the reliability. */
+#define ASYNC_DSSS_RX_REF_SPAN 126u
+/** Decision error probability the reference threshold is sized at.
+ *
+ *  Derived from the committed floor: BPSK decision error at the 415 floor
+ *  Es/N0 of 4 dB (linear 10^0.4) is Q(sqrt(2 * 10^0.4)) = 0.0125, the
+ *  coherent theory that dp_ber_theory_ser(2, 10^0.4) returns. The value is
+ *  that theory times 1.5, a declared margin for implementation loss, giving
+ *  0.019. A higher true error grows the transition count of a true window,
+ *  so the window is MISSED (the reference stays unresolved), not falsely
+ *  declared. The rates at the threshold are printed by
+ *  `dp_det_transition_tail(126, 0.019, 17, 0)` (false update) and
+ *  `dp_det_transition_tail(126, 0.019, 17, 1)` (miss). Their values at the
+ *  upper end, 0.024, are owed to the design page, which is not yet written. */
+#define ASYNC_DSSS_RX_REF_PE 0.019
+/** Target false-update and miss probability of the reference threshold.
+ *
+ *  Declared, not derived: a per-window budget of 5e-4 on each side. At
+ *  span 126 and Pe 0.019 it gives the threshold 17; the two error rates it
+ *  is held to are printed by the two dp_det_transition_tail() calls above. */
+#define ASYNC_DSSS_RX_REF_TARGET 5e-4
+/** The fraction of a window's total magnitude its summed real parts must
+ *  reach before a window is declared: |sum| >= 0.5 * sum |re|.
+ *
+ *  Derived, at span 126 and Pe 0.019. The figures below are printed by
+ *      python3 scripts/derive_ref_sign_fraction.py
+ *  (the 1.203e-26, 2.228e-02 and 3.812e-20 lines). A true window's sign
+ *  fraction sits
+ *  near 1 - 2 Pe = 0.96; the probability it falls under 0.5 is 1.2e-26, so
+ *  the fraction never refuses a true window. A random-data ring that passes
+ *  the transition test exceeds 0.5 with probability 2.2e-2, so the fraction
+ *  refuses 98% of the rings the transition count alone would declare; the
+ *  false declaration rate per ring is 3.8e-20. A silent or balanced ring
+ *  therefore never declares, whatever its transition count. */
+#define ASYNC_DSSS_RX_REF_SIGN_FRAC 0.5
 
 /** Default floor on the refine's dwell, blocks: the floor dwell of
  *  docs/design/async-dsss-receiver-measurements.md §12.10 (77 Hz of
@@ -656,7 +714,7 @@ typedef enum
     double spc;          /**< Samples per chip, sample_rate / chip_rate:
                               at least one, not necessarily whole
                               (config).                               */
-    int    m;            /**< PSK order, 2/4/8 (config).                */
+    int    m;            /**< PSK order, 2 or 4 (config).               */
     int    differential; /**< MpskReceiver's differential demap flag
                               (config).                               */
     size_t segments; /**< The live-tracking Dll's partial correlations per
@@ -906,6 +964,55 @@ typedef enum
     size_t          refine_hist_cap;  /**< Config: derived at create.   */
     size_t          refine_hist_len;  /**< Running: samples held.       */
     size_t          refine_hist_head; /**< Running: the next write.     */
+
+    /* The strobe-time probe, "<prefix>.sym.t" (doppler#3177): each emitted
+     * symbol's strobe on the INPUT clock. Three maps compose it: the Dll's
+     * partials placed between the code NCO's wraps (pt_ring), the rate
+     * converter's own output-to-input contract (pt_rc_out counts its
+     * outputs), and MpskReceiver's strobe on its input
+     * (dp__mpsk_receiver_steps_at()). Telemetry scratch: never in a blob, so
+     * a set_state() leaves pt_valid 0 and the probe reads NaN until the
+     * next seed rebuilds the chain. Rebuilt with the chain. */
+    int32_t  tlm_sym_t;   /**< "<prefix>.sym.t" id, -1 detached.          */
+    double  *pt_ring;     /**< Owned: each partial's centre, an input-
+                               sample time; indexed by partial mod pt_cap. */
+    size_t   pt_cap;      /**< Ring length, a power of two, from the
+                               chain's delays at build.                   */
+    uint64_t pt_n;        /**< Partials the Dll has emitted since the
+                               build.                                     */
+    uint64_t pt_rc_out;   /**< Rate-converter outputs since the build.    */
+    double   pt_wrap_t;   /**< Input-sample time of the code NCO's last
+                               wrap: the start of the epoch in progress.
+                               NaN until one is seen.                     */
+    double   pt_rc_gd;    /**< The rate converter's group delay, partials. */
+    int      pt_valid;    /**< 0 after set_state(): the counts above do not
+                               name this chain's stream.                  */
+    int      sym_t_off;   /**< Test hook (dp__async_dsss_receiver_sym_t_off):
+                               1 keeps the probe registered and silent.   */
+    double  *sym_t_buf;   /**< Owned, per call: each symbol's time.       */
+    size_t   sym_t_cap;   /**< Its capacity; grow-only.                   */
+    uint64_t call_in0;    /**< The steps() call's first sample, absolute:
+                               the record's stamp, by the convention every
+                               once-a-call probe here keeps.              */
+
+    /* The code-only reference (configure_reference(), v25). Applied to the
+     * wrapper's output, so held and tracked symbols are both covered. Last
+     * in the struct, so every field above keeps its offset. */
+    size_t          ref_win;   /**< Config: window_len, 0 = off (a reject
+                                    key in the blob).                     */
+    size_t          ref_span;  /**< Config: min(window_len, REF_SPAN), the
+                                    decisions scanned.                    */
+    size_t          ref_k;     /**< Config: transition threshold at
+                                    ref_span.                             */
+    float _Complex *ref_buf;   /**< Owned ring of ref_span raw outputs.   */
+    size_t          ref_len;   /**< Running: ring entries filled.         */
+    size_t          ref_head;  /**< Running: next write.                  */
+    int             ref_pol;   /**< Running: +1, or -1 when the window
+                                    summed negative (the flip applied).   */
+    int             ref_known; /**< Running: 1 once a window has been found.*/
+    size_t          ref_trans; /**< Running: adjacent decision pairs that
+                                    differ among the live entries. Derived
+                                    from the ring on set_state().          */
   } dp_async_dsss_receiver_state_t;
 
   /**
@@ -936,7 +1043,13 @@ typedef enum
    *                                   fractional period is resampled, for
    *                                   the search alone, to a power of
    *                                   two.
-   * @param m                          PSK order, 2/4/8; default 2 (BPSK).
+   * @param m                          PSK order, 2 (BPSK, the default) or
+   *                                   4 (QPSK). 8 is refused (returns
+   *                                   NULL): the demodulator's timing
+   *                                   loop is decision-directed (DTTL),
+   *                                   which decides each rail by its
+   *                                   sign, the nearest decision for
+   *                                   BPSK and QPSK but not for 8PSK.
    * @param cn0_dbhz                   Design C/N0, dB-Hz; default 55.0 --
    *                                   feeds BOTH the embedded search's
    *                                   own sizing AND (derated by
@@ -1304,6 +1417,22 @@ typedef enum
    *   users act on, once per emitted symbol; "<prefix>.sym.num" and
    *   "<prefix>.sym.den", the metric's two EMAs (their ratio is
    *   ".sym.lock"), on the same symbols;
+   * - "<prefix>.sym.t" -- where each emitted symbol's strobe sits on the
+   *   INPUT clock, once per emitted symbol beside ".sym.lock": the record's
+   *   stamp is the call's first sample (as every once-a-call probe here),
+   *   and the value the samples past it, so the time is `n + value` and
+   *   reads negative by the chain's delay. It names the symbol's CONTENT --
+   *   an I&D symbol's centre -- through the demodulator's strobe, the rate
+   *   converter's group delay and the code loop's partials placed between
+   *   its NCO's wraps, so it follows everything the code and timing loops
+   *   steer. On a noiseless scene it is on the sent symbols to under 0.002
+   *   symbol rms and its mean to one input sample
+   *   (test_async_dsss_receiver_core.c, `_test_sym_t_on_the_truth`).
+   *   Read-only: the symbols and every other record are the same attached
+   *   or not. Not in the blob: after dp_async_dsss_receiver_set_state() it
+   *   reads NaN until the next seed rebuilds the chain, as does a symbol
+   *   from the first code period after a build, before the code NCO has
+   *   wrapped twice to place its partials between;
    * - "<prefix>.ref" -- the refine's estimator, the data template's
    *   (dp_carrier_acq_set_telemetry(): ".stat", ".thr", ".hz", ".n",
    *   ".ready"), once per tested block while refining.
@@ -1373,7 +1502,7 @@ typedef enum
    * ['rx.car.e', 'rx.car.freq', 'rx.car.lock', 'rx.car.locked', 'rx.car.nco', 'rx.code.e', 'rx.code.lock', 'rx.code.locked', 'rx.code.nco', 'rx.code.offset_pwr', 'rx.code.prompt_amp', 'rx.code.rate', 'rx.code.steer.aid', 'rx.code.steer.ctrl', 'rx.code.steer.e', 'rx.code.steer.integ', 'rx.code.steer.prop']
    * >>> sorted(p for p in tlm.probe_names if p.startswith(("rx.s", "rx.h",
    * ...                                                    "rx.refu")))
-   * ['rx.had_lock', 'rx.handover_hz', 'rx.ho_src', 'rx.hold', 'rx.refused', 'rx.state', 'rx.sym.den', 'rx.sym.lock', 'rx.sym.locked', 'rx.sym.num']
+   * ['rx.had_lock', 'rx.handover_hz', 'rx.ho_src', 'rx.hold', 'rx.refused', 'rx.state', 'rx.sym.den', 'rx.sym.lock', 'rx.sym.locked', 'rx.sym.num', 'rx.sym.t']
    * >>> sorted(p for p in tlm.probe_names if p.startswith(("rx.ph", "rx.cn")))
    * ['rx.cn0', 'rx.phase.car', 'rx.phase.code']
    * >>> sorted(p for p in tlm.probe_names if p.startswith("rx.ref"))
@@ -1438,6 +1567,46 @@ typedef enum
    * @return Input samples the last call consumed.
    */
   size_t dp_async_dsss_receiver_get_consumed (
+      const dp_async_dsss_receiver_state_t *state);
+
+  /**
+   * @brief The code-only reference's window: the `window_len` the last
+   *        dp_async_dsss_receiver_configure_reference() took, 0 when off.
+   *
+   * In the blob (a reject key), so a restore reads back the window it was
+   * saved with.
+   *
+   * @param state  Must be non-NULL.
+   * @return Code-only symbols at a frame's start; 0 when the reference is
+   *         off.
+   */
+  size_t dp_async_dsss_receiver_get_window_len (
+      const dp_async_dsss_receiver_state_t *state);
+
+  /**
+   * @brief Whether the code-only reference has found its window, so the
+   *        outputs are polarity-corrected.
+   *
+   * Before the first window the outputs are not flipped, and this reads 0.
+   * It stays 1 once found: a later detection re-sets the polarity, it does
+   * not clear the flag.
+   *
+   * @param state  Must be non-NULL.
+   * @return 1 once a window has been found, else 0.
+   */
+  int dp_async_dsss_receiver_get_polarity_known (
+      const dp_async_dsss_receiver_state_t *state);
+
+  /**
+   * @brief The polarity the outputs are flipped by: +1, or -1 when the
+   *        window summed negative.
+   *
+   * Reads +1 before any window is found, when nothing is flipped.
+   *
+   * @param state  Must be non-NULL.
+   * @return +1 or -1.
+   */
+  int dp_async_dsss_receiver_get_polarity (
       const dp_async_dsss_receiver_state_t *state);
 
   /**
@@ -2082,6 +2251,68 @@ typedef enum
       uint32_t n_down);
 
   /**
+   * @brief Resolve the 180 degree ambiguity from a known code-only window.
+   *
+   * A frame opens with `window_len` code-only symbols (the code alone,
+   * data bit 0), whose truth the receiver knows. The carrier can lock at
+   * either 0 or pi, so the demodulated payload may arrive inverted. This
+   * finds the window in the output: the decisions of the most recent
+   * `min(window_len, 126)` symbols are counted for transitions, and a count
+   * below the threshold sized by dp_det_transition_threshold() at a
+   * decision error of 0.019 and a 5e-4 target declares a window. The
+   * polarity is the sign of the summed real parts over that same span, and
+   * the receiver's outputs from there on are multiplied by it. The window is
+   * data bit 0, which the library's 1 - 2b map reads +1, so a window that
+   * sums negative is an inverted lock. It is recomputed at every detection
+   * and held in between, so `polarity_known` is false, and outputs
+   * unflipped, until the first window is found.
+   *
+   * A decision is one output of the receiver, which emits one output per
+   * symbol.
+   *
+   * The bound. The receiver knows only "a data-free window of N symbols", so
+   * it cannot tell a code window from payload with the same run, and it does
+   * not try: any run of identical decisions at least `span` long is taken as
+   * a window. Three cases follow from that.
+   *  - A run of zeros is harmless: it reads as the gap does, so the polarity
+   *    it sets is the one the frame had.
+   *  - A run of ones of at least `span` decisions inverts the output until
+   *    the next window is declared.
+   *  - Random payload has about half its pairs transitioning, far above the
+   *    threshold, and never declares.
+   * The span is the design choice that sets how long a run it takes, so it
+   * is measured, not argued. Gating the declaration on the frame position
+   * was considered and refused: it needs the frame period, which varies with
+   * the data length and the user's framing, and it would tie the receiver to
+   * one frame layout.
+   *
+   * @code
+   * >>> import numpy as np
+   * >>> from doppler.dsss import AsyncDsssReceiver
+   * >>> from doppler.wfm import Gold
+   * >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
+   * >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
+   * ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+   * >>> rx.configure_reference(window_len=275)  # the 415 frame's window
+   * >>> rx.configure_reference(window_len=0)    # and off again
+   * @endcode
+   *
+   * @param state       Must be non-NULL.
+   * @param window_len  Code-only symbols at a frame's start: 0 switches the
+   *                    reference off (the default). Otherwise the window is
+   *                    refused when no transition count meets the target at
+   *                    its span, min(window_len, 126). Every window of 43 or
+   *                    more is taken, and 1 is always refused; the windows
+   *                    below 43 are the threshold's answer and are not a
+   *                    contract. The 415 frame passes
+   *                    DP_CCSDS_415_CODE_ONLY_SYM (275).
+   * @return `DP_OK`, or `DP_ERR_INVALID` for a refused window (nothing is
+   *         changed then, and window_len keeps its last accepted value).
+   */
+  int dp_async_dsss_receiver_configure_reference (
+      dp_async_dsss_receiver_state_t *state, size_t window_len);
+
+  /**
    * @brief Pin the live-tracking despread/resample/demod grid directly.
    * The escape hatch for the composition-specific knob: `segments` (the
    * live Dll's tracking parameter) and `sps`/`n` (MpskReceiver's samples
@@ -2422,12 +2653,18 @@ typedef enum
                             hold_cap symbols. */
     uint64_t hold_len; /**< v24: symbols held, at most hold_cap; the rest
                             of the store packed as zeros. */
+    uint64_t ref_win;   /**< v25: layout key, configure_reference()'s
+                             window_len; must match the receiver.         */
+    uint64_t ref_len;   /**< v25: ring entries filled, at most ref_span.   */
+    uint64_t ref_head;  /**< v25: the ring's next write.                   */
+    int64_t  ref_pol;   /**< v25: +1 or -1.                                */
+    uint64_t ref_known; /**< v25: 1 once a window has been found.          */
   } async_dsss_receiver_extra_t;
 
 /** @brief Envelope magic ("ADRX") identifying an AsyncDsssReceiver blob. */
 #define ASYNC_DSSS_RECEIVER_STATE_MAGIC DP_FOURCC ('A', 'D', 'R', 'X')
 /** @brief Layout version of the AsyncDsssReceiver blob (history below). */
-#define ASYNC_DSSS_RECEIVER_STATE_VERSION 24u /* v24: the held symbols' store (#2469); v23: the fine hand-over's buffer and count (ho_src 3); v22: the pre-despread carrier loop is carrier_nda ('CNDA' children for car and car_held); v21: the squared-stream refine estimator reverted, its fields gone (79fa50cfe); v20: no threads, the search's own blob carries set_threads()'s request (#3055); v19: the squared-stream refine estimator (§4.7); v18: the exclusions' and picks' samples; v17: the refine hand-over's ring (#2974); v16: the search child is the correlator's search flavor ('CORL', #2752 3.4b); v15: pooled, search-only picks; v14: the search resampler and its origin; v13: rank, exclusions; v12: samples_in, the dwell alignment, threads; v11: no cell mode; v10: the dll children grew (output level, #2495); v9: refine_min_blocks; v8: refused_hits; v7: no hand-off flavor; v6: the cell pull-in */
+#define ASYNC_DSSS_RECEIVER_STATE_VERSION 26u /* v26: the demodulator's timing loop is DTTL, its detector packed as a reject key; v25: the code-only reference's window, ring, phase and polarity (configure_reference); v24: the held symbols' store (#2469); v23: the fine hand-over's buffer and count (ho_src 3); v22: the pre-despread carrier loop is carrier_nda ('CNDA' children for car and car_held); v21: the squared-stream refine estimator reverted, its fields gone (79fa50cfe); v20: no threads, the search's own blob carries set_threads()'s request (#3055); v19: the squared-stream refine estimator (§4.7); v18: the exclusions' and picks' samples; v17: the refine hand-over's ring (#2974); v16: the search child is the correlator's search flavor ('CORL', #2752 3.4b); v15: pooled, search-only picks; v14: the search resampler and its origin; v13: rank, exclusions; v12: samples_in, the dwell alignment, threads; v11: no cell mode; v10: the dll children grew (output level, #2495); v9: refine_min_blocks; v8: refused_hits; v7: no hand-off flavor; v6: the cell pull-in */
 
   /**
    * @brief Size in bytes of the blob dp_async_dsss_receiver_get_state()

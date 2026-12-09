@@ -75,7 +75,9 @@ from ...app_server.session.transport import (
 from ...core import protocol as core_protocol
 from ...core._native import ContextDoesNotFitError, InvalidConfigurationError
 from ..agents.control_plane import SESSION_NOT_FOUND, SessionControlPlaneError
+from ..completion.config import parse_completion_config
 from ..completion.profile.types import ProfileError
+from ..model import keep_unknown_fields
 from .configuration import (
     MOVE_WRITABLE_CONFIG_FIELDS,
     WRITABLE_CONFIG_FIELDS,
@@ -569,7 +571,13 @@ async def fork_config(
     if patch is None:
         return current.model_copy(deep=True)
     try:
-        written = merge_config_patch(current, patch)
+        # A client cannot send a newer build's fields it does not know: keep them (ADR 0050).
+        written = keep_unknown_fields(merge_config_patch(current, patch), current, nested=True)
+        # A merged model may keep a key only the old provider takes, which the new one refuses.
+        if patch.completion is not None:
+            parse_completion_config(written.completion)
+        if patch.compaction_completion is not None and written.compaction_completion is not None:
+            parse_completion_config(written.compaction_completion)
     except ValueError as error:
         raise ForkConfigRejectedError(
             f"The fork's agentConfig patch does not give a valid configuration: {error}",
@@ -762,14 +770,19 @@ class ForkPorts(Protocol):
         """The source, running, for as long as the fork is created."""
         ...
 
-    async def fork_exists(self, session_id: str) -> bool: ...
+    async def fork_exists(self, session_id: str) -> bool:
+        """Whether the host knows a Session `session_id`: loaded, or saved where the host serves
+        saved Sessions. A fork's start under such an ID fails."""
+        ...
 
     async def read_fork(self, session_id: str) -> SessionForkResponse:
         """The answer for the fork `session_id`, read as it is now."""
         ...
 
     async def start_fork(self, start: ForkStart) -> SessionForkResponse:
-        """Create and start the fork `start` describes, as `ForkStart` says."""
+        """Create and start the fork `start` describes, as `ForkStart` says. Raises when
+        `start.session_id` names a Session the host already has, before Core is created, so a
+        key keeps no `refused` receipt from Core for an ID its fork never used."""
         ...
 
     def new_session_id(self) -> str: ...
@@ -782,8 +795,9 @@ async def fork(request: SessionForkParams, ports: ForkPorts) -> ForkResult:
     far the fork got, and a repeat gets that answer whatever the rest of its request says, as
     `RepeatAnswer` describes. Otherwise the source is checked, cut and configured; a refusal
     there creates nothing and keeps no receipt. Then the fork's Session ID is reserved, the
-    fork is started, and its receipt records whether it was created or refused. The caller
-    keeps one fork of a source at a time.
+    fork is started, and its receipt records whether it was created or refused. An ID that
+    names an existing Session is not reserved: its start fails, keeps no receipt, and a repeat
+    of the key starts over. The caller keeps one fork of a source at a time.
 
     Raises `ForkConfigRejectedError` for a configuration the fork cannot take, a refused start
     or the refusal a key's receipt replays; `SessionControlPlaneError` (`SESSION_NOT_FOUND`)
@@ -840,7 +854,9 @@ async def _create_fork(
     current = source.agent_config()
     config = await fork_config(current, request.agent_config, move=ports.move)
     fork_id = receipt.session_id if receipt is not None else ports.new_session_id()
-    if key is not None and receipt is None:
+    # An ID that names an existing Session keeps no receipt: its start fails, and a repeat of
+    # the key would otherwise take that Session for the fork.
+    if key is not None and receipt is None and not await ports.fork_exists(fork_id):
         await source.keep_receipt(key, ForkReceipt(session_id=fork_id, step="reserved"))
     try:
         params = SessionStartParams(agent_config=config, session_inputs=source.session_inputs())

@@ -19,6 +19,8 @@ OPTIMIZATION = "optimization"
 RETRY = "retry"
 GIT = "git"
 HOST_INFO = "host_info"
+# The field names a run kept on the machine that ran it (``Redaction.run_info()``), never their values.
+REDACTION = "redaction"
 
 # --- `sdk` category keys -----------------------------------------------------
 SDK_NAME = "name"

@@ -108,6 +108,7 @@ class TestTemporalContextProcessor:
             def run_id(self) -> str:
                 raise RuntimeError("attribute access should surface")
 
+        monkeypatch.setattr("mistralai.workflows.core.logging.temporalio.workflow.in_workflow", lambda: True)
         monkeypatch.setattr("mistralai.workflows.core.logging.temporalio.workflow.info", lambda: BrokenWorkflowInfo())
 
         with pytest.raises(RuntimeError, match="attribute access should surface"):

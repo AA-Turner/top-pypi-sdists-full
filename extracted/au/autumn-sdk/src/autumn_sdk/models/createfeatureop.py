@@ -361,6 +361,8 @@ class CreateFeatureParamsTypedDict(TypedDict):
     r"""Whether this feature is consumable. A consumable feature is one that periodically resets and is consumed rather than allocated (like credits, API requests, etc.). Applicable only for 'metered' features."""
     combine: NotRequired[CreateFeatureCombineRequest]
     r"""How grants of this feature from several plans combine. 'sum' (default) adds them up. 'max' or 'min' keeps only the highest or lowest grant among plan items with no price; priced items always add on top. Metered and credit system features only."""
+    monetary_credits: NotRequired[bool]
+    r"""Credit systems only. When true, a credit is money: invoices show every feature's usage at its list price (credits × the plan's price per credit), then one 'Credits applied' line for what the included balance covered. When false or omitted, credits are units and only overage is billed, on one line."""
     display: NotRequired[CreateFeatureDisplayRequestBodyTypedDict]
     r"""Singular and plural display names for the feature in your user interface."""
     credit_schema: NotRequired[List[CreateFeatureCreditSchemaRequestBodyUnionTypedDict]]
@@ -394,6 +396,9 @@ class CreateFeatureParams(BaseModel):
     combine: Optional[CreateFeatureCombineRequest] = None
     r"""How grants of this feature from several plans combine. 'sum' (default) adds them up. 'max' or 'min' keeps only the highest or lowest grant among plan items with no price; priced items always add on top. Metered and credit system features only."""
 
+    monetary_credits: Optional[bool] = None
+    r"""Credit systems only. When true, a credit is money: invoices show every feature's usage at its list price (credits × the plan's price per credit), then one 'Credits applied' line for what the included balance covered. When false or omitted, credits are units and only overage is billed, on one line."""
+
     display: Optional[CreateFeatureDisplayRequestBody] = None
     r"""Singular and plural display names for the feature in your user interface."""
 
@@ -421,6 +426,7 @@ class CreateFeatureParams(BaseModel):
             [
                 "consumable",
                 "combine",
+                "monetary_credits",
                 "display",
                 "credit_schema",
                 "model_markups",
@@ -932,6 +938,8 @@ class CreateFeatureResponseTypedDict(TypedDict):
     r"""Whether the feature is archived and hidden from the dashboard."""
     combine: NotRequired[CreateFeatureCombineResponse]
     r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
+    monetary_credits: NotRequired[bool]
+    r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
     event_names: NotRequired[List[str]]
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
     credit_schema: NotRequired[List[CreateFeatureCreditSchemaResponseUnionTypedDict]]
@@ -973,6 +981,9 @@ class CreateFeatureResponse(BaseModel):
     combine: Optional[CreateFeatureCombineResponse] = None
     r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
 
+    monetary_credits: Optional[bool] = None
+    r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
+
     event_names: Optional[List[str]] = None
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
 
@@ -1003,6 +1014,7 @@ class CreateFeatureResponse(BaseModel):
         optional_fields = set(
             [
                 "combine",
+                "monetary_credits",
                 "event_names",
                 "credit_schema",
                 "model_markups",

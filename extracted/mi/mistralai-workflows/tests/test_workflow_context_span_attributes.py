@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 import temporalio.activity
@@ -33,11 +34,14 @@ from mistralai.workflows.core.tracing._temporal_tracing_interceptor import (
     MistralWorkflowTracingInterceptor,
 )
 from mistralai.workflows.core.tracing.workflow_context import (
+    GEN_AI_WORKFLOW_ID_ATTRIBUTE,
     GEN_AI_WORKFLOW_NAME_ATTRIBUTE,
     WorkflowContextSpanProcessor,
     workflow_context_span_attributes,
 )
+from mistralai.workflows.core.worker_registrations import set_worker_registrations
 from mistralai.workflows.models import EventAttributes, SearchAttributes
+from mistralai.workflows.protocol.v1.workflow import WorkflowRegistrationRef
 
 from . import fixtures_workflow_context
 from .fixtures_workflow_context import (
@@ -93,6 +97,17 @@ def _fake_workflow_info(**overrides: Any) -> temporalio.workflow.Info:
         workflow_type="wf-type",
     )
     return temporalio.workflow.Info(**{**defaults, **overrides})
+
+
+@pytest.fixture
+def registered_workflow_id() -> Iterator[str]:
+    """Registers WORKFLOW_TYPE and "wf-type" the way a running worker does, and returns their workflow id."""
+    ref = WorkflowRegistrationRef(workflow_id=uuid4(), workflow_registration_id=uuid4())
+    set_worker_registrations({WORKFLOW_TYPE: ref, "wf-type": ref})
+    try:
+        yield str(ref.workflow_id)
+    finally:
+        set_worker_registrations({})
 
 
 @pytest.fixture
@@ -195,6 +210,27 @@ class TestWorkflowContextSpanProcessor:
 class TestWorkflowContextSpanAttributesHelper:
     def test_returns_empty_mapping_outside_a_workflow(self) -> None:
         assert workflow_context_span_attributes() == {}
+
+    @pytest.mark.parametrize(
+        "info",
+        [
+            pytest.param(_fake_workflow_info(), id="workflow"),
+            pytest.param(_fake_activity_info(workflow_id="wf-1", workflow_type="wf-type"), id="activity"),
+        ],
+    )
+    def test_carries_the_registered_workflow_id(self, info: Any, registered_workflow_id: str) -> None:
+        attributes = workflow_context_span_attributes(info)
+
+        assert attributes[GEN_AI_WORKFLOW_ID_ATTRIBUTE] == registered_workflow_id
+        assert attributes[GEN_AI_WORKFLOW_NAME_ATTRIBUTE] == "wf-type"
+
+    def test_omits_the_workflow_id_for_a_workflow_this_worker_did_not_register(self) -> None:
+        set_worker_registrations({})
+
+        attributes = workflow_context_span_attributes(_fake_workflow_info())
+
+        assert GEN_AI_WORKFLOW_ID_ATTRIBUTE not in attributes
+        assert attributes[GEN_AI_WORKFLOW_NAME_ATTRIBUTE] == "wf-type"
 
 
 class TestProviderAttachment:
@@ -311,6 +347,7 @@ class TestEverySpanCarriesWorkflowContext:
         http_client_instrumentation: None,
         probe_server: str,
         mock_upsert_search_attributes: Any,
+        registered_workflow_id: str,
     ) -> None:
         if MISTRAL_HTTP.__name__ == "httpx2" and not hasattr(otel_httpx, "HTTPX2ClientInstrumentor"):
             pytest.skip("HTTPX2ClientInstrumentor needs opentelemetry-instrumentation-httpx>=0.65b0")
@@ -370,6 +407,9 @@ class TestEverySpanCarriesWorkflowContext:
             assert attrs.get(EventAttributes.workflow_type) == WORKFLOW_TYPE, f"{span.name} missing wf.workflow.type"
             assert attrs.get(GEN_AI_WORKFLOW_NAME_ATTRIBUTE) == WORKFLOW_TYPE, (
                 f"{span.name} missing gen_ai.workflow.name"
+            )
+            assert attrs.get(GEN_AI_WORKFLOW_ID_ATTRIBUTE) == registered_workflow_id, (
+                f"{span.name} missing gen_ai.workflow.id"
             )
             assert attrs.get(EventAttributes.workflow_run_id), f"{span.name} missing wf.workflow.run_id"
 

@@ -9,14 +9,14 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.npg_numba.jit import njit_stable
-from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE
+from numpy_groupies.validation import NEGATIVE_INDICES, TOO_LARGE_SIZE_PREFIX
 
 
 # the annotations of the jitted functions below are documentation only - numba
 # compiles from the argument types, the type checker needs them anyway
 @njit_stable
 def step_count(group_idx: npt.NDArray[np.integer]) -> int:
-    """Return the amount of index changes within group_idx."""
+    """The number of the runs of equal labels in ``group_idx``, none for an empty one."""
     cmp_pos = 0
     steps = 1
     if len(group_idx) < 1:
@@ -48,7 +48,7 @@ def step_indices(group_idx: npt.NDArray[np.integer]) -> npt.NDArray[np.intp]:
 # the counting sort: every group's values in a contiguous block, in input
 # order, cut into ranges of about equal value count for the parallel path.
 # Plain functions - every operation compiles its own named copies (see the
-# note in ``compose.build_kernel``).
+# note in ``kernel.build.build_kernel``).
 
 
 def group_count(group_idx: npt.NDArray[np.integer], size: int) -> npt.NDArray[np.int64]:
@@ -59,7 +59,7 @@ def group_count(group_idx: npt.NDArray[np.integer], size: int) -> npt.NDArray[np
         if g < 0:
             raise ValueError(NEGATIVE_INDICES)
         if g >= size:
-            raise ValueError(TOO_LARGE)
+            raise ValueError(TOO_LARGE_SIZE_PREFIX + str(size))
         counts[g] += 1
     return counts
 

@@ -9,17 +9,27 @@ from functools import lru_cache
 
 import torch
 
+from tkv.core import fwht
 from tkv.runtime.sparse_selection import sparse_topk_ids
 
 #: Rows of (token, head) one CTA of the fused kernel stages
 #: (``TQ_INDEX_MAX_ROWS``), which bounds how many tokens share a key tile.
 MAX_STAGED_ROWS = 64
+#: Rows of one tensor-core tile of the fused kernel's score MMA.
+_MMA_ROWS = 16
 #: Widest index head the fused kernel stages (``TQ_INDEX_MAX_DIM``).
 MAX_INDEX_DIM = 128
 #: Chunks the fused kernel may split one group's columns into; a materialised
 #: split takes a counter per chunk (``TqIndexScoreArgs.max_chunks``), a
 #: streamed one at most ``kIndexMaxChunks``.
 MAX_INDEX_CHUNKS = 32
+#: Words of one token's persistent-selection histograms (kIndexPersistHistWords)
+#: and the most CTAs one group's persistent selection takes (kIndexMaxPersist).
+PERSIST_HIST_WORDS = (1 << 11) + (1 << 11) + (1 << 10)
+MAX_PERSIST_CTAS = 1024
+#: Words one token's persistent selection takes past the scores: its
+#: histograms, two counts per CTA and its barrier.
+PERSIST_TOKEN_WORDS = PERSIST_HIST_WORDS + 2 * MAX_PERSIST_CTAS + 1
 
 
 @dataclass(frozen=True)
@@ -89,22 +99,39 @@ def _sm_count(index: int) -> int:
 
 
 def index_group_size(heads: int, num_tokens: int, device: torch.device) -> int:
-    "Returns tokens per sequence sharing a key tile during scoring."
+    """Returns tokens per sequence sharing a key tile during scoring.
+
+    A step of no more tokens than SMs groups a row's tokens up to one 16-row
+    tensor-core tile while keeping two groups or more: each token selects on
+    CTAs of its own, so a group shares its key tiles and costs no serial
+    selection. On the 4090 this is within 4% of the best group at every live
+    width from 8K to 262K columns, so the width does not enter.
+    """
     heads = max(1, int(heads))
     widest = max(1, MAX_STAGED_ROWS // heads)
     if torch.device(device).type != "cuda" or widest == 1:
         return 1
     index = torch.device(device).index
     sms = _sm_count(torch.cuda.current_device() if index is None else index)
-    return 1 if int(num_tokens) <= sms else widest
+    num_tokens = int(num_tokens)
+    if num_tokens > sms:
+        return widest
+    return max(1, min(widest, _MMA_ROWS // heads, num_tokens // 2))
 
 
 def max_groups(num_tokens: int, num_rows: int, group: int) -> int:
-    "Upper bound on the number of planned groups."
+    """Upper bound on the number of planned groups.
+
+    A row of ``q`` tokens plans ``ceil(q / group)`` groups, at most
+    ``(q + group - 1) / group``, so the rows' groups sum to at most
+    ``(tokens + rows * (group - 1)) / group``: exact for one row. The launch
+    takes one CTA set per bound slot, and an empty slot idles its share.
+    """
     num_tokens = int(num_tokens)
     if group <= 1:
         return num_tokens
-    return min(num_tokens, -(-num_tokens // int(group)) + int(num_rows))
+    group = int(group)
+    return min(num_tokens, (num_tokens + int(num_rows) * (group - 1)) // group)
 
 
 def plan_sparse_index(
@@ -115,8 +142,14 @@ def plan_sparse_index(
     num_tokens: int,
     group: int = 1,
     held: torch.Tensor | None = None,
+    live: torch.Tensor | None = None,
 ) -> SparseIndexPlan:
-    "Plans per-token sparse index geometry for one step."
+    """Plans per-token sparse index geometry for one step.
+
+    ``live`` ``(num_tokens,)``: the columns each token scores, in place of the
+    complete pages its position sees (a column-mapped step counts its mapped
+    columns). The CSR geometry still follows the pages.
+    """
     num_tokens = int(num_tokens)
     if num_tokens > buffers.max_tokens:
         raise ValueError(
@@ -165,8 +198,10 @@ def plan_sparse_index(
             group=int(group),
             held=held,
         )
-        return plan
-    _plan_reference(cu_seqlens_q, seq_lens, plan, held)
+    else:
+        _plan_reference(cu_seqlens_q, seq_lens, plan, held)
+    if live is not None:
+        plan.live.copy_(live[:num_tokens])
     return plan
 
 
@@ -243,6 +278,7 @@ def score_workspace_numel(
     group: int = 1,
     device: torch.device | str | None = None,
     chunks: int | None = None,
+    unit: int = 1,
 ) -> int:
     """Words of the :func:`score_select` workspace a step of ``num_tokens`` tokens
     over ``width`` block-table columns uses on ``device``, and no more.
@@ -254,13 +290,14 @@ def score_workspace_numel(
     its slots, or its few groups cannot fill the device even at the most chunks a
     group may split into: decode and verify) materialises ``tokens * width``
     words instead. Without ``width`` the size is the streaming one for any width.
-    ``chunks`` overrides the device's count.
+    ``chunks`` overrides the device's count. ``unit``: columns per selected unit
+    (``k`` counts units; a materialised row holds one score per unit).
     """
-    t, k = int(num_tokens), int(k)
+    t, k, unit = int(num_tokens), int(k), max(1, int(unit))
     if t <= 0:
         return 0
     groups = -(-t // max(1, int(group)))
-    span = MIN_INDEX_CHUNK_PER_K * k
+    span = MIN_INDEX_CHUNK_PER_K * k * unit
     most = (
         MAX_INDEX_CHUNKS if width is None else max(1, min(MAX_INDEX_CHUNKS, -(-int(width) // span)))
     )
@@ -276,8 +313,12 @@ def score_workspace_numel(
         resident, n = 0, max(1, min(int(chunks), MAX_INDEX_CHUNKS))
     stream = t * n * _slot_words(k)
     if width is not None:
-        whole = t * int(width)
+        whole = t * -(-int(width) // unit)
         if whole <= stream or groups * most < resident:
+            # A long row's persistent selection keeps its histograms and
+            # per-CTA counts past the scores (TqIndexScoreArgs.persist).
+            if unit == 1 and int(width) > 2 * k:
+                whole += t * PERSIST_TOKEN_WORDS
             return whole
     return stream
 
@@ -297,13 +338,45 @@ def score_select(
     ids_in: torch.Tensor | None = None,
     ids_out: torch.Tensor | None = None,
     csr: SparseIndexCsr | None = None,
+    key_group: int = 32,
+    unit: int = 1,
+    col_map: torch.Tensor | None = None,
+    map_block: int = 1,
+    round_bf16: bool = False,
+    key_rope_freqs: tuple[torch.Tensor, int] | None = None,
 ) -> None:
     """Scores and selects sparse index pages for each token.
 
     ``workspace`` is any contiguous 4-byte tensor (see :func:`score_workspace_numel`):
     rows that fit it whole are scored into it, wider ones are streamed through it,
     so it never has to grow with the context.
+
+    ``keys`` are bf16 ``(pages, dim)``, or uint8 packed FP4 slots ``(pages, bytes)``:
+    ``dim / 2`` E2M1 code bytes (even channel in the low nibble) then
+    ``dim / key_group`` UE8M0 scale bytes, as DeepSeek V4 and V4.1 store index
+    keys (already rotated), or int8 slots (:func:`store_index_keys`, already
+    rotated): the queries then take the same Hadamard. ``unit`` selects the best ``k`` runs of ``unit``
+    columns instead of columns: a unit scores as its best live column, the one
+    holding the token's last live column always ranks first, and ``ids_out``
+    names units (V4.1's candidate blocks). ``col_map`` ``(tokens, M)`` int32 hands
+    each token its own columns: its column ``w`` is block-table column
+    ``col_map[t, w // map_block] * map_block + w % map_block``, the plan's
+    ``live`` counts mapped columns, and ``ids_out`` holds block-table columns
+    (a token restricted to candidate blocks; one token per group).
+    ``round_bf16`` rounds each head's dot, its weighted ReLU and the head sum to
+    bf16, the boundaries DeepSeek V4's indexer was trained with.
+
+    ``key_rope_freqs`` is ``(inv_freq, stride)``: the key RoPE computed in the
+    kernel instead of read from ``key_rope`` tables, column ``w`` at position
+    ``w * stride``, matching tables built as ``cos(torch.outer(t, inv_freq))`` in
+    the query tables' dtype (:func:`key_rope_tables`) to within a rounding of
+    the rarely different last bit. It needs ``query_rope`` and excludes ``key_rope``.
     """
+    if key_rope_freqs is not None:
+        if key_rope is not None:
+            raise ValueError("score_select: key_rope_freqs replaces key_rope; pass one")
+        if query_rope is None:
+            raise ValueError("score_select: key_rope_freqs takes its dtype from query_rope")
     if (ids_in is not None) != plan.held:
         raise ValueError("score_select: ids_in needs a plan made with held, and only it")
     if q.dim() != 3 or q.shape[0] < plan.num_tokens:
@@ -325,6 +398,11 @@ def score_select(
         if key_cos is not None and key_cos.dim() == 2:
             key_cos, key_sin = key_cos.unsqueeze(0), key_sin.unsqueeze(0)
         q_cos, q_sin = query_rope if query_rope is not None else (None, None)
+        key_freq = None
+        stride = 1
+        if key_rope_freqs is not None:
+            key_freq, stride = key_rope_freqs[0].float().contiguous(), int(key_rope_freqs[1])
+            rot = 2 * int(key_freq.shape[0])
         tq_sparse_index_score(
             [
                 q,
@@ -347,13 +425,24 @@ def score_select(
                 plan.indptr if csr is not None else None,
                 csr.indices if csr is not None else None,
                 csr.block_table if csr is not None else None,
+                col_map,
+                key_freq,
             ],
             scale=scale,
             rot=rot,
             k=plan.k,
             group=plan.group,
+            key_group=key_group,
+            unit=unit,
+            map_block=map_block,
+            round_bf16=round_bf16,
+            key_pos_stride=stride,
         )
         return
+    if key_rope_freqs is not None:
+        key_rope = key_rope_tables(
+            key_rope_freqs[0], key_rope_freqs[1], block_table.shape[1], query_rope[0].dtype
+        )
     _score_select_reference(
         q,
         keys,
@@ -368,7 +457,23 @@ def score_select(
         ids_out=ids_out,
         csr=csr,
         rot=rot,
+        key_group=key_group,
+        unit=unit,
+        col_map=col_map,
+        map_block=map_block,
+        round_bf16=round_bf16,
     )
+
+
+def key_rope_tables(
+    inv_freq: torch.Tensor, stride: int, width: int, dtype: torch.dtype
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The ``(width, rot)`` key tables ``key_rope_freqs`` stands for: column ``w``
+    at position ``w * stride``, NeoX halves, as a model's RoPE cache builds them."""
+    t = torch.arange(int(width), dtype=torch.float32, device=inv_freq.device) * int(stride)
+    freqs = torch.outer(t, inv_freq.float())
+    emb = torch.cat((freqs, freqs), dim=-1)
+    return emb.cos().to(dtype), emb.sin().to(dtype)
 
 
 def _rotate(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor, rot: int) -> torch.Tensor:
@@ -396,12 +501,24 @@ def reference_scores(
     query_positions=None,
     head_weights=None,
     rot: int = 0,
+    key_group: int = 32,
+    col_map=None,
+    map_block: int = 1,
+    round_bf16: bool = False,
 ) -> torch.Tensor:
     "Computes one token's scores over its live index columns."
     row = int(plan.row_of[token])
-    live = min(int(plan.live[token]), int(block_table.shape[1]))
-    pages = block_table[row, :live].long().clamp(0, keys.shape[0] - 1)
-    k = keys.index_select(0, pages).float()
+    width = int(block_table.shape[1]) if col_map is None else int(col_map.shape[1]) * int(map_block)
+    live = min(int(plan.live[token]), width)
+    cols = _mapped_columns(token, live, col_map, map_block, q.device)
+    pages = block_table[row].long().index_select(0, cols).clamp(0, keys.shape[0] - 1)
+    k = keys.index_select(0, pages)
+    if k.dtype == torch.uint8:
+        k = _fp4_keys(k, q.shape[-1], key_group)
+    elif k.dtype == torch.int8:
+        k = _s8_keys(k)
+    else:
+        k = k.float()
     if key_rope is not None:
         cos, sin = key_rope
         if cos.dim() == 2:
@@ -415,10 +532,136 @@ def reference_scores(
         qt = _rotate(qt, cos[pos], sin[pos], rot)
     k = k.to(torch.bfloat16).float()
     qt = qt.to(torch.bfloat16).float()
-    dots = torch.relu(qt @ k.T)
+    if keys.dtype == torch.int8:
+        qt = fwht(qt).to(torch.bfloat16).float()
+    dots = qt @ k.T
+    if round_bf16:
+        dots = dots.to(torch.bfloat16).float()
+    dots = torch.relu(dots)
     if head_weights is not None:
         dots = dots * head_weights[token].float().unsqueeze(1)
-    return dots.sum(0) * scale
+    if round_bf16:
+        dots = dots.to(torch.bfloat16).float()
+    out = dots.sum(0) * scale
+    return out.to(torch.bfloat16).float() if round_bf16 else out
+
+
+def _mapped_columns(token, live, col_map, map_block, device) -> torch.Tensor:
+    w = torch.arange(live, device=device)
+    if col_map is None:
+        return w
+    blocks = col_map[token].long().index_select(0, w // map_block)
+    return blocks * map_block + w % map_block
+
+
+def _fp4_keys(slots: torch.Tensor, dim: int, group: int) -> torch.Tensor:
+    """FP32 keys from packed FP4 slots: E2M1 codes, then UE8M0 group scales."""
+    from tkv.latent.quant import E2M1_MAGNITUDES
+
+    raw = slots[:, : dim // 2].long()
+    codes = torch.stack((raw & 15, raw >> 4), dim=-1).flatten(-2)
+    mags = torch.tensor(E2M1_MAGNITUDES, dtype=torch.float32, device=slots.device)[codes & 7]
+    v = torch.where(codes & 8 != 0, -mags, mags)
+    exp = slots[:, dim // 2 : dim // 2 + dim // group].to(torch.int32) << 23
+    scale = exp.view(torch.float32)
+    return (v.unflatten(-1, (-1, group)) * scale.unsqueeze(-1)).flatten(-2)
+
+
+#: Bytes of one int8 index-key slot: 128 codes, then a float32 scale per
+#: :data:`INDEX_KEY_GROUP` channels.
+INDEX_KEY_DIM = 128
+INDEX_KEY_GROUP = 32
+INDEX_KEY_SLOT_BYTES = INDEX_KEY_DIM + 4 * (INDEX_KEY_DIM // INDEX_KEY_GROUP)
+
+
+def index_key_store(num_pages: int, device: torch.device) -> torch.Tensor:
+    """An int8 index-key store of ``num_pages`` slots (:func:`store_index_keys`)."""
+    return torch.zeros((int(num_pages), INDEX_KEY_SLOT_BYTES), dtype=torch.int8, device=device)
+
+
+def store_index_keys(
+    rows: torch.Tensor,
+    pages: torch.Tensor,
+    out: torch.Tensor,
+    *,
+    positions: torch.Tensor | None = None,
+    inv_freq: torch.Tensor | None = None,
+    rope: tuple[torch.Tensor, torch.Tensor] | None = None,
+    rope_bf16: bool = False,
+) -> None:
+    """Writes pooled index keys ``rows`` (bf16 ``(n, 128)``) into int8 slots
+    ``out[pages]`` for :func:`score_select`.
+
+    Each key is rotated (NeoX halves) as the score kernel rotates a bf16 key and
+    rounded to bf16, at ``positions[r] * inv_freq`` (cosine and sine rounded to
+    bf16 when ``rope_bf16``, as a bf16 table holds them) or by per-row tables
+    ``rope = (cos, sin)`` ``(n, rot)``; then through the normalised 128-point
+    Hadamard, which spreads an outlier channel over the head before the
+    rounding, and rounded to nearest per :data:`INDEX_KEY_GROUP` channels on a
+    symmetric absmax scale. A page outside ``out`` is skipped.
+    """
+    if rope is not None and inv_freq is not None:
+        raise ValueError("store_index_keys: pass inv_freq or rope tables, not both")
+    rot = 2 * int(inv_freq.shape[0]) if inv_freq is not None else 0
+    if rope is not None:
+        rot = int(rope[0].shape[-1])
+    if rows.is_cuda:
+        from tkv.kernels.cuda_sparse_topk import tq_sparse_index_key_store
+
+        cos, sin = rope if rope is not None else (None, None)
+        tq_sparse_index_key_store(
+            [
+                rows,
+                pages,
+                out,
+                positions,
+                inv_freq.float().contiguous() if inv_freq is not None else None,
+                cos,
+                sin,
+            ],
+            rot=rot,
+            rope_bf16=rope_bf16,
+        )
+        return
+    x = rows.float()
+    if inv_freq is not None:
+        ang = positions.float().unsqueeze(1) * inv_freq.float().unsqueeze(0)
+        emb = torch.cat((ang, ang), -1)
+        cos, sin = emb.cos(), emb.sin()
+        if rope_bf16:
+            cos, sin = cos.bfloat16().float(), sin.bfloat16().float()
+        rope = (cos, sin)
+    if rope is not None:
+        x = _rotate(x, rope[0].float(), rope[1].float(), rot).bfloat16().float()
+    out_rows = _s8_slots(fwht(x))
+    keep = (pages >= 0) & (pages < out.shape[0])
+    out[pages[keep].long()] = out_rows[keep]
+
+
+def _s8_slots(x: torch.Tensor) -> torch.Tensor:
+    g = x.unflatten(-1, (-1, INDEX_KEY_GROUP))
+    amax = g.abs().amax(-1, keepdim=True)
+    inv = torch.where(amax > 0, 127.0 / amax, torch.zeros_like(amax))
+    codes = torch.round(g * inv).clamp(-127, 127).to(torch.int8).flatten(-2)
+    scales = (amax / 127.0).squeeze(-1).contiguous().view(torch.int8)
+    return torch.cat((codes, scales), -1)
+
+
+def _s8_keys(slots: torch.Tensor) -> torch.Tensor:
+    """FP32 keys from int8 slots (:func:`store_index_keys`), in the Hadamard basis."""
+    codes = slots[:, :INDEX_KEY_DIM].float()
+    scales = slots[:, INDEX_KEY_DIM:INDEX_KEY_SLOT_BYTES].contiguous().view(torch.float32)
+    return (codes.unflatten(-1, (-1, INDEX_KEY_GROUP)) * scales.unsqueeze(-1)).flatten(-2)
+
+
+def _unit_scores(s: torch.Tensor, unit: int) -> torch.Tensor:
+    """Each unit's best column; the unit holding the last live column ranks first."""
+    if unit == 1:
+        return s
+    pad = torch.nn.functional.pad(s, (0, -s.numel() % unit), value=-torch.inf)
+    best = pad.unflatten(0, (-1, unit)).amax(-1)
+    best[-1] = torch.inf
+    return best
 
 
 def _score_select_reference(
@@ -436,20 +679,26 @@ def _score_select_reference(
     ids_out,
     csr,
     rot,
+    key_group=32,
+    unit=1,
+    col_map=None,
+    map_block=1,
+    round_bf16=False,
 ) -> None:
     k = plan.k
     width = int(block_table.shape[1])
+    cols = width if col_map is None else int(col_map.shape[1]) * int(map_block)
     for t in range(plan.num_tokens):
         row = int(plan.row_of[t])
         live = int(plan.live[t])
         # The kernel's table live width: columns past the table do not exist,
         # and a page the plan still reserves for one reads the last column.
-        table_live = min(live, width)
+        table_live = min(live, cols)
         if ids_in is not None:
             h = ids_in[t]
             chosen = h[(h >= 0) & (h < live)]
-        elif table_live <= k:
-            chosen = torch.arange(min(live, k), device=q.device)
+        elif -(-table_live // unit) <= k:
+            chosen = torch.arange(min(-(-live // unit), k), device=q.device)
         else:
             s = reference_scores(
                 q,
@@ -463,9 +712,18 @@ def _score_select_reference(
                 query_positions=query_positions,
                 head_weights=head_weights,
                 rot=rot,
+                key_group=key_group,
+                col_map=col_map,
+                map_block=map_block,
+                round_bf16=round_bf16,
             )
+            s = _unit_scores(s, unit)
             ids = sparse_topk_ids(s.unsqueeze(0), k=k, order="index")[0]
             chosen = ids[ids >= 0]
+        if col_map is not None:
+            chosen = _mapped_columns(t, cols, col_map, map_block, q.device).index_select(
+                0, chosen.long()
+            )
         kept = int(chosen.numel())
         if ids_out is not None:
             ids_out[t].fill_(-1)
@@ -499,4 +757,7 @@ __all__ = [
     "reference_scores",
     "score_select",
     "score_workspace_numel",
+    "INDEX_KEY_SLOT_BYTES",
+    "index_key_store",
+    "store_index_keys",
 ]

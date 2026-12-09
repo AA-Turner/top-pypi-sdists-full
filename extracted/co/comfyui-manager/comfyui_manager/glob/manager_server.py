@@ -139,7 +139,7 @@ class ManagerFuncsInComfyUI(core.ManagerFuncs):
             'NodeVersionStatusFlagged', core.get_config()['allow_flagged_nodepack_install'], args.listen,
             node_id=node_id, manager_files_path=context.manager_files_path)
 
-    def run_script(self, cmd, cwd="."):
+    def run_script(self, cmd, cwd=".", env=None):
         if len(cmd) > 0 and cmd[0].startswith("#"):
             logging.error(f"[ComfyUI-Manager] Unexpected behavior: `{cmd}`")
             return 0
@@ -151,7 +151,7 @@ class ManagerFuncsInComfyUI(core.ManagerFuncs):
             stderr=subprocess.PIPE,
             text=True,
             bufsize=1,
-            env=core.get_script_env(),
+            env={**core.get_script_env(), **(env or {})},
         )
 
         stdout_thread = threading.Thread(
@@ -1427,7 +1427,7 @@ async def fetch_customnode_mappings(request):
     """
     provide unified (node -> node pack) mapping list
     """
-    mode = request.rel_url.query["mode"]
+    mode = request.rel_url.query.get("mode", "cache")
 
     nickname_mode = False
     if mode == "nickname":
@@ -2222,9 +2222,12 @@ async def default_cache_update():
             await core.unified_manager.reload(
                 ManagerDatabaseSource.remote.value, dont_wait=False
             )
-            await core.unified_manager.get_custom_nodes(
-                channel_url, ManagerDatabaseSource.remote.value
-            )
+            try:
+                await core.unified_manager.get_custom_nodes(
+                    channel_url, ManagerDatabaseSource.remote.value
+                )
+            except core.InvalidChannel as e:
+                logging.warning(f"[ComfyUI-Manager] {e.reason}")
     else:
         await core.unified_manager.reload(
             ManagerDatabaseSource.remote.value, dont_wait=False, update_cnr_map=False

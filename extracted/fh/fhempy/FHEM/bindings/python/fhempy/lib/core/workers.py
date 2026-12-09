@@ -30,7 +30,7 @@ import websockets.asyncio.client
 
 from .. import fhem, pkg_installer, utils
 from ..json_utils import json_dumps, json_loads
-from . import child_process, worker_groups
+from . import child_process, worker_groups, zygote
 
 logger = logging.getLogger(__name__)
 
@@ -144,8 +144,13 @@ class Worker:
             self.group,
         ]
         logger.info(f"Start fhempy worker '{self.group}'")
-        # stdout/stderr like fhempy itself, the log lines go to the fhempy log
-        self.proc = child_process.start(args, env=env, cwd=os.getcwd())
+        self.proc = None
+        if not self.venv and self.router.forks is not None:
+            # same environment as the core: fork of the preloaded zygote
+            self.proc = await self.router.forks.spawn(self.group, env)
+        if self.proc is None:
+            # stdout/stderr like fhempy itself, the log lines go to the fhempy log
+            self.proc = await child_process.start_async(args, env=env, cwd=os.getcwd())
         self.ws = await self._connect(path)
         self.connected.set()
         logger.info(f"fhempy worker '{self.group}' connected")
@@ -206,7 +211,8 @@ class Worker:
             )
         # fhempy itself comes from the core, only its requirements are installed
         if reqs:
-            args = [uv, "pip", "install", "--quiet", "--python", python] + reqs
+            args = [uv, "pip", "install", "--quiet", "--python", python]
+            args += pkg_installer.UV_COMPILE_ARGS + reqs
             if overrides is not None:
                 args += ["--override", overrides]
             await _install(args, pkg_installer.uv_index_args(), env, self.group)
@@ -270,6 +276,61 @@ class Worker:
             # wait without raising the cancellation of the task in this one
             await asyncio.wait({self._task})
         await self._cleanup()
+
+
+class Forks:
+    """The zygote (core/zygote.py) of a Router, started with the first worker
+    which uses the environment of the core"""
+
+    def __init__(self):
+        self.proc = None
+        self.path = socket_path("zygote")
+        self._lock = asyncio.Lock()
+        self._failures = 0
+
+    async def spawn(self, group, env):
+        """forked worker process, None if the zygote doesn't work (the
+        worker is started as new process then)"""
+        if self._failures >= 3:
+            return None
+        async with self._lock:
+            try:
+                await self._ensure_started(env)
+                proc = await utils.run_blocking(
+                    functools.partial(zygote.spawn, self.path, group, env)
+                )
+                self._failures = 0
+                return proc
+            except Exception as err:
+                self._failures += 1
+                logger.warning(f"fhempy zygote failed, start worker as process: {err}")
+                await self.stop()
+                return None
+
+    async def _ensure_started(self, env):
+        if self.proc is not None and self.proc.poll() is None:
+            return
+        await utils.run_blocking(functools.partial(_prepare_socket, self.path))
+        logger.info("Start fhempy zygote for worker processes")
+        self.proc = await child_process.start_async(
+            [sys.executable, "-m", "fhempy.lib.core.zygote"],
+            env=env,
+            cwd=os.getcwd(),
+        )
+        deadline = time.monotonic() + CONNECT_TIMEOUT
+        while not await utils.run_blocking(
+            functools.partial(os.path.exists, self.path)
+        ):
+            if self.proc.poll() is not None:
+                raise ConnectionError(f"zygote exited with code {self.proc.returncode}")
+            if time.monotonic() > deadline:
+                raise TimeoutError("zygote did not start")
+            await asyncio.sleep(0.1)
+
+    async def stop(self):
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            await child_process.stop(proc, timeout=5)
 
 
 def _prepare_socket(path):
@@ -393,6 +454,12 @@ class Router:
         self._isolating = set()
         # FHEMPYTYPE -> group, decided once per connection
         self._type_group = {}
+        # workers in the environment of the core are forked by a zygote
+        self.forks = (
+            Forks()
+            if zygote.supported() and not os.environ.get("FHEMPY_NO_ZYGOTE")
+            else None
+        )
 
     def activate(self):
         global _router
@@ -411,9 +478,50 @@ class Router:
     def runs_type(self, fhempy_type):
         return any(d["type"] == fhempy_type for d in self.devices.values())
 
-    def forward_event(self, message):
-        for worker in self.workers.values():
-            worker.send_soon(message)
+    def forward_event(self, message, hash=None):
+        """Events only go to workers with devices listening to them (fhem.
+        setEventDevices), the recorded events to the worker of the recorder,
+        not every event to every worker."""
+        groups = self.event_groups(hash) if hash is not None else None
+        for group, worker in self.workers.items():
+            if groups is None or group in groups:
+                worker.send_soon(message)
+
+    def event_groups(self, hash):
+        """groups which get the event message hash, None: all"""
+        msgtype = hash.get("msgtype")
+        if msgtype == "events":
+            device = self.devices.get(hash.get("NAME"))
+            return {device["group"]} if device is not None else set()
+        if msgtype == "event":
+            sources = {hash.get("NAME")}
+        elif msgtype == "eventlist":
+            try:
+                sources = {entry[0] for entry in hash["args"][0]}
+            except (KeyError, IndexError, TypeError):
+                return None
+        else:
+            return None
+        groups = set()
+        for device in self.devices.values():
+            if "events" not in device:
+                continue
+            listened = device["events"]
+            if listened is None or not sources.isdisjoint(listened):
+                groups.add(device["group"])
+        return groups
+
+    def _event_devices(self, name, msg):
+        """a device of a worker asks FHEM for the events of other devices"""
+        device = self.devices.get(name)
+        if device is None:
+            return
+        if msg.get("op") == "event_devices":
+            devspec = str((msg.get("args") or {}).get("devspec") or "")
+            device["events"] = {d for d in devspec.split(",") if d}
+        elif "fhempy_setEventDevices(" in str(msg.get("command") or ""):
+            # Perl code of older BindingsIo: devspec unknown, send all events
+            device["events"] = None
 
     def core_types(self):
         from .. import fhem_pythonbinding
@@ -609,6 +717,7 @@ class Router:
         worker_id = msg.pop("awaitId")
         name = msg.pop("NAME", None)
         msg.pop("msgtype", None)
+        self._event_devices(name, msg)
         cmd = msg.pop("command", None)
         try:
             await fhem.waitForFunction(name)
@@ -698,6 +807,8 @@ class Router:
         if workers:
             await asyncio.gather(*(w.stop() for w in workers), return_exceptions=True)
             logger.info("All fhempy workers stopped")
+        if self.forks is not None:
+            await self.forks.stop()
 
 
 def _not_connected_reply(hash, group):

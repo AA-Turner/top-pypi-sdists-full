@@ -138,12 +138,29 @@ class OfflineRun(Run):
             current = self._recorded_status()
             if current in _TERMINAL_STATUSES and current != "crashed":
                 return None
-        # `only_if_running` goes through: the base re-reads the same note, and a guarded finalizer names no end, so
-        # the server never takes it over a close it keeps for the job (I15d).
+            # `only_if_running` goes through: the base re-reads the same note, and a guarded finalizer names no end,
+            # so the server never takes it over a close it keeps for the job (I15d). The job's end goes ahead only
+            # when nobody closed the run yet: a `crashed` close carries the job's own end, which an end-only PATCH
+            # landing on the closed run would overwrite (0600 sets `ended_at` on a run no longer open).
+            if current is None and kw.get("ended_at") is None and getattr(self, "_sends_terminal_status", True):
+                self._queue_job_end()
         data = super().set_status(status, only_if_running=only_if_running, **kw)
         if status in _TERMINAL_STATUSES and getattr(self, "_sends_terminal_status", True):
             self._note_close(status, _one_summary(kw.get("summary_metrics"), kw.get("summary")))
         return data
+
+    def _queue_job_end(self) -> None:
+        """A launcher's guarded close names no end (I15d: a close the job kept still wins over it), so the server
+        stamps it when it lands: hours after the job, from a queue. The job's end goes first, alone: an open run
+        keeps it for the close that follows (0600's `pending_ended_at`). Never raises: the close still goes."""
+        body: dict[str, Any] = {"ended_at": getattr(self, "_job_ended_at", None) or _now()}
+        if self.write_epoch is not None:
+            body["write_epoch"] = self.write_epoch
+        try:
+            self._client.write("PATCH", path_for(WriteOp.RUN_PATCH, self.id), body, sync=False, strict=False,
+                               admitted=True)
+        except Exception:  # noqa: BLE001 -- the end is a detail; the verdict must still be queued
+            pass
 
     def execute(self, argv: list[str], *, finalize: bool = True, **kw: Any):
         """`Run.execute`. A launch that closes the run reopens it here first, as the child's
@@ -151,6 +168,7 @@ class OfflineRun(Run):
         its exit code), never an earlier launch's."""
         if finalize:
             self._closed_status = None
+        self._job_ended_at = None  # an earlier launch's end is never this one's
         return super().execute(argv, finalize=finalize, **kw)
 
     def _note_close(self, status: str, summary: dict | None) -> None:

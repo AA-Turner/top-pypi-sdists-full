@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::python_ast::{called_method_name, imports_of, root_name};
+use crate::python_effects::{Effect, Effects, IMPURE, PURE_METHODS};
 use crate::source;
 use crate::syntax::{Node, Root};
 
@@ -64,135 +65,12 @@ const CHEAP: &[&str] = &[
     "zip",
 ];
 
-/// Calls whose result differs from one call to the next, or that are made for their effect.
-const IMPURE: &[&str] = &[
-    "acquire",
-    "add",
-    "append",
-    "call",
-    "check_call",
-    "check_output",
-    "chisquare",
-    "choice",
-    "clear",
-    "close",
-    "commit",
-    "connect",
-    "copy",
-    "critical",
-    "debug",
-    "deepcopy",
-    "delete",
-    "dirichlet",
-    "emit",
-    "error",
-    "exception",
-    "execute",
-    "executemany",
-    "exponential",
-    "extend",
-    "fetch",
-    "flush",
-    "geometric",
-    "get_event_loop",
-    "gumbel",
-    "hypergeometric",
-    "info",
-    "input",
-    "insert",
-    "integers",
-    "iter",
-    "laplace",
-    "log",
-    "logistic",
-    "lognormal",
-    "logseries",
-    "monotonic",
-    "multinomial",
-    "multivariate_hypergeometric",
-    "multivariate_normal",
-    "negative_binomial",
-    "next",
-    "noncentral_chisquare",
-    "noncentral_f",
-    "normal",
-    "now",
-    "open",
-    "pareto",
-    "perf_counter",
-    "permutation",
-    "permuted",
-    "poisson",
-    "pop",
-    "popleft",
-    "post",
-    "print",
-    "put",
-    "rand",
-    "randint",
-    "randn",
-    "random",
-    "random_sample",
-    "rayleigh",
-    "read",
-    "readline",
-    "recv",
-    "release",
-    "remove",
-    "request",
-    "run",
-    "sample",
-    "seed",
-    "send",
-    "setdefault",
-    "shuffle",
-    "sleep",
-    "sort",
-    "standard_cauchy",
-    "standard_exponential",
-    "standard_gamma",
-    "standard_normal",
-    "standard_t",
-    "start",
-    "submit",
-    "system",
-    "time",
-    "today",
-    "triangular",
-    "uniform",
-    "update",
-    "urlopen",
-    "uuid4",
-    "vonmises",
-    "wait",
-    "wald",
-    "warn",
-    "warning",
-    "weibull",
-    "write",
-    "zipf",
-];
-
-/// Constructors or factories whose return value is a stateful random generator.
-const RNG_FACTORIES: &[&str] = &[
-    "Generator",
-    "MT19937",
-    "PCG64",
-    "PCG64DXSM",
-    "Philox",
-    "Random",
-    "RandomState",
-    "SFC64",
-    "SeedSequence",
-    "SystemRandom",
-    "default_rng",
-];
-
 /// Calls that give each caller a new value to fill.
 const FRESH: &[&str] = &[
     "DataFrame",
     "Series",
     "array",
+    "clone",
     "defaultdict",
     "deque",
     "empty",
@@ -310,17 +188,20 @@ fn listed(lines: &[usize]) -> String {
 }
 
 /// The nodes below `node` that run in its own scope, without the bodies of the functions,
-/// classes and lambdas inside it.
+/// classes and lambdas inside it. Nested `def`/`class` nodes themselves are included because
+/// executing them binds their names in the enclosing scope.
 fn scope<'t>(node: &Node<'t>, nodes: &mut Vec<Node<'t>>) {
     for child in node.children() {
-        if matches!(
-            child.kind().as_ref(),
-            "function_definition" | "class_definition" | "lambda"
-        ) {
-            continue;
+        match child.kind().as_ref() {
+            "function_definition" | "class_definition" | "decorated_definition" => {
+                nodes.push(child);
+            }
+            "lambda" => {}
+            _ => {
+                nodes.push(child.clone());
+                scope(&child, nodes);
+            }
         }
-        nodes.push(child.clone());
-        scope(&child, nodes);
     }
 }
 
@@ -354,6 +235,14 @@ fn writes(node: &Node<'_>) -> Vec<String> {
         "delete_statement" | "global_statement" | "nonlocal_statement" => {
             for child in node.children() {
                 targets(&child, &mut names);
+            }
+        }
+        "function_definition" | "class_definition" => {
+            names.extend(node.field("name").map(|name| name.text().into_owned()));
+        }
+        "decorated_definition" => {
+            if let Some(def) = node.field("definition") {
+                names.extend(def.field("name").map(|name| name.text().into_owned()));
             }
         }
         "import_statement" | "import_from_statement" => {
@@ -407,39 +296,17 @@ fn reads(node: &Node<'_>) -> HashSet<String> {
 }
 
 /// Whether `call` is worth computing once: it is no cheap built-in, it builds no object for its
-/// caller, as a class does, and its name does not say that its result changes from one call to
-/// the next.
+/// caller, as a class does, and it is no single-pass iterator. What it does besides return its
+/// value is for [`Effects::call`] to say.
 fn pure(call: &Node<'_>) -> bool {
     let Some(name) = called_method_name(call) else {
         return false;
     };
-    let written = call
-        .field("function")
-        .map_or_else(String::new, |function| function.text().to_lowercase());
     !CHEAP.contains(&name.as_str())
-        && !IMPURE.contains(&name.as_str())
         && !FRESH.contains(&name.as_str())
         && !ITERATORS.contains(&name.as_str())
         && !name.starts_with("__")
         && !name.starts_with(char::is_uppercase)
-        && ![
-            "itertools",
-            "random",
-            "rng",
-            "uuid",
-            "mock",
-            "logger",
-            "logging",
-            "subprocess",
-            "requests",
-            "httpx",
-            "socket",
-            "cursor",
-            "session",
-            "client",
-        ]
-        .iter()
-        .any(|word| written.contains(word))
         && call.parent().is_none_or(|parent| parent.kind() != "await")
         && !call
             .ancestors()
@@ -610,118 +477,6 @@ fn is_list_expr(node: &Node<'_>) -> bool {
         }
         _ => false,
     }
-}
-
-/// Whether a nested function parameter subtree binds `names`.
-fn parameter_names(params: &Node<'_>) -> HashSet<String> {
-    let mut names = HashSet::new();
-    for child in params.children() {
-        match child.kind().as_ref() {
-            "identifier" => {
-                names.insert(child.text().into_owned());
-            }
-            "default_parameter" | "typed_default_parameter" => {
-                if let Some(name) = child.field("name") {
-                    names.insert(name.text().into_owned());
-                }
-            }
-            "typed_parameter" | "list_splat_pattern" | "dictionary_splat_pattern" => {
-                if let Some(ident) = child.children().find(|n| n.kind() == "identifier") {
-                    names.insert(ident.text().into_owned());
-                }
-            }
-            _ => {}
-        }
-    }
-    names
-}
-
-/// Whether a nested function mutates outer state (`nonlocal`, `global`, captured writes) or yields.
-fn nested_def_is_impure(def: &Node<'_>) -> bool {
-    let Some(body) = def.field("body") else {
-        return false;
-    };
-    let mut local_bound = def
-        .field("parameters")
-        .map_or_else(HashSet::new, |params| parameter_names(&params));
-    let mut inner = Vec::new();
-    scope(&body, &mut inner);
-    for node in &inner {
-        match node.kind().as_ref() {
-            "nonlocal_statement" | "global_statement" | "yield" => return true,
-            "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
-                if let Some(left) = node.field("left") {
-                    if left.kind() == "identifier" {
-                        if node.kind() == "assignment"
-                            || node.kind() == "for_statement"
-                            || node.kind() == "for_in_clause"
-                        {
-                            local_bound.insert(left.text().into_owned());
-                        }
-                    } else if matches!(left.kind().as_ref(), "attribute" | "subscript")
-                        && root_name(&left).is_some_and(|name| !local_bound.contains(&name))
-                    {
-                        return true;
-                    } else {
-                        let mut bound = Vec::new();
-                        targets(&left, &mut bound);
-                        local_bound.extend(bound);
-                    }
-                }
-            }
-            "import_statement" | "import_from_statement" => {
-                for (bound, _) in imports_of(node) {
-                    local_bound.insert(bound);
-                }
-            }
-            "expression_statement" | "call" => {
-                for written in writes(node) {
-                    if !local_bound.contains(&written) {
-                        return true;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
-/// Names of nested functions defined in `body` that mutate outer state or yield.
-fn impure_nested_defs(body: &Node<'_>) -> HashSet<String> {
-    let mut impure = HashSet::new();
-    let mut stack = vec![body.clone()];
-    while let Some(node) = stack.pop() {
-        for child in node.children() {
-            match child.kind().as_ref() {
-                "function_definition" => {
-                    if nested_def_is_impure(&child)
-                        && let Some(name) = child.field("name")
-                    {
-                        impure.insert(name.text().into_owned());
-                    }
-                }
-                "class_definition" | "lambda" => {}
-                _ => stack.push(child),
-            }
-        }
-    }
-    impure
-}
-
-/// Whether `rhs` constructs or propagates a stateful random generator.
-fn is_rng_expr(rhs: &Node<'_>, rng_vars: &HashSet<String>) -> bool {
-    rhs.dfs().any(|inner| match inner.kind().as_ref() {
-        "call" => {
-            called_method_name(&inner).is_some_and(|name| RNG_FACTORIES.contains(&name.as_str()))
-        }
-        "identifier" => {
-            let text = inner.text();
-            let lower = text.to_lowercase();
-            rng_vars.contains(text.as_ref()) || lower.contains("rng") || lower.contains("random")
-        }
-        _ => false,
-    })
 }
 
 /// Constant literal value parsed from a guard condition for disjoint-branch comparison.
@@ -981,79 +736,234 @@ fn guards_of(node: &Node<'_>, function: &Node<'_>) -> Vec<GuardFact> {
     facts
 }
 
+/// Records `(lhs, rhs)` alias pairs from a binding of `left` to `right`, recursing into aligned
+/// tuple/list unpacking patterns such as `a, b = x, y` or `for a, b in ((x, 1), (y, 2)):`.
+fn record_binding_aliases(left: &Node<'_>, right: &Node<'_>, aliases: &mut Vec<(String, String)>) {
+    match (left.kind().as_ref(), right.kind().as_ref()) {
+        ("identifier", "identifier") => {
+            aliases.push((left.text().into_owned(), right.text().into_owned()));
+        }
+        (
+            "pattern_list" | "tuple_pattern" | "list_pattern",
+            "expression_list" | "tuple" | "list",
+        ) => {
+            for (l_item, r_item) in left.named_children().zip(right.named_children()) {
+                record_binding_aliases(&l_item, &r_item, aliases);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Collects alias pairs `(a, b)` where `a = b`, `a, b = x, y`, or `for a in (b, ...):` binds
+/// local names to existing referents so mutations through one name are visible to reads of the
+/// other.
+fn collect_aliases(nodes: &[Node<'_>]) -> Vec<(String, String)> {
+    let mut aliases = Vec::new();
+    for node in nodes {
+        match node.kind().as_ref() {
+            "assignment" => {
+                if let Some(left) = node.field("left")
+                    && let Some(right) = node.field("right")
+                {
+                    record_binding_aliases(&left, &right, &mut aliases);
+                }
+            }
+            "for_statement" | "for_in_clause" => {
+                if let Some(left) = node.field("left")
+                    && let Some(right) = node
+                        .field("right")
+                        .filter(|r| matches!(r.kind().as_ref(), "tuple" | "list"))
+                {
+                    for item in right.named_children() {
+                        record_binding_aliases(&left, &item, &mut aliases);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    aliases
+}
+
+/// Closes `changed` symmetrically under `aliases` so mutating any alias marks its target written.
+fn expand_aliases(changed: &mut HashSet<String>, aliases: &[(String, String)]) {
+    loop {
+        let mut grew = false;
+        for (a, b) in aliases {
+            let has_a = changed.contains(a);
+            let has_b = changed.contains(b);
+            if has_a && !has_b {
+                changed.insert(b.clone());
+                grew = true;
+            } else if has_b && !has_a {
+                changed.insert(a.clone());
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+}
+
 /// Whether `inner` lies completely inside the byte range of `around`.
 fn within(inner: &Node<'_>, around: &Node<'_>) -> bool {
     let (inner, around) = (inner.range(), around.range());
     around.start <= inner.start && inner.end <= around.end
 }
 
+/// Whether the value returned by `call` is mutated inside `repeating`, either directly through a
+/// chained non-pure method call (such as `clone(base).fit(...)`) or through a local variable it is
+/// assigned to (such as `est = make_estimator(cfg); est.fit(...)` or `buf[0] = val`).
+fn result_mutated_in_loop(call: &Node<'_>, repeating: &Node<'_>) -> bool {
+    let mut expr = call.clone();
+    while let Some(parent) = expr.parent() {
+        if parent.kind() == "parenthesized_expression" {
+            expr = parent;
+        } else {
+            break;
+        }
+    }
+    let Some(parent) = expr.parent() else {
+        return false;
+    };
+    if parent.kind() == "attribute"
+        && parent
+            .field("object")
+            .is_some_and(|obj| obj.range() == expr.range())
+        && let Some(outer_call) = parent.parent()
+        && outer_call.kind() == "call"
+        && outer_call
+            .field("function")
+            .is_some_and(|func| func.range() == parent.range())
+        && !parent
+            .field("attribute")
+            .is_some_and(|attr| PURE_METHODS.contains(&attr.text().as_ref()))
+    {
+        return true;
+    }
+    if parent.kind() == "assignment"
+        && parent
+            .field("right")
+            .is_some_and(|rhs| rhs.range() == expr.range())
+        && let Some(left) = parent.field("left").filter(|l| l.kind() == "identifier")
+    {
+        let var = left.text();
+        let mut inside = Vec::new();
+        scope(repeating, &mut inside);
+        return inside.iter().any(|node| mutates_var(node, var.as_ref()));
+    }
+    false
+}
+
+/// Whether `node` mutates `var` in place via attribute/subscript assignment, augmented assignment,
+/// deletion, or a non-pure method call.
+fn mutates_var(node: &Node<'_>, var: &str) -> bool {
+    match node.kind().as_ref() {
+        "assignment" => node.field("left").is_some_and(|left| {
+            matches!(left.kind().as_ref(), "attribute" | "subscript")
+                && root_name(&left).as_deref() == Some(var)
+        }),
+        "augmented_assignment" => node
+            .field("left")
+            .is_some_and(|left| root_name(&left).as_deref() == Some(var)),
+        "delete_statement" => node.named_children().any(|target| {
+            matches!(target.kind().as_ref(), "attribute" | "subscript")
+                && root_name(&target).as_deref() == Some(var)
+        }),
+        "call" => {
+            let Some(function) = node.field("function").filter(|f| f.kind() == "attribute") else {
+                return false;
+            };
+            root_name(&function).as_deref() == Some(var)
+                && !called_method_name(node)
+                    .is_some_and(|name| PURE_METHODS.contains(&name.as_str()))
+        }
+        _ => false,
+    }
+}
+
 /// One function, with the nodes of its own scope.
-struct Function<'t> {
+struct Function<'t, 'x> {
     node: Node<'t>,
     name: String,
     nodes: Vec<Node<'t>>,
     /// Each name the function changes, with the line of the change.
     writes: Vec<(String, usize)>,
-    /// Nested functions defined in this scope that mutate outer state or yield.
-    impure_locals: HashSet<String>,
-    /// Local variables bound to stateful random generators.
-    rng_vars: HashSet<String>,
+    /// Pairs of local names that may refer to the same object (`a = b`, `for a in (b, ...):`).
+    aliases: Vec<(String, String)>,
     /// File-level bindings imported from `itertools`.
     itertools_names: &'t HashSet<String>,
+    /// What the calls of the file do besides return their value.
+    effects: &'t Effects<'x>,
+    /// The calls worth computing once that have no known effect, in source order.
+    calls: Vec<Node<'t>>,
 }
 
-impl<'t> Function<'t> {
-    fn new(node: Node<'t>, itertools_names: &'t HashSet<String>) -> Option<Self> {
+impl<'t, 'x> Function<'t, 'x> {
+    fn new(
+        node: Node<'t>,
+        itertools_names: &'t HashSet<String>,
+        effects: &'t Effects<'x>,
+    ) -> Option<Self> {
         let name = node.field("name")?.text().into_owned();
         let body = node.field("body")?;
         let mut nodes = Vec::new();
         scope(&body, &mut nodes);
         let writes = (nodes.iter())
-            .flat_map(|inner| (writes(inner).into_iter()).map(|name| (name, line(inner))))
+            .flat_map(|inner| {
+                let mut names = writes(inner);
+                if inner.kind() == "call" {
+                    names.extend(effects.mutated_arg_names(inner));
+                }
+                let at = if matches!(inner.kind().as_ref(), "call" | "expression_statement") {
+                    inner.end_pos().line() + 1
+                } else {
+                    line(inner)
+                };
+                names.into_iter().map(move |name| (name, at))
+            })
             .collect();
-        let impure_locals = impure_nested_defs(&body);
-        let mut rng_vars = HashSet::new();
-        for inner in &nodes {
-            if inner.kind() == "assignment"
-                && let Some(left) = inner.field("left").filter(|l| l.kind() == "identifier")
-                && let Some(right) = inner.field("right")
-                && is_rng_expr(&right, &rng_vars)
-            {
-                rng_vars.insert(left.text().into_owned());
-            }
-        }
-        Some(Self {
+        let aliases = collect_aliases(&nodes);
+        let mut function = Self {
             node,
             name,
             nodes,
             writes,
-            impure_locals,
-            rng_vars,
+            aliases,
             itertools_names,
-        })
+            effects,
+            calls: Vec::new(),
+        };
+        function.calls = (function.nodes.iter())
+            .filter(|node| {
+                node.kind() == "call"
+                    && pure(node)
+                    && !function.uses_itertools(node)
+                    && !effects.returns_fresh(node)
+                    && effects.call(node) != Effect::Effectful
+            })
+            .cloned()
+            .collect();
+        Some(function)
     }
 
-    fn is_impure_local_or_rng(&self, call: &Node<'_>) -> bool {
+    fn uses_itertools(&self, call: &Node<'_>) -> bool {
         let Some(function) = call.field("function") else {
             return false;
         };
         match function.kind().as_ref() {
-            "identifier" => {
-                let name = function.text();
-                self.impure_locals.contains(name.as_ref())
-                    || self.itertools_names.contains(name.as_ref())
+            "identifier" => self.itertools_names.contains(function.text().as_ref()),
+            "attribute" => {
+                root_name(&function).is_some_and(|root| self.itertools_names.contains(&root))
             }
-            "attribute" => root_name(&function).is_some_and(|root| {
-                self.rng_vars.contains(&root) || self.itertools_names.contains(&root)
-            }),
             _ => false,
         }
     }
 
     fn calls(&self) -> impl Iterator<Item = &Node<'t>> {
-        (self.nodes.iter()).filter(|node| {
-            node.kind() == "call" && pure(node) && !self.is_impure_local_or_rng(node)
-        })
+        self.calls.iter()
     }
 
     /// Whether two guard sets contradict on a variable that is not written between them.
@@ -1091,7 +1001,7 @@ impl<'t> Function<'t> {
         if nodes.len() < 2 {
             return None;
         }
-        let read = reads(nodes[0]);
+        let read = self.effects.reads(nodes[0]);
         let changed: Vec<usize> = (self.writes.iter())
             .filter(|(name, _)| read.contains(name))
             .map(|(_, line)| *line)
@@ -1317,15 +1227,28 @@ impl<'t> Function<'t> {
         None
     }
 
-    /// Returns the set of names written anywhere inside `repeating`, cached by its start byte.
+    /// Returns the set of names written anywhere inside `repeating`, cached by its start byte,
+    /// closed over callee-mutated arguments and local name aliases.
     fn loop_writes<'c>(
+        &self,
         repeating: &Node<'t>,
         cache: &'c mut HashMap<usize, HashSet<String>>,
     ) -> &'c HashSet<String> {
         cache.entry(repeating.range().start).or_insert_with(|| {
             let mut inside = vec![repeating.clone()];
             scope(repeating, &mut inside);
-            inside.iter().flat_map(writes).collect()
+            let mut changed: HashSet<String> = inside
+                .iter()
+                .flat_map(|node| {
+                    let mut names = writes(node);
+                    if node.kind() == "call" {
+                        names.extend(self.effects.mutated_arg_names(node));
+                    }
+                    names
+                })
+                .collect();
+            expand_aliases(&mut changed, &self.aliases);
+            changed
         })
     }
 
@@ -1356,8 +1279,11 @@ impl<'t> Function<'t> {
             let Some(repeating) = self.loop_around(call) else {
                 continue;
             };
-            let changed = Self::loop_writes(&repeating, loop_cache);
-            if reads(call).is_disjoint(changed) {
+            if result_mutated_in_loop(call, &repeating) {
+                continue;
+            }
+            let changed = self.loop_writes(&repeating, loop_cache);
+            if self.effects.reads(call).is_disjoint(changed) {
                 found.push((call.clone(), line(&repeating)));
             }
         }
@@ -1514,7 +1440,9 @@ impl<'t> Function<'t> {
                     continue;
                 };
                 let linear_var = maybe_var
-                    && !Self::loop_writes(&repeating, loop_cache).contains(rhs.text().as_ref());
+                    && !self
+                        .loop_writes(&repeating, loop_cache)
+                        .contains(rhs.text().as_ref());
                 if linear_literal || linear_var {
                     let text = one_line(node);
                     if seen.insert((line(node), text.clone())) {
@@ -1547,7 +1475,7 @@ impl<'t> Function<'t> {
                 let Some(frame_name) = root_name(&frame) else {
                     continue;
                 };
-                let changed = Self::loop_writes(&repeating, loop_cache);
+                let changed = self.loop_writes(&repeating, loop_cache);
                 if changed.contains(&frame_name) {
                     continue;
                 }
@@ -1579,7 +1507,7 @@ impl<'t> Function<'t> {
 
 /// The facts of the Python file at `path`, whose parsed source is `root`. A test repeats a call
 /// to say what it checks, so the calls of a test file are left out.
-pub(super) fn facts(path: &Path, root: &Root) -> Facts {
+pub(super) fn facts(path: &Path, root: &Root, effects: &Effects<'_>) -> Facts {
     let mut facts = Facts::default();
     let mut itertools_names = HashSet::new();
     for node in root.root().dfs() {
@@ -1604,7 +1532,7 @@ pub(super) fn facts(path: &Path, root: &Root) -> Facts {
                     node.end_pos().line() + 1,
                 ));
             }
-            functions.extend(Function::new(node, &itertools_names));
+            functions.extend(Function::new(node, &itertools_names, effects));
         }
     }
     let test = source::is_test(path);

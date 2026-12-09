@@ -3,7 +3,7 @@
 The reductions that need more than one pass over a group (a mean, a variance,
 a median, a trapezoid), the cumulative ones and the sort - each against the
 reference result of the numpy function of the same name, or against the
-group loop of :mod:`.reference` where a numpy function is not the definition.
+group loop of :mod:`numpy_groupies.reference` where a numpy function is not the definition.
 The collecting function, whose result is a sequence per group rather than one
 number, has a module of its own: :mod:`.test_collect`.
 """
@@ -13,10 +13,10 @@ import itertools
 import numpy as np
 import pytest
 
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import (
     random_values,
 )
-from numpy_groupies.tests.reference import aggregate_ref
 
 
 @pytest.mark.parametrize("group_size", [1, 5, 7])
@@ -57,7 +57,10 @@ def test_ddof(impl, rng, func, ddof, dtype, size):
     # three decimal digits, and the pure python implementation accumulates its
     # squares in float16 steps, so the reduced statistic may sit a hundredth
     # off the exact value; float32 keeps seven
-    tol = {np.float16: 1e-2, np.float32: 1e-6, np.float64: 1e-10}[dtype]
+    # (a variance of twenty float32 values was seen nine units in the last
+    # place off, 1.9e-6 at a value of 1.8 - the data of the test depends on
+    # the tests the worker ran before it)
+    tol = {np.float16: 1e-2, np.float32: 1e-5, np.float64: 1e-10}[dtype]
     assert abs(res[0] - ref) < tol
 
 
@@ -209,17 +212,17 @@ def test_sort_reverse_descends(impl, a, ref):
     np.testing.assert_array_equal(np.asarray(res), ref)
 
 
-@pytest.mark.parametrize("size", [1, 2, 3, 8, 16, 31, 32, 33, 40])
+@pytest.mark.parametrize("size", [1, 2, 3, 8, 16, 31, 32, 33, 40, 500, 5000])
 @pytest.mark.parametrize(
     "dtype",
     [np.float64, np.float32, np.float16, np.int64, np.uint8, np.bool_],
     ids=["float64", "float32", "float16", "int64", "uint8", "bool"],
 )
-def test_sort_of_small_group_matches_reference(impl, rng, size, dtype):
+def test_sort_of_group_matches_reference(impl, rng, size, dtype):
     # a block of a few dozen values is ordered by insertion sort in the flat
-    # array instead of a library sort of a view - the values, the nan at their
-    # end and the descending order of them all have to come out the same, and
-    # the sizes here straddle the limit that switches the two passes.  The
+    # array, a long one by the quicksort of the package - the values, the nan
+    # at their end and the descending order of them all have to come out the
+    # same, and the sizes here straddle the limit that switches the two.  The
     # reference is the group loop, so even the numpy backend is compared
     # against something it does not share a sort with
     if dtype is np.bool_:
@@ -237,3 +240,10 @@ def test_sort_of_small_group_matches_reference(impl, rng, size, dtype):
         res = impl.aggregate(group_idx, a, func="sort", reverse=reverse)
         ref = aggregate_ref(group_idx, a, func="sort", reverse=reverse)
         np.testing.assert_array_equal(res, ref)
+
+
+def test_reference_answers_input_without_value():
+    """The group loop has no group to ask for the dtype of an empty answer."""
+    got = aggregate_ref(np.array([], dtype=np.intp), np.array([], dtype=np.float32), func="cumsum", size=3)
+    assert got.shape == (0,)
+    assert got.dtype == np.float32

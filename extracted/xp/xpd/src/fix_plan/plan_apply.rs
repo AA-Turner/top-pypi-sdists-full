@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
+use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -33,7 +34,7 @@ use crate::text_edit::Replacement;
 use crate::workspace::Workspace;
 
 /// Result summary emitted by `xpd check --apply-plan`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct ApplyPlanReport {
     pub(crate) applied: usize,
     pub(crate) files_changed: usize,
@@ -521,6 +522,12 @@ impl PlanSpecResolver<'_> {
             .get(&(item.rule.clone(), item.range.start, item.range.end))
             .or_else(|| find_plan_spec(self.spec_lookup, &item.rule, item.kind))
             .cloned()
+            .or_else(|| {
+                (item.kind == "refactor-brief").then(|| FixPlanSpec::RefactorBrief {
+                    contract: item.message.clone(),
+                    verify: None,
+                })
+            })
             .with_context(|| {
                 format!(
                     "rule `{}` has no fixPlan specification of kind `{}`",

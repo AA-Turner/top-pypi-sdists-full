@@ -37,7 +37,7 @@ from ..files import (
     sandbox_paths_overlap,
 )
 from ..in_process import InProcessRetry, call_in_process
-from ..paths import resolve_host_workspace_path
+from ..paths import new_local_sandbox_id, resolve_host_workspace_path
 from ..port import (
     SANDBOX_ADAPTER_SLACK_SECONDS,
     SandboxExecuteRequest,
@@ -173,12 +173,9 @@ class LocalDockerSandboxDriver(SandboxDriver):
             return
         sandbox_id = self._state.get("sandbox_id")
         if not isinstance(sandbox_id, str):
-            execution_id = self._calls.execution_id
-            if execution_id is None:
-                digest = hashlib.sha256(str(time.time_ns()).encode()).hexdigest()[:20]
-                sandbox_id = f"{_LOCAL_DOCKER_SANDBOX_ID_PREFIX}{digest}"
-            else:
-                sandbox_id = f"{_LOCAL_DOCKER_SANDBOX_ID_PREFIX}{execution_id}"
+            sandbox_id = new_local_sandbox_id(
+                _LOCAL_DOCKER_SANDBOX_ID_PREFIX, self._calls.execution_id
+            )
         root = Path.home() / ".cache" / "mistral-vibe-harness-local-docker"
         host_workspace = root / _stable_slug(sandbox_id)
         container_name = f"vibe-harness-local-{_stable_slug(sandbox_id)}"

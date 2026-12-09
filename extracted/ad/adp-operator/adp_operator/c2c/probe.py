@@ -131,7 +131,14 @@ def propagate_probe(
                 forwarded.pop("session_id", None)
                 send_json(connection, forwarded)
                 response = read_json_response(connection, limit=64 * 1024)
-        except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError):
+        except (
+            ConnectionError, OSError, RuntimeError, TimeoutError, ValueError,
+        ) as error:
+            logging.debug(
+                "[Probe] 转发失败，等待目录更新: probe_id=%s "
+                "peer_id=%s route=%s error=%s",
+                probe_id, peer_id, current_route, error,
+            )
             return None
         if (
             response.get("type") == "probe_ack"
@@ -156,19 +163,6 @@ def propagate_probe(
     previous_instance_id = message.get(
         "sender_instance_id", message.get("sender_node_id")
     )
-    direct_peers = registry.event_peers()
-    regular_peers = [
-        peer_id
-        for peer_id, peer in direct_peers.items()
-        if peer.get("instance_id") != previous_instance_id
-        and not peer_has_capability(peer, "bridge")
-    ]
-    bridge_peers = [
-        peer_id
-        for peer_id, peer in direct_peers.items()
-        if peer.get("instance_id") != previous_instance_id
-        and peer_has_capability(peer, "bridge")
-    ]
 
     def forward_group(peer_ids: list[str]) -> dict[str, Any] | None:
         if not peer_ids or expires_at <= time.time():
@@ -190,12 +184,49 @@ def propagate_probe(
             executor.shutdown(wait=False, cancel_futures=True)
         return None
 
-    # Bridge 不能作为第二阶段等待普通节点全部返回后再探测。普通节点会在
-    # 自己的分支中继续等待到 probe 过期，导致跨网路径永远没有机会启动。
-    # 保留普通节点优先的排列，但让所有相邻节点在同一轮并发探测中参与。
-    response = forward_group([*regular_peers, *bridge_peers])
-    if response is not None:
-        return response
+    attempted_peers = set()
+    while expires_at > time.time():
+        direct_peers = registry.event_peers()
+        regular_peers = []
+        bridge_peers = []
+        for peer_id, peer in direct_peers.items():
+            peer_instance_id = peer.get("instance_id")
+            if (
+                peer_instance_id == previous_instance_id
+                or peer_instance_id in current_route
+            ):
+                continue
+            signature = (
+                peer_id,
+                peer_instance_id,
+                peer.get("ip"),
+                peer.get("port"),
+                peer.get("via"),
+            )
+            if signature in attempted_peers:
+                continue
+            attempted_peers.add(signature)
+            target = (
+                bridge_peers
+                if peer_has_capability(peer, "bridge")
+                else regular_peers
+            )
+            target.append(peer_id)
+
+        # Bridge 不能作为第二阶段等待普通节点全部返回后再探测。普通节点会
+        # 在自己的分支中继续等待到 probe 过期，导致跨网路径没有机会启动。
+        # 保留普通节点优先排列，但让本轮所有新邻接并发参与。
+        candidates = [*regular_peers, *bridge_peers]
+        if candidates:
+            response = forward_group(candidates)
+            if response is not None:
+                return response
+            continue
+
+        # UDP announce、Bridge 恢复和 Generation 上线都是异步更新目录。
+        # 当前无候选或旧端点失败时，不能把这一瞬间误判成全网不存在目标；
+        # 在本次 Probe 自己的 deadline 内等待新实例或端点变化。
+        time.sleep(min(0.1, max(0.0, expires_at - time.time())))
     return None
 
 

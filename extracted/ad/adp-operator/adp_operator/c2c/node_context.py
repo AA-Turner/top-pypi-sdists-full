@@ -245,6 +245,9 @@ class C2CNodeTransport:
         session_id: str,
         terminal_types: set[str],
     ):
+        cleanup_deadline = message.get("_cleanup_deadline")
+        if cleanup_deadline is not None and time.monotonic() >= cleanup_deadline:
+            return
         local_executor = self._local_executor(operator_name)
         explicit_route = message.get("route")
         local_route = (
@@ -261,14 +264,23 @@ class C2CNodeTransport:
             yield from self._local_request(local_executor, message, session_id)
             return
         target = C2CCommands._target(message.get("route"))
-        selected_route = self._select_route(
-            operator_name, self._network_route(target.get("route"))
-        )
+        if cleanup_deadline is not None:
+            selected_route = target.get("route")
+            if (selected_route is None or len(selected_route) < 2
+                    or self.client.registry.get(selected_route[1]) is None):
+                return
+        else:
+            selected_route = self._select_route(
+                operator_name, self._network_route(target.get("route"))
+            )
+        if cleanup_deadline is not None and time.monotonic() >= cleanup_deadline:
+            return
         if selected_route is None:
             raise ConnectionError(f"探测不到节点 {operator_name}")
         self._validate_local_route(selected_route)
         payload = {
-            **message,
+            **{key: value for key, value in message.items()
+               if key != "_cleanup_deadline"},
             **target,
             "session_id": session_id,
             "request_id": message.get("request_id") or uuid.uuid4().hex,
@@ -276,12 +288,21 @@ class C2CNodeTransport:
         }
         try:
             with self.client.registry.open_connection(
-                selected_route[1], timeout=5
+                selected_route[1], timeout=(
+                    max(0.1, min(2.0, cleanup_deadline - time.monotonic()))
+                    if cleanup_deadline is not None else 5
+                )
             ) as connection:
-                connection.settimeout(None)
+                connection.settimeout(
+                    max(0.1, cleanup_deadline - time.monotonic())
+                    if cleanup_deadline is not None else None
+                )
                 send_json(connection, payload)
                 buffer = bytearray()
                 while True:
+                    if (cleanup_deadline is not None
+                            and time.monotonic() >= cleanup_deadline):
+                        return
                     if not self.cleaning_up and self.cancelled():
                         self._begin_cleanup()
                         raise ConnectionAbortedError("C2C 上游连接已断开")
@@ -497,12 +518,7 @@ class C2CNodeContext:
         finally:
             transport._begin_cleanup()
             try:
-                commands.close()
-            except Exception:
-                logging.exception(
-                    "[会话] 清理 C2C 执行作用域失败: session_id=%s",
-                    session_id,
-                )
+                commands.close_best_effort()
             finally:
                 del self._local.commands
 

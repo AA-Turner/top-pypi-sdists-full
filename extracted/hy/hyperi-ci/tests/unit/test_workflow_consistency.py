@@ -113,6 +113,70 @@ class TestSetupRuntimeInstall:
         assert call["with"]["force-python-install"] == "true"
 
 
+_CLI_CREDENTIALS = "hyperi-io/hyperi-ci/.github/actions/cli-credentials@main"
+
+# Jobs that run only when a release publishes, which a rehearsal never does.
+# prepare holds no secret at all (test_release_split.py).
+_PUBLISH_ONLY_JOBS = {
+    "_release-tail.yml:prepare",
+    "_release-tail.yml:prepare-failed",
+    "_release-tail.yml:tag-and-release",
+    "linux-repo.yml:publish",
+}
+
+
+def _jobs_running_the_cli() -> list:
+    """Every job with a step that reads HYPERCI_INSTALL, found by content."""
+    found = []
+    for path in sorted(WORKFLOW_DIR.glob("*.yml")):
+        for job_name, job in (_load_workflow(path.name).get("jobs") or {}).items():
+            steps = job.get("steps") or []
+            if any("HYPERCI_INSTALL" in str(s) for s in steps):
+                found.append(pytest.param(steps, id=f"{path.name}:{job_name}"))
+    return found
+
+
+def _rehearsed_jobs() -> list:
+    return [p for p in _jobs_running_the_cli() if p.id not in _PUBLISH_ONLY_JOBS]
+
+
+class TestRehearsalCliCredentials:
+    """A rehearsal installs the CLI from a branch of the private hyperi-ci repo.
+
+    The job token can't clone it (issue #1037), so every job a rehearsal runs
+    sets up the CI tools App credential before its first CLI install.
+    """
+
+    def test_discovery_finds_jobs(self) -> None:
+        assert len(_rehearsed_jobs()) > 30
+
+    def test_every_publish_only_job_exists(self) -> None:
+        ids = {p.id for p in _jobs_running_the_cli()}
+        assert _PUBLISH_ONLY_JOBS <= ids, _PUBLISH_ONLY_JOBS - ids
+
+    @pytest.mark.parametrize("steps", _rehearsed_jobs())
+    def test_the_credential_step_comes_first(self, steps: list[dict]) -> None:
+        first = next(s for s in steps if "HYPERCI_INSTALL" in str(s))
+        assert first.get("uses") == _CLI_CREDENTIALS, (
+            f"{first.get('name')!r} reads HYPERCI_INSTALL before cli-credentials"
+        )
+        assert first["if"] == (
+            "contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')"
+        )
+        assert first["with"] == {
+            "client-id": "${{ vars.CI_TOOLS_APP_CLIENT_ID }}",
+            "private-key": "${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}",
+        }
+
+    def test_the_token_reaches_hyperi_ci_alone(self) -> None:
+        path = ACTIONS_DIR / "cli-credentials" / "action.yml"
+        action = yaml.safe_load(path.read_text(encoding="utf-8"))
+        mint = action["runs"]["steps"][0]["with"]
+        assert mint["repositories"] == "hyperi-ci"
+        permissions = {k: v for k, v in mint.items() if k.startswith("permission-")}
+        assert permissions == {"permission-contents": "read"}
+
+
 def _truthy(value: object) -> bool:
     """A `with:` value that is not literally off: true, "true" or an expression."""
     return str(value).strip().lower() != "false"
@@ -259,6 +323,44 @@ class TestPrepareInstallsNativeDeps:
         index, _ = self._install()
         names = [s.get("name") for s in self._steps()]
         assert names.index("Install Rust toolchain") < index
+
+
+class TestGoSetupOnSelfHosted:
+    """A self-hosted runner skips setup-go only when its own Go satisfies go.mod.
+
+    Namespace runners are self-hosted but carry a Go older than the fleet's
+    go.mod, which then asks for a toolchain that does not exist.
+    """
+
+    JOBS = ("quality", "test", "build")
+
+    @staticmethod
+    def _steps(job: str) -> list[dict]:
+        return _load_workflow("go-ci.yml")["jobs"][job]["steps"]
+
+    @pytest.mark.parametrize("job", JOBS)
+    def test_the_check_runs_only_on_self_hosted_with_local_go(self, job: str) -> None:
+        check = next(s for s in self._steps(job) if s.get("id") == "local-go")
+        assert check["if"] == "${{ runner.environment == 'self-hosted' }}"
+        assert check["env"] == {"GOTOOLCHAIN": "local"}
+        assert check["shell"] == "bash"
+        assert "go list -m" in check["run"]
+
+    @pytest.mark.parametrize("job", JOBS)
+    def test_setup_go_follows_the_check_and_reads_its_verdict(self, job: str) -> None:
+        steps = self._steps(job)
+        ids = [s.get("id") for s in steps]
+        setup = [
+            i
+            for i, s in enumerate(steps)
+            if str(s.get("uses", "")).startswith("actions/setup-go@")
+        ]
+        assert len(setup) == 1, job
+        assert ids.index("local-go") < setup[0]
+        assert steps[setup[0]]["if"] == (
+            "${{ runner.environment != 'self-hosted'"
+            " || steps.local-go.outputs.usable != 'true' }}"
+        )
 
 
 class TestFromHeadThreading:
@@ -1473,6 +1575,21 @@ class TestArm64Parity:
         parity = wf["jobs"]["plan"]["outputs"]["run-arm64-parity"]
         assert "steps.predict.outputs.run-build != 'true'" in parity
 
+    def test_a_release_with_no_pgo_builds_plain(self) -> None:
+        # A crate (#1038) or a repo with no PGO workload (#1050) releases on one
+        # plain leg per arch, not PGO and BOLT jobs that each build plain.
+        outputs = _load_workflow("rust-ci.yml")["jobs"]["plan"]["outputs"]
+        skip = "steps.predict.outputs.plain-release != 'true'"
+        assert outputs["run-phased-build"].rstrip(" }").endswith(f"&& {skip}")
+        assert f"&& {skip})" in outputs["run-plain-build"]
+        action = yaml.safe_load(
+            (ACTIONS_DIR / "predict-version" / "action.yml").read_text(encoding="utf-8")
+        )
+        assert action["outputs"]["plain-release"]["value"] == (
+            "${{ steps.shape.outputs.plain-release }}"
+        )
+        assert (ACTIONS_DIR / "predict-version" / "crate_shape.py").is_file()
+
     def test_a_validate_only_phased_build_does_not_read_as_shipping(self) -> None:
         # A literal HYPERCI_CHANNEL would make every phased run a ship signal
         # and refuse bolt-optimize-args on an optimize-tier dispatch.
@@ -1876,6 +1993,18 @@ class TestFirstReleaseAndOrphanGuards:
             "tag-less branch must be tag-head; the else branch must be "
             "the real semantic-release run"
         )
+        # tag-head renders nothing, so the first release's notes come from the
+        # script setup-semantic-release puts beside the locked plugins.
+        idx_notes = run.index('node "$HYPERCI_FIRST_RELEASE_NOTES" "$RELEASE_VERSION"')
+        assert idx_tag_head < idx_notes < idx_else
+        setup = (ACTIONS_DIR / "setup-semantic-release" / "action.yml").read_text(
+            encoding="utf-8"
+        )
+        assert (
+            'cp "$GITHUB_ACTION_PATH/first-release-notes.mjs" semantic-release/'
+            in setup
+        )
+        assert "HYPERCI_FIRST_RELEASE_NOTES=$PWD/first-release-notes.mjs" in setup
         # tag-head goes through `gh api` and needs GH_TOKEN, but semantic-release
         # must see one token variable or it vets auth URLs with a push dry-run.
         assert 'GH_TOKEN="$GITHUB_TOKEN"' in run[idx_if:idx_tag_head], (
@@ -2108,14 +2237,12 @@ _RUNNER_MAP = {
         "linux-arm64": _sizes("ns-arm"),
         "windows-x64": _sizes("ns-win"),
         "macos-arm64": _sizes("ns-mac"),
-        "macos-x64": _sizes("ns-mac"),
     },
     "public": {
         "linux-x64": _sizes("gh"),
         "linux-arm64": _sizes("gh-arm"),
         "windows-x64": _sizes("gh-win"),
         "macos-arm64": _sizes("gh-mac"),
-        "macos-x64": _sizes("gh-mac"),
     },
     "jobs": {"default": "small", "python": {"test": "medium"}},
 }

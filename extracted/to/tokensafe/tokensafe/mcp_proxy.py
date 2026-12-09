@@ -34,6 +34,7 @@ TAIL_LINES = 10
 DEFAULT_PROFILE_TOOLS = frozenset({
     "smart_read_file", "scoped_search", "apply_edits", "repo_map",
     "session_context", "oumv", "review_gatekeeper", "run_helper",
+    "edit_file", "delete_range", "move_range", "rename_symbol",
 })
 LEAN_PROFILE_TOOLS = frozenset({
     "smart_read_file", "scoped_search", "apply_edits", "repo_map", "oumv",
@@ -145,8 +146,11 @@ def compact_mcp_response(
                 new_result["tools"] = kept
                 modified = True
 
+    # Our own server already enforces the 8.6KB wire budget and keeps the
+    # requested symbol; folding its response again dropped the declaration
+    # the caller paid for (2026-12-08 paidz: TelegramStarsDto, 52KB → marker).
     content = result.get("content")
-    if isinstance(content, list):
+    if isinstance(content, list) and not toolsafe_server:
         new_content = []
         content_changed = False
         for block in content:

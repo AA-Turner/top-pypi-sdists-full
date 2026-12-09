@@ -122,6 +122,8 @@ RUN_ID_ENV = "PROBE_RUN_ID"
 #: so the launcher releases exactly its own workers' leases when its job ends (`_rl_owner.release_worker_leases`).
 LAUNCH_ID_ENV = "PROBE_LAUNCH_ID"
 CONFIG_PATH_ENV = "PROBE_CONFIG_PATH"
+#: The name the daemon's jailed CLI's settings copy's folder starts with (`jail_policy`, `tempfile.mkdtemp`).
+CONFIG_COPY_PREFIX = "probe-cli-config-"
 XDG_CONFIG_HOME_ENV = "XDG_CONFIG_HOME"
 
 # Config-file keys: per-context credentials, then the file's top-level keys.

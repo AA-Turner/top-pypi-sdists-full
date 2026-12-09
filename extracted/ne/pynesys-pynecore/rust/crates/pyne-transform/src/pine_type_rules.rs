@@ -722,6 +722,11 @@ pub const BUILTIN_NAMESPACES: &[(&str, &str)] = &[
     ("Polyline", "polyline"),
 ];
 
+/// The lib namespaces `core.pine_method.method_call` dispatches a builtin method to, by
+/// the receiver's runtime class, before any method of the script (`METHOD_NAMESPACES`).
+pub const METHOD_NAMESPACES: &[&str] =
+    &["array", "matrix", "map", "line", "box", "label", "table", "linefill", "polyline"];
+
 /// The lib namespace a shaped receiver's methods are looked up in.
 pub fn namespace_of(ty: &str) -> Option<&'static str> {
     if ty.starts_with(ARRAY) {
@@ -874,6 +879,7 @@ pub const BUILTIN_CALL_TYPES: &[(&str, CallRule)] = &[
     ("__sec_write__", Is(VOID)),
     ("__sec_signal__", Is(VOID)),
     ("__sec_wait__", Is(VOID)),
+    ("__sec_register__", Is(VOID)),
     ("__pyne_bool_na·__", Is(BOOL)),
     ("__ltf_unzip__", Is(OBJECT)),
     ("range", Is(OBJECT)),
@@ -906,6 +912,7 @@ pub const BUILTIN_NAME_TYPES: &[(&str, &str)] = &[
     ("__file__", STR),
     ("__active_security__", OBJECT),
     ("__same_context__", OBJECT),
+    ("__sec_register__", OBJECT),
 ];
 
 /// Lib names whose TradingView type is not what the Python annotation says, keyed by

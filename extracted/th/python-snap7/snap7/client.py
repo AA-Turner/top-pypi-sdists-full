@@ -13,12 +13,15 @@ import threading
 import time
 from collections.abc import Sequence
 from contextvars import ContextVar
-from typing import List, Any, Optional, Tuple, Union, Callable, cast
+from enum import IntEnum
+from functools import wraps
+from typing import List, Any, Optional, Tuple, Union, Callable, cast, ParamSpec
 from datetime import datetime
 from ctypes import (
     c_int,
     Array,
     memmove,
+    sizeof,
 )
 
 from .connection import ISOTCPConnection
@@ -53,6 +56,50 @@ from .type import (
 _VALID_AREA_VALUES: frozenset[int] = frozenset(a.value for a in Area)
 
 logger = logging.getLogger(__name__)
+
+# Native Snap7 code for a reply that does not fit in the caller's buffer (errCliPartialDataRead).
+_PARTIAL_DATA_READ = 0x02100000
+
+
+class _AsyncOp(IntEnum):
+    """Operation codes that native Snap7 passes to the async callback (``s7op*`` in ``s7_micro_client.h``)."""
+
+    READ_AREA = 1
+    WRITE_AREA = 2
+    DB_GET = 5
+    UPLOAD = 6
+    DOWNLOAD = 7
+    LIST_BLOCKS_OF_TYPE = 11
+    READ_SZL_LIST = 12
+    READ_SZL = 13
+    COPY_RAM_TO_ROM = 22
+    COMPRESS = 23
+    DB_FILL = 28
+
+
+_P = ParamSpec("_P")
+
+
+def _async_job(op_code: _AsyncOp) -> Callable[[Callable[_P, int]], Callable[_P, int]]:
+    """Call the callback from ``Client.set_as_callback`` after the wrapped ``as_*`` method succeeded."""
+
+    def decorator(func: Callable[_P, int]) -> Callable[_P, int]:
+        @wraps(func)
+        def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> int:
+            result = func(*args, **kwargs)
+            callback = cast("Client", args[0])._async_callback
+            if callback is not None:
+                try:
+                    callback(int(op_code), result)
+                except Exception:
+                    # The operation itself succeeded, so a failing callback must not make it look failed.
+                    logger.exception("Async callback failed")
+            return result
+
+        return wrapper
+
+    return decorator
+
 
 # Old private names; ha-s7 releases up to 0.1.4 import these from here.
 _decode_tag = decode_tag
@@ -190,6 +237,7 @@ class Client(ClientMixin):
         self.max_parallel: int = 1
 
         # Async operation state
+        self._async_callback: Optional[Callable[[int, int], None]] = None
         self._async_pending = False
         self._async_result: Optional[bytearray] = None
         self._async_error: Optional[int] = None
@@ -893,6 +941,9 @@ class Client(ClientMixin):
             s7_word_len = S7WordLen.BYTE
 
         max_chunk = self._read_chunk_count(s7_word_len)
+        # Check the whole range before any request: a chunked read could otherwise
+        # send early chunks before a later one is found not to fit.
+        S7DataTypes.check_address_range(start, s7_word_len, size)
         if size <= max_chunk:
             # Single request - use reconnect-aware send/receive
             def build_request() -> bytes:
@@ -961,6 +1012,7 @@ class Client(ClientMixin):
             s7_word_len = S7WordLen.BYTE
 
         max_chunk = self._write_chunk_bytes(s7_word_len, len(data))
+        S7DataTypes.check_address_range(start, s7_word_len, len(data) // S7DataTypes.get_size_bytes(s7_word_len))
         if len(data) <= max_chunk:
             # Single request
             def build_request() -> bytes:
@@ -1003,7 +1055,9 @@ class Client(ClientMixin):
         exchanges.  This significantly reduces the number of round-trips compared
         to reading each variable individually.  A list of dicts may hold any
         number of items: each request carries at most ``MAX_VARS`` address
-        specifications and the rest go into further requests.
+        specifications and the rest go into further requests.  Counter (CT)
+        and timer (TM) items are not optimized: each is read on its own, with
+        ``size`` counting counters or timers as in :meth:`read_area`.
 
         .. warning::
 
@@ -1014,29 +1068,57 @@ class Client(ClientMixin):
         Args:
             items: List of item specifications (dicts with ``area``, ``start``,
                 ``size``, and optionally ``db_number``) **or** a ctypes
-                ``Array[S7DataItem]``.
+                ``Array[S7DataItem]``. As in native Snap7, an ``S7DataItem``
+                is read with its ``WordLen``: ``Start`` is a bit address for
+                ``WordLen.Bit`` and ``Amount`` counts elements of that word
+                length, so ``pData`` must hold ``Amount`` elements. Counter
+                (CT) and timer (TM) items are always read as counters and
+                timers, whatever their ``WordLen``.
 
         Returns:
             Tuple of (result_code, data) where *data* is either the updated
             ctypes array or a list of bytearrays in the original item order.
 
         Raises:
-            ValueError: If a ctypes array holds more than MAX_VARS items.
+            ValueError: If a ctypes array holds more than MAX_VARS items, an
+                ``S7DataItem`` has an invalid ``WordLen`` or a negative
+                ``Amount``, or an item's range does not fit the 24-bit S7
+                address field (checked for every item before any request is
+                sent).
         """
         if not items:
             return (0, items)
 
-        # Handle S7DataItem array (ctypes) -- unchanged legacy path
+        # Handle S7DataItem array (ctypes) -- legacy path, one read_area per item.
+        # As in native Snap7 (opReadMultiVars), each item's WordLen sets the unit of
+        # Start and Amount: a bit address for WordLen.Bit, element counts otherwise.
+        # Counter and timer items always use the counter and timer word lengths.
         if hasattr(items, "_type_") and hasattr(items[0], "Area"):
             if len(items) > self.MAX_VARS:
                 raise ValueError(f"Too many items: {len(items)} exceeds MAX_VARS ({self.MAX_VARS})")
             s7_items = cast("Array[S7DataItem]", items)
+            # Reject every invalid or out-of-range item before the first read is sent.
+            word_lens: list[WordLen] = []
             for s7_item in s7_items:
+                if s7_item.Area == Area.CT:
+                    word_len = WordLen.Counter
+                elif s7_item.Area == Area.TM:
+                    word_len = WordLen.Timer
+                else:
+                    try:
+                        word_len = WordLen(s7_item.WordLen)
+                    except ValueError:
+                        raise ValueError(f"Invalid item word length: {s7_item.WordLen}") from None
+                if s7_item.Amount < 0:
+                    raise ValueError("Item amount must be non-negative")
+                self._check_item_range(Area(s7_item.Area), s7_item.Start, s7_item.Amount, word_len)
+                word_lens.append(word_len)
+            for s7_item, word_len in zip(s7_items, word_lens):
                 area = Area(s7_item.Area)
                 db_number = s7_item.DBNumber
                 start = s7_item.Start
                 size = s7_item.Amount
-                data = self.read_area(area, db_number, start, size)
+                data = self.read_area(area, db_number, start, size, word_len)
                 if s7_item.pData:
                     for i, b in enumerate(data):
                         s7_item.pData[i] = b
@@ -1045,7 +1127,20 @@ class Client(ClientMixin):
         # Dict list path -- use optimizer for 2+ items
         dict_items = cast(List[dict[str, Any]], items)
 
-        if len(dict_items) <= 1 or not self.use_optimizer:
+        # The optimizer merges and addresses items as byte ranges, so it only takes
+        # byte-addressed areas. Counter and timer items count elements and are read
+        # on their own with read_area, which uses the counter and timer word lengths.
+        byte_indices = [i for i, d in enumerate(dict_items) if d["area"] not in (Area.CT, Area.TM)]
+        optimized = len(byte_indices) > 1 and self.use_optimizer
+        byte_index_set = set(byte_indices) if optimized else set()
+
+        # Reject every out-of-range item before the first read is sent, under the
+        # rule of the request that will actually be built for it.
+        for i, dict_item in enumerate(dict_items):
+            check_word_len = WordLen.Byte if i in byte_index_set else None
+            self._check_item_range(dict_item["area"], dict_item["start"], dict_item["size"], check_word_len)
+
+        if not optimized:
             # Single item or optimizer disabled: no optimization needed
             results: list[bytearray] = []
             for dict_item in dict_items:
@@ -1057,7 +1152,20 @@ class Client(ClientMixin):
                 results.append(data)
             return (0, results)
 
-        return self._read_multi_vars_optimized(dict_items)
+        if len(byte_indices) == len(dict_items):
+            return self._read_multi_vars_optimized(dict_items)
+
+        _, byte_results = self._read_multi_vars_optimized([dict_items[i] for i in byte_indices])
+        merged: list[bytearray] = []
+        byte_iter = iter(byte_results)
+        for i, dict_item in enumerate(dict_items):
+            if i in byte_index_set:
+                merged.append(next(byte_iter))
+            else:
+                merged.append(
+                    self.read_area(dict_item["area"], dict_item.get("db_number", 0), dict_item["start"], dict_item["size"])
+                )
+        return (0, merged)
 
     # PDU size → max_parallel mapping.  Smaller PDUs indicate older/smaller
     # PLCs with fewer resources, so we stay sequential for safety.
@@ -1179,24 +1287,28 @@ class Client(ClientMixin):
         # Deep-copy blocks from cached packets so we don't mutate cached state
         working_packets = copy.deepcopy(packets)
 
-        # Build PDU requests for each packet
+        # Build every multi-block request before reading anything, so an address
+        # that does not fit is rejected before the first request is sent.
         packet_requests: list[Tuple[int, bytes, ReadPacket]] = []
+        single_blocks: list[ReadPacket] = []
         for pkt_idx, packet in enumerate(working_packets):
             block_specs = [(blk.area, blk.db_number, blk.start_offset, blk.byte_length) for blk in packet.blocks]
 
             if len(block_specs) == 1:
-                # Single block: use regular read to avoid multi-read overhead
-                blk = packet.blocks[0]
-                data = self.read_area(
-                    Area(blk.area) if blk.area in _VALID_AREA_VALUES else Area.DB,
-                    blk.db_number,
-                    blk.start_offset,
-                    blk.byte_length,
-                )
-                blk.buffer = data
+                single_blocks.append(packet)
             else:
                 request = self.protocol.build_multi_read_request(block_specs)
                 packet_requests.append((pkt_idx, request, packet))
+
+        for packet in single_blocks:
+            # Single block: use regular read to avoid multi-read overhead
+            blk = packet.blocks[0]
+            blk.buffer = self.read_area(
+                Area(blk.area) if blk.area in _VALID_AREA_VALUES else Area.DB,
+                blk.db_number,
+                blk.start_offset,
+                blk.byte_length,
+            )
 
         # Execute multi-block packets
         if packet_requests:
@@ -1257,13 +1369,22 @@ class Client(ClientMixin):
         Write multiple variables in a single request.
 
         Args:
-            items: List of item specifications with data
+            items: List of item specifications with data (dicts with ``area``,
+                ``start``, ``data``, and optionally ``db_number``) **or**
+                ``S7DataItem`` objects. As in native Snap7, an ``S7DataItem``
+                is written with its ``WordLen``: ``Amount`` counts elements of
+                that word length, so ``pData`` must hold ``Amount`` elements.
+                Counter (CT) and timer (TM) items are always written as
+                counters and timers, two bytes each, whatever their ``WordLen``.
 
         Returns:
             0 on success
 
         Raises:
-            ValueError: If more than MAX_VARS items are requested
+            ValueError: If more than MAX_VARS items are requested, an
+                ``S7DataItem`` has an invalid ``WordLen`` or a negative
+                ``Amount``, or an item's range does not fit the 24-bit S7 address field (checked for every
+                item before any request is sent).
         """
         if not items:
             return 0
@@ -1273,16 +1394,31 @@ class Client(ClientMixin):
 
         # Handle S7DataItem list (ctypes)
         if isinstance(items[0], S7DataItem):
+            # Reject every invalid item before the first write is sent. As in native
+            # Snap7 (opWriteMultiVars), counter and timer items always use the counter
+            # and timer word lengths, whatever their WordLen.
+            word_lens: list[WordLen] = []
             for s7_item in items:
                 if not isinstance(s7_item, S7DataItem):
                     raise TypeError("items must contain either only S7DataItem objects or only dictionaries")
+                if s7_item.Area == Area.CT:
+                    word_len = WordLen.Counter
+                elif s7_item.Area == Area.TM:
+                    word_len = WordLen.Timer
+                else:
+                    try:
+                        word_len = WordLen(s7_item.WordLen)
+                    except ValueError:
+                        raise ValueError(f"Invalid item word length: {s7_item.WordLen}") from None
+                if s7_item.Amount < 0:
+                    raise ValueError("Item amount must be non-negative")
+                self._check_item_range(Area(s7_item.Area), s7_item.Start, s7_item.Amount, word_len)
+                word_lens.append(word_len)
+            for s7_item, word_len in zip(cast(List[S7DataItem], items), word_lens):
                 area = Area(s7_item.Area)
                 db_number = s7_item.DBNumber
                 start = s7_item.Start
-                word_len = WordLen(s7_item.WordLen)
                 size = S7DataTypes.get_size_bytes(S7WordLen(word_len), s7_item.Amount)
-                if s7_item.Amount < 0:
-                    raise ValueError("Item amount must be non-negative")
                 if size and not s7_item.pData:
                     raise ValueError("Write item requires a data pointer")
 
@@ -1296,6 +1432,11 @@ class Client(ClientMixin):
             return 0
 
         # Handle dict list
+        # Reject every invalid item before the first write is sent.
+        for dict_item in items:
+            if not isinstance(dict_item, dict):
+                raise TypeError("items must contain either only S7DataItem objects or only dictionaries")
+            self._check_write_item_range(dict_item["area"], dict_item["start"], len(dict_item["data"]))
         for dict_item in items:
             if not isinstance(dict_item, dict):
                 raise TypeError("items must contain either only S7DataItem objects or only dictionaries")
@@ -2307,7 +2448,9 @@ class Client(ClientMixin):
             Boolean value
         """
         from .util import get_bool
+        from .util.getters import _check_bit_index
 
+        _check_bit_index(bit_offset)
         data = self.db_read(db_number, byte_offset, 1)
         return get_bool(data, 0, bit_offset)
 
@@ -2321,7 +2464,9 @@ class Client(ClientMixin):
             value: Boolean value to write
         """
         from .util import set_bool
+        from .util.getters import _check_bit_index
 
+        _check_bit_index(bit_offset)
         data = self.db_read(db_number, byte_offset, 1)
         set_bool(data, 0, bit_offset, value)
         self.db_write(db_number, byte_offset, data)
@@ -2514,6 +2659,7 @@ class Client(ClientMixin):
 
     # Async methods
 
+    @_async_job(_AsyncOp.READ_AREA)
     def as_ab_read(self, start: int, size: int, data: CDataArrayType) -> int:
         """Async read from process output area."""
         result = self.ab_read(start, size)
@@ -2522,24 +2668,28 @@ class Client(ClientMixin):
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.WRITE_AREA)
     def as_ab_write(self, start: int, data: bytearray) -> int:
         """Async write to process output area."""
         self.ab_write(start, data)
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.COMPRESS)
     def as_compress(self, timeout: int) -> int:
         """Async compress PLC memory."""
         self.compress(timeout)
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.COPY_RAM_TO_ROM)
     def as_copy_ram_to_rom(self, timeout: int = 0) -> int:
         """Async copy RAM to ROM."""
         self.copy_ram_to_rom(timeout)
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.READ_AREA)
     def as_ct_read(self, start: int, size: int, data: CDataArrayType) -> int:
         """Async read from counter area."""
         result = self.ct_read(start, size)
@@ -2548,18 +2698,21 @@ class Client(ClientMixin):
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.WRITE_AREA)
     def as_ct_write(self, start: int, size: int, data: bytearray) -> int:
         """Async write to counter area."""
         self.ct_write(start, size, data)
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.DB_FILL)
     def as_db_fill(self, db_number: int, filler: int) -> int:
         """Async fill DB."""
         self.db_fill(db_number, filler)
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.DB_GET)
     def as_db_get(self, db_number: int, data: CDataArrayType, size: int) -> int:
         """Async get entire DB."""
         result = self.db_get(db_number)
@@ -2568,6 +2721,7 @@ class Client(ClientMixin):
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.READ_AREA)
     def as_db_read(self, db_number: int, start: int, size: int, data: CDataArrayType) -> int:
         """Async read from DB."""
         result = self.db_read(db_number, start, size)
@@ -2576,6 +2730,7 @@ class Client(ClientMixin):
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.WRITE_AREA)
     def as_db_write(self, db_number: int, start: int, size: int, data: CDataArrayType) -> int:
         """Async write to DB."""
         write_data = bytearray(data)[:size]
@@ -2583,12 +2738,14 @@ class Client(ClientMixin):
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.DOWNLOAD)
     def as_download(self, data: bytearray, block_num: int = -1) -> int:
         """Async download block."""
         self.download(data, block_num)
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.READ_AREA)
     def as_eb_read(self, start: int, size: int, data: CDataArrayType) -> int:
         """Async read from input area."""
         result = self.eb_read(start, size)
@@ -2597,26 +2754,51 @@ class Client(ClientMixin):
         self._async_pending = False
         return 0
 
+    @_async_job(_AsyncOp.WRITE_AREA)
     def as_eb_write(self, start: int, size: int, data: bytearray) -> int:
         """Async write to input area."""
         self.eb_write(start, size, data)
         self._async_pending = False
         return 0
 
+    @_async_job(_AsyncOp.UPLOAD)
     def as_full_upload(self, block_type: Block, block_num: int) -> int:
-        """Async full upload of block."""
-        # This operation is not supported - leave _async_pending = False
-        # so wait_as_completion will raise RuntimeError
+        """Async full upload of block.
+
+        The method has no buffer argument, so the uploaded block is discarded.
+        Use :meth:`full_upload` to get the data.
+        """
         self._async_pending = False
+        self.full_upload(block_type, block_num)
+        self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.LIST_BLOCKS_OF_TYPE)
     def as_list_blocks_of_type(self, block_type: Block, data: CDataArrayType, count: int) -> int:
-        """Async list blocks of type."""
-        # This operation is not supported - leave _async_pending = False
-        # so wait_as_completion will raise RuntimeError
+        """Async list blocks of type.
+
+        Args:
+            block_type: Type of blocks to list
+            data: Array of ``c_uint16`` that receives the block numbers
+            count: Maximum number of block numbers to store in ``data``
+
+        Returns:
+            0 on success
+
+        Raises:
+            S7Error: If not all block numbers fit. ``data`` then holds the first ones.
+        """
         self._async_pending = False
+        capacity = max(0, min(count, sizeof(data) // 2))
+        block_numbers = self.list_blocks_of_type(block_type, capacity + 1)
+        stored = block_numbers[:capacity]
+        memmove(data, struct.pack(f"={len(stored)}H", *stored), len(stored) * 2)
+        if len(block_numbers) > capacity:
+            raise S7Error(f"Block list is larger than the buffer ({capacity} entries)", _PARTIAL_DATA_READ)
+        self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.READ_AREA)
     def as_mb_read(self, start: int, size: int, data: CDataArrayType) -> int:
         """Async read from marker area."""
         result = self.mb_read(start, size)
@@ -2625,12 +2807,14 @@ class Client(ClientMixin):
         self._async_pending = False
         return 0
 
+    @_async_job(_AsyncOp.WRITE_AREA)
     def as_mb_write(self, start: int, size: int, data: bytearray) -> int:
         """Async write to marker area."""
         self.mb_write(start, size, data)
         self._async_pending = False
         return 0
 
+    @_async_job(_AsyncOp.READ_AREA)
     def as_read_area(self, area: Area, db_number: int, start: int, size: int, wordlen: WordLen, data: CDataArrayType) -> int:
         """Async read from memory area."""
         result = self.read_area(area, db_number, start, size)
@@ -2639,6 +2823,7 @@ class Client(ClientMixin):
         self._async_pending = True  # Mark operation as pending for wait_as_completion
         return 0
 
+    @_async_job(_AsyncOp.READ_SZL)
     def as_read_szl(self, ssl_id: int, index: int, szl: S7SZL, size: int) -> int:
         """Async read SZL."""
         result = self.read_szl(ssl_id, index)
@@ -2648,6 +2833,7 @@ class Client(ClientMixin):
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.READ_SZL_LIST)
     def as_read_szl_list(self, szl_list: S7SZLList, items_count: int) -> int:
         """Async read SZL list."""
         data = self.read_szl_list()
@@ -2658,6 +2844,7 @@ class Client(ClientMixin):
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.READ_AREA)
     def as_tm_read(self, start: int, size: int, data: CDataArrayType) -> int:
         """Async read from timer area."""
         result = self.tm_read(start, size)
@@ -2666,19 +2853,39 @@ class Client(ClientMixin):
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.WRITE_AREA)
     def as_tm_write(self, start: int, size: int, data: bytearray) -> int:
         """Async write to timer area."""
         self.tm_write(start, size, data)
         self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.UPLOAD)
     def as_upload(self, block_num: int, data: CDataArrayType, size: int) -> int:
-        """Async upload block."""
-        # This operation is not supported - leave _async_pending = False
-        # so wait_as_completion will raise RuntimeError
+        """Async upload of a DB.
+
+        Args:
+            block_num: Number of the DB to upload
+            data: Buffer that receives the block data
+            size: Maximum number of bytes to store in ``data``
+
+        Returns:
+            0 on success
+
+        Raises:
+            S7Error: If the block does not fit. ``data`` then holds its first bytes.
+        """
         self._async_pending = False
+        result = self.upload(block_num)
+        capacity = max(0, min(size, sizeof(data)))
+        stored = bytes(result[:capacity])
+        memmove(data, stored, len(stored))
+        if len(result) > capacity:
+            raise S7Error(f"DB{block_num} ({len(result)} bytes) is larger than the buffer ({capacity} bytes)", _PARTIAL_DATA_READ)
+        self._async_pending = True
         return 0
 
+    @_async_job(_AsyncOp.WRITE_AREA)
     def as_write_area(self, area: Area, db_number: int, start: int, size: int, wordlen: WordLen, data: CDataArrayType) -> int:
         """Async write to memory area."""
         write_data = bytearray(data)[:size]
@@ -2710,7 +2917,19 @@ class Client(ClientMixin):
         return 0
 
     def set_as_callback(self, callback: Callable[[int, int], None]) -> int:
-        """Set async callback."""
+        """Set the callback that is called when an ``as_*`` method has completed.
+
+        The callback runs in the calling thread, before the ``as_*`` method returns.
+        It is not called when the method raises. An exception in the callback is
+        logged and not raised.
+
+        Args:
+            callback: Called with the operation code of native Snap7 (for example 1
+                for an area read and 2 for an area write) and the result, which is 0.
+
+        Returns:
+            0 on success
+        """
         self._async_callback = callback
         return 0
 

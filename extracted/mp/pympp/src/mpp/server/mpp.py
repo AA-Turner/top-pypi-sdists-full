@@ -329,6 +329,11 @@ class Mpp:
                 ``Authorization`` remains available for application authentication.
             unique_challenges: Disable only while rolling out nonce-aware verification
                 to all replicas; enable afterward to prevent fixed-expiry collisions.
+                While disabled, Tempo charge accepts only pull (transaction) credentials
+                and rejects push (hash, Zone) and proof credentials, as mppx does with
+                challengeNonce set to false, so set its ``supported_modes`` to ``["pull"]``.
+                Zero-amount Tempo charges accept only proof credentials, so they can't be
+                paid while it is disabled: keep it enabled for them.
             select_offers: Chooses which of a composed handler's available offers to
                 advertise, given them in order as :class:`~mpp.server.ServerOffer`
                 values and an :class:`~mpp.server.OfferSelectionContext`. It returns a
@@ -737,7 +742,12 @@ class Mpp:
                 f"{method.intent} does not support non-mutating credential validation"
             )
         result = await method.validate(
-            ValidateContext(credential=prepared, request=input, challenge=challenge)
+            ValidateContext(
+                credential=prepared,
+                request=input,
+                challenge=challenge,
+                _http_request=http_request,
+            )
         )
         if not isinstance(result, Validation):
             raise VerificationFailedError("Intent returned an invalid validation result")
@@ -837,7 +847,12 @@ class Mpp:
         }
         try:
             receipt, _ = await method.settle(
-                VerifyContext(credential=prepared, request=input, challenge=challenge)
+                VerifyContext(
+                    credential=prepared,
+                    request=input,
+                    challenge=challenge,
+                    _http_request=http_request,
+                )
             )
         except Exception as error:
             await self._events.emit(PAYMENT_FAILED, {**context, "error": error})

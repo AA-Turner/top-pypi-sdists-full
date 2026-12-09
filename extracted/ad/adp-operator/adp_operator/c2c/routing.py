@@ -6,7 +6,12 @@ import select
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    ThreadPoolExecutor,
+    as_completed,
+    wait,
+)
 from typing import Any
 
 from adp_operator.c2c.peer_registry import PeerRegistry
@@ -16,6 +21,7 @@ from adp_operator.c2c.capabilities import peer_has_capability
 
 
 ROUTE_PROBE_GROUP_TIMEOUT = 10
+ROUTE_PROBE_GROUP_IDLE_TIMEOUT = 3
 WEIGHT_PRIORITY = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -179,20 +185,31 @@ def discover_route_group(
             "route": local_route,
         })
 
-    # route_probe_group 是无向能力探测。除了物理父层邻居，所有在线业务
-    # Generation 也必须参与；Bridge Generation 才能继续把探测传播到远端
-    # 网络。event_peers 与普通 probe 使用相同的传播边界。
-    local = registry.event_peers()
-    peer_ids = sorted(
-        peer_id for peer_id, peer in local.items()
-        if peer.get("instance_id") not in {sender_instance_id, instance_id}
-    )
+    # 普通和虚拟父层都由当前父层目录完整描述。虚拟父层保留自己的身份，
+    # 建连时再由 registry 按 via 选择 Bridge Generation 作为下一跳；任何
+    # Generation 都不直接进入组探测传播面。
+    local = registry.route_probe_peers()
+    peer_ids = []
+    seen_next_hops = set()
+    for peer_id, peer in sorted(local.items()):
+        peer_instance_id = peer.get("instance_id") or peer_id
+        next_hop_instance_id = peer.get("via") or peer_instance_id
+        if (
+            peer_instance_id in {sender_instance_id, instance_id}
+            or next_hop_instance_id in {sender_instance_id, instance_id}
+            or next_hop_instance_id in seen_next_hops
+        ):
+            continue
+        seen_next_hops.add(next_hop_instance_id)
+        peer_ids.append(peer_id)
 
-    def probe_peer(peer_id: str) -> list[dict[str, Any]]:
+    def probe_peer(peer_id: str) -> tuple[bool, list[dict[str, Any]]]:
         remaining = expires_at - time.time()
         if remaining <= 0:
-            return []
-        peer_instance_id = local[peer_id].get("instance_id") or peer_id
+            return False, []
+        peer = local[peer_id]
+        peer_instance_id = peer.get("instance_id") or peer_id
+        first_hop_instance_id = peer.get("via") or peer_instance_id
         try:
             with registry.open_event_connection(
                 peer_id, timeout=min(remaining, 5)
@@ -207,14 +224,14 @@ def discover_route_group(
                 })
                 response = read_json_response(connection, limit=1024 * 1024)
         except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError):
-            return []
+            return False, []
         discovered = response.get("routes")
         if (
             response.get("type") != "route_probe_group_ack"
             or response.get("identifier") != identifier
             or not isinstance(discovered, list)
         ):
-            return []
+            return False, []
         valid = []
         for item in discovered:
             route = item.get("route") if isinstance(item, dict) else None
@@ -222,7 +239,7 @@ def discover_route_group(
             if (
                 not isinstance(route, list)
                 or not route
-                or route[0] != peer_instance_id
+                or route[0] != first_hop_instance_id
                 or source_id in route
                 or len(route) != len(set(route))
                 or route[-1] != target_instance_id
@@ -244,20 +261,44 @@ def discover_route_group(
                 "run_started_at": item.get("run_started_at"),
                 "route": [source_id, *route],
             })
-        return valid
+        # ACK 即使没有匹配 route，也代表该网络分支已经完成探测。
+        return True, valid
 
     if peer_ids:
         executor = ThreadPoolExecutor(max_workers=len(peer_ids))
-        futures = [executor.submit(probe_peer, peer_id) for peer_id in peer_ids]
+        pending = {
+            executor.submit(probe_peer, peer_id) for peer_id in peer_ids
+        }
+        last_network_ack_at = None
         try:
-            for future in as_completed(
-                futures,
-                timeout=max(0.0, expires_at - time.time()),
-            ):
-                routes.extend(future.result())
-        except TimeoutError:
-            pass
+            while pending:
+                remaining = expires_at - time.time()
+                if remaining <= 0:
+                    break
+                timeout = remaining
+                if last_network_ack_at is not None:
+                    idle_remaining = (
+                        ROUTE_PROBE_GROUP_IDLE_TIMEOUT
+                        - (time.monotonic() - last_network_ack_at)
+                    )
+                    if idle_remaining <= 0:
+                        break
+                    timeout = min(timeout, idle_remaining)
+                completed, pending = wait(
+                    pending,
+                    timeout=timeout,
+                    return_when=FIRST_COMPLETED,
+                )
+                if not completed:
+                    break
+                for future in completed:
+                    received_ack, discovered = future.result()
+                    if received_ack:
+                        last_network_ack_at = time.monotonic()
+                        routes.extend(discovered)
         finally:
+            for future in pending:
+                future.cancel()
             executor.shutdown(wait=False, cancel_futures=True)
 
     by_instance: dict[str, dict[str, Any]] = {}

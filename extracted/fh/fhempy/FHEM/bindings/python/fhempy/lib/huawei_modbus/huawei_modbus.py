@@ -12,6 +12,7 @@ class huawei_modbus(generic.FhemModule):
     # FHEM FUNCTION
     async def Define(self, hash, args, argsh):
         await super().Define(hash, args, argsh)
+        self._errors.track_connection(hash)
 
         attr_config = {
             "interval": {
@@ -78,6 +79,11 @@ class huawei_modbus(generic.FhemModule):
             except Exception:
                 self._errors.failed(
                     f"Connect failed, retry in {retry_delay}s", key="connect"
+                )
+                # without it the state stayed at the text of the module
+                # installation ("Installation finished. Please wait...")
+                await fhem.readingsSingleUpdateIfChanged(
+                    self.hash, "state", "offline", 1
                 )
                 await asyncio.sleep(retry_delay)
 
@@ -201,5 +207,9 @@ class huawei_modbus(generic.FhemModule):
         try:
             for key in data:
                 await fhem.readingsBulkUpdateIfChanged(self.hash, key, data[key].value)
+            state = "online"
+            if "active_power" in data:
+                state = f"{data['active_power'].value} W"
+            await fhem.readingsBulkUpdateIfChanged(self.hash, "state", state)
         finally:
             await fhem.readingsEndUpdate(self.hash, 1)

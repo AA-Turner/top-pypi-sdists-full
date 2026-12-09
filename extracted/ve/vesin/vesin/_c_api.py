@@ -7,6 +7,10 @@ VesinUnknownDevice = 0
 VesinCPU = 1
 VesinCUDA = 2
 
+VESIN_SUCCESS = 0
+VESIN_FAILURE = 1
+VESIN_OUTPUT_TOO_SMALL = 2
+
 VesinAlgorithm = ctypes.c_int
 VesinAutoAlgorithm = 0
 VesinBruteForce = 1
@@ -25,12 +29,14 @@ class VesinOptions(ctypes.Structure):
         ("cutoff", ctypes.c_double),
         ("full", ctypes.c_bool),
         ("sorted", ctypes.c_bool),
+        ("padded_to", ctypes.c_size_t),
         ("algorithm", VesinAlgorithm),
         ("skin", ctypes.c_double),
         ("n_threads", ctypes.c_int32),
         ("return_shifts", ctypes.c_bool),
         ("return_distances", ctypes.c_bool),
         ("return_vectors", ctypes.c_bool),
+        ("pre_allocated_outputs", ctypes.c_bool),
     ]
 
 
@@ -56,14 +62,9 @@ def setup_functions(lib):
         POINTER(ctypes.c_double),  # box
         POINTER(ctypes.c_bool),  # periodic
         VesinDevice,  # device
+        ctypes.c_void_p,  # stream
         VesinOptions,  # options
         POINTER(VesinNeighborList),  # neighbors
         POINTER(ctypes.c_char_p),  # error_message
     ]
     lib.vesin_neighbors.restype = ctypes.c_int
-
-    lib.vesin_list_libraries.argtypes = [
-        POINTER(ctypes.c_char_p),  # libraries
-        POINTER(ctypes.c_size_t),  # libraries_count
-    ]
-    lib.vesin_list_libraries.restype = None

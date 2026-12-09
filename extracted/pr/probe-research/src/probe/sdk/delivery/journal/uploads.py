@@ -6,11 +6,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import secrets
 import time
-from typing import Callable
+from typing import BinaryIO, Callable
 
 from probe.foundation.durable.durable import file_lock, fsync_directory
 from probe.sdk.artifact.hashing import fingerprint
+from probe.sdk.delivery.journal.contract import has_plain_names
 from probe.sdk.secret_gate import check_upload, read_source, strict_policy
 
 
@@ -68,6 +70,20 @@ def need_staged_bytes(path: str | Path) -> Path:
         raise errors.ValidationError(
             f"a fenced caller's drain sends only bytes staged in its outbox, never {str(path)[:200]!r}", status=422)
     return Path(real)
+
+
+#: How much `stage_blob` reads at a time.
+_COPY_CHUNK_BYTES = 1 << 20
+
+
+def _publish_blob(staging: Path, final: Path, *, is_addressed: bool) -> None:
+    """Give a staging blob its address under the append lock: dropped when an addressed one already holds those
+    bytes, else renamed."""
+    if is_addressed and final.exists():
+        staging.unlink(missing_ok=True)  # dedup: bytes already staged
+    else:
+        os.replace(staging, final)
+    fsync_directory(final.parent)
 
 
 class UploadQueueMixin:
@@ -213,12 +229,9 @@ class UploadQueueMixin:
 
     def _append_correlated_upload(self, **upload) -> dict:
         """A correlated upload goes through the receipt queue (delivery-v1)."""
-        queue = (
-            self
-            if self.receipt_enabled
-            else self.for_receipts(self.dir, context=self.context, attribution=self.attribution)
-        )
-        return queue._receipt_upload(**upload)
+        if self.receipt_enabled:
+            return self._receipt_upload(**upload)
+        return self.get_receipt_queue()._receipt_upload(**upload)
 
     def _stage_upload(
         self, op: dict, src_path: str, *, stage: bool, inline_hash: bool, verbatim: bool
@@ -242,11 +255,7 @@ class UploadQueueMixin:
             )
 
             def publish() -> None:
-                if digest is not None and final.exists():
-                    staging.unlink(missing_ok=True)  # dedup: bytes already staged
-                else:
-                    os.replace(staging, final)
-                fsync_directory(self.blobs_dir)
+                _publish_blob(staging, final, is_addressed=digest is not None)
 
             staged = True
         elif inline_hash:
@@ -259,9 +268,41 @@ class UploadQueueMixin:
         return staged, publish, digest, size_bytes
 
     # -- blob store ---------------------------------------------------------
+    def stage_blob(self, source: BinaryIO, op_id: str, *, digest: str, size_bytes: int) -> Path:
+        """Copy ``source`` into a staging blob of op ``op_id`` (a name of its own: no lock is held), checked to be
+        ``size_bytes`` bytes hashing to ``digest``; its path, for `publish_blob`. ValueError when they differ, or
+        the copy fails (nothing left behind). A staging blob never published is swept by `gc_blobs`."""
+        self._ensure()
+        staging = self.blobs_dir / f".staging-{op_id}.{secrets.token_hex(8)}"
+        hasher, copied = hashlib.sha256(), 0
+        fd = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                for chunk in iter(lambda: source.read(_COPY_CHUNK_BYTES), b""):
+                    copied += len(chunk)
+                    if copied > size_bytes:
+                        break
+                    hasher.update(chunk)
+                    stream.write(chunk)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if copied != size_bytes or hasher.hexdigest() != digest:
+                raise ValueError(f"the staged bytes are not the {size_bytes} bytes of sha256 {digest[:12]}")
+        except BaseException:
+            staging.unlink(missing_ok=True)
+            raise
+        return staging
+
+    def publish_blob(self, staging: Path, digest: str) -> None:
+        """Give a `stage_blob` copy its address ``digest``: run under the append lock (`_append`'s
+        ``before_write``)."""
+        _publish_blob(staging, self.blobs_dir / digest, is_addressed=True)
+
     def blob_path(self, op: dict) -> Path | None:
+        """Where ``op``'s staged bytes are, or None: unstaged, or it names a blob or op id that is not one plain name
+        (it would point outside `blobs/`, review of #6879 N1)."""
         upload = op.get("upload") or {}
-        if not upload.get("staged"):
+        if not upload.get("staged") or not has_plain_names(op):
             return None
         if upload.get("blob"):
             return self.blobs_dir / upload["blob"]
@@ -298,6 +339,8 @@ class UploadQueueMixin:
                     except (OSError, ValueError):  # gone since the listing, or torn
                         continue
                     upload = (op.get("upload") or {}) if isinstance(op, dict) else {}
+                    # A queued hosted dataset's op names every blob it sends (outbox T9.22).
+                    referenced |= get_hosted_blobs(op)
                     if upload.get("staged"):
                         # BOTH possible names stay referenced: mid-drain, an op whose digest was just
                         # persisted may still hold its bytes under the incoming staging name (red team).
@@ -308,12 +351,13 @@ class UploadQueueMixin:
             # immutable snapshot until a terminal receipt exists.
             if self.receipt_enabled:
                 for intent_path in self.intents_dir.glob("*.json"):
-                    intent = self._read_record(intent_path)
+                    intent = self._read_intent(intent_path)
                     if (
                         intent
                         and not (self.dir / "discarded" / intent["op"]["queue_filename"]).exists()
                     ):
                         upload = intent["op"].get("upload") or {}
+                        referenced |= get_hosted_blobs(intent["op"])
                         if upload.get("blob"):
                             referenced.add(upload["blob"])
             cutoff = time.time() - staging_grace_seconds
@@ -331,12 +375,21 @@ class UploadQueueMixin:
                     except OSError:
                         pass
                     continue
-                if path.name.startswith("."):
+                if path.name.startswith(".") and not path.name.startswith(HOST_BLOB_PREFIX):
                     continue
                 if path.name not in referenced:
                     path.unlink(missing_ok=True)
                     removed += 1
         return removed + children_removed
+
+
+def get_hosted_blobs(op: object) -> set[str]:
+    """The copies in `blobs/` a queued hosted dataset's op names (`ops.HOST_KEY`, `.host-<sha256>`), else none."""
+    host = op.get(HOST_KEY) if isinstance(op, dict) else None
+    files = host.get("files") if isinstance(host, dict) else None
+    if not isinstance(files, list):
+        return set()
+    return {get_host_blob_name(f["blob"]) for f in files if isinstance(f, dict) and isinstance(f.get("blob"), str)}
 
 
 def _list_op_names(folder: Path) -> list[str]:
@@ -348,15 +401,17 @@ def _list_op_names(folder: Path) -> list[str]:
 
 
 def _find_names_without_upload(folder: Path) -> set[str]:
-    """Op files in ``folder`` that parse and carry no ``upload``: outside the append lock."""
+    """Op files in ``folder`` that parse and name no blob (no ``upload``, no hosted files): outside the append
+    lock."""
     names: set[str] = set()
     for name in _list_op_names(folder):
         try:
             op = json.loads((folder / name).read_text())
         except (OSError, ValueError):
             continue
-        if isinstance(op, dict) and "upload" not in op:
+        if isinstance(op, dict) and "upload" not in op and HOST_KEY not in op:
             names.add(name)
     return names
 from probe.sdk.delivery.journal.append import _refuse_after_removal, get_anchor_run  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.headroom import OutboxFull  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import HOST_BLOB_PREFIX, HOST_KEY, get_host_blob_name  # noqa: E402 -- pieces need each other; the front door loads this one first

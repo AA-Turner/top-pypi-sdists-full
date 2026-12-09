@@ -3,22 +3,23 @@ import numpy as np
 
 
 def all_root_level():
-    set_min_circular_angle(10)
-    set_min_circular_edge_length(1)
-    set_circular_segments(22)
-    n = get_circular_segments(1)
-    assert n == 22
+    q = CircularQuality(segments=22, min_angle=10, min_edge_length=1)
+    assert q.segments_for(1) == 22
+    assert CircularQuality(min_angle=30).segments_for(10) == 12
     poly = [[0, 0], [1, 0], [1, 1]]
     tris = triangulate([poly])
     tris = triangulate([np.array(poly)])
+    major, minor, patch = version()
 
 
 def all_cross_section():
     poly = [[0, 0], [1, 0], [1, 1]]
     c = CrossSection([np.array(poly)])
     c = CrossSection([poly])
+    c = CrossSection.even_odd([poly])
     c = CrossSection() + c
     a = c.area()
+    w = c.winding_number([(0, 0)])
     c = CrossSection.batch_boolean(
         [
             CrossSection.circle(1),
@@ -30,7 +31,7 @@ def all_cross_section():
     c = CrossSection.batch_hull([c, c.translate((1, 0))])
     b = c.bounds()
     c = CrossSection.circle(1)
-    c = CrossSection.compose([c, c.translate((1, 0))])
+    c = CrossSection.batch_boolean([c, c.translate((1, 0))], OpType.Add)
     cs = c.decompose()
     m = c.extrude(1)
     c = c.hull()
@@ -69,9 +70,8 @@ def all_manifold():
     m = Manifold.batch_hull([m, m.translate((0, 0, 1))])
     b = m.bounding_box()
     m = m.calculate_curvature(4, 5)
-    m = m.calculate_normals(0)
-    m = m.smooth_by_normals(0)
-    m = Manifold.compose([m, m.translate((5, 0, 0))])
+    m = m.calculate_normals()
+    m = m.smooth_by_normals()
     m = Manifold.cube((1, 1, 1))
     m = Manifold.cylinder(1, 1)
     ms = m.decompose()
@@ -90,19 +90,16 @@ def all_manifold():
     n = m.num_tri()
     n = m.num_vert()
     i = m.original_id()
-    p = m.get_tolerance()
-    pp = m.set_tolerance(0.0001)
     m = m.simplify(0.001)
+    m = m.remove_degenerates()
     c = m.project()
     m = m.refine(2)
     m = m.refine_to_length(0.1)
     m = m.refine_to_tolerance(0.01)
-    m = m.smooth_out()
     i = Manifold.reserve_ids(1)
     m = m.scale((1, 2, 3))
     m = m.set_properties(3, lambda pos, prop: pos)
     c = m.slice(0.5)
-    m = Manifold.smooth(mesh, [0], [0.5])
     m = Manifold.sphere(1)
     m, n = m.split(m.translate((1, 0, 0)))
     m, n = m.split_by_plane((0, 0, 1), 0)
@@ -131,17 +128,18 @@ def all_manifold():
         0.2,
     )
     assert sphere.status() == Error.NoError
-    smooth_ctx = ExecutionContext()
-    m = smooth_ctx.smooth(Manifold.cube().to_mesh(), [0], [0.5])
     # A pre-cancelled ctx propagates through a factory; this proves the ctx is
     # wired, since NoError + progress==1 also hold for an untouched ctx.
     cancel_factory_ctx = ExecutionContext()
     cancel_factory_ctx.cancel()
-    cancelled = cancel_factory_ctx.from_mesh(Manifold.cube().to_mesh())
-    assert cancelled.status() == Error.Cancelled
+    try:
+        cancel_factory_ctx.from_mesh(Manifold.cube().to_mesh())
+        raise AssertionError("from_mesh on a cancelled context should raise")
+    except ManifoldCancelled as e:
+        assert e.code == Error.Cancelled
     m = Manifold.tetrahedron()
     mesh = m.to_mesh()
-    ok = mesh.merge()
+    merged = mesh.merge()
     m = m.transform([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]])
     m = m.translate((0, 0, 0))
     m = m.trim_by_plane((0, 0, 1), 0)
@@ -151,7 +149,7 @@ def all_manifold():
     m2 = Manifold.cube().translate([2, 0, 0])
     d = m.min_gap(m2, 2)
     mesh2 = m.to_mesh64()
-    ok = mesh.merge()
+    merged = mesh2.merge()
 
 
 def run():

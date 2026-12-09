@@ -26,6 +26,7 @@ from ormar.models.descriptors import RelationDescriptor
 from ormar.models.helpers.rebuild import mark_for_rebuild
 from ormar.models.helpers.sqlalchemy import adjust_through_many_to_many_model
 from ormar.models.relation_graph import RelationGraph
+from ormar.relations.relation_proxy import RelationProxy
 
 if TYPE_CHECKING:  # pragma no cover
     from ormar import Model
@@ -90,16 +91,25 @@ def reset_relation_caches(model: type["Model"]) -> None:
     """
     Drop the lazily cached relation metadata of a model that gains a reverse
     relation, so models already used before a related model was defined see
-    the new relation (and lose trusted row construction). The cached relation
-    paths of every model connected to it are rebuilt on next use too.
+    the new relation (and check trusted row construction and the fields saved
+    rows are prepared with again). The cached relation paths of every model
+    connected to it are rebuilt on next use too.
 
     :param model: model receiving a reverse relation
     :type model: type[Model]
     """
     model._related_names = None
+    model._ordered_related_names = None
     model._related_fields = None
     model._related_field_map = None
+    model._referenced_fields = None
+    model._through_names = None
+    model._relation_field_names = None
+    model._allowed_kwarg_names = None
+    model._deferred_relation_names = None
     model._trusted_rows = None
+    model._renames_columns = None
+    model._save_layout = None
     RelationGraph.changed()
 
 
@@ -255,6 +265,7 @@ def register_reverse_model_fields(model_field: "ForeignKeyField") -> None:
             orders_by=model_field.related_orders_by,
             skip_field=model_field.skip_reverse,
             one_to_one=model_field.one_to_one,
+            required_back_reference=None if model_field.nullable else model_field.name,
         )
     if not model_field.skip_reverse:
         reverse_field = related_model_fields[related_name]
@@ -281,7 +292,13 @@ def add_field_serializer_for_reverse_relations(
         """
         Serialize a list of nodes, handling circular references
         by excluding the children.
+
+        Pydantic passes the list from the owner's ``__dict__``, which still
+        holds the children that moved to another parent until the relation is
+        read, so it is read through the relation then.
         """
+        if type(children) is RelationProxy and children.relation.has_pending():
+            children = children.relation.get()  # type: ignore[assignment]
         try:
             try:
                 with warnings.catch_warnings():

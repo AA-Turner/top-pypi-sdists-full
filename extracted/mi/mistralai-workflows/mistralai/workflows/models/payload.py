@@ -56,6 +56,7 @@ class PayloadMetadataKeys(StrEnum):
     FIRST_EXECUTION_RUN_ID = "first_execution_run_id"
     SCHEDULE_ID = "schedule_id"
     IS_UNENCODED_MEMO = "is_unencoded_memo"
+    HAS_CARRIED_STATE = "has_carried_state"
 
 
 class PayloadWithContext(BaseModel):
@@ -64,3 +65,5 @@ class PayloadWithContext(BaseModel):
     context: WorkflowContext
     payload: Any
     empty: bool = False
+    # What the previous run carried into this one on continue-as-new; set by the worker, see workflow_hooks.
+    carried_state: dict[str, Any] = Field(default_factory=dict)

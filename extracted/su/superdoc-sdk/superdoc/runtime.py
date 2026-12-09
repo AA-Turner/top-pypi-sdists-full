@@ -34,6 +34,7 @@ class SuperDocSyncRuntime:
         watchdog_timeout_ms: int = DEFAULT_WATCHDOG_TIMEOUT_MS,
         default_change_mode: Optional[str] = None,
         user: Optional[Dict[str, str]] = None,
+        host_heap_size_mb: Optional[int] = None,
     ) -> None:
         self._env = dict(env or {})
         host_bin = _resolve_runtime_process(self._env)
@@ -47,6 +48,7 @@ class SuperDocSyncRuntime:
             watchdog_timeout_ms=watchdog_timeout_ms,
             default_change_mode=self._default_change_mode,
             user=user,
+            host_heap_size_mb=host_heap_size_mb,
         )
 
     def connect(self) -> None:
@@ -93,6 +95,7 @@ class SuperDocAsyncRuntime:
         stdout_buffer_limit_bytes: int = DEFAULT_STDOUT_BUFFER_LIMIT_BYTES,
         default_change_mode: Optional[str] = None,
         user: Optional[Dict[str, str]] = None,
+        host_heap_size_mb: Optional[int] = None,
     ) -> None:
         self._env = dict(env or {})
         host_bin = _resolve_runtime_process(self._env)
@@ -108,6 +111,7 @@ class SuperDocAsyncRuntime:
             stdout_buffer_limit_bytes=stdout_buffer_limit_bytes,
             default_change_mode=self._default_change_mode,
             user=user,
+            host_heap_size_mb=host_heap_size_mb,
         )
 
     async def connect(self) -> None:

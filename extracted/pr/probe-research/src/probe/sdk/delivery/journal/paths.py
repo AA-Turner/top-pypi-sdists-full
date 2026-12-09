@@ -188,8 +188,14 @@ def credential_queue_dirs(root: Path) -> list[Path]:
 
 def _queue_is_empty(path: Path) -> bool:
     """Nothing queued, dead-lettered, discarded, waiting, staged or spilled in the queue at ``path``,
-    and no receipt namespace under it."""
-    if (path / DELIVERY_NAMESPACE).exists() or (path / ".recover").exists():
+    and no receipt namespace under it (its receipts are kept: the queue is never pruned with them)."""
+    return not (path / DELIVERY_NAMESPACE).exists() and holds_nothing_unsent(path)
+
+
+def holds_nothing_unsent(path: Path) -> bool:
+    """`_queue_is_empty` but for the receipt namespace: nothing queued, dead-lettered, discarded, waiting, staged,
+    spilled or being recovered in the queue at ``path`` itself."""
+    if (path / ".recover").exists():
         return False
     # `multipart/*` (plan (g)): a queue holding only an upload in progress (its op, staged
     # bytes) is not empty and must never be pruned. `discarded/`: writes someone set aside are

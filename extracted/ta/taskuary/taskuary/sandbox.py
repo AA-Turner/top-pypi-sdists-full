@@ -82,19 +82,23 @@ def building() -> str:
     "'' unless the wall is still going on his folders - then that fact in one line (a start waits for it, the card says it)."
     return f"the wall is still going on your folders ({BUILD['of'] - BUILD['left']} of {BUILD['of']} done)" if BUILD['left'] else ''
 
-def why_not() -> str:
-    "'' where the wall can be built here now, else why not in one line (the card and the held start say it)."
+SEEN = {}       # the wall's last look: it starts a process (sandbox_mac) or signs a user in (sandbox_win), so a page reads it kept
+
+def why_not(fresh=False):
+    """'' where the wall can be built here now, else why not in one line (the card and the held start say it). `fresh` looks again - a
+    start, his Set up, the kept lists' clock (keptlists); else the last look, None before the first."""
     p = platform()
     if not p: return NO_WALL
+    if not fresh: return SEEN.get('why')
     if p == 'mac': from . import sandbox_mac as m
     else: from . import sandbox_win as m
-    return m.why_not()
+    SEEN['why'] = w = m.why_not(); return w
 
 def _under(p, root) -> bool:
     try: return Path(p).resolve().is_relative_to(Path(root).resolve())
     except (OSError, ValueError): return False
 
-_HOMES = (('CLAUDE_CONFIG_DIR', 'claude'), ('CODEX_HOME', 'codex'), ('AGENT_BROWSER_HOME', 'agent-browser'), ('GH_CONFIG_DIR', 'gh'))   # ...gh's own: his sign-in is his card's
+_HOMES = (('CLAUDE_CONFIG_DIR', 'claude'), ('CODEX_HOME', 'codex'), ('AGENT_BROWSER_HOME', 'agent-browser'), ('GH_CONFIG_DIR', 'gh'))   # ...gh's own, empty: the gate's gh runs with his card's (shellgate.host_run)
 def walled_env(env=None) -> dict:
     """A walled agent's environment: what Taskuary put there for it (its session's variables, a card's key, the CLI's switches) and, of his
     own, only terminal.STRICT_ENV's names - a GITHUB_TOKEN he has set would otherwise ride along. TASKUARY_TOKEN only where it is the agent
@@ -118,7 +122,7 @@ def walled_env(env=None) -> dict:
 def popen(argv, task=None, **kw):
     "Start `argv` inside the wall (kw as spawn.popen takes). WallError where it cannot be built now, NoWall where none exists."
     if not platform(): raise NoWall(NO_WALL)
-    if (why := why_not()): raise WallError(why)
+    if (why := why_not(fresh=True)): raise WallError(why)
     kw['env'] = walled_env(kw.get('env'))
     for d in ('claude', 'codex', 'agent-browser', 'gh', 'tmp'): (agent_home() / d).mkdir(parents=True, exist_ok=True)
     from . import sandboxsetup

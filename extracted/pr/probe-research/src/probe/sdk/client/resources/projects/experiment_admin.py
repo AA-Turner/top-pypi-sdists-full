@@ -8,6 +8,7 @@ from typing import Any
 from .....models import (
     RunGroupCreate,
     RunGroupPatch)
+from .... import errors
 from ....delivery.transport.transport import Page
 _EXPERIMENT_PAGE_DEFAULT = 100
 
@@ -32,7 +33,8 @@ class ExperimentAdminMixin:
         dead_end: str | None = None,
         clear_dead_end: bool = False,
         is_hidden: bool | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """Amend an experiment's question, conclusion, name or visible Markdown,
         mark it a dead end, or hide it.
 
@@ -65,7 +67,10 @@ class ExperimentAdminMixin:
 
         ``tags``, ``metadata`` and ``summary`` are refused: the server keeps an
         experiment's tags and metadata read-only since it moved to its own
-        record. ``description`` is refused too: the question replaced it."""
+        record. ``description`` is refused too: the question replaced it.
+
+        ``can_queue``: a send Probe did not answer is queued (`Client.write`) and None returned; an experiment
+        Probe did not look up is queued as typed and placed by the drain (outbox T9.13)."""
         if description is not None:
             raise ValueError(_EXPERIMENT_DESCRIPTION_RETIRED)
         _refuse_read_only_experiment_fields(tags=tags, metadata=metadata, summary=summary)
@@ -90,7 +95,7 @@ class ExperimentAdminMixin:
             and is_hidden is None
         ):
             raise ValueError("update_experiment needs at least one field to set")
-        project, experiment = self._experiment_ids(experiment_id, project_id)
+        project, experiment = self._get_write_home(experiment_id, project_id, can_queue=can_queue)
         body: dict[str, Any] = dict(identity)
         if document is not None:
             body["document"] = document
@@ -103,7 +108,12 @@ class ExperimentAdminMixin:
         # AFTER the emptiness check, deliberately. `authored_by` declares who
         # wrote the OTHER fields; on its own it declares authorship of nothing.
         _put_authorship(body, authored_by)
-        written = self.transport.patch(f"/v1/projects/{project}/experiments/{experiment}", body)
+        if can_queue:
+            written = self.write("PATCH", f"/v1/projects/{project}/experiments/{experiment}", body)
+            if written is None:
+                return None
+        else:
+            written = self.transport.patch(f"/v1/projects/{project}/experiments/{experiment}", body)
         if document is not None:
             self._verify_entity_markdown_written(
                 "experiment", document, written, "PATCH /v1/projects/{P}/experiments/{E}"
@@ -114,9 +124,22 @@ class ExperimentAdminMixin:
             row.pop("document", None)
         return row
 
+    def _get_write_home(self, experiment_id: str, project_id: str | None, *, can_queue: bool) -> tuple[str, str]:
+        """``(project, experiment)`` a write addresses (`_experiment_ids`); with ``can_queue``, unplaced and as typed
+        when Probe did not answer the lookup (`_get_unplaced_home`), or with ``project_id`` the unplaced `~` (the
+        caller did not look it up): such a write is queued, never sent, and the drain places it (outbox T9.13)."""
+        if can_queue and project_id == UNPLACED_PROJECT:
+            return UNPLACED_PROJECT, str(experiment_id)
+        try:
+            return self._experiment_ids(experiment_id, project_id)
+        except errors.RosError as exc:
+            if not can_queue:
+                raise
+            return _get_unplaced_home(experiment_id, exc)
+
     def move_experiment(
-        self, experiment_id: str, project_id: str, *, from_project_id: str | None = None
-    ) -> dict:
+        self, experiment_id: str, project_id: str, *, from_project_id: str | None = None, can_queue: bool = False
+    ) -> dict | None:
         """Move an experiment, with its runs, files and groups, to another project.
 
         ``PATCH /v1/projects/{from}/experiments/{E}`` with ``{project_id}``: one
@@ -125,10 +148,14 @@ class ExperimentAdminMixin:
         being purged 409, and a move under a restricted project revokes the
         experiment's public share. Answers the experiment filed under its new
         project. ``project_id`` is the TARGET's uuid; ``from_project_id`` saves
-        the lookup of where it is now."""
+        the lookup of where it is now. ``can_queue``: as :meth:`update_experiment`'s."""
         if not project_id:
             raise ValueError("move_experiment needs the target project's id")
-        project, experiment = self._experiment_ids(experiment_id, from_project_id)
+        project, experiment = self._get_write_home(experiment_id, from_project_id, can_queue=can_queue)
+        if can_queue:
+            written = self.write(
+                "PATCH", f"/v1/projects/{project}/experiments/{experiment}", {"project_id": str(project_id)})
+            return None if written is None else _from_experiment_api(written)
         return _from_experiment_api(
             self.transport.patch(
                 f"/v1/projects/{project}/experiments/{experiment}",
@@ -281,7 +308,8 @@ class ExperimentAdminMixin:
         spec: dict | None = None,
         notes: str | None = None,
         project_id: str | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """Create a run group under an experiment — coordination metadata for a
         sweep or ensemble; ``spec`` holds e.g. the search space.
 
@@ -292,7 +320,8 @@ class ExperimentAdminMixin:
         no longer carry notes, so what a sweep tested goes in the experiment's
         notes. Never put it in ``name`` either: the name is part of the group's
         uniqueness key within the experiment, so a description appended to it
-        mints a second group instead of colliding with the one it describes."""
+        mints a second group instead of colliding with the one it describes. ``can_queue``: as
+        :meth:`update_experiment`'s."""
         from ....reads.notes_cap import GROUP_NOTES_REMOVED, warn_notes_ignored
 
         warn_notes_ignored(notes, GROUP_NOTES_REMOVED)
@@ -302,6 +331,11 @@ class ExperimentAdminMixin:
             for key, value in model.model_dump(mode="json", exclude_none=True).items()
             if key != "notes"
         }
+        if can_queue:
+            return self._on_experiment(
+                lambda p, e: self.write("POST", f"/v1/projects/{p}/experiments/{e}/groups", body),
+                experiment_id, project_id, can_queue=True,
+            )
         return self._on_experiment(
             lambda p, e: self.transport.post(f"/v1/projects/{p}/experiments/{e}/groups", body),
             experiment_id,
@@ -327,13 +361,15 @@ class ExperimentAdminMixin:
         name: str | None = None,
         spec: dict | None = None,
         notes: str | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """Field-replace PATCH: only the fields you pass change.
 
         ``notes`` is accepted and ignored with a DeprecationWarning, never sent:
         sweep groups no longer carry notes (the server refuses a notes write
         here), so what a sweep tested goes in the experiment's notes. A call
-        with ``notes`` alone writes nothing and returns the group as it is."""
+        with ``notes`` alone writes nothing and returns the group as it is. ``can_queue``: as
+        :meth:`update_experiment`'s."""
         from ....reads.notes_cap import GROUP_NOTES_REMOVED, warn_notes_ignored
 
         warn_notes_ignored(notes, GROUP_NOTES_REMOVED)
@@ -350,9 +386,11 @@ class ExperimentAdminMixin:
         # the whole PATCH as a notes write.
         dumped = RunGroupPatch(name=name, spec=spec).model_dump(mode="json", exclude_none=True)
         body = {key: value for key, value in dumped.items() if key in ("name", "spec")}
+        if can_queue:
+            return self.write("PATCH", f"/v1/groups/{group_id}", body)
         return self.transport.patch(f"/v1/groups/{group_id}", body)
 from probe.sdk.client.authorship import _put_authorship  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.client.resources.projects.experiment_locator import _offset_cursor  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.client.resources.projects.experiment_locator import UNPLACED_PROJECT, _get_unplaced_home, _offset_cursor  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.resources.projects.experiments import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     _EXPERIMENT_DESCRIPTION_RETIRED,
     _from_experiment_api,

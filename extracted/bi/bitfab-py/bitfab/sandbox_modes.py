@@ -107,7 +107,11 @@ def gmail_sandbox(
     It answers calls made through Google's Python client
     (``googleapiclient``), keeping sends, drafts and label changes in the
     sandbox for the rest of the replay item, along with trashed, deleted
-    and relabeled messages and threads. It is on by default in
+    and relabeled messages and threads. Anything else the client could
+    use to send to Gmail (``next_chunk()``, a media download, a request
+    built by hand, a method a newer library version adds) raises instead
+    of sending, and it and a Gmail method the sandbox does not answer fail
+    the replay item even when the replayed code catches the error. It is on by default in
     ``"recorded"`` mode; pass it to change its mode or where its mailbox
     comes from, or pick its mode by name with
     ``Bitfab(sandboxes={"gmail": "read-real-write-fake"})`` or a replay's
@@ -249,9 +253,11 @@ def slack_sandbox(
     and a missing or refused token fails the replay item, even when the
     replayed code catches the error.
 
-    It is off until a replay asks for it, with
-    ``sandboxes={"slack": True}`` on the client or the replay, or by passing
-    ``slack_sandbox(...)`` in ``sandboxes``.
+    It is on in every replay, like the other built-in service sandboxes, in
+    the mode the original trace recorded, else the client's, else
+    ``"read-real-write-fake"``. Pass ``slack_sandbox(...)`` in ``sandboxes``
+    to give it options, and ``sandboxes={"slack": False}`` on the replay to
+    send Slack calls to Slack as in production.
 
     Args:
         token: ``"read-real-write-fake"`` mode only. The Slack token that
@@ -619,6 +625,7 @@ def default_sandboxes() -> list[Sandbox]:
         linear_sandbox(),
         jira_sandbox(),
         notion_sandbox(),
+        slack_sandbox(),
     ]
 
 
@@ -1021,6 +1028,8 @@ def replay_sandbox_settings(
         listed = list(sandboxes or [])
     modes.update(sandbox_modes or {})
     for service, value in (client_sandboxes or {}).items():
+        if value is False and service != POSTGRES_SANDBOX_NAME:
+            continue
         if service in modes or any(_owns_name(s, service) for s in listed):
             continue
         if isinstance(value, Sandbox):
@@ -1081,3 +1090,53 @@ def refuse_unrecorded_modes(
             f'sandboxes={{"{service}": {{"mode": "{sandbox.mode}", '
             f'"record": "{RECORD_EVERY_MODE}"}}}}.'
         )
+
+
+def sandboxes_named_by_replay(
+    sandboxes: Sequence[Sandbox] | Mapping[str, SandboxSetting] | None,
+    sandbox_modes: Mapping[str, Any] | None,
+) -> frozenset[str]:
+    services = [*(sandbox_modes or {})]
+    if isinstance(sandboxes, Mapping):
+        services.extend(sandboxes)
+        listed: list[str] = []
+    else:
+        listed = [sandbox.name for sandbox in sandboxes or []]
+    return frozenset([*listed, *(_sandbox_name_of(service) for service in services)])
+
+
+def sandboxes_for_trace(
+    sandboxes: Sequence[Sandbox] | None,
+    sandbox_recording: Mapping[str, Any] | None,
+    named_by_replay: frozenset[str],
+) -> list[Sandbox]:
+    return [
+        _recorded_sandbox(sandbox, sandbox_recording, named_by_replay)
+        for sandbox in sandboxes or []
+    ]
+
+
+def _recorded_sandbox(
+    sandbox: Sandbox,
+    sandbox_recording: Mapping[str, Any] | None,
+    named_by_replay: frozenset[str],
+) -> Sandbox:
+    service = _service_of(sandbox)
+    if service is None or sandbox.name in named_by_replay or not sandbox_recording:
+        return sandbox
+    entry = sandbox_recording.get(service)
+    modes = entry.get("modes") if isinstance(entry, Mapping) else None
+    if isinstance(entry, Mapping) and entry.get("record") == RECORD_EVERY_MODE:
+        choices = ", ".join(
+            f'"{mode}"' for mode in modes or [] if isinstance(mode, str)
+        )
+        raise ValueError(
+            f"This trace recorded {sandbox.name} for every mode, so the replay "
+            f'must choose one: pass sandboxes={{"{service}": <mode>}} with one '
+            f"of {choices}."
+        )
+    recorded = modes[0] if isinstance(modes, list) and modes else None
+    if not isinstance(recorded, str) or sandbox.mode == recorded:
+        return sandbox
+    build = SERVICE_MODES[service].modes.get(recorded)
+    return build() if build is not None else sandbox

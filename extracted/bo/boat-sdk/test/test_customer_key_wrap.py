@@ -37,7 +37,8 @@ class TestCustomerKeyWrap(unittest.TestCase):
             return CustomerKeyWrap(
                 id = '',
                 key_id = '',
-                wrapped = ''
+                wrapped = '',
+                local_only = True
             )
         else:
             return CustomerKeyWrap(

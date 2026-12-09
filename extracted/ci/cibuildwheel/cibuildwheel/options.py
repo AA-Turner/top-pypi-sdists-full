@@ -42,7 +42,7 @@ from packaging.specifiers import SpecifierSet
 from cibuildwheel import errors
 from cibuildwheel.architecture import Architecture
 from cibuildwheel.environment import EnvironmentParseError, ParsedEnvironment, parse_environment
-from cibuildwheel.frontend import BuildFrontendConfig, BuildFrontendName
+from cibuildwheel.frontend import BuildFrontendConfig, BuildFrontendName, parse_config_settings
 from cibuildwheel.logger import log
 from cibuildwheel.oci_container import OCIContainerEngineConfig
 from cibuildwheel.projectfiles import get_requires_python_str, resolve_dependency_groups
@@ -62,6 +62,8 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable, Set
     from typing import Any, Final, Literal, Self
+
+    from cibuildwheel.frontend import ConfigSettings
 
 MANYLINUX_ARCHS: Final[tuple[str, ...]] = (
     "x86_64",
@@ -84,6 +86,12 @@ MUSLLINUX_ARCHS: Final[tuple[str, ...]] = (
     "s390x",
     "armv7l",
     "riscv64",
+)
+
+CONFIG_FILE_NAMES: Final[tuple[str, ...]] = (
+    "cibuildwheel.toml",
+    ".cibuildwheel.toml",
+    "pyproject.toml",
 )
 
 
@@ -166,7 +174,7 @@ class BuildOptions:
     audit_command: list[str]
     build_verbosity: int
     build_frontend: BuildFrontendConfig
-    config_settings: str
+    config_settings: ConfigSettings
     container_engine: OCIContainerEngineConfig
     pyodide_version: str | None
 
@@ -212,10 +220,14 @@ class Override:
 
 MANYLINUX_OPTIONS = {f"manylinux-{build_platform}-image" for build_platform in MANYLINUX_ARCHS}
 MUSLLINUX_OPTIONS = {f"musllinux-{build_platform}-image" for build_platform in MUSLLINUX_ARCHS}
+NON_LINUX_DISALLOWED = MANYLINUX_OPTIONS | MUSLLINUX_OPTIONS
 DISALLOWED_OPTIONS = {
     "linux": {"dependency-versions"},
-    "macos": MANYLINUX_OPTIONS | MUSLLINUX_OPTIONS,
-    "windows": MANYLINUX_OPTIONS | MUSLLINUX_OPTIONS,
+    "macos": NON_LINUX_DISALLOWED,
+    "windows": NON_LINUX_DISALLOWED,
+    "android": NON_LINUX_DISALLOWED,
+    "ios": NON_LINUX_DISALLOWED,
+    "pyodide": NON_LINUX_DISALLOWED,
 }
 
 
@@ -284,10 +296,17 @@ class ShlexTableFormat(OptionFormat):
     replaced by keys in after.
     """
 
-    def __init__(self, sep: str = " ", pair_sep: str = "=", allow_merge: bool = True) -> None:
+    def __init__(
+        self,
+        sep: str = " ",
+        pair_sep: str = "=",
+        allow_merge: bool = True,
+        default_value: str | None = None,
+    ) -> None:
         self.sep = sep
         self.pair_sep = pair_sep
         self.allow_merge = allow_merge
+        self.default_value = default_value
 
     def format_table(self, table: SettingTable) -> str:
         assignments: list[tuple[str, str]] = []
@@ -327,8 +346,10 @@ class ShlexTableFormat(OptionFormat):
             key, sep, value = assignment_str.partition(self.pair_sep)
 
             if not sep:
-                msg = f"malformed option with value {assignment_str!r}"
-                raise OptionsReaderError(msg)
+                if self.default_value is None:
+                    msg = f"malformed option with value {assignment_str!r}"
+                    raise OptionsReaderError(msg)
+                value = self.default_value
 
             assignments.append((key, value))
 
@@ -603,12 +624,25 @@ class OptionsReader:
         """
         Load a toml file, returns global and platform as separate dicts.
         """
-        with filename.open("rb") as f:
-            config = tomllib.load(f)
+        try:
+            with filename.open("rb") as f:
+                config = tomllib.load(f)
+        except OSError as e:
+            msg = f"Could not read config file {filename}: {e}"
+            raise OptionsReaderError(msg) from e
+        except tomllib.TOMLDecodeError as e:
+            msg = f"Invalid TOML in {filename}: {e}"
+            raise OptionsReaderError(msg) from e
 
-        global_options = config.get("tool", {}).get("cibuildwheel", {})
+        tool = config.get("tool", {})
+        if filename.name != "pyproject.toml" and not (
+            isinstance(tool, dict) and isinstance(tool.get("cibuildwheel"), dict)
+        ):
+            msg = f"{filename.name}: no [tool.cibuildwheel] table found."
+            raise OptionsReaderError(msg)
+
+        global_options = tool.get("cibuildwheel", {})
         platform_options = global_options.get(self.platform, {})
-
         return global_options, platform_options
 
     def _parse_overrides(self) -> list[Override]:
@@ -639,6 +673,22 @@ class OptionsReader:
 
                 parsed_inherit = parse_inherit(inherit)
                 self._validate_inherit_options(parsed_inherit)
+
+                # unknown option names in an override would be silently ignored
+                # by the cascade, so reject them like unknown top-level keys.
+                # select and inherit are reserved keys rather than overridable
+                # options: the check must not depend on the pop() calls above
+                reserved = {"select", "inherit"}
+                for option_name in config_override:
+                    if option_name not in reserved and option_name not in self._known_option_names:
+                        msg = f"Option {option_name!r} not supported in an overrides section."
+                        matches = difflib.get_close_matches(
+                            option_name, self._known_option_names, 1, 0.7
+                        )
+                        if matches:
+                            msg += f" Perhaps you meant {matches[0]!r}?"
+                        raise OptionsReaderError(msg)
+
                 overrides.append(Override(select, config_override, parsed_inherit))
 
         return overrides
@@ -797,10 +847,10 @@ class Options:
         if args.config_file:
             return Path(format_safe(args.config_file, package=args.package_dir))
 
-        # return pyproject.toml, if it's available
-        pyproject_toml_path = Path(args.package_dir) / "pyproject.toml"
-        if pyproject_toml_path.exists():
-            return pyproject_toml_path
+        for filename in CONFIG_FILE_NAMES:
+            path = Path(args.package_dir) / filename
+            if path.exists():
+                return path
 
         return None
 
@@ -914,9 +964,15 @@ class Options:
             repair_command = self.reader.get(
                 "repair-wheel-command", option_format=ListFormat(sep=" && ")
             )
-            config_settings = self.reader.get(
-                "config-settings", option_format=ShlexTableFormat(sep=" ", pair_sep="=")
+            config_settings_str = self.reader.get(
+                "config-settings",
+                option_format=ShlexTableFormat(sep=" ", pair_sep="=", default_value=""),
             )
+            try:
+                config_settings = parse_config_settings(config_settings_str)
+            except ValueError as e:
+                msg = f"Malformed config-settings option {config_settings_str!r}. {e}"
+                raise errors.ConfigurationError(msg) from e
 
             test_command = self.reader.get("test-command", option_format=ListFormat(sep=" && "))
             before_test = self.reader.get("before-test", option_format=ListFormat(sep=" && "))

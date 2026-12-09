@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.uptime_escalation import UptimeEscalation
+
 
 T = TypeVar("T", bound="UptimeMonitorUpdate")
 
@@ -24,15 +28,22 @@ class UptimeMonitorUpdate:
             answers only visitors in one country. Empty or null checks from any of our locations. ⛔ A country we cannot
             check from is refused with 422 naming the countries we can (`check_from_countries` on the list) — never a silent
             fallback to another country, which would read a geofenced site as down.
+        escalation (None | Unset | UptimeEscalation): ANS-123 slice 4: save the monitor's escalation, or `null` to
+            switch it off. ⛔ A delay outside 5..1440 minutes, an empty list, or a destination that is not one of this
+            organisation's VERIFIED notification destinations the caller may address (an org-level one or the caller's own
+            personal one) is refused with 422, and nothing is saved.
     """
 
     enabled: bool | Unset = UNSET
     fast_checks: bool | Unset = UNSET
     name: str | Unset = UNSET
     check_from: None | str | Unset = UNSET
+    escalation: None | Unset | UptimeEscalation = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.uptime_escalation import UptimeEscalation  # noqa: PLC0415
+
         enabled = self.enabled
 
         fast_checks = self.fast_checks
@@ -45,6 +56,14 @@ class UptimeMonitorUpdate:
         else:
             check_from = self.check_from
 
+        escalation: dict[str, Any] | None | Unset
+        if isinstance(self.escalation, Unset):
+            escalation = UNSET
+        elif isinstance(self.escalation, UptimeEscalation):
+            escalation = self.escalation.to_dict()
+        else:
+            escalation = self.escalation
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -56,11 +75,15 @@ class UptimeMonitorUpdate:
             field_dict["name"] = name
         if check_from is not UNSET:
             field_dict["check_from"] = check_from
+        if escalation is not UNSET:
+            field_dict["escalation"] = escalation
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.uptime_escalation import UptimeEscalation  # noqa: PLC0415
+
         d = dict(src_dict)
         enabled = d.pop("enabled", UNSET)
 
@@ -77,11 +100,29 @@ class UptimeMonitorUpdate:
 
         check_from = _parse_check_from(d.pop("check_from", UNSET))
 
+        def _parse_escalation(data: object) -> None | Unset | UptimeEscalation:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                escalation_type_1 = UptimeEscalation.from_dict(data)
+
+                return escalation_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UptimeEscalation, data)
+
+        escalation = _parse_escalation(d.pop("escalation", UNSET))
+
         uptime_monitor_update = cls(
             enabled=enabled,
             fast_checks=fast_checks,
             name=name,
             check_from=check_from,
+            escalation=escalation,
         )
 
         uptime_monitor_update.additional_properties = d

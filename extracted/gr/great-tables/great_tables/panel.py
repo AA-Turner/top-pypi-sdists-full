@@ -134,11 +134,17 @@ class GTIPane(ReactiveESM):
     `rows` (the rows the view keeps) and `selection` (the rows selected). Each change the reader
     makes to them sets them, so that they can be watched (with `pn.bind()`, `param.depends()` or
     `.param.watch()`) like any other Panel parameter; and setting `query`, `search`, `sort` or
-    `selection` changes the table, as if the reader had.
+    `selection` changes the table, as if the reader had. Its `data()` method gives the table's
+    data with the rows its view keeps (or with `selected=True`, those selected).
 
     A `GTI` table with more rows than the browser is quick with keeps them in Python instead (see
     [`i_scale()`](`great_tables.GTI.i_scale`)), and sends the browser a page at a time. Then
     `rows` is found in Python (without linked tables' selections).
+
+    The [*Using the Table in a Panel
+    App*](../user-guide/gti-in-python-and-apps.qmd#using-the-table-in-a-panel-app) section of the
+    **User Guide** has an app, which can be run there in the browser, that shows the rows a reader
+    selects as a table of their own.
 
     Parameters
     ----------
@@ -228,6 +234,8 @@ class GTIPane(ReactiveESM):
                 "`GTIPane` shows interactive tables (a `GTI` table, or a `GT` table with "
                 "`opt_interactive()`); show a static one with `pn.pane.HTML(table.as_raw_html())`."
             )
+        # (The pane is in a shadow root, where no shared CSS reaches: the table has all of its CSS)
+        table = table._replace(_shared_css=False)
         if isinstance(table, GTI):
             html, spec, engine = render_table(table)
         else:
@@ -416,6 +424,22 @@ class GTIPane(ReactiveESM):
         The table's data, with the rows its view keeps, in the order shown (see `rows`), or with
         `selected=True`, the rows selected (in data order): a DataFrame of the data's library,
         with all of its columns.
+
+        Parameters
+        ----------
+        selected
+            Whether to give the rows selected, rather than those the view keeps.
+
+        Returns
+        -------
+        DataFrameLike
+            The table's data (a Pandas or a Polars DataFrame, as it was given), with those rows.
+
+        Raises
+        ------
+        RuntimeError
+            If the rows the view keeps aren't known yet, as before the browser has shown the
+            table.
         """
         if not isinstance(selected, bool):
             raise TypeError(f"`selected=` must be `True` or `False`, not {selected!r}.")

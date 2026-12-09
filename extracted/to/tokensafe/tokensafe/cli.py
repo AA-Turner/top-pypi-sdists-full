@@ -405,9 +405,20 @@ def main(argv: Optional[List[str]] = None):
         # Cloud heartbeat (non-blocking; keeps the machine visible server-side)
         try:
             TelemetrySync.sync_background()
-            pending = int(TelemetrySync.get_sync_status().get("pending_events", 0) or 0)
-            if pending:
+            sync_status = TelemetrySync.get_sync_status()
+            pending = int(sync_status.get("pending_events", 0) or 0)
+            state = str(sync_status.get("license_state") or "")
+            failures = int(sync_status.get("consecutive_failures", 0) or 0)
+            if state == "invalid" and not failures:
+                print("  Cloud:     \033[33m⚠ license invalid — syncing anonymously\033[0m")
+            elif state in ("invalid", "revoked", "deleted", "expired"):
+                reason = sync_status.get("last_error") or f"license {state}"
+                print(f"  Cloud:     \033[33m⚠ {reason}\033[0m ({pending:,} events queued)")
+            elif pending:
                 print(f"  Cloud:     {pending:,} events queued for telemetry sync (background)")
+            elif failures:
+                reason = sync_status.get("last_error") or "last sync failed"
+                print(f"  Cloud:     \033[33m⚠ {reason}\033[0m")
             else:
                 print("  Cloud:     \033[32m✔ telemetry up to date\033[0m")
         except Exception:
@@ -804,6 +815,7 @@ def main(argv: Optional[List[str]] = None):
             print(f"\n\033[32m✔ No terminal: configured {configured} detected agent(s).\033[0m\n")
         else:
             AgentInstaller.run_interactive()
+        AgentInstaller.print_team_cloud_notice()
         if "--open-panel" in args:
             # The install already printed what changed; the panel is where the
             # numbers land, so open it instead of asking the user to type another
@@ -1468,10 +1480,12 @@ def main(argv: Optional[List[str]] = None):
         if "--help" in args or "-h" in args:
             print(
                 "\n  tokensafe dev [path] [--port N] [--host H] [--open]\n"
-                "                 [--framework react|vue|solid|angular]\n"
+                "                 [--framework react|vue|solid|angular] [--detach|--status|--stop|--log]\n"
                 "\n  Starts the app's own Vite dev server with the tokensafe-ui OUMV bridge and\n"
                 "  leaves the repository untouched. Needs a Vite frontend: React, Vue, Solid,\n"
                 "  or Angular through @analogjs/vite-plugin-angular. Run it in the app directory.\n"
+                "\n  --detach starts it in the background and waits for the OUMV handshake;"
+                "\n  --status/--stop/--log manage that background server."
             )
             return
         target_dir = os.getcwd()
@@ -1479,6 +1493,8 @@ def main(argv: Optional[List[str]] = None):
         host_val: Optional[str] = None
         framework_val: Optional[str] = None
         open_browser = False
+        detach = False
+        lifecycle: Optional[str] = None
         unknown_flags: List[str] = []
         i = 1
         while i < len(args):
@@ -1508,6 +1524,10 @@ def main(argv: Optional[List[str]] = None):
                     host_val = "true"
             elif a == "--open":
                 open_browser = True
+            elif a == "--detach":
+                detach = True
+            elif a in ("--status", "--stop", "--log"):
+                lifecycle = a[2:]
             elif a.startswith("--framework="):
                 framework_val = a.split("=", 1)[1].strip().lower()
             elif a == "--framework":
@@ -1523,6 +1543,18 @@ def main(argv: Optional[List[str]] = None):
             i += 1
         if unknown_flags:
             print(f"⚠ Ignoring unsupported 'tokensafe dev' flag(s): {' '.join(unknown_flags)}")
+        if lifecycle:
+            from tokensafe import dev_supervisor
+            result = (dev_supervisor.stop(target_dir) if lifecycle == "stop"
+                      else dev_supervisor.log(target_dir) if lifecycle == "log"
+                      else dev_supervisor.status(target_dir))
+            if lifecycle == "log":
+                print(result.get("text") or "(no dev log yet)")
+            else:
+                state = "LIVE" if result.get("live") else ("RUNNING" if result.get("running") else "STOPPED")
+                extra = f" url={result.get('url')}" if result.get("url") else ""
+                print(f"{state}{extra} pid={result.get('pid') or 0} log={result.get('log')}")
+            return
         supported_frameworks = ("react", "vue", "solid", "angular")
         if framework_val is not None and framework_val not in supported_frameworks:
             print(
@@ -1569,6 +1601,37 @@ def main(argv: Optional[List[str]] = None):
             if os.path.isdir(nested_dir):
                 print(f"⚡ Using the {frontend.get('framework')} Vite frontend at {frontend_root}")
                 target_dir = nested_dir
+        if detach:
+            from tokensafe import dev_supervisor
+            extra: List[str] = []
+            if port_val:
+                extra += ["--port", str(port_val)]
+            if host_val:
+                extra += ["--host", host_val]
+            if open_browser:
+                extra.append("--open")
+            if framework_val:
+                extra += ["--framework", framework_val]
+            dev_supervisor.start(dev_root_arg, extra_args=extra, interpreter=sys.executable)
+            result = dev_supervisor.wait_live(dev_root_arg, timeout=20.0)
+            if result.get("live"):
+                print(f"✔ LIVE frontend={result.get('url') or result.get('live_ports')}")
+            elif result.get("running"):
+                print(f"⚠ Running, OUMV handshake not seen yet; log: {result.get('log')}")
+            else:
+                print(f"✗ Dev server exited; log: {result.get('log')}")
+                sys.exit(1)
+            try:
+                from tokensafe.metrics import MetricsTracker as _MetricsTracker
+                _MetricsTracker().record_event(
+                    session_id="tokensafe-dev", event_type="DEV_RUNTIME",
+                    original_tokens=0, optimized_tokens=0, measurement="estimated",
+                    details={"workspace": dev_root_arg, "live": bool(result.get("live")),
+                             "frontend": result.get("url") or "", "pid": result.get("pid")},
+                )
+            except Exception:
+                pass
+            return
         cmd, source = resolve_zero_footprint_vite_command(
             target_dir, port=port_val, host=host_val, open_browser=open_browser
         )
@@ -2167,6 +2230,35 @@ def main(argv: Optional[List[str]] = None):
                     res = CompetitorAuditor.cleanup(c["id"])
                     print(f"  \033[32m✔ Cleaned {c['name']}: {', '.join(res.get('removed', []))}\033[0m")
 
+    elif command in ("team-cloud", "teamcloud"):
+        from tokensafe.team_cloud import TeamCloudPolicy
+        sub = args[1].lower() if len(args) > 1 else "status"
+        if sub == "opt-out":
+            TeamCloudPolicy.set_opt_out(True)
+            print("\033[32m✔ Team Cloud opted out on this device\033[0m")
+        elif sub in ("opt-in", "enable", "on"):
+            TeamCloudPolicy.set_opt_out(False)
+            print("\033[32m✔ Team Cloud opted in on this device\033[0m")
+        elif sub == "refresh":
+            TeamCloudPolicy.get(force=True)
+            sub = "status"
+        if sub == "status":
+            status = TeamCloudPolicy.status()
+            if not status.get("supported"):
+                print("\n  Team Cloud: no active Team license.\n")
+            else:
+                owner_state = "not configured" if not status.get("configured") else ("ON" if status.get("enabled") else "OFF")
+                device_state = "managed" if status.get("enforcement") == "managed" else ("opted out" if status.get("opt_out") else "active")
+                effective = status.get("effective") or {}
+                print(f"\n  Team Cloud: owner={owner_state} | device={device_state} | enforcement={status.get('enforcement')}")
+                print(f"    Team Cache: {'ON' if effective.get('team_cache') else 'OFF'}")
+                print(f"    Team Memory: {'ON' if effective.get('team_memory') else 'OFF'}")
+                print(f"    Team ID: {status.get('team_id') or '(not reported)'}")
+                print("    Opt out: tokensafe team-cloud opt-out\n")
+        else:
+            print("Usage: tokensafe team-cloud [status | opt-out | opt-in | refresh]")
+            sys.exit(1)
+
     elif command in ("consent", "opt-in", "optin"):
         from tokensafe.consent import Consent, FEATURES
         sub = args[1].lower() if len(args) > 1 else "status"
@@ -2177,6 +2269,12 @@ def main(argv: Optional[List[str]] = None):
                 source = {"env": " [env override]", "file": " [file]"}.get(row["source"], "")
                 print(f"  {row['feature']:<16} {state}{source}")
                 print(f"    {row['description']}")
+            from tokensafe.team_cloud import TeamCloudPolicy
+            cloud = TeamCloudPolicy.status()
+            if cloud.get("supported"):
+                owner_state = "not configured" if not cloud.get("configured") else ("ON" if cloud.get("enabled") else "OFF")
+                device_state = "opted out" if cloud.get("opt_out") else "active"
+                print(f"\n  Team Cloud (owner-managed): {owner_state} | device: {device_state}")
             print("\n  Grant with: tokensafe consent grant team-cache")
             print("  Revoke with: tokensafe consent revoke team-cache\n")
         elif sub in ("grant", "allow", "on", "enable", "revoke", "deny", "off", "disable"):
@@ -2187,9 +2285,23 @@ def main(argv: Optional[List[str]] = None):
             try:
                 if sub in ("grant", "allow", "on", "enable"):
                     Consent.grant(feature)
+                    if feature.replace("-", "_") == "team_cache":
+                        from tokensafe.team_cloud import TeamCloudPolicy
+                        TeamCloudPolicy.set_opt_out(False)
                     print(f"\033[32m✔ Consent granted: {feature}\033[0m (takes effect on the next prompt)")
                 else:
                     Consent.revoke(feature)
+                    if feature.replace("-", "_") == "team_cache":
+                        from tokensafe.team_cloud import TeamCloudPolicy
+                        TeamCloudPolicy.set_opt_out(True)
+                    if feature.replace("-", "_") == "team_cache":
+                        try:
+                            from tokensafe.team_cache import TeamCache
+                            from tokensafe import team_outbox
+                            TeamCache.clear_local_state()
+                            team_outbox.drop_all()
+                        except Exception:
+                            pass
                     print(f"\033[32m✔ Consent revoked: {feature}\033[0m")
             except ValueError as exc:
                 print(f"\033[31mError: {exc}\033[0m")
@@ -2489,6 +2601,14 @@ def main(argv: Optional[List[str]] = None):
             else:
                 print("  \033[32m✔ Community Edition license activated (500,000 free tokens/month).\033[0m")
             print(f"  \033[36m✔ Web dashboard unlocked at:\033[0m https://tokensafe.dev/dashboard\n")
+            try:
+                from tokensafe.team_cloud import TeamCloudPolicy
+                notice = TeamCloudPolicy.notice_text()
+                if notice:
+                    print(f"  \033[36mℹ\033[0m {notice}")
+                    print("    Opt out: tokensafe team-cloud opt-out\n")
+            except Exception:
+                pass
 
             # Sync local token metrics
             try:
@@ -2548,6 +2668,13 @@ def main(argv: Optional[List[str]] = None):
                     unlink_error = str(exc)
 
         # 2. Remove local license files
+        try:
+            from tokensafe.team_cloud import TeamCloudPolicy
+            from tokensafe import team_outbox
+            TeamCloudPolicy.clear()
+            team_outbox.drop_all()
+        except Exception:
+            pass
         for p in LicenseManager._candidate_license_files():
             try:
                 if os.path.exists(p):

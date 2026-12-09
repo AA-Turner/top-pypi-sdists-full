@@ -18,6 +18,7 @@ from bitfab.rest_calls import (
     call_from_params,
     install,
     refuse,
+    register,
 )
 from bitfab.sandbox import Sandbox, SandboxStartCtx, sandbox_now
 from bitfab.whole_objects import is_whole, mark_whole
@@ -62,7 +63,7 @@ STATE_KEYS = (
 )
 
 
-class NotionNotRecordedError(RuntimeError):
+class NotionNotRecordedError(service_calls.ServiceCallHeldBackError):
     pass
 
 
@@ -96,6 +97,14 @@ def _empty_state(mode: str = RECORDED) -> dict[str, Any]:
 
 def owns_notion(host: str | None, path: str) -> bool:
     return host == NOTION_HOST and path.startswith("/v1/")
+
+
+def notion_host(host: str) -> bool:
+    return host == NOTION_HOST
+
+
+def held_back_by_notion(host: str, _path: str) -> bool:
+    return host == NOTION_HOST
 
 
 def local_path(path: str) -> str:
@@ -611,6 +620,8 @@ NOTION_SERVICE = RestService(
     span_prefix=NOTION_SPAN_PREFIX,
     marker="_bitfab_notion_patched",
     owns=owns_notion,
+    hosts=notion_host,
+    claims=held_back_by_notion,
     route=route,
     local_path=local_path,
     touched_before=touched_before,
@@ -624,6 +635,9 @@ NOTION_SERVICE = RestService(
         "updating a page, appending blocks, and adding a comment, made with requests or httpx"
     ),
 )
+
+
+register(NOTION_SERVICE)
 
 
 def install_notion_interception() -> None:

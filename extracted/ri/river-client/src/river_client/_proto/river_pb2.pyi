@@ -16,8 +16,32 @@ class SamplingPolicySelection(int, metaclass=_enum_type_wrapper.EnumTypeWrapper)
     __slots__ = ()
     SAMPLING_POLICY_SELECTION_ORDERED: _ClassVar[SamplingPolicySelection]
     SAMPLING_POLICY_SELECTION_LATEST_SNAPSHOT: _ClassVar[SamplingPolicySelection]
+
+class PtqMode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    PTQ_MODE_UNSPECIFIED: _ClassVar[PtqMode]
+    PTQ_MODE_RTN: _ClassVar[PtqMode]
+    PTQ_MODE_GPTQ: _ClassVar[PtqMode]
+
+class PtqJobStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    PTQ_JOB_STATUS_UNSPECIFIED: _ClassVar[PtqJobStatus]
+    PTQ_JOB_STATUS_QUEUED: _ClassVar[PtqJobStatus]
+    PTQ_JOB_STATUS_RUNNING: _ClassVar[PtqJobStatus]
+    PTQ_JOB_STATUS_SUCCEEDED: _ClassVar[PtqJobStatus]
+    PTQ_JOB_STATUS_FAILED: _ClassVar[PtqJobStatus]
+    PTQ_JOB_STATUS_CANCELLED: _ClassVar[PtqJobStatus]
 SAMPLING_POLICY_SELECTION_ORDERED: SamplingPolicySelection
 SAMPLING_POLICY_SELECTION_LATEST_SNAPSHOT: SamplingPolicySelection
+PTQ_MODE_UNSPECIFIED: PtqMode
+PTQ_MODE_RTN: PtqMode
+PTQ_MODE_GPTQ: PtqMode
+PTQ_JOB_STATUS_UNSPECIFIED: PtqJobStatus
+PTQ_JOB_STATUS_QUEUED: PtqJobStatus
+PTQ_JOB_STATUS_RUNNING: PtqJobStatus
+PTQ_JOB_STATUS_SUCCEEDED: PtqJobStatus
+PTQ_JOB_STATUS_FAILED: PtqJobStatus
+PTQ_JOB_STATUS_CANCELLED: PtqJobStatus
 
 class AsyncResponse(_message.Message):
     __slots__ = ("request_id", "type")
@@ -1220,3 +1244,89 @@ class SamplingResultStart(_message.Message):
     request_id: str
     bytes: int
     def __init__(self, request_id: _Optional[str] = ..., bytes: _Optional[int] = ...) -> None: ...
+
+class PtqCalibrationData(_message.Message):
+    __slots__ = ("sequences",)
+    SEQUENCES_FIELD_NUMBER: _ClassVar[int]
+    sequences: _containers.RepeatedCompositeFieldContainer[EncodedTextChunk]
+    def __init__(self, sequences: _Optional[_Iterable[_Union[EncodedTextChunk, _Mapping]]] = ...) -> None: ...
+
+class CreatePtqJobRequest(_message.Message):
+    __slots__ = ("source_checkpoint", "mode", "name", "idempotency_key", "ttl_seconds", "durable", "calibration", "calibration_upload_id")
+    SOURCE_CHECKPOINT_FIELD_NUMBER: _ClassVar[int]
+    MODE_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    IDEMPOTENCY_KEY_FIELD_NUMBER: _ClassVar[int]
+    TTL_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    DURABLE_FIELD_NUMBER: _ClassVar[int]
+    CALIBRATION_FIELD_NUMBER: _ClassVar[int]
+    CALIBRATION_UPLOAD_ID_FIELD_NUMBER: _ClassVar[int]
+    source_checkpoint: str
+    mode: PtqMode
+    name: str
+    idempotency_key: str
+    ttl_seconds: int
+    durable: bool
+    calibration: PtqCalibrationData
+    calibration_upload_id: str
+    def __init__(self, source_checkpoint: _Optional[str] = ..., mode: _Optional[_Union[PtqMode, str]] = ..., name: _Optional[str] = ..., idempotency_key: _Optional[str] = ..., ttl_seconds: _Optional[int] = ..., durable: bool = ..., calibration: _Optional[_Union[PtqCalibrationData, _Mapping]] = ..., calibration_upload_id: _Optional[str] = ...) -> None: ...
+
+class GetPtqJobRequest(_message.Message):
+    __slots__ = ("job_id",)
+    JOB_ID_FIELD_NUMBER: _ClassVar[int]
+    job_id: str
+    def __init__(self, job_id: _Optional[str] = ...) -> None: ...
+
+class ListPtqJobsRequest(_message.Message):
+    __slots__ = ("training_run_id", "limit", "page_token")
+    TRAINING_RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    training_run_id: str
+    limit: int
+    page_token: str
+    def __init__(self, training_run_id: _Optional[str] = ..., limit: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListPtqJobsResponse(_message.Message):
+    __slots__ = ("jobs", "next_page_token")
+    JOBS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    jobs: _containers.RepeatedCompositeFieldContainer[PtqJob]
+    next_page_token: str
+    def __init__(self, jobs: _Optional[_Iterable[_Union[PtqJob, _Mapping]]] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+
+class CancelPtqJobRequest(_message.Message):
+    __slots__ = ("job_id",)
+    JOB_ID_FIELD_NUMBER: _ClassVar[int]
+    job_id: str
+    def __init__(self, job_id: _Optional[str] = ...) -> None: ...
+
+class PtqJob(_message.Message):
+    __slots__ = ("job_id", "status", "mode", "base_model", "training_run_id", "source_checkpoint", "output_checkpoint", "calibration_tokens", "billed_tokens", "error_message", "created_at", "started_at", "completed_at")
+    JOB_ID_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    MODE_FIELD_NUMBER: _ClassVar[int]
+    BASE_MODEL_FIELD_NUMBER: _ClassVar[int]
+    TRAINING_RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_CHECKPOINT_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_CHECKPOINT_FIELD_NUMBER: _ClassVar[int]
+    CALIBRATION_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    BILLED_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    STARTED_AT_FIELD_NUMBER: _ClassVar[int]
+    COMPLETED_AT_FIELD_NUMBER: _ClassVar[int]
+    job_id: str
+    status: PtqJobStatus
+    mode: PtqMode
+    base_model: str
+    training_run_id: str
+    source_checkpoint: str
+    output_checkpoint: Checkpoint
+    calibration_tokens: int
+    billed_tokens: int
+    error_message: str
+    created_at: _timestamp_pb2.Timestamp
+    started_at: _timestamp_pb2.Timestamp
+    completed_at: _timestamp_pb2.Timestamp
+    def __init__(self, job_id: _Optional[str] = ..., status: _Optional[_Union[PtqJobStatus, str]] = ..., mode: _Optional[_Union[PtqMode, str]] = ..., base_model: _Optional[str] = ..., training_run_id: _Optional[str] = ..., source_checkpoint: _Optional[str] = ..., output_checkpoint: _Optional[_Union[Checkpoint, _Mapping]] = ..., calibration_tokens: _Optional[int] = ..., billed_tokens: _Optional[int] = ..., error_message: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., completed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...

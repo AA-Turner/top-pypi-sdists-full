@@ -76,6 +76,46 @@ class TelegramChannelPostsInput(TypedDict, total=False):
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
 
+class TelegramChannelSearchInput(TypedDict, total=False):
+    """Input for Telegram Channel Search."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Opaque pagination cursor from a previous response's nextCursor. Omit for the first page."""
+    handle: Required[str]
+    """Public Telegram username, with or without the @ (e.g. "durov"), or its t.me link."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    query: Required[str]
+    """Words to search for in the channel's posts, e.g. "TON"."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
+class TelegramGroupInput(TypedDict, total=False):
+    """Input for Telegram Group."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    handle: Required[str]
+    """Public Telegram group username, with or without the @ (e.g. "DatascienceChats"), or its t.me link."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    requireFields: NotRequired[
+        list[
+            Literal["createdUtc", "id", "image", "isForum", "online", "verified"] | str
+        ]
+    ]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `createdUtc` or `id`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
 class TelegramPostInput(TypedDict, total=False):
     """Input for Telegram Post."""
 
@@ -104,6 +144,40 @@ class TelegramPostInput(TypedDict, total=False):
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
     url: Required[str]
     """Link to one public channel post, e.g. https://t.me/telegram/460 (t.me/s/ links work too)."""
+
+
+class TelegramPostCommentsInput(TypedDict, total=False):
+    """Input for Telegram Post Comments."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Opaque pagination cursor from a previous response's nextCursor. Omit for the first page."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    url: Required[str]
+    """The channel post's t.me link, e.g. "https://t.me/contest/198"."""
+
+
+class TelegramSearchInput(TypedDict, total=False):
+    """Input for Telegram Search."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Opaque pagination cursor from a previous response's nextCursor. Omit for the first page."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    query: Required[str]
+    """Words to search for in public channel posts, e.g. "bitcoin"."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
 
 class TelegramChannelData(BaseModel):
@@ -274,6 +348,95 @@ class TelegramChannelPostsReaction(BaseModel):
     )
 
 
+class TelegramChannelSearchData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Cursor for the next page; pass it back as cursor. Null when there are no more results.",
+    )
+    posts: list[TelegramChannelSearchPost] = Field(
+        description="One page of the channel's posts that match, about 20, newest first. Populated whenever the provider has data for the entity."
+    )
+
+
+class TelegramChannelSearchPost(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    channel: str = Field(
+        description="Username of the channel that published the post. Populated whenever the provider has data for the entity."
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    id: str = Field(
+        description="Post number, unique within its channel. Populated whenever the provider has data for the entity."
+    )
+    text: str = Field(
+        description="Post text or media caption, plain. Empty when the post has none. Populated whenever the provider has data for the entity."
+    )
+    url: str = Field(
+        description="The post's t.me link, e.g. https://t.me/durov/562. Populated whenever the provider has data for the entity."
+    )
+    views: int | None = Field(
+        default=None,
+        description='View count. Telegram rounds it ("1.2K" becomes 1200). Null when not shown.',
+    )
+
+
+class TelegramGroupData(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. When the group was created. Null when this source does not report it.",
+    )
+    description: str = Field(
+        description="The group's description. Empty when it has none. Populated whenever the provider has data for the entity."
+    )
+    id: str | None = Field(
+        default=None,
+        description="Telegram's numeric id for the group. Null when this source does not report it.",
+    )
+    image: str | None = Field(
+        default=None,
+        description="The group's photo URL; null when it has none. Temporary: Telegram's CDN link expires.",
+    )
+    is_forum: bool | None = Field(
+        default=None,
+        alias="isForum",
+        description="True when the group is organised into topics. Null when this source does not report it.",
+    )
+    members: int | None = Field(
+        description="Member count. Populated whenever the provider has data for the entity."
+    )
+    online: int | None = Field(
+        default=None,
+        description="Members online now. Null when this source does not report it.",
+    )
+    title: str = Field(
+        description="The group's display name. Populated whenever the provider has data for the entity."
+    )
+    type_: str = Field(
+        alias="type",
+        description="Telegram's kind of group: group or supergroup (a supergroup is a large group, possibly a forum). Some sources report every group as group. Populated whenever the provider has data for the entity.",
+    )
+    url: str = Field(
+        description="The group's t.me link. Populated whenever the provider has data for the entity."
+    )
+    username: str = Field(
+        description="The group's public username. Populated whenever the provider has data for the entity."
+    )
+    verified: bool | None = Field(
+        default=None,
+        description="True when Telegram shows the verified badge. Null when this source does not report it.",
+    )
+
+
 class TelegramPostData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -375,6 +538,105 @@ class TelegramPostReaction(BaseModel):
     )
 
 
+class TelegramPostCommentsData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    comments: list[TelegramPostCommentsComment] = Field(
+        description="One page of comments, newest first. Populated whenever the provider has data for the entity."
+    )
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Cursor for the next page; pass it back as cursor. Null when there are no more results.",
+    )
+
+
+class TelegramPostCommentsComment(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author_name: str = Field(
+        alias="authorName",
+        description="Commenter's display name. Populated whenever the provider has data for the entity.",
+    )
+    author_url: str | None = Field(
+        default=None,
+        alias="authorUrl",
+        description="Commenter's t.me link. Null when they have no username.",
+    )
+    author_username: str | None = Field(
+        default=None,
+        alias="authorUsername",
+        description="Commenter's username. Null when they have none.",
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    id: str = Field(
+        description="Comment id, unique within the channel's discussion group. Populated whenever the provider has data for the entity."
+    )
+    reaction_count: int | None = Field(
+        default=None,
+        alias="reactionCount",
+        description="Total reactions on the comment.",
+    )
+    text: str = Field(
+        description="Comment text, plain. Empty when the comment is only media. Populated whenever the provider has data for the entity."
+    )
+
+
+class TelegramSearchData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Cursor for the next page; pass it back as cursor. Null when there are no more results.",
+    )
+    posts: list[TelegramSearchPost] = Field(
+        description="One page of matching posts, about 20, newest first. Populated whenever the provider has data for the entity."
+    )
+
+
+class TelegramSearchPost(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    channel: str = Field(
+        description="Username of the channel that published the post. Populated whenever the provider has data for the entity."
+    )
+    channel_subscribers: int | None = Field(
+        default=None,
+        alias="channelSubscribers",
+        description="The channel's subscriber count, rounded by Telegram. Null when not shown.",
+    )
+    channel_title: str | None = Field(
+        default=None, alias="channelTitle", description="Display name of the channel."
+    )
+    created_utc: float | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    id: str = Field(
+        description="Post number, unique within its channel. Populated whenever the provider has data for the entity."
+    )
+    image: str | None = Field(
+        default=None,
+        description="URL of the post's photo or video preview; null when it has none. Temporary: Telegram's CDN link expires.",
+    )
+    text: str = Field(
+        description="Post text or media caption, plain. Empty when the post has none. Populated whenever the provider has data for the entity."
+    )
+    url: str = Field(
+        description="The post's t.me link, e.g. https://t.me/durov/562. Populated whenever the provider has data for the entity."
+    )
+    views: int | None = Field(
+        default=None,
+        description='View count. Telegram rounds it ("1.2K" becomes 1200). Null when not shown.',
+    )
+
+
 class TelegramNamespace:
     """Typed methods for this platform. Attached lazily to the client."""
 
@@ -444,6 +706,67 @@ class TelegramNamespace:
             options=options,
         )
 
+    def channel_search(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramChannelSearchInput],
+    ) -> RunResult[TelegramChannelSearchData]:
+        """Telegram Channel Search
+
+        Search one public Telegram channel's posts by keyword across its whole
+        history: post link, text, time and views.
+
+        Example:
+            res = client.telegram.channel_search(handle="durov", query="TON")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "telegram.channel_search", dict(input), options
+        )
+        return parse_run_result(raw, TelegramChannelSearchData)
+
+    def iter_channel_search(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramChannelSearchInput],
+    ) -> Paginator[TelegramChannelSearchPost, TelegramChannelSearchData]:
+        """Iterate Telegram Channel Search results, following pagination cursors.
+
+        Yields validated `TelegramChannelSearchPost` items from the `posts` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "telegram.channel_search",
+            dict(input),
+            "posts",
+            item_model=TelegramChannelSearchPost,
+            data_model=TelegramChannelSearchData,
+            bare=False,
+            options=options,
+        )
+
+    def group(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramGroupInput],
+    ) -> RunResult[TelegramGroupData]:
+        """Telegram Group
+
+        Get a public Telegram group by username: title, description, member count,
+        members online, photo and when it was created.
+
+        Example:
+            res = client.telegram.group(handle="DatascienceChats")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "telegram.group", dict(input), options
+        )
+        return parse_run_result(raw, TelegramGroupData)
+
     def post(
         self,
         *,
@@ -462,6 +785,90 @@ class TelegramNamespace:
             "telegram.post", dict(input), options
         )
         return parse_run_result(raw, TelegramPostData)
+
+    def post_comments(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramPostCommentsInput],
+    ) -> RunResult[TelegramPostCommentsData]:
+        """Telegram Post Comments
+
+        List the comments under a public Telegram channel post by its t.me link:
+        text, time, commenter and reactions, newest first.
+
+        Example:
+            res = client.telegram.post_comments(url="https://t.me/contest/198")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "telegram.post_comments", dict(input), options
+        )
+        return parse_run_result(raw, TelegramPostCommentsData)
+
+    def iter_post_comments(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramPostCommentsInput],
+    ) -> Paginator[TelegramPostCommentsComment, TelegramPostCommentsData]:
+        """Iterate Telegram Post Comments results, following pagination cursors.
+
+        Yields validated `TelegramPostCommentsComment` items from the `comments` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "telegram.post_comments",
+            dict(input),
+            "comments",
+            item_model=TelegramPostCommentsComment,
+            data_model=TelegramPostCommentsData,
+            bare=False,
+            options=options,
+        )
+
+    def search(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramSearchInput],
+    ) -> RunResult[TelegramSearchData]:
+        """Telegram Search
+
+        Search public Telegram channel posts by keyword across all channels Telegram
+        indexes: post link, text, time, views and the channel that posted it.
+
+        Example:
+            res = client.telegram.search(query="bitcoin")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "telegram.search", dict(input), options
+        )
+        return parse_run_result(raw, TelegramSearchData)
+
+    def iter_search(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramSearchInput],
+    ) -> Paginator[TelegramSearchPost, TelegramSearchData]:
+        """Iterate Telegram Search results, following pagination cursors.
+
+        Yields validated `TelegramSearchPost` items from the `posts` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "telegram.search",
+            dict(input),
+            "posts",
+            item_model=TelegramSearchPost,
+            data_model=TelegramSearchData,
+            bare=False,
+            options=options,
+        )
 
 
 class AsyncTelegramNamespace:
@@ -533,6 +940,67 @@ class AsyncTelegramNamespace:
             options=options,
         )
 
+    async def channel_search(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramChannelSearchInput],
+    ) -> RunResult[TelegramChannelSearchData]:
+        """Telegram Channel Search
+
+        Search one public Telegram channel's posts by keyword across its whole
+        history: post link, text, time and views.
+
+        Example:
+            res = client.telegram.channel_search(handle="durov", query="TON")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "telegram.channel_search", dict(input), options
+        )
+        return parse_run_result(raw, TelegramChannelSearchData)
+
+    def iter_channel_search(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramChannelSearchInput],
+    ) -> AsyncPaginator[TelegramChannelSearchPost, TelegramChannelSearchData]:
+        """Iterate Telegram Channel Search results, following pagination cursors.
+
+        Yields validated `TelegramChannelSearchPost` items from the `posts` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "telegram.channel_search",
+            dict(input),
+            "posts",
+            item_model=TelegramChannelSearchPost,
+            data_model=TelegramChannelSearchData,
+            bare=False,
+            options=options,
+        )
+
+    async def group(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramGroupInput],
+    ) -> RunResult[TelegramGroupData]:
+        """Telegram Group
+
+        Get a public Telegram group by username: title, description, member count,
+        members online, photo and when it was created.
+
+        Example:
+            res = client.telegram.group(handle="DatascienceChats")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "telegram.group", dict(input), options
+        )
+        return parse_run_result(raw, TelegramGroupData)
+
     async def post(
         self,
         *,
@@ -551,3 +1019,87 @@ class AsyncTelegramNamespace:
             "telegram.post", dict(input), options
         )
         return parse_run_result(raw, TelegramPostData)
+
+    async def post_comments(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramPostCommentsInput],
+    ) -> RunResult[TelegramPostCommentsData]:
+        """Telegram Post Comments
+
+        List the comments under a public Telegram channel post by its t.me link:
+        text, time, commenter and reactions, newest first.
+
+        Example:
+            res = client.telegram.post_comments(url="https://t.me/contest/198")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "telegram.post_comments", dict(input), options
+        )
+        return parse_run_result(raw, TelegramPostCommentsData)
+
+    def iter_post_comments(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramPostCommentsInput],
+    ) -> AsyncPaginator[TelegramPostCommentsComment, TelegramPostCommentsData]:
+        """Iterate Telegram Post Comments results, following pagination cursors.
+
+        Yields validated `TelegramPostCommentsComment` items from the `comments` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "telegram.post_comments",
+            dict(input),
+            "comments",
+            item_model=TelegramPostCommentsComment,
+            data_model=TelegramPostCommentsData,
+            bare=False,
+            options=options,
+        )
+
+    async def search(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramSearchInput],
+    ) -> RunResult[TelegramSearchData]:
+        """Telegram Search
+
+        Search public Telegram channel posts by keyword across all channels Telegram
+        indexes: post link, text, time, views and the channel that posted it.
+
+        Example:
+            res = client.telegram.search(query="bitcoin")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "telegram.search", dict(input), options
+        )
+        return parse_run_result(raw, TelegramSearchData)
+
+    def iter_search(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TelegramSearchInput],
+    ) -> AsyncPaginator[TelegramSearchPost, TelegramSearchData]:
+        """Iterate Telegram Search results, following pagination cursors.
+
+        Yields validated `TelegramSearchPost` items from the `posts` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "telegram.search",
+            dict(input),
+            "posts",
+            item_model=TelegramSearchPost,
+            data_model=TelegramSearchData,
+            bare=False,
+            options=options,
+        )

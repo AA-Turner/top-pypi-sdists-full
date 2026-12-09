@@ -21,6 +21,8 @@ class ClientReportClientInput:
         name (str | Unset):
         brand_id (None | Unset | UUID):
         domains (list[str] | Unset):
+        ads_accounts (list[UUID] | Unset): Connected ad accounts (this organisation's own, not disconnected) the ads
+            section reports on.
         recipients (list[str] | Unset):
         locale (str | Unset): The client's language — any enabled language code.
         sections (list[ClientReportSectionKey] | Unset):
@@ -37,6 +39,7 @@ class ClientReportClientInput:
     name: str | Unset = UNSET
     brand_id: None | Unset | UUID = UNSET
     domains: list[str] | Unset = UNSET
+    ads_accounts: list[UUID] | Unset = UNSET
     recipients: list[str] | Unset = UNSET
     locale: str | Unset = UNSET
     sections: list[ClientReportSectionKey] | Unset = UNSET
@@ -62,6 +65,13 @@ class ClientReportClientInput:
         domains: list[str] | Unset = UNSET
         if not isinstance(self.domains, Unset):
             domains = self.domains
+
+        ads_accounts: list[str] | Unset = UNSET
+        if not isinstance(self.ads_accounts, Unset):
+            ads_accounts = []
+            for ads_accounts_item_data in self.ads_accounts:
+                ads_accounts_item = str(ads_accounts_item_data)
+                ads_accounts.append(ads_accounts_item)
 
         recipients: list[str] | Unset = UNSET
         if not isinstance(self.recipients, Unset):
@@ -99,6 +109,8 @@ class ClientReportClientInput:
             field_dict["brand_id"] = brand_id
         if domains is not UNSET:
             field_dict["domains"] = domains
+        if ads_accounts is not UNSET:
+            field_dict["ads_accounts"] = ads_accounts
         if recipients is not UNSET:
             field_dict["recipients"] = recipients
         if locale is not UNSET:
@@ -144,6 +156,15 @@ class ClientReportClientInput:
 
         domains = cast(list[str], d.pop("domains", UNSET))
 
+        _ads_accounts = d.pop("ads_accounts", UNSET)
+        ads_accounts: list[UUID] | Unset = UNSET
+        if _ads_accounts is not UNSET:
+            ads_accounts = []
+            for ads_accounts_item_data in _ads_accounts:
+                ads_accounts_item = UUID(ads_accounts_item_data)
+
+                ads_accounts.append(ads_accounts_item)
+
         recipients = cast(list[str], d.pop("recipients", UNSET))
 
         locale = d.pop("locale", UNSET)
@@ -178,6 +199,7 @@ class ClientReportClientInput:
             name=name,
             brand_id=brand_id,
             domains=domains,
+            ads_accounts=ads_accounts,
             recipients=recipients,
             locale=locale,
             sections=sections,

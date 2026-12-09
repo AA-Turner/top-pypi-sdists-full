@@ -184,8 +184,13 @@ class RequestHeadersMixin:
                         "`cd x && probe ...`): the daemon writes to Probe only that way, with its checks."
                     )
                 raise errors.AuthError(
-                    f"no API token configured ({session_marker.SIGN_IN_HINT}, or set "
-                    "PROBE_SERVICE_TOKEN)"
+                    "no API token configured: no Probe login here and no PROBE_TOKEN or PROBE_SERVICE_TOKEN "
+                    f"in the environment. On your machine, {session_marker.SIGN_IN_HINT}. A job on another "
+                    "machine (a cluster, a pod, a queue) needs PROBE_TOKEN passed into its environment: the "
+                    "run's own token from `probe exec --token-ttl` or `probe run token <run>` (it joins that "
+                    "run), or, for a job that opens runs of its own, an SDK key from `probe token create "
+                    "--name <job> --project <slug> --ttl <job length + margin>`. PROBE_SERVICE_TOKEN (a team "
+                    "API key) only reads"
                 )
             headers["Authorization"] = f"Bearer {bearer}"
         return headers

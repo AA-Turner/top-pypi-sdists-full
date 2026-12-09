@@ -1,6 +1,7 @@
 """fixtures and collection hooks shared by the test modules"""
 
 import typing
+import zlib
 
 import numpy as np
 import numpy.typing as npt
@@ -11,6 +12,7 @@ from numpy_groupies.tests.helpers import (
     SWEEP_SIZES,
     _BackendProxy,
     impl_name,
+    is_numba,
     is_purepy,
     is_supported,
 )
@@ -63,20 +65,44 @@ def skip_purepy(impl):
         pytest.skip("the pure python backend knows no datetime64 or timedelta64 values")
 
 
-@pytest.fixture(scope="module")
-def rng(request):
-    """Module-wide seeded random number generator.
+def _seeded_generator(request, name: str) -> np.random.Generator:
+    """A generator seeded with ``--seed`` and the name of what asks for it.
 
-    Data is generated once per module, reproducible for the ``--seed``
-    and independent of the execution order of modules.
+    The name makes the draws of one test, or of one module, their own: they
+    do not depend on which tests ran before, and a test run alone draws what
+    it draws in the whole suite.
     """
-    return np.random.default_rng(request.config.getoption("--seed"))
+    return np.random.default_rng([request.config.getoption("--seed"), zlib.crc32(name.encode())])
+
+
+@pytest.fixture
+def rng(request):
+    """The random number generator of one test.
+
+    Seeded with ``--seed`` and the id of the test, so the data of a test is
+    reproducible and independent of the tests around it.
+    """
+    return _seeded_generator(request, request.node.nodeid)
+
+
+@pytest.fixture(scope="module")
+def rng_mod(request):
+    """The random number generator of a module, for the fixtures that are built
+    once per module.
+
+    Seeded with ``--seed`` and the name of the module.  The fixtures built
+    from it are shared by the tests of the module: they hand out write
+    protected arrays (``helpers.write_protect``), so a test that writes into
+    one fails at that place.  There is no generator of the session - what is
+    shared by the whole suite is drawn in its fixture (see ``block``).
+    """
+    return _seeded_generator(request, request.module.__name__)
 
 
 @pytest.fixture(scope="session")
 def block(request):
     """A small block of values, the awkward groups included - the comparisons
-    against the group loop of :mod:`.reference` need cases, not statistics.
+    against the group loop of :mod:`numpy_groupies.reference` need cases, not statistics.
 
     Twelve groups of uneven length carry them; labels 12 and 13 name no value
     at all.  Groups 0 to 3 are the nan cases: nothing but nans, a single clean
@@ -205,6 +231,7 @@ def scaled_block(block, n_values):
     )
 
 
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config, items):
     """Deselect the combos that cannot run at all.
 
@@ -216,7 +243,14 @@ def pytest_collection_modifyitems(config, items):
     data in a python loop and has no threads anyway, so the big size would
     measure the very same path twice.  Tests that ask for the same function
     are put into one group, so the workers of a parallel run share the compiled
-    kernel of that function (see :func:`_group_of`).
+    kernel of that function (see :func:`_group_of`).  The big sweep size of
+    the numba backend is marked ``mt``: it is the data of the parallel path,
+    which the ci runs as a job of its own (``-m mt`` against ``-m "not mt"``).
+
+    The hook runs first: the worker of xdist reads the groups in a hook of the
+    same name, and this conftest is registered before that worker whenever a
+    path is given on the command line - without the order named here the
+    groups would be set after they were read, and silently be none at all.
     """
     removed, kept = [], []
     for item in items:
@@ -233,6 +267,8 @@ def pytest_collection_modifyitems(config, items):
         ):
             removed.append(item)
             continue
+        if "impl" in params and is_numba(params["impl"]) and params.get("n_values", 0) > SWEEP_SIZES["small"]:
+            item.add_marker(pytest.mark.mt)
         group = _group_of(item, params)
         if group is not None:
             item.add_marker(pytest.mark.xdist_group(name=group))
@@ -254,7 +290,9 @@ def _group_of(item, params):
     once in the whole suite and not once per worker.  A test that asks for
     no function at all is grouped by its module.
     """
-    module = item.module.__name__.rsplit(".", 1)[-1]
+    # the module by its path below the suite: two packages of it may each
+    # hold a module of one name
+    module = item.module.__name__.removeprefix(__package__ + ".")
     for name in _FUNCTION_PARAMS:
         value = params.get(name)
         if isinstance(value, str):

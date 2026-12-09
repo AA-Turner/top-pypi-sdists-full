@@ -1,5 +1,5 @@
-"""HeldCredentials: in-code keys a training process handed over (`credentials.hold`, plan D21), in this
-service's memory only, for the drains of their credential queues (`<outbox>/credential-v1/<fp>/`)."""
+"""HeldCredentials: in-code keys a training process handed over (`credentials.hold`, plan D21), in this service's
+memory, for the drains of their credential queues (`<outbox>/credential-v1/<fp>/`); the queue keeps its own (D6.2)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,10 @@ CREDENTIAL_NAMESPACE = "credential-v1"
 
 class HeldCredentials:
     """fingerprint -> the environment that sends with it (`PROBE_TOKEN`, `PROBE_INGEST_TOKEN`,
-    `PROBE_BASE_URL`). Never written anywhere; gone with the service."""
+    `PROBE_BASE_URL`). Never written anywhere by the service; gone with it. The one copy on disk is
+    the writer's: a credential queue keeps the key it was written under in a 0600 file in its own
+    folder until it is empty (`outbox/kept_key`, plan D6.2, which replaces D21's "never on disk"
+    for that one case), so a drainer this service cannot hand the key still sends it."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()

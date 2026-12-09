@@ -15,6 +15,7 @@ for _piece in (
     "probe.sdk.delivery.offline.client",
     "probe.sdk.delivery.offline.offline",
     "probe.sdk.delivery.offline.deferred",
+    "probe.sdk.delivery.offline.worker_token",
 ):
     importlib.import_module(_piece)
 del _piece
@@ -38,6 +39,7 @@ _HOMES = {
     "read_manifest": "probe.sdk.delivery.offline.queue",
     "read_mapping": "probe.sdk.delivery.offline.queue",
     "_write_mapping": "probe.sdk.delivery.offline.queue",
+    "update_mapping": "probe.sdk.delivery.offline.queue",
     "search_places": "probe.sdk.delivery.offline.queue",
     "find_offline_dirs": "probe.sdk.delivery.offline.queue",
     "describe": "probe.sdk.delivery.offline.queue",
@@ -89,8 +91,11 @@ _HOMES = {
     "DeferredRun": "probe.sdk.delivery.offline.deferred",
     "get_deferred_root": "probe.sdk.delivery.offline.deferred",
     "open_deferred_run": "probe.sdk.delivery.offline.deferred",
-    "refuse_deferred_create": "probe.sdk.delivery.offline.deferred",
     "attach_deferred_run": "probe.sdk.delivery.offline.deferred",
+    # probe.sdk.delivery.offline.worker_token
+    "start_token_publish": "probe.sdk.delivery.offline.worker_token",
+    "start_token_wait": "probe.sdk.delivery.offline.worker_token",
+    "take_run_token": "probe.sdk.delivery.offline.worker_token",
     # imported by the old module: the same objects, read through a piece that imports them
     "hashlib": "probe.sdk.delivery.ops.op_handlers.create_run",
     "json": "probe.sdk.delivery.offline.queue",

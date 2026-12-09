@@ -81,6 +81,107 @@ UpdateInvoiceProcessorType = Union[
 r"""The billing processor that owns this invoice."""
 
 
+class UpdateInvoiceEntityFeatureTypedDict(TypedDict):
+    feature_id: str
+    r"""The source feature whose usage drew these credits"""
+    usage: float
+    r"""Units of the source feature that were used"""
+    credits: float
+    r"""Credits that usage cost"""
+    amount: NotRequired[float]
+    r"""This feature's share of the amount, pro rata by credits. Exact when the credit price is flat."""
+
+
+class UpdateInvoiceEntityFeature(BaseModel):
+    feature_id: str
+    r"""The source feature whose usage drew these credits"""
+
+    usage: float
+    r"""Units of the source feature that were used"""
+
+    credits: float
+    r"""Credits that usage cost"""
+
+    amount: Optional[float] = None
+    r"""This feature's share of the amount, pro rata by credits. Exact when the credit price is flat."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["amount"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class UpdateInvoiceEntityGroupTypedDict(TypedDict):
+    value: Nullable[str]
+    r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
+    quantity: float
+    r"""Quantity attributed to this value"""
+    amount: float
+    r"""Amount attributed to this value, pre-discount and pre-tax"""
+    stripe_line_id: Nullable[str]
+    r"""The Stripe invoice line this value was billed on. Values share a line when Stripe's line limit merged them. Null when the value's amount is 0."""
+    credits_applied: NotRequired[float]
+    r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
+    features: NotRequired[List[UpdateInvoiceEntityFeatureTypedDict]]
+    r"""The source features behind this value's credits. Only present on unit credit lines."""
+
+
+class UpdateInvoiceEntityGroup(BaseModel):
+    value: Nullable[str]
+    r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
+
+    quantity: float
+    r"""Quantity attributed to this value"""
+
+    amount: float
+    r"""Amount attributed to this value, pre-discount and pre-tax"""
+
+    stripe_line_id: Nullable[str]
+    r"""The Stripe invoice line this value was billed on. Values share a line when Stripe's line limit merged them. Null when the value's amount is 0."""
+
+    credits_applied: Optional[float] = None
+    r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
+
+    features: Optional[List[UpdateInvoiceEntityFeature]] = None
+    r"""The source features behind this value's credits. Only present on unit credit lines."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["credits_applied", "features"])
+        nullable_fields = set(["value", "stripe_line_id"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
 class UpdateInvoiceEntityTypedDict(TypedDict):
     entity_id: str
     r"""The entity this share of the line item is attributed to"""
@@ -88,6 +189,12 @@ class UpdateInvoiceEntityTypedDict(TypedDict):
     r"""Quantity charged to this entity. Null on fixed-price lines."""
     amount: float
     r"""Amount attributed to this entity, pre-discount and pre-tax"""
+    credits_applied: NotRequired[float]
+    r"""The part of this entity's amount paid from a monetary credit balance"""
+    groups: NotRequired[List[UpdateInvoiceEntityGroupTypedDict]]
+    r"""How this entity's share splits by the line's `group_by` property. Sums to the entity's quantity and amount."""
+    stripe_line_id: NotRequired[Nullable[str]]
+    r"""The Stripe invoice line this entity's share was billed on, when the line is split by entity only"""
 
 
 class UpdateInvoiceEntity(BaseModel):
@@ -100,8 +207,78 @@ class UpdateInvoiceEntity(BaseModel):
     amount: float
     r"""Amount attributed to this entity, pre-discount and pre-tax"""
 
+    credits_applied: Optional[float] = None
+    r"""The part of this entity's amount paid from a monetary credit balance"""
+
+    groups: Optional[List[UpdateInvoiceEntityGroup]] = None
+    r"""How this entity's share splits by the line's `group_by` property. Sums to the entity's quantity and amount."""
+
+    stripe_line_id: OptionalNullable[str] = UNSET
+    r"""The Stripe invoice line this entity's share was billed on, when the line is split by entity only"""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["credits_applied", "groups", "stripe_line_id"])
+        nullable_fields = set(["quantity", "stripe_line_id"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+UpdateInvoiceType = Union[
+    Literal[
+        "usage",
+        "credits_applied",
+    ],
+    UnrecognizedStr,
+]
+r"""What the line is: `usage` for a usage charge, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+
+
+class UpdateInvoiceGroupFeatureTypedDict(TypedDict):
+    feature_id: str
+    r"""The source feature whose usage drew these credits"""
+    usage: float
+    r"""Units of the source feature that were used"""
+    credits: float
+    r"""Credits that usage cost"""
+    amount: NotRequired[float]
+    r"""This feature's share of the amount, pro rata by credits. Exact when the credit price is flat."""
+
+
+class UpdateInvoiceGroupFeature(BaseModel):
+    feature_id: str
+    r"""The source feature whose usage drew these credits"""
+
+    usage: float
+    r"""Units of the source feature that were used"""
+
+    credits: float
+    r"""Credits that usage cost"""
+
+    amount: Optional[float] = None
+    r"""This feature's share of the amount, pro rata by credits. Exact when the credit price is flat."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["amount"])
         serialized = handler(self)
         m = {}
 
@@ -110,7 +287,109 @@ class UpdateInvoiceEntity(BaseModel):
             val = serialized.get(k, serialized.get(n))
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class UpdateInvoiceGroupTypedDict(TypedDict):
+    value: Nullable[str]
+    r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
+    quantity: float
+    r"""Quantity attributed to this value"""
+    amount: float
+    r"""Amount attributed to this value, pre-discount and pre-tax"""
+    stripe_line_id: Nullable[str]
+    r"""The Stripe invoice line this value was billed on. Values share a line when Stripe's line limit merged them. Null when the value's amount is 0."""
+    credits_applied: NotRequired[float]
+    r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
+    features: NotRequired[List[UpdateInvoiceGroupFeatureTypedDict]]
+    r"""The source features behind this value's credits. Only present on unit credit lines."""
+
+
+class UpdateInvoiceGroup(BaseModel):
+    value: Nullable[str]
+    r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
+
+    quantity: float
+    r"""Quantity attributed to this value"""
+
+    amount: float
+    r"""Amount attributed to this value, pre-discount and pre-tax"""
+
+    stripe_line_id: Nullable[str]
+    r"""The Stripe invoice line this value was billed on. Values share a line when Stripe's line limit merged them. Null when the value's amount is 0."""
+
+    credits_applied: Optional[float] = None
+    r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
+
+    features: Optional[List[UpdateInvoiceGroupFeature]] = None
+    r"""The source features behind this value's credits. Only present on unit credit lines."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["credits_applied", "features"])
+        nullable_fields = set(["value", "stripe_line_id"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+class UpdateInvoiceFeatureTypedDict(TypedDict):
+    feature_id: str
+    r"""The source feature whose usage drew these credits"""
+    usage: float
+    r"""Units of the source feature that were used"""
+    credits: float
+    r"""Credits that usage cost"""
+    amount: NotRequired[float]
+    r"""This feature's share of the amount, pro rata by credits. Exact when the credit price is flat."""
+
+
+class UpdateInvoiceFeature(BaseModel):
+    feature_id: str
+    r"""The source feature whose usage drew these credits"""
+
+    usage: float
+    r"""Units of the source feature that were used"""
+
+    credits: float
+    r"""Credits that usage cost"""
+
+    amount: Optional[float] = None
+    r"""This feature's share of the amount, pro rata by credits. Exact when the credit price is flat."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["amount"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
 
         return m
 
@@ -136,6 +415,28 @@ class UpdateInvoiceItemTypedDict(TypedDict):
     r"""Amount charged on this line, pre-discount and pre-tax. Negative for credits."""
     entities: List[UpdateInvoiceEntityTypedDict]
     r"""How this line splits by entity. Empty for customer-level lines. Only populated for invoices finalized after entity attribution shipped."""
+    type: NotRequired[UpdateInvoiceType]
+    r"""What the line is: `usage` for a usage charge, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+    unit_price: NotRequired[Nullable[float]]
+    r"""Price per unit on a usage line billed at one rate. Null when the price is tiered."""
+    credit_system_id: NotRequired[str]
+    r"""The credit system this line's usage draws on, or whose balance a `credits_applied` line draws down"""
+    group_by: NotRequired[Nullable[str]]
+    r"""The event property this line's usage is grouped by, from the price's `group_by` setting"""
+    groups: NotRequired[List[UpdateInvoiceGroupTypedDict]]
+    r"""How a customer-level line splits by its `group_by` property. Lines with entities carry their groups on each entity instead."""
+    features: NotRequired[List[UpdateInvoiceFeatureTypedDict]]
+    r"""The source features behind a unit credit line: usage, credits and amount per feature"""
+    credits_applied: NotRequired[float]
+    r"""The part of a usage line's amount paid from a monetary credit balance"""
+    balance_id: NotRequired[str]
+    r"""On a `credits_applied` line: the balance that was drawn down"""
+    remaining: NotRequired[float]
+    r"""On a `credits_applied` line: what is left of the balance, in the invoice's currency"""
+    applies_to: NotRequired[List[str]]
+    r"""On a `credits_applied` line: the ids of the usage lines the balance paid towards"""
+    stripe_line_id: NotRequired[Nullable[str]]
+    r"""The Stripe invoice line behind this line, when it maps to exactly one. Split lines carry a `stripe_line_id` per group instead."""
 
 
 class UpdateInvoiceItem(BaseModel):
@@ -169,17 +470,87 @@ class UpdateInvoiceItem(BaseModel):
     entities: List[UpdateInvoiceEntity]
     r"""How this line splits by entity. Empty for customer-level lines. Only populated for invoices finalized after entity attribution shipped."""
 
+    type: Optional[UpdateInvoiceType] = None
+    r"""What the line is: `usage` for a usage charge, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
+
+    unit_price: OptionalNullable[float] = UNSET
+    r"""Price per unit on a usage line billed at one rate. Null when the price is tiered."""
+
+    credit_system_id: Optional[str] = None
+    r"""The credit system this line's usage draws on, or whose balance a `credits_applied` line draws down"""
+
+    group_by: OptionalNullable[str] = UNSET
+    r"""The event property this line's usage is grouped by, from the price's `group_by` setting"""
+
+    groups: Optional[List[UpdateInvoiceGroup]] = None
+    r"""How a customer-level line splits by its `group_by` property. Lines with entities carry their groups on each entity instead."""
+
+    features: Optional[List[UpdateInvoiceFeature]] = None
+    r"""The source features behind a unit credit line: usage, credits and amount per feature"""
+
+    credits_applied: Optional[float] = None
+    r"""The part of a usage line's amount paid from a monetary credit balance"""
+
+    balance_id: Optional[str] = None
+    r"""On a `credits_applied` line: the balance that was drawn down"""
+
+    remaining: Optional[float] = None
+    r"""On a `credits_applied` line: what is left of the balance, in the invoice's currency"""
+
+    applies_to: Optional[List[str]] = None
+    r"""On a `credits_applied` line: the ids of the usage lines the balance paid towards"""
+
+    stripe_line_id: OptionalNullable[str] = UNSET
+    r"""The Stripe invoice line behind this line, when it maps to exactly one. Split lines carry a `stripe_line_id` per group instead."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(
+            [
+                "type",
+                "unit_price",
+                "credit_system_id",
+                "group_by",
+                "groups",
+                "features",
+                "credits_applied",
+                "balance_id",
+                "remaining",
+                "applies_to",
+                "stripe_line_id",
+            ]
+        )
+        nullable_fields = set(
+            [
+                "period_start",
+                "period_end",
+                "plan_id",
+                "feature_id",
+                "feature_name",
+                "quantity",
+                "unit_price",
+                "group_by",
+                "stripe_line_id",
+            ]
+        )
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 

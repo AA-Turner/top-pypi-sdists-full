@@ -116,15 +116,17 @@ class UploadsMixin:
         outbox sends it in the background, in a lane of its own; or the
         server's answer after a synchronous upload (``sync=True``, ``strict`` --
         which a fail-closed client (``fail_open=False``) is by default -- or a
-        client with no queue), which blocks for the whole transfer.
+        client with no queue), which blocks for the whole transfer. A deferred
+        run's file is queued (None) even then: its run has no id to send to yet,
+        so ``sync`` and ``strict`` get no row back (#6897 R4).
 
-        An offline run (plan 2.12) keeps the pointer: its queue never touches
-        the network until `probe sync`, and D12's over-64-MiB rule holds. So
-        does a client under ``PROBE_ARTIFACT_OPAQUE_POLICY=block``.
+        An offline run (plan 2.12) keeps the pointer: its client answers no for
+        the feature, as `probe sync` sends no parts, and D12's over-64-MiB rule
+        holds. A deferred run's (T9.8) answers yes: its queue is the outbox, whose
+        drain asks the server before the first part, as A3 does. A client under
+        ``PROBE_ARTIFACT_OPAQUE_POLICY=block`` keeps the pointer too.
         """
         client = self._client
-        if getattr(client, "_drains_by_hand", False):
-            return _NOT_QUEUED
         from ... import secret_gate as _gate
 
         if not _gate.policy().allow_opaque:
@@ -152,13 +154,15 @@ class UploadsMixin:
             return _NOT_QUEUED
         fields = self._get_multipart_fields(
             name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index, meta=meta)
-        queue = (
+        # A deferred run's own transport sends nothing, so its file always queues, `sync=True` or strict: sending
+        # now could only fail, with an offline run's message (#6897 R4).
+        deferred = getattr(client, "deferred_drainer", None) is not None
+        queue = os.path.isfile(path) and (deferred or (
             sync is not True
             and not strict
             and getattr(client, "async_writes", False)
             and (sync is not None or _env_async_uploads(default=True))
-            and os.path.isfile(path)
-        )
+        ))
         if queue:
             return self._queue_multipart(path, fields=fields, refused=refused)
         try:
@@ -192,8 +196,13 @@ class UploadsMixin:
             return refused(f"Artifact upload refused: {refusal}")
         except OSError as exc:
             return refused(f"Artifact upload refused: it could not be staged ({exc.strerror})")
+        producer_id = getattr(journal, "_producer_id", None)
+        if producer_id:
+            op["queued_by"] = producer_id  # whose it is: a tokenless Ray worker's note counts its own (E9)
+        watch = getattr(journal, "append_watch", None)
         try:
-            _multipart.enqueue(journal, op)
+            with watch(op) if watch is not None else contextlib.nullcontext():
+                _multipart.enqueue(journal, op)
         except Exception as exc:  # noqa: BLE001 -- a full outbox is not the loop's problem
             _multipart.release_staged(op["multipart"])
             return refused(f"Artifact upload refused: the outbox could not take it ({exc})")

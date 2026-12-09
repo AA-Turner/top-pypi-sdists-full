@@ -1,6 +1,7 @@
 """Materialize Core Action directives into recoverable Runtime work."""
 
 import http
+from typing import Literal
 
 from pydantic import JsonValue
 
@@ -31,13 +32,20 @@ from ..state import (
 )
 from .models import ActionExecutionResult
 
+# How `build_pending_action` plans remote completion history for LLM calls:
+# - "off": do not plan remote history; send the full message list inline.
+# - "active": match the stored head by Core revision on incremental appends.
+# - "reconcile": verify a restored pre-CAN head by prefix digest on the first
+#   post-restore replace before returning to normal revision matching.
+type HistoryPlanningMode = Literal["off", "active", "reconcile"]
+
 
 def build_pending_actions(
     state: RuntimeSessionState,
     transition: core_protocol.SessionTransition,
     *,
     time_unix_ms: int,
-    plan_history: bool = False,
+    history_planning: HistoryPlanningMode = "off",
 ) -> list[PendingAction]:
     """Apply Core keep, dispatch, and refresh directives to pending work."""
 
@@ -62,7 +70,7 @@ def build_pending_actions(
                     state,
                     directive.action,
                     time_unix_ms=time_unix_ms,
-                    plan_history=plan_history,
+                    history_planning=history_planning,
                 )
             )
             continue
@@ -75,7 +83,7 @@ def build_pending_action(
     action: core_protocol.Action,
     *,
     time_unix_ms: int,
-    plan_history: bool = False,
+    history_planning: HistoryPlanningMode = "off",
 ) -> PendingAction:
     """Copy all data needed to execute one Core Action into Runtime state."""
 
@@ -125,8 +133,9 @@ def build_pending_action(
             connectors=connectors,
             sequence_key=f"harness/{state.session_id}/{action.action_id}",
             append=request.purpose == "agent",
+            reconcile_head=history_planning == "reconcile",
         )
-        if plan_history
+        if history_planning != "off"
         else None
     )
     return PendingLLMAction(
@@ -372,6 +381,7 @@ def budget_stop_to_action_result(
 
 
 __all__ = [
+    "HistoryPlanningMode",
     "budget_stop_to_action_result",
     "build_pending_action",
     "build_pending_actions",

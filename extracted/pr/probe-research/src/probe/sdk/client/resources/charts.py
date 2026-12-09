@@ -105,10 +105,12 @@ class ChartsMixin:
         x_axis: str | None = None,
         smoothing: str | None = None,
         is_log_y: bool | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """Save how metric ``key`` draws in ``scope``: ``x_axis`` (``step``, ``wall_clock``,
         ``relative`` or a metric ``[kind:]key``), ``smoothing`` (``ema:0.6``, ``sma:10``, ``none``) and
-        ``is_log_y``. Use ``title`` to name the chart. Omitted fields keep their values. A run title-only save returns the key and title."""
+        ``is_log_y``. Use ``title`` to name the chart. Omitted fields keep their values. A run title-only save returns the key and title.
+        ``can_queue``: a save Probe does not answer is queued (`Client.write`) and None returned (outbox T9.14)."""
         patch: dict[str, Any] = {}
         anchor = None
         if title is not None:
@@ -121,9 +123,8 @@ class ChartsMixin:
                 else:
                     anchor = self._resolve_chart_anchor(scope)
                 if run_id := anchor.get("run_id"):
-                    return self.transport.put(
-                        path_for(WriteOp.CHART_TITLE, quote(run_id, safe="")), {"metric_key": key, "title": title}
-                    )
+                    return self._put_chart(path_for(WriteOp.CHART_TITLE, quote(run_id, safe="")),
+                                           {"metric_key": key, "title": title}, can_queue=can_queue)
         self._require_chart_layouts()
         if x_axis is not None:
             patch["x_axis"] = parse_x_axis(x_axis, kind=kind)
@@ -134,7 +135,8 @@ class ChartsMixin:
         if not patch:
             raise errors.ValidationError("nothing to set: give a title, x axis, smoothing or log scale")
         return self._save_chart_settings(
-            anchor or self._resolve_chart_anchor(scope), key, patch, should_drop_amounts=bool(smoothing)
+            anchor or self._resolve_chart_anchor(scope), key, patch, should_drop_amounts=bool(smoothing),
+            can_queue=can_queue,
         )
 
     def create_chart(self, scope: str, key: str, *, x_axis: str, kind: str = "model") -> dict | None:
@@ -158,10 +160,11 @@ class ChartsMixin:
         order: Sequence[str] | None = None,
         hide: Sequence[str] | None = None,
         kind: str = "model",
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """Save the page's key metrics (``[kind:]key`` each, at most 12), section ``order`` and
         ``hide`` (sections to hide). Fields left None stay. Needs the team flag ``chart_layouts``:
-        without it the server answers 403 ``chart_layouts_off``."""
+        without it the server answers 403 ``chart_layouts_off``. ``can_queue``: as :meth:`set_chart`'s."""
         self._require_chart_layouts()
         patch: dict[str, Any] = {}
         if key_metrics is not None:
@@ -174,7 +177,7 @@ class ChartsMixin:
             patch["hidden_sections"] = list(dict.fromkeys(hide))
         if not patch:
             raise errors.ValidationError("nothing to set: give --key-metrics, --order or --hide")
-        return self._save_chart_settings(self._resolve_chart_anchor(scope), PAGE_ROW_KEY, patch)
+        return self._save_chart_settings(self._resolve_chart_anchor(scope), PAGE_ROW_KEY, patch, can_queue=can_queue)
 
     def _require_chart_layouts(self) -> None:
         """Refuse before any read or write unless the team has the flag: agent chart writes are
@@ -197,8 +200,9 @@ class ChartsMixin:
         return next((row for row in rows if _is_own_row(row, anchor, key)), None)
 
     def _save_chart_settings(
-        self, anchor: dict[str, str], key: str, patch: dict[str, Any], *, should_drop_amounts: bool = False
-    ) -> dict:
+        self, anchor: dict[str, str], key: str, patch: dict[str, Any], *, should_drop_amounts: bool = False,
+        can_queue: bool = False,
+    ) -> dict | None:
         target = {**anchor, "metric_key": key}
         own = self._find_own_chart_row(anchor, key)
         settings = {k: v for k, v in ((own or {}).get("settings") or {}).items() if k != "_provenance"}
@@ -210,7 +214,16 @@ class ChartsMixin:
         body: dict[str, Any] = {**target, "settings": settings}
         if own and own.get("updated_at"):
             body["expected_updated_at"] = own["updated_at"]
-        return self.transport.put(CHART_SETTINGS_PATH, body)
+        return self._put_chart(CHART_SETTINGS_PATH, body, can_queue=can_queue)
+
+    def _put_chart(self, path: str, body: dict[str, Any], *, can_queue: bool) -> dict | None:
+        """The chart PUT; ``can_queue``: one Probe does not answer is queued and None returned (outbox T9.14)."""
+        if can_queue:
+            from ...delivery.sender.sender import as_command_writes
+
+            with as_command_writes():  # a command's own write: a 403 when sent is a dead letter, not a login
+                return self.write("PUT", path, body)
+        return self.transport.put(path, body)
 
 
 def _is_own_row(row: dict, anchor: dict[str, str], key: str) -> bool:
@@ -245,7 +258,7 @@ class ChartsResource(Resource):
 
     __slots__ = ()
 
-    def set(self, scope: str, key: str, **options: Any) -> dict:
+    def set(self, scope: str, key: str, **options: Any) -> dict | None:
         """`Client.set_chart`."""
         return self._client.set_chart(scope, key, **options)
 
@@ -253,6 +266,6 @@ class ChartsResource(Resource):
         """`Client.create_chart`."""
         return self._client.create_chart(scope, key, **options)
 
-    def set_layout(self, scope: str, **options: Any) -> dict:
+    def set_layout(self, scope: str, **options: Any) -> dict | None:
         """`Client.set_chart_layout`."""
         return self._client.set_chart_layout(scope, **options)

@@ -7,15 +7,15 @@ normal distribution.  The correction for the size of the group is the one
 pandas applies, so that the estimators are unbiased for a normal
 distribution.
 
-The tests compare against the group loop of :mod:`.reference`, which computes
+The tests compare against the group loop of :mod:`numpy_groupies.reference`, which computes
 the moments one group at a time.
 """
 
 import numpy as np
 import pytest
 
+from numpy_groupies.reference import aggregate_ref
 from numpy_groupies.tests.helpers import assert_matches_the_group_loop_values
-from numpy_groupies.tests.reference import aggregate_ref
 
 
 def _compare(impl, group_idx, a, func, size=None):
@@ -116,15 +116,19 @@ def test_absent_group_takes_fill_value(impl):
     assert np.isnan(got[3])
 
 
-def test_complex_values_are_refused(impl):
-    """The moments of a complex value are not defined - the backends say so."""
+@pytest.mark.parametrize("dtype", [np.complex128, np.complex64])
+def test_complex_values_are_refused(impl, dtype):
+    """The moments of a complex value are not defined - the backends say so,
+    of the narrow complex as well, which is no python complex."""
     group_idx = np.array([0, 0, 0, 0])
-    a = np.array([1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j])
+    a = np.array([1 + 1j, 2 + 2j, 3 + 4j, 4 + 8j], dtype=dtype)
     for func in ("skew", "kurt"):
         with pytest.raises(TypeError, match="complex"):
             impl.aggregate(group_idx, a, func=func)
 
 
+# the sample is big enough for the parallel path of the numba backend
+@pytest.mark.mt
 def test_kurtosis_is_excess_of_normal_distribution(impl, rng):
     """The kurtosis of a normal distribution is zero - the excess over three."""
     # the excess kurtosis of a normal sample is zero up to its own error,

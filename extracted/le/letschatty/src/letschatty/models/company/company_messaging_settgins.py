@@ -89,11 +89,21 @@ class MessagingSettings(BaseModel):
                     "machinery and not ownership."
     )
 
+    usar_signos_de_apertura: bool = Field(
+        default=False,
+        description="Si la empresa ELIGIÓ escribir con ¿ y ¡. Por defecto no (False): nada de lo que "
+                    "la empresa manda lleva ¿ ni ¡ (el WhatsApp argentino casi no los usa). Se borran "
+                    "siempre (al guardar textos de configuración y a la salida de la IA), aunque el "
+                    "modelo los escriba igual. Ver services/messages_helpers/estilo_de_mensajes.py. "
+                    "La polaridad es a propósito: el default que se persiste en cada guardado (False) "
+                    "es el mismo que significa «nunca eligió», así un False escrito sin querer no se "
+                    "confunde con una elección. Sólo lo prende una persona (PUT estilo-de-mensajes)."
+    )
     sin_signos_de_apertura: bool = Field(
         default=False,
-        description="Regla dura de estilo: nada de lo que la empresa manda lleva ¿ ni ¡. Se borran "
-                    "siempre (al guardar textos de configuración y a la salida de la IA), aunque el "
-                    "modelo los escriba igual. Ver services/messages_helpers/estilo_de_mensajes.py."
+        description="OBSOLETO (hasta 2026-12): el flag viejo, opt-in. Ya no lo lee nadie para decidir: "
+                    "manda `usar_signos_de_apertura`. Se sigue escribiendo como espejo (= not usar) "
+                    "cuando una persona elige, para los lectores viejos durante el deploy."
     )
     sin_rayas: bool = Field(
         default=False,
@@ -101,12 +111,17 @@ class MessagingSettings(BaseModel):
                     "Se reemplazan siempre por coma, guion común o se sacan, según dónde estén."
     )
 
+    @property
+    def quita_signos_de_apertura(self) -> bool:
+        """Si a lo que manda la empresa se le sacan ¿ ¡: siempre, salvo que haya elegido usarlos."""
+        return self.usar_signos_de_apertura is not True
+
     def limpiar_estilo(self, texto: Optional[str]):
         """Aplica el estilo de la empresa a un texto (ResultadoDeEstilo con lo que se sacó)."""
         from letschatty.services.messages_helpers.estilo_de_mensajes import limpiar_estilo
         return limpiar_estilo(
             texto,
-            sin_signos_de_apertura=self.sin_signos_de_apertura,
+            sin_signos_de_apertura=self.quita_signos_de_apertura,
             sin_rayas=self.sin_rayas,
         )
 

@@ -696,11 +696,12 @@ def walk_pick(store, task: dict = None) -> str:
 
 
 def _unset_gateway(store, pick: str) -> bool:
-    "A `connector:<id>` pick on a PICKED_ONLY card that no brain setting names now."
-    from . import agents
+    "A `connector:<id>` pick on a PICKED_ONLY card that no brain setting names now: a job's AI, or a level's in AI routing or its backup."
+    from . import agents, brainroute
     if not str(pick).startswith('connector:'): return False
     c = next((c for c in store.list_connectors() if f"connector:{c['ConnectorId']}" == pick), None)
-    return bool(c) and c['Type'] in agents.PICKED_ONLY and not any(str(store.get_setting(k) or '').strip() == pick for k in agents.BRAIN_SETTINGS)
+    if not c or c['Type'] not in agents.PICKED_ONLY: return False
+    return pick not in {str(store.get_setting(k) or '').strip() for k in agents.BRAIN_SETTINGS} | {p for v in brainroute._levels(store).values() for p in (v['pick'], *v['backups'])}
 
 
 def default_pick(store, task: dict = None, level: bool = True) -> str:
@@ -1207,7 +1208,7 @@ def approved(store, tid: int, press: str, what: str, actor: str = 'owner', revie
 AGENT_TOLD = 'The agent was told and goes on from there.'
 def failed(store, tid: int, review: int, actor: str = 'owner', also=()) -> str:
     """Hand task `tid`'s agent the press on `review` that failed: 'told', 'woke' or '' - said once, as `approved` marks it. `also`: the other
-    failed tabs of a set, held while a tab still waited (cardqueue.tabs_wait) - told in the same one wake."""
+    failed cards held while another card still waited (cardqueue.unheard_failures) - told in the same one wake."""
     from . import card
     r = store.get_review(int(review))
     if not r or not card.press_failed(r): return ''
@@ -3341,8 +3342,11 @@ class GeneralSession:
                 # saying the whole thing again would do it twice (clipool.MID_TURN) - that turn ends, and Continue picks it up. Nor any turn that did not
                 # finish on its road (clipool.Unfinished, as the exception says it: died or ended part-way, out of time): its conversation is kept
                 # ...and a card whose own conversation was turned down on the turn's first call (apiagent.Lost) is the same case
+                # ...nor a start the wall held (sandbox.WallError, NoWall): nothing was asked of its conversation, so it is kept for the retry -
+                # "could not resume" dropped the session of every task whose agent started while the wall was still going on (2026-12-08)
+                from .sandbox import WallError, NoWall
                 if (not (self.cli_sid or isinstance(e, apiagent.Lost)) or (cancel is not None and cancel.is_set()) or getattr(self, 'closing', False)
-                        or _unfinished(e)): raise
+                        or _unfinished(e) or _unfinished(e, (WallError, NoWall))): raise
                 logger.info(f"assistant could not resume {self.cli_sid or 'its conversation'} on task {self.task_id}; starting a new one ({str(e)[:160]})")
                 self.cli_sid, kept, self.card_msgs = '', self.card_msgs, []
                 # ...ITS CLI NO LONGER HAS IT (hub_agents.Gone, on either road): one plain line in the chat, as a coding pane says it
@@ -3713,16 +3717,14 @@ class GeneralSession:
         # Mining it again on New chat launched a hidden Claude process for an ordinary archive;
         # repeated New chats could overlap those minute-long closeout calls and make the next
         # visible answer contend with work the owner never asked to run.
+        # ...BEHIND, never inside whatever closed it: a hand-over to another AI waited 71 s on the gateway's memory call before the new AI was picked
         task = self.store.get_task(self.task_id)
         if was_alive and learn and not is_dock(task):
             from . import handbook as hub
-            transcript = conversation_text(self.store, self.task_id)
-            if transcript and hub.enabled(self.store):
-                try:
-                    brain = llm_mod.build_llm(self.store, pick=self.pick or None, model=self.chosen or None, job='memory')
-                    hub.learn_from_session(self.store, self.task_id, transcript, 'assistant', llm=brain)
-                except Exception as e:
-                    logger.debug(f'hub: assistant conversation {self.task_id} learned nothing - {e}')
+            if (transcript := conversation_text(self.store, self.task_id)) and hub.enabled(self.store):
+                brain = lambda *a, **k: llm_mod.build_llm(self.store, pick=self.pick or None, model=self.chosen or None, job='memory')(*a, **k)
+                threading.Thread(target=hub.learn_from_session, args=(self.store, self.task_id, transcript, 'assistant'), kwargs={'llm': brain},
+                                 daemon=True, name=f'learn-{self.task_id}').start()
         if was_alive and report and not is_dock(task): report_note(self.store, self.task_id)     # a failed turn files no result
         # ...and a reply held while it worked is settled, as a pty session's is (terminal.release_held): an earlier session's closed as
         # superseded, any other back for your yes - held for good otherwise
@@ -4038,7 +4040,9 @@ def _start_line(store, tid, t, text, files, actor, line_id, wid, kw):
         from . import waitroom
         out = waitroom.deliver(store, tid)
         # ...held where nothing will take it now (a full house, a stranger's task, no AI): kept and said, never "working" over nothing
-        if out.get('state') in waitroom.HELD and not out.get('delivered'):
+        # ...and a line kept for a box his own words fill (the owner's live task, 2026-12-08: a turn stood "starting" under his second line with
+        # nothing behind it). A line queued behind a turn at work, or a pane coming up, has its worker: its row and clock stay (test_line_road)
+        if out.get('state') in waitroom.HELD | {'owner_typing'} and not out.get('delivered'):
             answered(tid, every=True)
             from . import conversation
             conversation.unhear(store, tid, [line_id])        # ...nobody took it: it waits by the box again

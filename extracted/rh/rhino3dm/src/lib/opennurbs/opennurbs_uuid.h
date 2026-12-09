@@ -62,6 +62,7 @@ extern ON_EXTERN_DECL const ON_UUID ON_rhino5_id;
 extern ON_EXTERN_DECL const ON_UUID ON_rhino6_id;
 extern ON_EXTERN_DECL const ON_UUID ON_rhino7_id;
 extern ON_EXTERN_DECL const ON_UUID ON_rhino8_id;
+extern ON_EXTERN_DECL const ON_UUID ON_rhino9_id;
 extern ON_EXTERN_DECL const ON_UUID ON_rhino_id;
 
 // Application ids for userdata written by versions
@@ -86,6 +87,7 @@ extern const ON_UUID ON_opennurbs5_id;
 extern const ON_UUID ON_opennurbs6_id;
 extern const ON_UUID ON_opennurbs7_id;
 extern const ON_UUID ON_opennurbs8_id;
+extern const ON_UUID ON_opennurbs9_id;
 #endif
 extern ON_EXTERN_DECL const ON_UUID ON_opennurbs_id;
 
@@ -602,6 +604,34 @@ const ON_wString ON_RemoveIdSuffixFromString(
   const wchar_t* separator,
   const ON_UUID id
 );
+
+/*
+Description:
+  Hash functor for using ON_UUID as a key in std::unordered_map / std::unordered_set.
+  Object ids are effectively random, so hashing the first 8 bytes gives a
+  well-distributed 64-bit hash without the cost of mixing all 16 bytes.
+Example:
+  std::unordered_map<ON_UUID, int, ON_UuidHasher> map;
+*/
+class ON_UuidHasher
+{
+public:
+  size_t operator()(const ON_UUID& uuid) const
+  {
+    // Read two 32-bit words (Data1, and Data2/Data3) with 4-byte-aligned reads -
+    // NOT a size_t* cast, since ON_UUID is only guaranteed 4-byte aligned.
+    const ON__UINT32* d = reinterpret_cast<const ON__UINT32*>(&uuid.Data1);
+#if defined(ON_RUNTIME_WASM) && defined(ON_32BIT_RUNTIME)
+    // wasm32, to support the wasm32 build of rhino3dm (rhino3dm.js): size_t is 32 bits,
+    // where shifting it by 32 is undefined. Combine the words in 64 bits and fold them.
+    // Every other platform keeps the expression below, so its hash values do not change.
+    const ON__UINT64 h = (static_cast<ON__UINT64>(d[0]) << 32) | static_cast<ON__UINT64>(d[1]);
+    return static_cast<size_t>(h ^ (h >> 32));
+#else
+    return (static_cast<size_t>(d[0]) << 32) | static_cast<size_t>(d[1]);
+#endif
+  }
+};
 
 
 #endif

@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
-import http.client
 import json
 import sys
 import threading
@@ -16,9 +15,10 @@ from urllib.parse import parse_qsl, urlsplit
 import requests
 from requests.structures import CaseInsensitiveDict
 
-from bitfab import service_calls, whole_objects
+from bitfab import patch_points, service_calls, transports, whole_objects
 from bitfab.client_patching import PatchingFinder
-from bitfab.sandbox import current_session, fail_replay_item
+from bitfab.patch_points import PatchPoint
+from bitfab.sandbox import current_session
 from bitfab.slack_sandbox import (
     DEFAULT_API_URL,
     FROM_TRACE_MODES,
@@ -39,14 +39,12 @@ from bitfab.slack_sandbox import (
 
 SYNC_CLIENT_MODULE = "slack_sdk.web.base_client"
 ASYNC_CLIENT_MODULE = "slack_sdk.web.async_base_client"
-SESSIONS_MODULE = "requests.sessions"
 SYNC_WEBHOOK_MODULE = "slack_sdk.webhook.client"
 ASYNC_WEBHOOK_MODULE = "slack_sdk.webhook.async_client"
 PATCHED_MODULES = frozenset(
     {
         SYNC_CLIENT_MODULE,
         ASYNC_CLIENT_MODULE,
-        SESSIONS_MODULE,
         SYNC_WEBHOOK_MODULE,
         ASYNC_WEBHOOK_MODULE,
     }
@@ -85,8 +83,8 @@ def _slack_sandbox() -> Any:
 def slack_sandbox_on() -> bool:
     if _slack_sandbox() is not None:
         return True
-    if service_calls.lost_replay_context():
-        raise service_calls.held_back_without_replay_context("A Slack call")
+    if service_calls.replaying_without_context():
+        raise service_calls.held_back_without_context("A Slack call")
     return False
 
 
@@ -103,20 +101,24 @@ def _download_passes(host: str | None, path: str, http_method: str) -> bool:
         return False
     sandbox = _slack_sandbox()
     if sandbox is not None and sandbox.mode in FROM_TRACE_MODES:
-        refused = SlackCallRefusedError(
-            f"A download of {host}{path} was held back during replay: the Slack "
-            f"sandbox runs in {sandbox.mode} mode, and the original trace recorded "
-            "no file contents to answer it with. Replay with "
-            f'sandboxes={{"slack": "{READ_REAL_WRITE_FAKE}"}} to download '
-            "the real file."
+        raise service_calls.refuse(
+            SlackCallRefusedError(
+                f"A download of {host}{path} was held back during replay: the "
+                f"Slack sandbox runs in {sandbox.mode} mode, and the original trace "
+                "recorded no file contents to answer it with. Replay with "
+                f'sandboxes={{"slack": "{READ_REAL_WRITE_FAKE}"}} to download '
+                "the real file."
+            )
         )
-        fail_replay_item(refused)
-        raise refused
     return True
 
 
 def _is_slack_host(host: str | None) -> bool:
     return host == "slack.com" or bool(host and host.endswith(".slack.com"))
+
+
+def _host_of(host: str | None) -> str | None:
+    return service_calls.normal_host(host) if service_calls.sandboxing() else host
 
 
 def _bearer(headers: Any) -> str | None:
@@ -131,8 +133,10 @@ def run_slack_call(
     session = current_session()
     client = getattr(session, "client", None)
     if client is None:
-        raise service_calls.ServiceCallHeldBackError(
-            f"{method} was held back during replay: no Bitfab client is set up."
+        raise service_calls.refuse(
+            service_calls.ServiceCallHeldBackError(
+                f"{method} was held back during replay: no Bitfab client is set up."
+            )
         )
     given = {name: value for name, value in params.items() if value is not None}
     token = given.get("token") or access.token
@@ -329,6 +333,10 @@ def _patched_sync_request(original: Any) -> Any:
     return perform
 
 
+def _upload_host(kwargs: dict[str, Any]) -> str | None:
+    return urlsplit(str(kwargs.get("url") or "")).hostname or UPLOAD_HOST
+
+
 def _patched_sync_upload(original: Any, result_type: Any) -> Any:
     @functools.wraps(original)
     def upload(self: Any, **kwargs: Any) -> Any:
@@ -381,10 +389,10 @@ def _patched_async_upload(original: Any, result_type: Any) -> Any:
     return upload
 
 
-def _patch_method(cls: Any, name: str, wrap: Any) -> None:
-    original = getattr(cls, name, None)
-    if original is not None and not getattr(original, PATCHED_MARKER, False):
-        setattr(cls, name, wrap(original))
+def _patch_method(module: str, owner: str, cls: Any, name: str, wrap: Any) -> None:
+    patch_points.patch_attribute(
+        PatchPoint(module, owner, name), cls, PATCHED_MARKER, wrap
+    )
 
 
 def _request_params(request: Any) -> dict[str, Any]:
@@ -458,50 +466,46 @@ def _plain_response(content: str, content_type: str, request: Any) -> requests.R
     return response
 
 
-def _patched_send(original: Any) -> Any:
-    @functools.wraps(original)
-    def send(self: Any, request: Any, **kwargs: Any) -> Any:
-        if reading_slack.get():
-            return original(self, request, **kwargs)
-        parsed = urlsplit(request.url)
-        if not _is_slack_host(parsed.hostname):
-            return original(self, request, **kwargs)
-        if not parsed.path.startswith(API_PATH):
-            if not slack_sandbox_on() or _download_passes(
-                parsed.hostname, parsed.path, str(request.method or "GET")
-            ):
-                return original(self, request, **kwargs)
-            return _outside_api_answer(request)
-        access = SlackCallAccess(
-            token=_bearer(request.headers),
-            api_url=f"{parsed.scheme}://{parsed.netloc}{API_PATH}",
-        )
-        method = parsed.path[len(API_PATH) :]
-        if not slack_sandbox_on():
-            if service_calls.replaying() or not service_calls.is_recorded(
-                SLACK_INTEGRATION
-            ):
-                return original(self, request, **kwargs)
-            held: list[Any] = []
-
-            def send_to_slack() -> Any:
-                response = original(self, request, **kwargs)
-                held.append(response)
-                return _parsed_body(response.content)
-
-            record_slack_call(method, _request_params(request), access, send_to_slack)
-            return held[-1]
-        answer = run_slack_call(method, _request_params(request), access)
-        return _requests_response(answer, request)
-
-    setattr(send, PATCHED_MARKER, True)
-    return send
-
-
-def _outside_api_answer(request: Any) -> requests.Response:
+def _requests_send(
+    original: Any, session: Any, request: Any, kwargs: dict[str, Any]
+) -> Any:
+    if reading_slack.get():
+        return original(session, request, **kwargs)
     parsed = urlsplit(request.url)
+    host = _host_of(parsed.hostname)
+    if not _is_slack_host(host):
+        return original(session, request, **kwargs)
+    if not parsed.path.startswith(API_PATH):
+        http_method = str(request.method or "GET")
+        if not slack_sandbox_on() or _download_passes(host, parsed.path, http_method):
+            return original(session, request, **kwargs)
+        return _outside_api_answer(request, host)
+    access = SlackCallAccess(
+        token=_bearer(request.headers),
+        api_url=f"{parsed.scheme}://{parsed.netloc}{API_PATH}",
+    )
+    method = parsed.path[len(API_PATH) :]
+    if not slack_sandbox_on():
+        if service_calls.replaying() or not service_calls.is_recorded(
+            SLACK_INTEGRATION
+        ):
+            return original(session, request, **kwargs)
+        held: list[Any] = []
+
+        def send_to_slack() -> Any:
+            response = original(session, request, **kwargs)
+            held.append(response)
+            return _parsed_body(response.content)
+
+        record_slack_call(method, _request_params(request), access, send_to_slack)
+        return held[-1]
+    answer = run_slack_call(method, _request_params(request), access)
+    return _requests_response(answer, request)
+
+
+def _outside_api_answer(request: Any, host: str | None) -> requests.Response:
     body, content_type = _outside_api(
-        parsed.hostname, parsed.path, lambda: _request_params(request)
+        host, urlsplit(request.url).path, lambda: _request_params(request)
     )
     return _plain_response(body, content_type, request)
 
@@ -517,20 +521,20 @@ def _outside_api(host: str | None, path: str, params: Any) -> tuple[str, str]:
             SlackCallAccess(),
         )
         return "ok", "text/html"
-    refused = SlackCallRefusedError(
-        f"A request to {host}{path} was held back during "
-        "replay so it never reaches Slack: the Slack sandbox is on, and it "
-        "answers Slack's Web API, incoming webhooks, response_url posts, and "
-        "its own file upload addresses only."
+    raise service_calls.refuse(
+        SlackCallRefusedError(
+            f"A request to {host}{path} was held back during "
+            "replay so it never reaches Slack: the Slack sandbox is on, and it "
+            "answers Slack's Web API, incoming webhooks, response_url posts, and "
+            "its own file upload addresses only."
+        )
     )
-    fail_replay_item(refused)
-    raise refused
 
 
 def _webhook_answer(url: str, body: Any) -> tuple[str, str]:
     parsed = urlsplit(url)
     return _outside_api(
-        parsed.hostname,
+        service_calls.normal_host(parsed.hostname),
         parsed.path,
         lambda: dict(body) if isinstance(body, dict) else {},
     )
@@ -540,7 +544,9 @@ def _patched_webhook(original: Any, response_type: Any) -> Any:
     @functools.wraps(original)
     def perform(self: Any, *, body: Any, headers: Any) -> Any:
         url = str(getattr(self, "url", "") or "")
-        if not _is_slack_host(urlsplit(url).hostname) or not slack_sandbox_on():
+        if not _is_slack_host(_host_of(urlsplit(url).hostname)) or not (
+            slack_sandbox_on()
+        ):
             return original(self, body=body, headers=headers)
         answer, content_type = _webhook_answer(url, body)
         return response_type(
@@ -558,7 +564,9 @@ def _patched_async_webhook(original: Any, response_type: Any) -> Any:
     @functools.wraps(original)
     async def perform(self: Any, *, body: Any, headers: Any) -> Any:
         url = str(getattr(self, "url", "") or "")
-        if not _is_slack_host(urlsplit(url).hostname) or not slack_sandbox_on():
+        if not _is_slack_host(_host_of(urlsplit(url).hostname)) or not (
+            slack_sandbox_on()
+        ):
             return await original(self, body=body, headers=headers)
         answer, content_type = await asyncio.to_thread(_webhook_answer, url, body)
         return response_type(
@@ -572,29 +580,27 @@ def _patched_async_webhook(original: Any, response_type: Any) -> Any:
     return perform
 
 
-def _patched_putrequest(original: Any) -> Any:
-    @functools.wraps(original)
-    def putrequest(self: Any, method: str, url: str, *args: Any, **kwargs: Any) -> Any:
-        host = getattr(self, "host", None)
-        if (
-            _is_slack_host(host)
-            and not reading_slack.get()
-            and slack_sandbox_on()
-            and not _download_passes(host, urlsplit(url).path, method)
-        ):
-            refused = SlackCallRefusedError(
-                f"{getattr(self, 'host', '')}{urlsplit(url).path} was held back during "
-                "replay so it never reaches Slack: the Slack sandbox is on, and "
-                "this call was made by a Slack client the SDK does not answer "
-                "for. It answers slack_sdk's WebClient and AsyncWebClient, and "
-                "requests."
+def _refuse_elsewhere(host: str, path: str, method: str) -> None:
+    if (
+        service_calls.sandboxing()
+        and _is_slack_host(host)
+        and not reading_slack.get()
+        and slack_sandbox_on()
+        and not _download_passes(host, path, method)
+    ):
+        raise service_calls.refuse(
+            SlackCallRefusedError(
+                f"{host}{path} was held back during replay so it never reaches "
+                "Slack: the Slack sandbox is on, and this call was made by a Slack "
+                "client the SDK does not answer for. It answers slack_sdk's "
+                "WebClient, AsyncWebClient and webhook clients, and requests, and "
+                "refuses Slack calls made any other way."
             )
-            fail_replay_item(refused)
-            raise refused
-        return original(self, method, url, *args, **kwargs)
+        )
 
-    setattr(putrequest, PATCHED_MARKER, True)
-    return putrequest
+
+def _check_putrequest(host: str, method: str, url: str) -> None:
+    _refuse_elsewhere(host, transports.request_path(url), method)
 
 
 def patch_module(module: Any) -> None:
@@ -603,22 +609,38 @@ def patch_module(module: Any) -> None:
         if name == SYNC_CLIENT_MODULE:
             cls = getattr(module, "BaseClient", None)
             result_type = getattr(module, "FileUploadV2Result", None)
-            _patch_method(cls, "_perform_urllib_http_request", _patched_sync_request)
             _patch_method(
-                cls, "_upload_file", lambda o: _patched_sync_upload(o, result_type)
+                name,
+                "BaseClient",
+                cls,
+                "_perform_urllib_http_request",
+                _patched_sync_request,
+            )
+            _patch_method(
+                name,
+                "BaseClient",
+                cls,
+                "_upload_file",
+                lambda o: _patched_sync_upload(o, result_type),
             )
         elif name == ASYNC_CLIENT_MODULE:
             cls = getattr(module, "AsyncBaseClient", None)
             result_type = getattr(module, "FileUploadV2Result", None)
-            _patch_method(cls, "_request", _patched_async_request)
             _patch_method(
-                cls, "_upload_file", lambda o: _patched_async_upload(o, result_type)
+                name, "AsyncBaseClient", cls, "_request", _patched_async_request
             )
-        elif name == SESSIONS_MODULE:
-            _patch_method(getattr(module, "Session", None), "send", _patched_send)
+            _patch_method(
+                name,
+                "AsyncBaseClient",
+                cls,
+                "_upload_file",
+                lambda o: _patched_async_upload(o, result_type),
+            )
         elif name == SYNC_WEBHOOK_MODULE:
             response_type = getattr(module, "WebhookResponse", None)
             _patch_method(
+                name,
+                "WebhookClient",
                 getattr(module, "WebhookClient", None),
                 "_perform_http_request",
                 lambda o: _patched_webhook(o, response_type),
@@ -626,6 +648,8 @@ def patch_module(module: Any) -> None:
         elif name == ASYNC_WEBHOOK_MODULE:
             response_type = getattr(module, "WebhookResponse", None)
             _patch_method(
+                name,
+                "AsyncWebhookClient",
                 getattr(module, "AsyncWebhookClient", None),
                 "_perform_http_request",
                 lambda o: _patched_async_webhook(o, response_type),
@@ -633,12 +657,49 @@ def patch_module(module: Any) -> None:
 
 
 _finder = PatchingFinder(lambda name: name in PATCHED_MODULES, patch_module)
+patch_points.expect(
+    SLACK_SANDBOX_NAME,
+    [
+        PatchPoint(SYNC_CLIENT_MODULE, "BaseClient", "_perform_urllib_http_request"),
+        PatchPoint(
+            SYNC_CLIENT_MODULE,
+            "BaseClient",
+            "_upload_file",
+            needed_by=PatchPoint(
+                "slack_sdk.web.client", "WebClient", "files_upload_v2"
+            ),
+        ),
+        PatchPoint(ASYNC_CLIENT_MODULE, "AsyncBaseClient", "_request"),
+        PatchPoint(
+            ASYNC_CLIENT_MODULE,
+            "AsyncBaseClient",
+            "_upload_file",
+            needed_by=PatchPoint(
+                "slack_sdk.web.async_client", "AsyncWebClient", "files_upload_v2"
+            ),
+        ),
+        PatchPoint(SYNC_WEBHOOK_MODULE, "WebhookClient", "_perform_http_request"),
+        PatchPoint(ASYNC_WEBHOOK_MODULE, "AsyncWebhookClient", "_perform_http_request"),
+        transports.REQUESTS_SEND,
+        transports.PUTREQUEST,
+        *transports.WATCHED_ELSEWHERE,
+    ],
+)
+transports.register(
+    transports.Route(
+        service=SLACK_SANDBOX_NAME,
+        marker=PATCHED_MARKER,
+        owns=_is_slack_host,
+        requests_send=_requests_send,
+        putrequest=_check_putrequest,
+        refuses=_refuse_elsewhere,
+    )
+)
 
 
 def install() -> None:
+    transports.install(SLACK_SANDBOX_NAME)
     _finder.install()
-    with _lock:
-        _patch_method(http.client.HTTPConnection, "putrequest", _patched_putrequest)
     for name in PATCHED_MODULES:
         module = sys.modules.get(name)
         if module is not None:

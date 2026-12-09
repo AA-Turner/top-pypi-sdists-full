@@ -1,14 +1,13 @@
 import difflib
 from operator import itemgetter
 from pathlib import Path
-from typing import List, Set, Union
-from polylith_cli.polylith import output, workspace
-from polylith_cli.polylith.libs import grouping
-from polylith_cli.polylith.reporting import theme
 from rich import box, markup
 from rich.console import Console
 from rich.padding import Padding
 from rich.table import Table
+from polylith_cli.polylith import output, workspace
+from polylith_cli.polylith.libs import grouping
+from polylith_cli.polylith.reporting import theme
 
 def get_third_party_imports(root: Path, ns: str, project_data: dict) -> dict:
     bases = set(project_data.get('bases', []))
@@ -19,24 +18,24 @@ def get_third_party_imports(root: Path, ns: str, project_data: dict) -> dict:
     components_imports = grouping.get_third_party_imports(root, components_paths, project_data)
     return {'bases': bases_imports, 'components': components_imports}
 
-def flatten_imports(brick_imports: dict, brick: str) -> Set[str]:
+def flatten_imports(brick_imports: dict, brick: str) -> set[str]:
     return set().union(*brick_imports.get(brick, {}).values())
 
-def flatten_brick_imports(brick_imports: dict) -> Set[str]:
+def flatten_brick_imports(brick_imports: dict) -> set[str]:
     bases_imports = flatten_imports(brick_imports, 'bases')
     components_imports = flatten_imports(brick_imports, 'components')
     return set().union(bases_imports, components_imports)
 
-def filter_close_matches(unknown_imports: Set[str], dependencies: Set[str], cutoff: float) -> Set[str]:
+def filter_close_matches(unknown_imports: set[str], dependencies: set[str], cutoff: float) -> set[str]:
     unknowns = {str.lower(u) for u in unknown_imports}
     deps = {str.lower(d).replace('-', '_') for d in dependencies}
     return {u for u in unknowns if not difflib.get_close_matches(u, deps, cutoff=cutoff)}
 
-def get_unknowns(brick_imports: dict, deps: Set[str]) -> Set[str]:
+def get_unknowns(brick_imports: dict, deps: set[str]) -> set[str]:
     imports = flatten_brick_imports(brick_imports)
     return imports.difference(deps)
 
-def calculate_diff(brick_imports: dict, deps: Set[str], is_strict: bool=False) -> Set[str]:
+def calculate_diff(brick_imports: dict, deps: set[str], is_strict: bool=False) -> set[str]:
     unknown_imports = get_unknowns(brick_imports, deps)
     cutoff = 0.6 if not is_strict else 1
     return filter_close_matches(unknown_imports, deps, cutoff)
@@ -65,7 +64,7 @@ def print_libs_in_bricks(brick_imports: dict, options: dict) -> None:
     if save:
         output.save(table, options, 'libs')
 
-def print_missing_installed_libs(brick_imports: dict, third_party_libs: Set[str], project_name: str, is_strict: bool=False) -> bool:
+def print_missing_installed_libs(brick_imports: dict, third_party_libs: set[str], project_name: str, is_strict: bool=False) -> bool:
     diff = calculate_diff(brick_imports, third_party_libs, is_strict)
     if not diff:
         return True
@@ -75,7 +74,7 @@ def print_missing_installed_libs(brick_imports: dict, third_party_libs: Set[str]
     console.print(f':thinking_face: {missing}')
     return False
 
-def printable_version(version: Union[str, None], is_same_version: bool) -> str:
+def printable_version(version: str | None, is_same_version: bool) -> str:
     ver = version or '-'
     markup = 'data' if is_same_version else 'bold'
     return f'[{markup}]{ver}[/]'
@@ -83,7 +82,7 @@ def printable_version(version: Union[str, None], is_same_version: bool) -> str:
 def get_version(lib: str, project_data: dict) -> str:
     return project_data['deps']['items'].get(lib)
 
-def find_version(lib: str, project_data: dict) -> Union[str, None]:
+def find_version(lib: str, project_data: dict) -> str | None:
     return get_version(lib, project_data)
 
 def printable_header(header: str, short: bool) -> str:
@@ -97,7 +96,7 @@ def is_same_version(versions: list) -> bool:
     unique = {v for v in versions if v}
     return len(unique) == 1 if unique else True
 
-def libs_in_projects_table(development_data: dict, projects_data: List[dict], libraries: set, options: dict) -> Table:
+def libs_in_projects_table(development_data: dict, projects_data: list[dict], libraries: set, options: dict) -> Table:
     table = Table(box=box.SIMPLE_HEAD)
     short = options['short']
     projects = sorted(projects_data, key=lambda p: p['name'])
@@ -116,10 +115,10 @@ def libs_in_projects_table(development_data: dict, projects_data: List[dict], li
         table.add_row(*cols)
     return table
 
-def flattened_lib_names(projects_data: List[dict]) -> Set[str]:
+def flattened_lib_names(projects_data: list[dict]) -> set[str]:
     return {k for proj in projects_data for k, _v in proj['deps']['items'].items()}
 
-def print_libs_in_projects(development_data: dict, projects_data: List[dict], options: dict) -> None:
+def print_libs_in_projects(development_data: dict, projects_data: list[dict], options: dict) -> None:
     flattened = flattened_lib_names(projects_data)
     if not flattened:
         return
@@ -131,16 +130,16 @@ def print_libs_in_projects(development_data: dict, projects_data: List[dict], op
     if save:
         output.save(table, options, 'libs_in_projects')
 
-def has_different_version(lib: str, development_data: dict, projects_data: List[dict]) -> bool:
+def has_different_version(lib: str, development_data: dict, projects_data: list[dict]) -> bool:
     proj_versions = [get_version(lib, p) for p in projects_data]
     dev_version = get_version(lib, development_data)
     return not is_same_version(proj_versions + [dev_version])
 
-def libs_with_different_versions(development_data: dict, projects_data: List[dict]) -> Set[str]:
+def libs_with_different_versions(development_data: dict, projects_data: list[dict]) -> set[str]:
     flattened = flattened_lib_names(projects_data)
     return {f for f in flattened if has_different_version(f, development_data, projects_data)}
 
-def print_libs_with_different_versions(libraries: Set[str], development_data: dict, projects_data: List[dict], options: dict) -> None:
+def print_libs_with_different_versions(libraries: set[str], development_data: dict, projects_data: list[dict], options: dict) -> None:
     if not libraries:
         return
     table = libs_in_projects_table(development_data, projects_data, libraries, options)

@@ -209,6 +209,12 @@ class QueuedSink:
                 options["_prepared"] = True
             if sent is not None:
                 options["sent"] = sent
+            from ..sender.sender import is_command_write
+
+            if is_command_write():
+                from ..ops.ops import COMMAND_WRITE_TAG
+
+                options["tag"] = COMMAND_WRITE_TAG  # a command's own write: its 403 is a dead letter, not a login
             if admitted:
                 options["admitted"] = True
             else:
@@ -223,10 +229,11 @@ class QueuedSink:
             # half-written: `write_text_atomic` unlinks its temp file, and the op file
             # either landed whole (it delivers) or not at all.
             raise
-        except errors.ForeignRunWrite as refused:
-            # Another run's write under this process's run token: lost for good, as the server's
-            # 404 would have dead-lettered it, so counted and said as a dead letter (A2).
-            client._record_refused_write({"method": method, "path": path, "run_ref": refused.target_run}, refused)
+        except (errors.ForeignRunWrite, errors.CreateRefused) as refused:
+            # Another run's write under this process's run token, or a slug whose create Probe refused (T9.13):
+            # lost for good, as the server's answer would have dead-lettered it, so counted and said as one (A2).
+            client._record_refused_write({"method": method, "path": path,
+                                          "run_ref": getattr(refused, "target_run", None)}, refused)
             return False
         except BaseException as enqueue_error:  # noqa: BLE001
             if (

@@ -1157,6 +1157,38 @@ def test_data_send_honours_retry_after_and_caps_it():
     assert waited == [retry.MAX_DELAY_SECONDS]
 
 
+# serve's answer when its ingest byte budget is full
+# (serve/internal/platform/ingestadmit, Budget.refuse): a retryable 503, never a
+# 429, so the exporter waits and re-sends rather than dropping the record.
+_INGEST_BUDGET_FULL = (
+    503,
+    {
+        "error": (
+            "the server is receiving more data than it can hold at once; send this again after retry_after seconds"
+        ),
+        "error_code": "temporarily_unavailable",
+        "retryable": True,
+        "retry_after": 2,
+        "request_id": "req_test",
+    },
+    {"Retry-After": "2"},
+)
+
+
+def test_data_send_retries_a_full_ingest_budget_without_dropping():
+    capture = ContractCapture([_INGEST_BUDGET_FULL, _INGEST_BUDGET_FULL, _OK_ANSWER])
+    exporter = _make_seq_exporter(capture)
+    waited = _stub_retry_wait(exporter)
+
+    exporter._flush_batch([_item("trace", _make_trace())])
+
+    assert len(capture.requests) == 3
+    assert waited == [2.0, 2.0]
+    assert exporter._dropped_count == 0
+    assert exporter._error_count == 0
+    assert exporter._exported_count > 0
+
+
 def test_data_send_reads_retry_after_from_the_body_when_headers_are_stripped():
     answer = (503, {"error": "insert failed", "retryable": True, "retry_after": 5}, {})
     capture = ContractCapture([answer, _OK_ANSWER])

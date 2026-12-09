@@ -436,6 +436,48 @@ class TestColsMergeIntegration:
 
         assert body_cells(gt) == ["1 (10)", "100", "2", "200", "NA (30)", "300"]
 
+    def test_pattern_latex(self):
+        """Test that special characters in the pattern are escaped in LaTeX output."""
+        from great_tables.gt import _get_column_of_values
+
+        df = pl.DataFrame({"a": [1, 3], "b": [2, None]})
+
+        gt = GT(df).cols_merge(columns=["a", "b"], pattern="{0}<< & {1}%>>")
+
+        assert _get_column_of_values(gt, "a", "latex") == ["1 \\& 2\\%", "3"]
+        assert _get_column_of_values(gt, "a", "html") == ["1 & 2%", "3"]
+
+    @pytest.mark.parametrize(
+        "pattern, latex, html",
+        [
+            # `<<` or `>>` without the other is text
+            (
+                "{0} >> {1}",
+                ["1 \\textgreater{}\\textgreater{} 2", "3 \\textgreater{}\\textgreater{} NA"],
+                ["1 >> 2", "3 >> NA"],
+            ),
+            (
+                "{0} << {1}",
+                ["1 \\textless{}\\textless{} 2", "3 \\textless{}\\textless{} NA"],
+                ["1 << 2", "3 << NA"],
+            ),
+            # The section starts at the last `<<`, so the first `<` of `<<<` is text
+            ("{0}<<<{1}>>", ["1\\textless{}2", "3\\textless{}"], ["1<2", "3<"]),
+            # Nested sections
+            ("{0}<< ({1}<< & {2}>>)>>", ["1 (2 \\& 5)", "3"], ["1 (2 & 5)", "3"]),
+        ],
+    )
+    def test_pattern_markers_latex(self, pattern: str, latex: list[str], html: list[str]):
+        """Test that only the `<<`/`>>` of conditional sections are kept as markers in LaTeX."""
+        from great_tables.gt import _get_column_of_values
+
+        df = pl.DataFrame({"a": [1, 3], "b": [2, None], "c": [5, 6]})
+
+        gt = GT(df).cols_merge(columns=["a", "b", "c"], pattern=pattern)
+
+        assert _get_column_of_values(gt, "a", "latex") == latex
+        assert _get_column_of_values(gt, "a", "html") == html
+
 
 # =============================================================================
 # Tests for cols_merge_uncert
@@ -496,6 +538,17 @@ class TestColsMergeUncert:
 
         assert "10.0 ~ 0.5" in html
         assert "20.0 ~ 1.0" in html
+
+    def test_custom_sep_latex(self):
+        """Test that special characters in a custom separator are escaped in LaTeX output."""
+        from great_tables.gt import _get_column_of_values
+
+        df = pl.DataFrame({"val": [10.0, 20.0], "uncert": [0.5, 1.0]})
+
+        gt = GT(df).cols_merge_uncert(col_val="val", col_uncert="uncert", sep=" & ")
+
+        assert _get_column_of_values(gt, "val", "latex") == ["10.0 \\& 0.5", "20.0 \\& 1.0"]
+        assert _get_column_of_values(gt, "val", "html") == ["10.0 & 0.5", "20.0 & 1.0"]
 
     def test_autohide_true(self):
         """Test that col_uncert is hidden by default."""
@@ -736,6 +789,17 @@ class TestColsMergeRange:
 
         assert "10 to 15" in html
         assert "20 to 25" in html
+
+    def test_custom_sep_latex(self):
+        """Test that special characters in a custom separator are escaped in LaTeX output."""
+        from great_tables.gt import _get_column_of_values
+
+        df = pl.DataFrame({"low": [10, 20], "high": [15, 25]})
+
+        gt = GT(df).cols_merge_range(col_begin="low", col_end="high", sep=" & ")
+
+        assert _get_column_of_values(gt, "low", "latex") == ["10 \\& 15", "20 \\& 25"]
+        assert _get_column_of_values(gt, "low", "html") == ["10 & 15", "20 & 25"]
 
     def test_sep_en_dash(self):
         """Test that '--' is converted to en dash."""

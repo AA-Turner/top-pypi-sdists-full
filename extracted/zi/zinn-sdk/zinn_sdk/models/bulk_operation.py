@@ -7,6 +7,7 @@ class BulkOperation(StrEnum):
     BLUEPRINT_APPLY = "blueprint_apply"
     CANONICAL_WWW = "canonical_www"
     CDN_PURGE = "cdn_purge"
+    CLEANER_SCHEDULE = "cleaner_schedule"
     CORE_UPDATE = "core_update"
     COUNTRY_LOCK = "country_lock"
     DELETE_FILE = "delete_file"

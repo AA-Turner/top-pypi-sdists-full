@@ -339,3 +339,10 @@ def test_method_is_independent_of_sign_of_x(x):
     assert_allclose(jacobi(left, x, method=-1)[0], 2 * x)
     assert np.isnan(jacobi(right, x, method=-1)[0])
     assert np.isnan(jacobi(left, x, method=1)[0])
+
+
+@pytest.mark.parametrize("a", [0.5, 1.0, 2.0, 12.0])
+def test_vector_output_accuracy(a):
+    x = np.array([0.0, 1.41453733, 2.82907465, 4.24361198, 5.6581493, 7.07268663])
+    y, _ = jacobi(lambda p: -np.expm1(-x / p), a)
+    assert_allclose(y, -np.exp(-x / a) * x / a**2, rtol=1e-9, atol=1e-15)

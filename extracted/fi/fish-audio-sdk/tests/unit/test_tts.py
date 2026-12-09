@@ -90,14 +90,14 @@ class TestTTSClient:
         assert call_args[1]["headers"]["model"] == "s3-pro"
 
     def test_model_type_names_the_free_tier(self):
-        """The Model type names s3-pro-free and keeps its earlier name."""
+        """The Model type names s3-pro-free and keeps s2.1-pro-free."""
         names = typing.get_args(Model)
         assert "s3-pro-free" in names
         assert "s2.1-pro-free" in names
 
     @pytest.mark.parametrize("model", ["s3-pro-free", "s2.1-pro-free"])
     def test_convert_with_free_model(self, tts_client, mock_client_wrapper, model):
-        """Test the free model (and its earlier name) is sent unchanged."""
+        """Test both free model names are sent unchanged."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
         mock_client_wrapper.request.return_value = mock_response
@@ -401,6 +401,7 @@ class TestTTSClient:
         call_args = mock_client_wrapper.request.call_args
         payload = ormsgpack.unpackb(call_args[1]["content"])
         assert payload["format"] == "opus"
+        assert payload["opus_bitrate"] == -1000
 
     def test_convert_with_latency_parameter(self, tts_client, mock_client_wrapper):
         """Test TTS with latency as direct parameter."""

@@ -14,8 +14,28 @@
 
 #include "doppler/wfm/wfm_compose.h" /* wfm_segment_t / wfm_source_t */
 
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
+
+/** The whole number m with `x = m * step`, or 0: the one rule for a rate
+ * that must be a whole multiple of another (an 802.11 fs of its bandwidth,
+ * an lte or nr fs of 15 kHz). m is `x / step` rounded, accepted within a
+ * relative 1e-9 of it (a rate typed as 30.72e6 is not 2048 * 15e3 to the
+ * last bit) and at least 1.
+ *
+ * @param x     The rate, Hz; not above 0 (or a NaN) is never a multiple.
+ * @param step  The unit, Hz, above 0.
+ * @return m, at least 1, or 0 when @p x is not a whole multiple. */
+static inline double
+dp_wfm_whole_multiple (double x, double step)
+{
+  const double r = x / step;
+  const double m = floor (r + 0.5);
+  if (!(x > 0.0) || fabs (r - m) > 1e-9 * m || m < 1.0)
+    return 0.0;
+  return m;
+}
 
 /** Draw a ranged field uniformly in `[lo, hi]`. The key folds the source seed,
  * the repeat epoch, the segment `repeats` instance, the segment and source

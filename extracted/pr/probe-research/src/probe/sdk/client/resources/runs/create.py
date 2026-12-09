@@ -163,6 +163,17 @@ class RunCreateMixin:
             body["stage"] = stage
         return body
 
+    def _ask_spill_url(self, body: dict[str, Any]) -> None:
+        """T9.24: an outbox on a throwaway disk asks the run-open answer for a spill URL (`run/closing/pod_spill`).
+        An older server ignores the field."""
+        try:
+            from ....run.launch import ephemeral
+
+            if not ephemeral.describe(str(self.journal.dir)).get("durable", True):
+                body["is_outbox_throwaway"] = True
+        except Exception:  # noqa: BLE001 -- unknown disk: no spill, as before
+            pass
+
     def create_run(
         self,
         experiment_id: str,
@@ -230,6 +241,7 @@ class RunCreateMixin:
         session_id, lease = self._lease_for_create(
             body, heartbeat=heartbeat, awaiting_attach=awaiting_attach, launcher=launcher
         )
+        self._ask_spill_url(body)
         def create_in(project: str, experiment: str) -> Any:
             return self._create_idempotently(
                 # Literal call site: the tests/test_parity.py AST scan must see the route.
@@ -288,7 +300,8 @@ class RunCreateMixin:
 
         Every create leaves ``_last_run_create`` behind for
         ``PROBE_INIT_FALLBACK=offline`` (plan 2.12): the request as sent, and
-        whether it LANDED (``landed``: this client got the run back). One that
+        whether it LANDED (``landed``: this client got the run back) or was REFUSED (``refused``: a 4xx, such as
+        the 409 a resume or rewind then acts on, so a later failure never defers it). One that
         did not land is what the fallback records -- the offline queue keeps it
         and replays it verbatim at sync ONLY if the server says its key already
         made a run (`offline.deliver_create`), so whether a lost answer "may have
@@ -308,6 +321,8 @@ class RunCreateMixin:
         try:
             return attempt(replay_known)
         except errors.RosError as exc:
+            if record is not None and exc.status is not None and 400 <= exc.status < 500 and exc.status not in (408, 429):
+                record["refused"] = True  # Probe answered (a 409 a resume then acts on): never deferred
             if replay_known:
                 raise  # the transport already retried it within its own policy
             rate_limited = exc.status == 429
@@ -414,6 +429,7 @@ class RunCreateMixin:
         session_id, lease = self._lease_for_create(
             body, heartbeat=heartbeat, awaiting_attach=awaiting_attach, launcher=launcher
         )
+        self._ask_spill_url(body)
         try:
             data = self._create_idempotently(
                 # Literal call site: the tests/test_parity.py AST scan must see the route.

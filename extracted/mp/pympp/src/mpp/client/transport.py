@@ -40,6 +40,7 @@ from mpp._parsing import (
     ParseError,
     _b64_decode,
     count_payment_credentials,
+    split_payment_challenges,
 )
 from mpp._pending_settlement import resume as resume_pending_settlement
 from mpp._typing import is_dict
@@ -396,6 +397,16 @@ def _is_pushed(credential: Credential) -> bool:
     return is_dict(payload) and payload.get("type") in ("hash", "zone")
 
 
+def _pushed_hash(method: ClientMethod, credential: Credential) -> str | None:
+    """Return the hash of the payment the client broadcast for a pushed credential."""
+    derived = _transaction_hash(method, credential)
+    if derived is not None:
+        return derived
+    payload = credential.payload
+    hash_ = payload.get("hash") if is_dict(payload) else None
+    return hash_ if isinstance(hash_, str) else None
+
+
 def _transaction_hash(method: ClientMethod, credential: Credential) -> str | None:
     """Return the credential's on-chain hash if the method can derive it."""
     try:
@@ -555,6 +566,13 @@ class PaymentTransport(httpx.AsyncBaseTransport):
             replayable=replayable,
         )
 
+    async def _buffer_resendable(self, request: httpx.Request) -> bool:
+        """Read a request's body into memory only if identity may resend it, and say whether it
+        can be resent; one that is never resent keeps streaming."""
+        if self._identity is None or not self._identity.may_resend(request):
+            return False
+        return await _buffer_replayable(request)
+
     def on(self, name: str, handler: EventHandler) -> Unsubscribe:
         """Register a client payment event handler."""
         return self._events.on(name, handler)
@@ -588,22 +606,18 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                 raise PaymentError("Refusing to send payment credential across redirect")
             request.extensions[_PAYMENT_ATTEMPTED_EXTENSION] = True
         if supplied_payment or request.extensions.get(_PAYMENT_ATTEMPTED_EXTENSION):
-            # A request already carrying a credential is a paid attempt: never resent, even
-            # by a prover that would resend a rejection it doesn't see as paid. A redirect of
-            # a paid request carries no credential, so its provers may still resend it.
-            response, _ = await self._send(request, replayable=not supplied_payment)
+            # A request already carrying a credential is a paid attempt: identity resends it
+            # only after a 401, with the same credential (mpp-specs §4.4.3).
+            response, _ = await self._send(
+                request, replayable=await self._buffer_resendable(request)
+            )
             return response
 
         accept_payment = _accept_payment(self._runtime.methods)
         if accept_payment and "accept-payment" not in request.headers:
             request.headers["Accept-Payment"] = accept_payment
 
-        replayable = not (
-            isinstance(request.stream, httpx.AsyncByteStream)
-            and not isinstance(request.stream, httpx.SyncByteStream)
-        )
-        if replayable:
-            await request.aread()
+        replayable = await _buffer_replayable(request)
 
         response, carried = await self._send(request, replayable=replayable)
         # The last credential sent, until the method settles its outcome (mppx Fetch).
@@ -694,6 +708,37 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                         ),
                     )
                     raise error from parse_error
+                if sent is not None and _is_pushed(sent.credential):
+                    # A push payment moved funds before the server answered: paying the new
+                    # Challenge would pay twice, so hand back its transaction hash to
+                    # reconcile instead (mppx Fetch).
+                    with suppress(Exception):
+                        await _buffer_error_body(response)
+                    paid = _credential_challenge(sent.credential, sent.challenge)
+                    error = PaymentOutcomeUnknownError(
+                        paid,
+                        httpx.HTTPStatusError(
+                            "Paid retry returned HTTP 402 with a new challenge",
+                            request=request,
+                            response=response,
+                        ),
+                        credential=sent.credential,
+                        request=request,
+                        transaction_hash=_pushed_hash(sent.method, sent.credential),
+                    )
+                    await self._events.emit(
+                        PAYMENT_FAILED,
+                        _client_payment_failed_payload(
+                            challenge=paid,
+                            challenges=challenges,
+                            credential=sent.credential,
+                            error=error,
+                            method=sent.method,
+                            request=request,
+                            response=response,
+                        ),
+                    )
+                    raise error
                 if self._max_payment is not None or self._authorize is not None:
                     # Offers max_payment refuses are skipped, as the realm check below does;
                     # it reads the request and expiry, never the description.
@@ -808,12 +853,6 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                         "Use a buffered body for paid requests."
                     )
 
-                if sent is not None and _is_pushed(sent.credential):
-                    # This 402 may be the final answer to a pushed payment:
-                    # keep its body readable for the caller.
-                    with suppress(Exception):
-                        await _buffer_error_body(response)
-                        await response.aread()
                 # Release the pool connection before callbacks can make auxiliary requests.
                 with suppress(Exception):
                     await response.aclose()
@@ -843,10 +882,6 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                     if same and not settled:
                         # The method still holds this credential's state: resend it.
                         reused, sent = previous.credential, previous
-                    elif _is_pushed(previous.credential):
-                        # A pushed payment is already on chain: paying again for the
-                        # same request could pay twice, so the 402 is final.
-                        return response
 
                 # Set while the authorize hook runs: what it raises propagates as raised, never
                 # as the 402 an expired or invalid challenge returns.
@@ -989,7 +1024,9 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                 try:
                     # Identity proofs bind to the Challenge the credential pays, which is
                     # an earlier one when a Zone withdrawal was resumed (mppx).
-                    payment_response, _ = await self._send(
+                    # Retry headers a paid attempt was resent with replace the carried
+                    # ones, so a later paid attempt carries them too (mppx).
+                    payment_response, carried = await self._send(
                         retry_request,
                         challenge=_credential_challenge(credential, challenge),
                         carried=carried,
@@ -1104,8 +1141,9 @@ class PaymentTransport(httpx.AsyncBaseTransport):
         """Send a request a payment method needs, without payment handling, and read it.
 
         Identity provers still prove it, so a session's top-up carries the caller's identity.
+        A streaming body is sent once: it is never resent after a rejection.
         """
-        response, _ = await self._send(request)
+        response, _ = await self._send(request, replayable=await self._buffer_resendable(request))
         try:
             await response.aread()
         finally:
@@ -1125,6 +1163,17 @@ class _SentCredential:
     method: ClientMethod
     credential: Credential
     attempt: PaymentAttempt
+
+
+async def _buffer_replayable(request: httpx.Request) -> bool:
+    """Read a request's body into memory unless it streams, and say whether it can be resent."""
+    replayable = not (
+        isinstance(request.stream, httpx.AsyncByteStream)
+        and not isinstance(request.stream, httpx.SyncByteStream)
+    )
+    if replayable:
+        await request.aread()
+    return replayable
 
 
 def _credential_challenge(credential: Credential, selected: Challenge) -> Challenge:
@@ -1300,31 +1349,4 @@ def _payment_challenges(value: str) -> list[str]:
     """Return Payment challenges, preserving quoted commas and escapes."""
     if len(value) > MAX_AUTHORIZATION_SIZE:
         return []
-    fields: list[str] = []
-    start = 0
-    quoted = escaped = False
-    for index, character in enumerate(value):
-        if escaped:
-            escaped = False
-        elif quoted and character == "\\":
-            escaped = True
-        elif character == '"':
-            quoted = not quoted
-        elif character == "," and not quoted:
-            fields.append(value[start:index])
-            start = index + 1
-    fields.append(value[start:])
-
-    challenges: list[str] = []
-    current: list[str] | None = None
-    for field in map(str.strip, fields):
-        scheme, _, remainder = field.partition(" ")
-        if "=" not in scheme and not remainder.lstrip().startswith("="):
-            if current:
-                challenges.append(", ".join(current))
-            current = [field] if scheme.lower() == "payment" else None
-        elif current:
-            current.append(field)
-    if current:
-        challenges.append(", ".join(current))
-    return challenges
+    return split_payment_challenges(value)

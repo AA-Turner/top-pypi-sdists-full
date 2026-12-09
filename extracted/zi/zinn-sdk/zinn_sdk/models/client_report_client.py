@@ -23,6 +23,7 @@ class ClientReportClient:
         brand_id (None | UUID):
         logo_sha256 (str): The client's own mark (E5); empty when none.
         domains (list[str]):
+        ads_accounts (list[UUID]): The connected ad accounts whose results the ads section shows.
         recipients (list[str]):
         locale (str):
         sections (list[ClientReportSectionKey]):
@@ -42,6 +43,7 @@ class ClientReportClient:
     brand_id: None | UUID
     logo_sha256: str
     domains: list[str]
+    ads_accounts: list[UUID]
     recipients: list[str]
     locale: str
     sections: list[ClientReportSectionKey]
@@ -70,6 +72,11 @@ class ClientReportClient:
         logo_sha256 = self.logo_sha256
 
         domains = self.domains
+
+        ads_accounts = []
+        for ads_accounts_item_data in self.ads_accounts:
+            ads_accounts_item = str(ads_accounts_item_data)
+            ads_accounts.append(ads_accounts_item)
 
         recipients = self.recipients
 
@@ -115,6 +122,7 @@ class ClientReportClient:
                 "brand_id": brand_id,
                 "logo_sha256": logo_sha256,
                 "domains": domains,
+                "ads_accounts": ads_accounts,
                 "recipients": recipients,
                 "locale": locale,
                 "sections": sections,
@@ -157,6 +165,13 @@ class ClientReportClient:
         logo_sha256 = d.pop("logo_sha256")
 
         domains = cast(list[str], d.pop("domains"))
+
+        ads_accounts = []
+        _ads_accounts = d.pop("ads_accounts")
+        for ads_accounts_item_data in _ads_accounts:
+            ads_accounts_item = UUID(ads_accounts_item_data)
+
+            ads_accounts.append(ads_accounts_item)
 
         recipients = cast(list[str], d.pop("recipients"))
 
@@ -219,6 +234,7 @@ class ClientReportClient:
             brand_id=brand_id,
             logo_sha256=logo_sha256,
             domains=domains,
+            ads_accounts=ads_accounts,
             recipients=recipients,
             locale=locale,
             sections=sections,

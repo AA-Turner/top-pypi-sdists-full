@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: html-for-docx
-Version: 1.3.0
+Version: 1.3.1
 Summary: Convert HTML to DOCX easily and quickly
 Home-page: https://github.com/dfop02/html4docx
-Download-URL: https://github.com/dfop02/html4docx/archive/1.3.0.tar.gz
+Download-URL: https://github.com/dfop02/html4docx/archive/1.3.1.tar.gz
 Author: Diogo Fernandes
 Author-email: diogofernandesop@gmail.com
 Maintainer: Diogo Fernandes
@@ -358,9 +358,12 @@ p {
 - font-size
 - font-weight (bold)
 - font-style (italic)
-- text-decoration (underline, line-through)
 - font-family
+- text-decoration (underline, line-through)
 - text-align
+- margin
+- page-break-before
+- page-break
 - background-color
 - Border (for tables)
 - Vertical Align (for tables)
@@ -497,6 +500,8 @@ My goal in forking and fixing/updating this package was to complete my current t
 - Support for HTML tag style overrides | [raithedavion](https://github.com/raithedavion)
 - Support style tag and external CSS styles | [Dfop02](https://github.com/dfop02)
 - Security policy for external resources (`allow-remote-resources`, `private-network-allowlist`, `allow-private-network`, `local-files-root`, `max-resource-bytes`) | [dfop02](https://github.com/dfop02)
+- Support `margin-top` and `margin-bottom` on paragraphs and headings, mapped to Word's spacing before/after. | [franklinbaldo](https://github.com/franklinbaldo)
+- Support `page-break-before: always` and `break-before: page` on paragraphs and headings, mapped to Word's "page break before". | [franklinbaldo](https://github.com/franklinbaldo)
 
 ## To-Do
 

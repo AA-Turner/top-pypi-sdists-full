@@ -103,6 +103,8 @@ _DEFAULT_CONNECT_TIMEOUT = 5.0
 
 #: Failures proving the request never reached the server (no connection, or it never left
 #: the pool). Safe to retry for ANY method: no chance a first attempt was processed.
+#: A proxy that refuses the CONNECT tunnel (`ProxyError`: a corporate proxy answering 502
+#: while Probe is down) is one: nothing went past the proxy (JAIL follow-up).
 #:
 #: NOT here: ReadTimeout and RemoteProtocolError. The request was already on the wire and
 #: only the RESPONSE was lost, so retrying a non-idempotent write can duplicate it (a
@@ -111,6 +113,7 @@ _CONNECT_ERRORS = (
     httpx.ConnectError,
     httpx.ConnectTimeout,
     httpx.PoolTimeout,
+    httpx.ProxyError,
 )
 
 

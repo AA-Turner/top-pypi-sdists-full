@@ -6,7 +6,9 @@ import logging
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone, tzinfo
+from functools import total_ordering
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit, urlunsplit
 
 import recurring_ical_events
 from icalendar import Calendar, Component, Timezone, error
@@ -33,6 +35,85 @@ _EDGE_ZONE = timedelta(days=2 * 366)
 ## The margin when a component is too odd to compute one from
 _FALLBACK_MARGIN = timedelta(days=366)
 
+## To get inclusive boundaries correct we need to widen some of the
+## searching windows with a small timedelta constant.
+_DELTA = timedelta(seconds=1)
+_DAY = timedelta(days=1)
+
+
+def _delta(ts: date) -> timedelta:
+    return _DELTA if isinstance(ts, datetime) else _DAY
+
+
+log = logging.getLogger(__name__)
+
+
+class UnusableCalendarData(ValueError):
+    """A resource has no usable calendar component for sorting."""
+
+
+def _non_timezone_components(calendar: Calendar) -> Iterator[Component]:
+    return (comp for comp in calendar.subcomponents if not isinstance(comp, Timezone))
+
+
+def _sort_resource_label(component: Component | CalendarObjectResource) -> str:
+    """Use a component's UID or a resource URL stripped of userinfo, query, and fragment."""
+    try:
+        if isinstance(component, Component):
+            return str(component.get("UID") or "<unknown>")
+        url = urlsplit(str(getattr(component, "url", None) or ""))
+        if url.scheme and not url.netloc:
+            return "<unknown>"
+        host = url.netloc.rpartition("@")[2]
+        return urlunsplit((url.scheme, host, url.path, "", "")) or "<unknown>"
+    except Exception:
+        # Reading a diagnostic label must not interrupt the sort.
+        return "<unknown>"
+
+
+@total_ordering
+class _Reversed:
+    """A sort value that sorts in the opposite order of the value it wraps."""
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: Any) -> None:
+        self.value = value
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Reversed) and self.value == other.value
+
+    def __lt__(self, other: _Reversed) -> bool:
+        return other.value < self.value
+
+    def __hash__(self) -> int:
+        return hash(self.value)
+
+
+## Sort values of a missing date-time: present ones are (1, datetime)
+_MISSING_FIRST = (0, DT_MIN)
+_MISSING_LAST = (2, DT_MAX)
+
+
+def _default_sort_value(key: str, comp: Component) -> Any:
+    """What a component without the property ``key`` sorts as."""
+    if key == "due":
+        return _MISSING_LAST
+    if key == "duration":
+        ## types_factory says vDDDTypes, but its value is a timedelta
+        return timedelta(0)
+    if key == "status":
+        return {"VTODO": "NEEDS-ACTION", "VJOURNAL": "FINAL", "VEVENT": "TENTATIVE"}.get(
+            comp.name, ""
+        )
+    if key in types_factory.types_map:
+        prop_type = types_factory.for_property(key)
+        if prop_type.__name__ in ("vDDDTypes", "vDatetime", "vDate"):
+            return _MISSING_FIRST
+        if issubclass(prop_type, int):
+            return 0
+    return ""
+
 
 def _as_kind_of(value: date | datetime, limit: datetime) -> date | datetime:
     """The aware ``limit`` as the same kind as ``value``: aware, naive or date."""
@@ -44,6 +125,21 @@ def _as_kind_of(value: date | datetime, limit: datetime) -> date | datetime:
 def _recurs(component: Component) -> bool:
     """Whether the component defines a recurrence set: RFC 5545 builds one from RRULE and RDATE."""
     return "RRULE" in component or "RDATE" in component
+
+
+def _is_master(component: Component) -> bool:
+    """Whether the component is the master of a recurrence set."""
+    return _recurs(component) and "RECURRENCE-ID" not in component
+
+
+def _is_recurrence_set(components: list[Component]) -> bool:
+    """Whether the components form one valid recurrence set: at most one
+    master, and every other component an override with RECURRENCE-ID and
+    without RRULE.  UIDs are not compared here."""
+    others = [c for c in components if not _is_master(c)]
+    return len(components) - len(others) <= 1 and all(
+        "RECURRENCE-ID" in c and "RRULE" not in c for c in others
+    )
 
 
 def _near_edge(value: date | datetime) -> bool:
@@ -64,7 +160,10 @@ def _expansion_margin(components: list[Component]) -> timedelta:
             start, end = _normalize_dt(component.start), _normalize_dt(component.end)
             margin = max(margin, end - start)
             recurrence_id = component.get("RECURRENCE-ID")
-            if recurrence_id is not None and recurrence_id.params.get("RANGE") == "THISANDFUTURE":
+            if (
+                recurrence_id is not None
+                and str(recurrence_id.params.get("RANGE", "")).upper() == "THISANDFUTURE"
+            ):
                 margin = max(margin, end - start + abs(start - _normalize_dt(recurrence_id.dt)))
     except (error.IncompleteComponent, OverflowError, TypeError, ValueError):
         return _FALLBACK_MARGIN
@@ -171,7 +270,7 @@ class Searcher(FilterMixin):
     limit.  An alarm search without ``end`` is expanded up to the end of
     the alarm range instead, if every alarm is relative to its occurrence.
 
-    Unless you now what you are doing, ``expand`` should probably be
+    Unless you know what you are doing, ``expand`` should probably be
     set to true, and start and end should be given and shouldn't be
     too far away from each other.  The sorting algorithm may blow up if
     the expand yields millions of events.  Be careful.
@@ -303,6 +402,14 @@ class Searcher(FilterMixin):
           the property to be defined, so a component without the
           property does not match.  Use undef to find those.
 
+        * in - the value is a collection (a list, set, range ...), and
+          the property has to equal (as with ==) one of its members, e.g.
+          `add_property_filter("PRIORITY", range(1, 4), operator="in")`.
+          An empty collection matches nothing.  Like ==, it requires the
+          property to be defined.  Not supported for "category" and
+          "categories".  CalDAV has no such filter, so a CalDAV client
+          has to apply it client-side.
+
         * def, undef - will match if the property is (not) defined.
           The value is ignored and may be set to None.
 
@@ -334,10 +441,26 @@ class Searcher(FilterMixin):
         if operator not in PRESENCE_OPERATORS:
             if value is None:
                 raise ValueError(f"The operator {operator} needs a value, got None")
-            if comma_list.is_comma_list_key(key):
+            if operator == "in":
+                if comma_list.is_comma_list_key(key):
+                    raise NotImplementedError(f"The operator in is not supported for {key}")
+                if isinstance(value, (str, bytes)) or not isinstance(value, Iterable):
+                    raise TypeError(f"The operator in needs a collection of values, got {value!r}")
+                self._property_filters[key] = tuple(
+                    types_factory.for_property(key)(x) for x in value
+                )
+            elif comma_list.is_comma_list_key(key):
                 self._property_filters[key] = comma_list.store_filter_value(key, value)
             else:
-                self._property_filters[key] = types_factory.for_property(key)(value)
+                ## For substring matches there is no point trying to convert
+                ## a needle to a vType.
+                ## (jargon: the search term is the "needle", while the
+                ## icalendar data to be searched is the "haystack")
+                if operator in ("contains", "!contains") and isinstance(value, str):
+                    self._property_filters[key] = value
+                else:
+                    self._property_filters[key] = types_factory.for_property(key)(value)
+
         self._property_operator[key] = operator
 
         # Determine collation strategy
@@ -365,7 +488,8 @@ class Searcher(FilterMixin):
 
         Special keys "isnt_overdue" and "hasnt_started" is
         supported, those will compare the DUE (for a task) or the
-        DTSTART with the current wall clock and return a bool.
+        DTSTART with the current time and return a bool.  Values in
+        different time zones are compared as instants.
 
         Except for that, the sort key should be an icalendar property.
 
@@ -412,6 +536,7 @@ class Searcher(FilterMixin):
         component: Calendar | Component | CalendarObjectResource,
         expand_only: bool = False,
         _ignore_rrule_and_time: bool = False,
+        _recurrence_keys_only: bool = False,
     ) -> Iterable[Component]:
         """Checks if one component (or recurrence set) matches the
         filters.  If the component parameter is a calendar containing
@@ -433,6 +558,8 @@ class Searcher(FilterMixin):
 
         :param component: Todo, Event, Calendar or such
         :param expand_only: Don't do any filtering, just expand
+        :param _ignore_rrule_and_time: Internal, used recursively
+        :param _recurrence_keys_only: Internal, used recursively
 
         """
         ## For consistant and predictable return value, we need to
@@ -458,7 +585,7 @@ class Searcher(FilterMixin):
             if not value:
                 return value
             if not isinstance(value, datetime):
-                logging.warning(
+                log.warning(
                     "Date-range searches not well supported yet; use datetime rather than dates"
                 )
             return _normalize_dt(value)
@@ -506,8 +633,11 @@ class Searcher(FilterMixin):
         ## None/False
 
         ## 3) if the base element does not match, there may still be
-        ## special cases matching.  We solve this by running the
-        ## filter logics on all but the
+        ## special cases (overridden occurrences) matching.  We solve
+        ## this by running the filter logics on all the overrides.
+        ## The exception is if the master fails on rrule, rdate or exdate
+        ## filters - since those properties only exist on the master,
+        ## a failure on master is a failure for the whole recurrence set.
 
         ## 4) if the base element matches, we may need to expand it
 
@@ -518,11 +648,25 @@ class Searcher(FilterMixin):
         ## event does not have them explicitly set, causing false negatives.
         skip_undef_for_expanded = False
 
+        base_element_match_rrule = False
+        base_element_match = False
+
         first = orig_recurrence_set[0]
-        if not expand_only and _recurs(first) and not _ignore_rrule_and_time:
-            ## TODO: implement logic above
-            base_element_match = self.check_component(first, _ignore_rrule_and_time=True)
+        if (
+            not expand_only
+            and _recurs(first)
+            and not _ignore_rrule_and_time
+            and not _recurrence_keys_only
+        ):
+            base_element_match_rrule = self.check_component(
+                first, _recurrence_keys_only=True, _ignore_rrule_and_time=True
+            )
+            if base_element_match_rrule:
+                base_element_match = self.check_component(first, _ignore_rrule_and_time=True)
             if not base_element_match:
+                ## If the base element fails on any recurrence keys, then the whole series is a lost cause
+                if not base_element_match_rrule:
+                    return None
                 ## Base element is to be ignored.  recurrence_set is still a list
                 recurrence_set = recurrence_set[1:]  # Remove first element (base), keep exceptions
             else:
@@ -562,40 +706,84 @@ class Searcher(FilterMixin):
         ## if expand_only, expand all comptypes, otherwise only the comptypes specified in the filters
         comptypes_for_expansion = ["VTODO", "VEVENT", "VJOURNAL"] if expand_only else comptypesu
 
-        if not _ignore_rrule_and_time and _recurs(first):
+        expanded = False
+        ## If the base element matches rrule, we will need to expand to catch
+        ## the corner case "no ocurrences survives RDATE"
+        if base_element_match_rrule or (
+            not _recurrence_keys_only
+            and not _ignore_rrule_and_time
+            and _recurs(first)
+            and (self.expand or _start or _end or _alarm_start or _alarm_end)
+        ):
             recurrence_set = self._expand_recurrences(recurrence_set, comptypes_for_expansion)
+            expanded = True
 
-        if not expand_only:
-            ## OPTIMIZATION TODO: If the object was recurring, we should
-            ## probably trust recur.between to do the right thing?
-            if not _ignore_rrule_and_time and (_start or _end):
+        if expanded or not expand_only:
+            ## We should run self._check_range to make sure anything
+            ## outside the search range is filtered out - according to
+            ## the rules in RFC 4791, section 9.9.
+
+            ## For an expanded range: the recurring-ical-events
+            ## library is always excluding the boundaries.  Section
+            ## 9.9 says that the boundaries should sometimes be
+            ## included, other times not - so we cannot leave this
+            ## logic to the recurring-ical-events library.  With the
+            ## +/- _delta()-hack applied to the expansion not only
+            ## turns that into "include all boundaries", but we also
+            ## risk picking extra occurrences that should not be
+            ## included, so it's needed to run post-filtering.  This
+            ## also applies when `expand_only` is given.
+
+            ## It has been decided to let the expand_only-mode stick
+            ## to the 9.9-rules when expanding.  The only known
+            ## use-case is from the caldav library when it wants to
+            ## let all the filtering logic happen on the server side,
+            ## but do the expansion client side - and then we
+            ## definitively want to follow RFC 4791.
+
+            ## In the case of expand_only set, the filtering should
+            ## only apply to what is actually expanded.  So this logic
+            ## should NOT run if expand_only and not expanded.
+            if not _ignore_rrule_and_time and not _recurrence_keys_only and (_start or _end):
                 recurrence_set = (
                     x
                     for x in recurrence_set
                     if self._check_range(x, _start=_start, _end=_end, _tz=_tz)
                 )
 
-            ## This if is just to save some few CPU cycles - skip filtering if it's not needed
-            if not all(_compflags[x] for x in comptypesl):
+        if not expand_only:
+            if not _recurrence_keys_only and not all(_compflags[x] for x in comptypesl):
                 recurrence_set = (x for x in recurrence_set if x.name in comptypesu)
 
             ## Filter based on include_completed setting
-            recurrence_set = (
-                x
-                for x in recurrence_set
-                if self._check_completed_filter(x, _include_completed=_include_completed)
-            )
+            ## TODO: we could probably save some CPU-cycles on skipping this
+            ## for events and journals?
+            if not _recurrence_keys_only:
+                recurrence_set = (
+                    x
+                    for x in recurrence_set
+                    if self._check_completed_filter(x, _include_completed=_include_completed)
+                )
 
             ## Apply property filters
             if self._property_filters or self._property_operator:
                 recurrence_set = (
                     x
                     for x in recurrence_set
-                    if self._check_property_filters(x, skip_undef=skip_undef_for_expanded)
+                    if self._check_property_filters(
+                        x,
+                        skip_undef=skip_undef_for_expanded,
+                        skip_rrule=expanded,
+                        recurrence_keys_only=_recurrence_keys_only,
+                    )
                 )
 
             ## Apply alarm filters
-            if not _ignore_rrule_and_time and (_alarm_start or _alarm_end):
+            if (
+                not _recurrence_keys_only
+                and not _ignore_rrule_and_time
+                and (_alarm_start or _alarm_end)
+            ):
                 recurrence_set = (
                     x
                     for x in recurrence_set
@@ -604,11 +792,11 @@ class Searcher(FilterMixin):
                     )
                 )
 
-        if self.expand:
+        if self.expand and not _recurrence_keys_only:
             ## TODO: fix wrapping, if needed
             return _iterable_or_false(recurrence_set)
         else:
-            if next(recurrence_set, None):
+            if next(iter(recurrence_set), None):
                 return orig_recurrence_set
             else:
                 return None
@@ -648,7 +836,7 @@ class Searcher(FilterMixin):
                 if not matched_list:
                     continue
 
-                if split_expanded and len(matched_list) > 1:
+                if split_expanded and self.expand and len(matched_list) > 1:
                     # Split expanded recurrences into separate Calendar objects
                     # Each recurrence becomes its own Calendar
                     for comp in matched_list:
@@ -711,7 +899,7 @@ class Searcher(FilterMixin):
 
         return results
 
-    def filter_calendar(self, calendar: Calendar) -> Calendar:
+    def filter_calendar(self, calendar: Calendar) -> Calendar | None:
         """Filter subcomponents within a Calendar object according to search criteria.
 
         This method does not modify the input Calendar. It returns a new Calendar
@@ -729,14 +917,34 @@ class Searcher(FilterMixin):
 
         # Separate timezone components from other components
         timezones = [comp for comp in calendar.subcomponents if isinstance(comp, Timezone)]
-        other_components = [
-            comp for comp in calendar.subcomponents if not isinstance(comp, Timezone)
-        ]
+        other_components = list(_non_timezone_components(calendar))
 
-        # Filter each component
-        matching_components = []
+        # Group the components into recurrence sets by type and UID,
+        # keeping the order of first appearance.  A master and its
+        # RECURRENCE-ID overrides must be checked together, otherwise the
+        # master is expanded without its overrides.  Components sharing
+        # a UID that do not form a valid recurrence set (e.g. several
+        # VFREEBUSY, or a duplicated master) are checked one by one, as
+        # are components without a UID.
+        by_uid: dict[object, list[Component]] = {}
         for comp in other_components:
-            matched = self.check_component(comp)
+            uid = comp.get("UID")
+            key = (comp.name, str(uid)) if uid is not None else id(comp)
+            by_uid.setdefault(key, []).append(comp)
+        groups: list[list[Component]] = []
+        for members in by_uid.values():
+            if len(members) > 1 and _is_recurrence_set(members):
+                groups.append(members)
+            else:
+                groups.extend([c] for c in members)
+
+        # Filter each recurrence set
+        matching_components = []
+        for group in groups:
+            group_cal = Calendar()
+            for comp in group:
+                group_cal.add_component(comp)
+            matched = self.check_component(group_cal)
             if matched:
                 matched_list = list(matched)
                 if matched_list:
@@ -766,15 +974,18 @@ class Searcher(FilterMixin):
         return new_calendar
 
     def sort(
-        self, components: list[Component | CalendarObjectResource]
+        self, components: Iterable[Component | CalendarObjectResource]
     ) -> list[Component | CalendarObjectResource]:
-        """Sort calendar objects according to configured sort keys.
+        """Return a new list of calendar objects sorted by the configured keys.
 
-        This method does not modify the input list. It returns a new sorted list.
+        With no sort keys, return the objects in their original order.
+        Custom sorting keys receive the original resource and may use its
+        metadata without reading its calendar. Resources whose key raises
+        UnusableCalendarData are placed last in their original order. Log one
+        warning with their count and the individual reasons at debug level.
+        Other exceptions from the sorting key propagate to the caller.
 
-        (the idea with this is that the input may be a generator)
-
-        :param components: List of Calendar or CalendarObjectResource objects to sort
+        :param components: Iterable of calendar components or resources to sort
         :return: New sorted list
 
         Examples:
@@ -782,10 +993,25 @@ class Searcher(FilterMixin):
             searcher.add_sort_key("DTSTART")
             sorted_events = searcher.sort(events)  # Returns new sorted list
         """
-        if self._sort_keys:
-            return sorted(components, key=self.sorting_value)
-        else:
-            return components.copy()
+        if not self._sort_keys:
+            return list(components)
+
+        placed_last = 0
+
+        def sort_key(component: Component | CalendarObjectResource) -> tuple:
+            nonlocal placed_last
+            try:
+                return (0, self.sorting_value(component))
+            except UnusableCalendarData as exc:
+                placed_last += 1
+                if log.isEnabledFor(logging.DEBUG):
+                    log.debug("Sorting resource %s last: %s", _sort_resource_label(component), exc)
+                return (1,)
+
+        result = sorted(components, key=sort_key)
+        if placed_last:
+            log.warning("Resources placed last due to unusable calendar data: %d", placed_last)
+        return result
 
     def sort_calendar(self, calendar: Calendar) -> Calendar:
         """Sort subcomponents within a Calendar object according to configured sort keys.
@@ -808,12 +1034,8 @@ class Searcher(FilterMixin):
             return deepcopy(calendar)
 
         # Separate timezone components from other components
-        from icalendar import Timezone
-
         timezones = [comp for comp in calendar.subcomponents if isinstance(comp, Timezone)]
-        other_components = [
-            comp for comp in calendar.subcomponents if not isinstance(comp, Timezone)
-        ]
+        other_components = list(_non_timezone_components(calendar))
 
         # Sort the non-timezone components
         sorted_components = sorted(other_components, key=self.sorting_value)
@@ -837,55 +1059,42 @@ class Searcher(FilterMixin):
 
         return new_calendar
 
+    def _component_for_sorting(self, component: Component | CalendarObjectResource) -> Component:
+        try:
+            calendar = self._unwrap(component)
+        except ValueError as exc:
+            raise UnusableCalendarData(str(exc)) from exc
+        if not isinstance(calendar, Calendar):
+            raise UnusableCalendarData("no calendar data")
+        comp = next(_non_timezone_components(calendar), None)
+        if comp is None:
+            raise UnusableCalendarData("no non-timezone component")
+        return comp
+
     def sorting_value(self, component: Component | CalendarObjectResource) -> tuple:
-        """Returns a sortable value from the component, based on the sort keys
+        """Return a sort key for a component, calendar, or wrapped calendar resource.
 
-        The component may be an icalendar.Calendar, an
-        icalendar.Component (i.e. icalendar.Event) or an
-        caldav.CalendarObjectResource (i.e. caldav.Event).
+        :raises UnusableCalendarData: if reading the calendar raises ValueError
+            or there is no non-timezone component to sort.
         """
+        comp = self._component_for_sorting(component)
         ret = []
-        ## TODO: this logic has been moved more or less as-is from the
-        ## caldav library.  It may need some rethinking and QA work.
-
-        ## TODO: we disregard any complexity wrg of recurring events
-        component = self._unwrap(component)
-        if isinstance(component, Calendar):
-            not_tz_components = (x for x in component.subcomponents if not isinstance(x, Timezone))
-            comp = next(not_tz_components)
-        else:
-            comp = component
-
-        defaults = {
-            ## TODO: all possible non-string sort attributes needs to be listed here, otherwise we will get type errors when comparing objects with the property defined vs undefined (or maybe we should make an "undefined" object that always will compare below any other type?  Perhaps there exists such an object already?)
-            "due": "2050-01-01",
-            "dtstart": "1970-01-01",
-            "priority": 0,
-            "status": {
-                "VTODO": "NEEDS-ACTION",
-                "VJOURNAL": "FINAL",
-                "VEVENT": "TENTATIVE",
-            }[comp.name],
-            "category": "",
-            ## Usage of strftime is a simple way to ensure there won't be
-            ## problems if comparing dates with timestamps
-            "isnt_overdue": not (
-                "due" in comp
-                and comp["due"].dt.strftime("%F%H%M%S") < datetime.now().strftime("%F%H%M%S")
-            ),
-            "hasnt_started": (
-                "dtstart" in comp
-                and comp["dtstart"].dt.strftime("%F%H%M%S") > datetime.now().strftime("%F%H%M%S")
-            ),
+        now = _normalize_dt(datetime.now())
+        computed = {
+            "isnt_overdue": lambda: not ("due" in comp and _normalize_dt(comp["due"].dt) < now),
+            "hasnt_started": lambda: "dtstart" in comp and _normalize_dt(comp["dtstart"].dt) > now,
         }
         for sort_key, reverse in self._sort_keys:
-            if comma_list.is_plural_sort_key(sort_key):
+            if sort_key in computed:
+                val = computed[sort_key]()
+            elif comma_list.is_plural_sort_key(sort_key):
                 val = comma_list.sort_value(sort_key, comp)
             else:
                 val = comp.get(sort_key, None)
+            ## A missing property goes through the same steps as a value
+            ## would, so it is collated, formatted and reversed alike.
             if val is None:
-                ret.append(defaults.get(sort_key, ""))
-                continue
+                val = _default_sort_value(sort_key, comp)
 
             # Track if this is a text property (for collation)
             # Apply collation BEFORE datetime/category conversion
@@ -893,8 +1102,13 @@ class Searcher(FilterMixin):
 
             if hasattr(val, "dt"):
                 val = val.dt
-            if hasattr(val, "strftime"):
-                val = val.strftime("%F%H%M%S")
+            ## Aware datetimes compare as instants.  Dates and floating times
+            ## are read in the process time zone, like the time-range filters do.
+            ## Ranked behind _MISSING_FIRST and ahead of _MISSING_LAST, also
+            ## when a value near the ends of the datetime range lies beyond
+            ## DT_MIN or DT_MAX in UTC.
+            if isinstance(val, date):
+                val = (1, _normalize_dt(val))
 
             ## TODO: I don't have time to fix test code for this at
             ## the moment (but the bug in v1.0.0 was caught by cyrus
@@ -928,25 +1142,18 @@ class Searcher(FilterMixin):
                 val = sort_key_fn(val)
 
             if reverse:
-                if isinstance(val, (str, bytes)):
-                    if isinstance(val, str):
-                        val = val.encode()
-                    val = bytes(b ^ 0xFF for b in val)
-                else:
-                    val = -val
+                val = _Reversed(val)
             ret.append(val)
 
         return ret
 
-    def _unwrap(self, component: Calendar | CalendarObjectResource) -> Calendar:
+    def _unwrap(self, component: Component | CalendarObjectResource) -> Calendar | None:
         """
         To support the caldav library (and possibly other libraries where the
         icalendar component is wrapped)
         """
-        try:
+        if not isinstance(component, Component):
             component = component.icalendar_instance
-        except AttributeError:
-            pass
         if isinstance(component, Component) and not isinstance(component, Calendar):
             cal = Calendar()
             cal.add_component(component)
@@ -994,7 +1201,7 @@ class Searcher(FilterMixin):
         """
 
         component = self._unwrap(component)
-        components = [x for x in component.subcomponents if not isinstance(x, Timezone)]
+        components = list(_non_timezone_components(component))
 
         ## We shouldn't get here.  There should always be a valid component.
         if not len(components):
@@ -1008,25 +1215,20 @@ class Searcher(FilterMixin):
         ## the head.  Some servers (notably calendar.mail.ru) emit overrides
         ## before the master.
         if len(components) > 1:
-            masters = [c for c in components if _recurs(c) and "recurrence-id" not in c]
-            non_masters = [c for c in components if c not in masters]
-            if len(masters) > 1 or any("rrule" in c for c in non_masters):
+            if not _is_recurrence_set(components):
                 raise ValueError(
                     "Expected a valid recurrence set, either with one master component followed with special recurrences or with only occurrences"
                 )
-            if not all("recurrence-id" in c for c in non_masters):
-                raise ValueError(
-                    "Expected a valid recurrence set, either with one master component followed with special recurrences or with only occurrences"
-                )
+            masters = [c for c in components if _is_master(c)]
             if masters:
-                components = masters + non_masters
+                components = masters + [c for c in components if not _is_master(c)]
 
         ## components should typically be a list with only one component.
         ## if there are more components, it should be a recurrence set
         ## one of the things identifying a recurrence set is that the
         ## uid is the same for all components in the set
         first = components[0]
-        if any(x for x in components if x["uid"] != first["uid"]):
+        if any(x for x in components if x.get("uid") != first.get("uid")):
             raise ValueError(
                 "Input parameter component is supposed to contain a single component or a recurrence set - but multiple UIDs found"
             )
@@ -1084,13 +1286,16 @@ class Searcher(FilterMixin):
         try:
             recur = recurring_ical_events.of(cal, components=comptypesu)
             if end:
-                return recur.between(start, end)
+                return recur.between(start - _delta(start), end + _delta(end))
             return self._between_at_least(recur, recurrence_set, start, low, high)
         except OverflowError:
             ## recurring_ical_events widens the window by how long an
             ## occurrence lasts, which may be beyond the datetime range
             return recurrence_set
 
+    ## TODO: this partly duplicates logic from the recurring-events library
+    ## and should probably be removed / refactored.  The method seems to be
+    ## a bit out of scope of a searching/filtering library.
     def _between_at_least(
         self,
         recur: recurring_ical_events.CalendarQuery,
@@ -1108,7 +1313,11 @@ class Searcher(FilterMixin):
         rest.  If even the first window overflows, ``recurrence_set`` is
         given unexpanded.
         """
-        anchor = start or datetime.now(timezone.utc)
+        anchor = (
+            start
+            or (None if self.expand else _earliest_start(recurrence_set))
+            or datetime.now(timezone.utc)
+        )
         low, high = _as_kind_of(anchor, low), _as_kind_of(anchor, high)
         seen = set()
         span = high - low if self.max_occurrences is None else timedelta(days=1)
@@ -1128,7 +1337,7 @@ class Searcher(FilterMixin):
                 if (start or window_start == low) and window_end == high:
                     return
                 if len(occurrences) >= self.max_occurrences:
-                    logging.debug(
+                    log.debug(
                         "Expansion of %s stopped at max_occurrences", recurrence_set[0].get("UID")
                     )
                     return

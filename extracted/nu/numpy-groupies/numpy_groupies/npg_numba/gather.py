@@ -40,8 +40,6 @@ def _gather_1d_mt(
     group_idx: npt.NDArray[np.integer],
     out: npt.NDArray[np.generic],
     n_threads: int,
-    cache_limit: int = 0,
-    state_bytes: int = 8,
 ) -> npt.NDArray[np.generic]:
     """The gather across the values, in the chunks of the threads.
 
@@ -84,7 +82,9 @@ def unpack_into(
         raise ValueError(f"out with shape {out.shape} does not match the expected shape {shape}")
     if out.dtype != ret.dtype:
         raise TypeError(f"out dtype {out.dtype} does not match the result dtype {ret.dtype}")
-    if group_idx.ndim == 1 and ret.ndim == 1 and group_idx.flags.c_contiguous and out.flags.c_contiguous:
+    # the values of an object array are no type compiled code knows
+    is_compiled = not ret.dtype.hasobject and group_idx.flags.c_contiguous and out.flags.c_contiguous
+    if group_idx.ndim == 1 and ret.ndim == 1 and is_compiled:
         n_threads = mt.mt_thread_count()
         # one copy per value - nothing to accumulate, nothing to fold, and the
         # parallel region pays for itself from the size the reduction model names
@@ -93,7 +93,7 @@ def unpack_into(
             and group_idx.size >= mt.GATHER_MT_MIN_VALUES
             and mt.estimate_mt_ratio(0, n_threads, group_idx.size, 0) <= mt.MT_MAX_RATIO
         ):
-            return _gather_1d_mt(ret, group_idx, out, n_threads)
+            return mt.run_in_team(n_threads, _gather_1d_mt, ret, group_idx, out, n_threads)
         return _gather_1d(ret, group_idx, out)
     out[...] = ret[group_idx]
     return out

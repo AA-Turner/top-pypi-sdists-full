@@ -2,8 +2,8 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 use crate::parser::{
-    ByteSpan, FormatParser, Line, Region, RegionOrigin, SpannedRegion, flush_prose_spanned,
-    iter_lines, join_prose_gap, push_prose_line,
+    ByteSpan, FormatParser, Line, ProseBuf, Region, RegionOrigin, SpannedRegion,
+    flush_prose_spanned, iter_lines, join_prose_gap_string, push_prose_line,
 };
 
 static HEADLINE_RE: LazyLock<Regex> =
@@ -721,10 +721,26 @@ impl OrgParser {
 
     /// org-syntax 5.2 `\[CONTENTS\]`: unescaped `\[` / `\]`.
     /// `\\[2ex]` is `\\` + `[`, not a fragment opener.
+    ///
+    /// The opener search skips `=verbatim=` and `~code~`. The closer
+    /// search does not: Emacs Org runs `search-forward` for `\]` once
+    /// `\[` has matched, so a marker that opens inside the fragment and
+    /// closes after `\]` must not hide that closer.
     fn find_unescaped_display_bracket(s: &str, from: usize, closer: u8) -> Option<usize> {
         let bytes = s.as_bytes();
         let mut i = from;
+        let skip_paired = closer == b'[';
         while i + 1 < bytes.len() {
+            if skip_paired && (bytes[i] == b'=' || bytes[i] == b'~') {
+                let marker = bytes[i] as char;
+                if let Some(end) =
+                    crate::sentence::unicode::find_org_display_paired_span(s, i, marker)
+                    && end > i
+                {
+                    i = end;
+                    continue;
+                }
+            }
             if bytes[i] == b'\\' && bytes[i + 1] == closer && (i == 0 || bytes[i - 1] != b'\\') {
                 return Some(i);
             }
@@ -743,10 +759,10 @@ impl OrgParser {
     ) {
         let trimmed = piece.trim();
         if trimmed.is_empty() {
-            if let Some(term) = term {
-                if !term.is_empty() {
-                    regions.push(SpannedRegion::structure(input, term));
-                }
+            if let Some(term) = term
+                && !term.is_empty()
+            {
+                regions.push(SpannedRegion::structure(input, term));
             }
             return;
         }
@@ -802,10 +818,10 @@ impl OrgParser {
                 return;
             }
         }
-        if let Some(term) = term {
-            if !term.is_empty() {
-                regions.push(SpannedRegion::structure(input, term));
-            }
+        if let Some(term) = term
+            && !term.is_empty()
+        {
+            regions.push(SpannedRegion::structure(input, term));
         }
     }
 
@@ -904,7 +920,7 @@ impl OrgParser {
         input: &str,
         line: &Line<'_>,
         from: usize,
-        current_prose: &mut String,
+        current_prose: &mut ProseBuf,
         prose_span: &mut Option<ByteSpan>,
         regions: &mut Vec<SpannedRegion>,
         join_space: bool,
@@ -957,7 +973,7 @@ impl OrgParser {
 impl FormatParser for OrgParser {
     fn parse_full(&self, input: &str) -> Vec<SpannedRegion> {
         let mut regions: Vec<SpannedRegion> = Vec::new();
-        let mut current_prose = String::new();
+        let mut current_prose = ProseBuf::default();
         let mut prose_span: Option<ByteSpan> = None;
         // Open greater-element names. `#+END_NAME` pops only a matching top
         // (org-element / orgize); a mismatched closer stays structure.
@@ -1096,15 +1112,15 @@ impl FormatParser for OrgParser {
 
             // Source block begin (#+BEGIN_SRC LANG ...). Unmatched opener
             // is a paragraph (org-element src-block-parser / GitHub #355).
-            if let Some(lang) = Self::is_src_begin(line_text) {
-                if Self::remaining_has_src_end(&input[line.end..]) {
-                    flush_prose_spanned(&mut current_prose, &mut prose_span, &mut regions);
-                    in_src_block = true;
-                    src_lang = lang;
-                    src_header = line.span();
-                    src_body_start = line.end;
-                    continue;
-                }
+            if let Some(lang) = Self::is_src_begin(line_text)
+                && Self::remaining_has_src_end(&input[line.end..])
+            {
+                flush_prose_spanned(&mut current_prose, &mut prose_span, &mut regions);
+                in_src_block = true;
+                src_lang = lang;
+                src_header = line.span();
+                src_body_start = line.end;
+                continue;
             }
 
             // #+BEGIN_NAME: container open (quote/center/special) or opaque.
@@ -1116,17 +1132,16 @@ impl FormatParser for OrgParser {
                     flush_prose_spanned(&mut current_prose, &mut prose_span, &mut regions);
                     let container = Self::is_container_block_name(&name);
                     Self::push_greater(&mut block_stack, name);
-                    if container {
-                        if let Some(marker_len) = Self::block_begin_marker_len(line_text) {
-                            if !line_text[marker_len..].trim().is_empty() {
-                                regions.push(SpannedRegion::structure(
-                                    input,
-                                    ByteSpan::new(line.start, line.start + marker_len),
-                                ));
-                                Self::emit_hung_text(input, &line, marker_len, &mut regions);
-                                continue;
-                            }
-                        }
+                    if container
+                        && let Some(marker_len) = Self::block_begin_marker_len(line_text)
+                        && !line_text[marker_len..].trim().is_empty()
+                    {
+                        regions.push(SpannedRegion::structure(
+                            input,
+                            ByteSpan::new(line.start, line.start + marker_len),
+                        ));
+                        Self::emit_hung_text(input, &line, marker_len, &mut regions);
+                        continue;
                     }
                     regions.push(SpannedRegion::structure(input, line.span()));
                     continue;
@@ -1502,15 +1517,15 @@ impl FormatParser for OrgParser {
                         regions.pop();
                         if let Some(break_at) = org_line_break_at(line_text) {
                             let content = line_text[..break_at].trim();
-                            if !content.is_empty() {
-                                if let Some(prev) = regions.last_mut() {
-                                    if let Region::Prose(prose) = &mut prev.region {
-                                        join_prose_gap(prose);
-                                        prose.push_str(content);
-                                    }
-                                    if let Some(RegionOrigin::Whole(span)) = &mut prev.origin {
-                                        span.end = line.start + break_at;
-                                    }
+                            if !content.is_empty()
+                                && let Some(prev) = regions.last_mut()
+                            {
+                                if let Region::Prose(prose) = &mut prev.region {
+                                    join_prose_gap_string(prose);
+                                    prose.push_str(content);
+                                }
+                                if let Some(RegionOrigin::Whole(span)) = &mut prev.origin {
+                                    span.end = line.start + break_at;
                                 }
                             }
                             let hard = ByteSpan::new(line.start + break_at, line.end);
@@ -1520,7 +1535,7 @@ impl FormatParser for OrgParser {
                         } else {
                             if let Some(prev) = regions.last_mut() {
                                 if let Region::Prose(prose) = &mut prev.region {
-                                    join_prose_gap(prose);
+                                    join_prose_gap_string(prose);
                                     prose.push_str(line_text.trim());
                                 }
                                 if let Some(RegionOrigin::Whole(span)) = &mut prev.origin {
@@ -3132,6 +3147,180 @@ mod tests {
             "\\begin{equation} x = 1 \\end{equation}\n",
             "This must stay prose. Second sentence.\n",
         )
+    }
+
+    #[test]
+    fn display_closer_is_not_hidden_by_a_paired_marker() {
+        use crate::format_text;
+
+        // Backstops off: these assert the formatter's own bytes.
+        let cfg = org_cfg();
+
+        // (a) `=` opens inside the fragment and the closer sits after `\]`.
+        let multi = "\\[\nx =1\\] then =y=.\n";
+        let multi_out = format_text(multi, &cfg).unwrap();
+        assert_eq!(
+            multi_out, multi,
+            "multi-line \\[ must not join into prose, got:\n{multi_out}"
+        );
+        assert!(
+            !multi_out.contains("\\[ x =1\\]"),
+            "must not fuse the opener onto the next line, got:\n{multi_out}"
+        );
+        let multi_regions = OrgParser.parse(multi);
+        assert!(
+            multi_regions
+                .iter()
+                .any(|r| matches!(r, Region::Structure(s) if s.contains("x =1\\]"))),
+            "\\] after an interior = must close the fragment, got: {multi_regions:?}"
+        );
+        assert!(
+            !multi_regions
+                .iter()
+                .any(|r| matches!(r, Region::Prose(p) if p.contains("\\["))),
+            "the fragment must not be prose, got: {multi_regions:?}"
+        );
+        assert_eq!(format_text(&multi_out, &cfg).unwrap(), multi_out);
+
+        // (b) The same fragment on a list continuation keeps its hang.
+        let hung = "- Note.\n  \\[\n  x =1\\] then =y=.\n";
+        let hung_out = format_text(hung, &cfg).unwrap();
+        assert_eq!(hung_out, hung, "two-space hang must stay, got:\n{hung_out}");
+        assert!(
+            hung_out.contains("  \\[\n  x =1\\]"),
+            "continuation indent must survive, got:\n{hung_out}"
+        );
+        assert_eq!(format_text(&hung_out, &cfg).unwrap(), hung_out);
+
+        // (c) `\` is a post character, so `=cmd=` ends and `\[` keeps its break.
+        let cmd = "=cmd=\\[x = 1.\\] and =ok=\n";
+        let cmd_out = format_text(cmd, &cfg).unwrap();
+        assert_eq!(
+            cmd_out, "=cmd=\n\\[x = 1.\\] and =ok=\n",
+            "break before \\[ must stay, got:\n{cmd_out}"
+        );
+        let cmd_regions = OrgParser.parse(cmd);
+        assert!(
+            cmd_regions
+                .iter()
+                .any(|r| matches!(r, Region::Prose(p) if p == "=cmd=")),
+            "=cmd= must end before the fragment, got: {cmd_regions:?}"
+        );
+        assert!(
+            cmd_regions
+                .iter()
+                .any(|r| matches!(r, Region::Structure(s) if s == "\\[x = 1.\\]")),
+            "\\[x = 1.\\] must be its own structure, got: {cmd_regions:?}"
+        );
+        assert_eq!(format_text(&cmd_out, &cfg).unwrap(), cmd_out);
+
+        // A `=` inside `\[...\]` does not hide the closer or split on the period.
+        let paper = "\\[E =mc^2.\\] in =paper=\n";
+        let paper_out = format_text(paper, &cfg).unwrap();
+        assert_eq!(
+            paper_out, paper,
+            "period inside \\[ must not split, got:\n{paper_out}"
+        );
+        let paper_regions = OrgParser.parse(paper);
+        assert!(
+            paper_regions
+                .iter()
+                .any(|r| matches!(r, Region::Structure(s) if s.contains("E =mc^2."))),
+            "\\[E =mc^2.\\] must be structure, got: {paper_regions:?}"
+        );
+        assert!(
+            paper_regions
+                .iter()
+                .any(|r| matches!(r, Region::Prose(p) if p.contains("=paper="))),
+            "=paper= stays after the fragment, got: {paper_regions:?}"
+        );
+        assert!(
+            !paper_regions
+                .iter()
+                .any(|r| matches!(r, Region::Prose(p) if p.contains("mc^2"))),
+            "the interior = must not pull the fragment into prose, got: {paper_regions:?}"
+        );
+        assert_eq!(format_text(&paper_out, &cfg).unwrap(), paper_out);
+
+        // Parent 29950b87 keeps this on one line. The closer is hidden
+        // inside `=mc^2.\] in =paper=`, so the sentence after `=paper=.`
+        // never breaks.
+        let see = "See \\[E =mc^2.\\] in =paper=. Next claim.\n";
+        let see_out = format_text(see, &cfg).unwrap();
+        assert_eq!(
+            see_out, "See \\[E =mc^2.\\] in =paper=.\nNext claim.\n",
+            "following sentence must break, got:\n{see_out}"
+        );
+        assert!(
+            !see_out.contains("mc^2.\n"),
+            "must not split inside the fragment, got:\n{see_out}"
+        );
+        assert_eq!(format_text(&see_out, &cfg).unwrap(), see_out);
+
+        // `Result.` sits inside the fragment. Parent keeps a following
+        // sentence on that same line; the closer has to end the fragment
+        // before `=paper=.` can break.
+        let result = "Result is \\[Result. E =mc^2.\\] in =paper=. Next claim.\n";
+        let result_out = format_text(result, &cfg).unwrap();
+        assert_eq!(
+            result_out, "Result is \\[Result. E =mc^2.\\] in =paper=.\nNext claim.\n",
+            "Result. must stay inside \\[...\\], got:\n{result_out}"
+        );
+        assert!(
+            !result_out.contains("Result.\n"),
+            "must not break at the interior period, got:\n{result_out}"
+        );
+        assert_eq!(format_text(&result_out, &cfg).unwrap(), result_out);
+    }
+
+    #[test]
+    fn verbatim_bracket_on_a_list_continuation_stays_prose() {
+        use crate::format_text;
+
+        // formats.org inline-token bullet: the second sentence holds
+        // `=\[...\]=`. A list continuation used to see that `\[` as display
+        // math, so the sentence break changed the region tree and the
+        // render check left the line unchanged.
+        let input = "- Fragments stay one token. Same-line =\\[...\\]= is Structure\n";
+        let cfg = crate::FormatConfig {
+            format: crate::format::Format::Org,
+            ..Default::default()
+        };
+        let out = format_text(input, &cfg).unwrap();
+        assert_eq!(
+            out, "- Fragments stay one token.\n  Same-line =\\[...\\]= is Structure\n",
+            "verbatim \\[ must reflow inside the item, got:\n{out}"
+        );
+        let regions = OrgParser.parse(&out);
+        assert!(
+            regions
+                .iter()
+                .any(|r| matches!(r, Region::Prose(p) if p.contains("=\\[...\\]="))),
+            "verbatim display brackets stay prose, got: {regions:?}"
+        );
+        assert!(
+            !regions
+                .iter()
+                .any(|r| matches!(r, Region::Structure(s) if s.contains("\\["))),
+            "verbatim \\[ must not become display-math structure, got: {regions:?}"
+        );
+        assert_eq!(format_text(&out, &cfg).unwrap(), out);
+
+        let para = "See =\\[ x = 1. \\]= today. Next claim.\n";
+        let para_out = format_text(para, &cfg).unwrap();
+        assert!(
+            para_out.contains("=\\[ x = 1. \\]="),
+            "paragraph verbatim must stay one token, got:\n{para_out}"
+        );
+        assert!(
+            !para_out.contains("x = 1.\n"),
+            "must not split inside verbatim \\[, got:\n{para_out}"
+        );
+        assert!(
+            para_out.contains("today.\nNext claim."),
+            "sentence after verbatim \\[ must reflow, got:\n{para_out}"
+        );
+        assert_eq!(format_text(&para_out, &cfg).unwrap(), para_out);
     }
 
     #[test]

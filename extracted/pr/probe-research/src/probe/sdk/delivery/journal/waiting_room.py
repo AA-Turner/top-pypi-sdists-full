@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -11,6 +12,8 @@ import time
 
 from probe.foundation.durable.durable import file_lock, fsync_directory, now_iso, write_text_atomic
 from probe.sdk.secret_gate import CredentialBlocked, InspectionResult, read_source, refuse_rewrite
+from probe.sdk.delivery.journal.contract import has_plain_names, is_plain_name
+from probe.sdk.delivery.journal.producers import ANY_PRODUCER
 
 
 class WaitingRoomMixin:
@@ -56,13 +59,16 @@ class WaitingRoomMixin:
         op["upload"] = {**upload, "blob": None, "staged": True, "size_bytes": None,
                         "unstaged_reason": None}
         record, _, data, lock = self._waiting_paths(op["op_id"])
-        with _item_lock(lock):
+        # Counted as a write as it is queued: a tokenless Ray worker's note names it (`offline.worker_note`, E9).
+        with self.append_watch(op) if self.append_watch is not None else contextlib.nullcontext(), _item_lock(lock):
             # The queue position is the CALL's, reserved now: a run's terminal status queued after
             # this upload must still sort after it. So is the producer's sequence: its promoter
             # is someone else.
             with file_lock(self.append_lock):
                 op["queue_filename"] = self._op_filename(op["op_id"])
                 self._stamp_producer_locked(op)
+                if self.key_keeper is not None:
+                    self.key_keeper()
             raw = read_source(upload["src_path"])
             _write_private(data, raw)
             write_text_atomic(
@@ -99,13 +105,31 @@ class WaitingRoomMixin:
                 break
         return sorted(items.values())
 
-    def waiting(self, *, run_ref: str | None = None) -> list[str]:
+    def waiting(self, *, run_ref: str | None = None, producer_id: object = ANY_PRODUCER) -> list[str]:
         """Op ids still in the waiting room (queued, or promoted halfway), in
-        the order they were queued."""
-        return [
+        the order they were queued; ``producer_id``: only those that producer queued."""
+        found = [
             op_id for _, op_id, ref, readable, _ in self._waiting_items()
             if run_ref is None or ref == run_ref or not readable
         ]
+        if producer_id is ANY_PRODUCER:
+            return found
+        producers = self._get_waiting_producers()
+        return [op_id for op_id in found if producers.get(op_id, ANY_PRODUCER) == producer_id]
+
+    def _get_waiting_producers(self) -> dict[str, str | None]:
+        """Each readable waiting item's producer id (stamped when it was queued), by op id."""
+        producers: dict[str, str | None] = {}
+        for _, op_id, _, readable, _ in self._waiting_items():
+            record, prepared, _, _ = self._waiting_paths(op_id)
+            for path in (record, prepared) if readable else ():
+                try:
+                    body = json.loads(path.read_text())
+                    producers[op_id] = (body.get("op") or body).get("producer_id")
+                    break
+                except (OSError, ValueError, AttributeError):
+                    continue
+        return producers
 
     def waiting_positions(self) -> dict[str | None, str]:
         """Per run, the queue position of its earliest waiting upload: `drain` delivers none of
@@ -128,14 +152,16 @@ class WaitingRoomMixin:
         return len({name.split(".", 1)[0] for name in names if name.endswith(".json")})
 
     def promote_waiting(
-        self, *, run_ref: str | None = None, wait: bool = False, timeout: float | None = None
+        self, *, run_ref: str | None = None, wait: bool = False, timeout: float | None = None,
+        producer_id: object = ANY_PRODUCER,
     ) -> int:
         """Scan, redact and fingerprint waiting uploads; queue each as an op. Returns how many
         became ops. Items go in queue order and a run stops at its first item that cannot go now:
         another process holds it (with ``wait``, waited for) or a disk error. Outbox full stops
         the pass. An item that can never go (unreadable record, missing copy, failing scan) is
         dead-lettered with the reason. ``timeout`` bounds the call: no scan starts and no wait
-        continues after it.
+        continues after it. ``producer_id``: only the uploads that producer queued (a Ray worker's
+        move, E9).
         """
         if self.receipt_enabled or not self.waiting_dir.is_dir():
             return 0
@@ -144,9 +170,12 @@ class WaitingRoomMixin:
         while True:
             busy = False
             stopped: set[str | None] = set()  # runs held at an earlier item
+            producers = None if producer_id is ANY_PRODUCER else self._get_waiting_producers()
             for _, op_id, ref, readable, _ in self._waiting_items():
                 if deadline is not None and time.monotonic() >= deadline:
                     return promoted
+                if producers is not None and producers.get(op_id, ANY_PRODUCER) != producer_id:
+                    continue  # another producer's, or unreadable: left to a drain
                 # An unreadable item belongs to no run we can name: taken whatever `run_ref` asks
                 # for, and dead-lettered.
                 if (run_ref is not None and ref != run_ref and readable) or ref in stopped:
@@ -202,8 +231,9 @@ class WaitingRoomMixin:
             body = json.loads((record if starting_over else prepared).read_text())
             op = dict(body["op"] if starting_over else body)
             inline_hash = bool(body.get("inline_hash"))
-            if "op_id" not in op or not isinstance(op.get("upload"), dict):
-                raise KeyError("op")  # not the shape promotion relies on
+            if op.get("op_id") != op_id or not isinstance(op.get("upload"), dict) or not has_plain_names(op):
+                # Not the shape promotion relies on, or names a queue file or blob outside the queue (N1).
+                raise KeyError("op")
         except FileNotFoundError:
             return 0  # promoted meanwhile
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -311,6 +341,13 @@ class WaitingRoomMixin:
                 op = None
         if op is None:
             op = {**self._base_op("upload", None), "op_id": op_id, "upload": {"staged": True}}
+        # The letter is filed under this record's own id and a queue file the journal names, never one the record
+        # names: `failed/<name>` with a name of `/abs` or `../..` is written outside the queue (review of #6879 N1).
+        op["op_id"] = op_id
+        if not is_plain_name(op.get("queue_filename")):
+            op.pop("queue_filename", None)
+        upload = op.get("upload") if isinstance(op.get("upload"), dict) else {}
+        op["upload"] = upload if has_plain_names(op) else {**upload, "blob": None}
         is_kept = not isinstance(exc, CredentialBlocked) and data.exists()
         if is_kept:
             # Hashed again by the drain: the record's digest may name the cleaned bytes, not these.

@@ -187,6 +187,26 @@ class RiverServiceStub(object):
                 request_serializer=river__pb2.AbortCheckpointImportRequest.SerializeToString,
                 response_deserializer=river__pb2.AbortCheckpointImportResponse.FromString,
                 _registered_method=True)
+        self.CreatePtqJob = channel.unary_unary(
+                '/river.api.v1.RiverService/CreatePtqJob',
+                request_serializer=river__pb2.CreatePtqJobRequest.SerializeToString,
+                response_deserializer=river__pb2.PtqJob.FromString,
+                _registered_method=True)
+        self.GetPtqJob = channel.unary_unary(
+                '/river.api.v1.RiverService/GetPtqJob',
+                request_serializer=river__pb2.GetPtqJobRequest.SerializeToString,
+                response_deserializer=river__pb2.PtqJob.FromString,
+                _registered_method=True)
+        self.ListPtqJobs = channel.unary_unary(
+                '/river.api.v1.RiverService/ListPtqJobs',
+                request_serializer=river__pb2.ListPtqJobsRequest.SerializeToString,
+                response_deserializer=river__pb2.ListPtqJobsResponse.FromString,
+                _registered_method=True)
+        self.CancelPtqJob = channel.unary_unary(
+                '/river.api.v1.RiverService/CancelPtqJob',
+                request_serializer=river__pb2.CancelPtqJobRequest.SerializeToString,
+                response_deserializer=river__pb2.PtqJob.FromString,
+                _registered_method=True)
         self.RetrieveFuture = channel.unary_unary(
                 '/river.api.v1.RiverService/RetrieveFuture',
                 request_serializer=river__pb2.RetrieveFutureRequest.SerializeToString,

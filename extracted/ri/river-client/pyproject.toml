@@ -10,7 +10,7 @@ build-backend = "maturin"
 name = "river-client"
 # Always src/river_client/__init__.py's __version__ and the extension crate's
 # (rust/): test_the_package_version_is_the_extension_crates.
-version = "0.24.0"
+version = "0.25.0"
 description = "Python client for River ML training API"
 readme = "README.md"
 requires-python = ">=3.12"

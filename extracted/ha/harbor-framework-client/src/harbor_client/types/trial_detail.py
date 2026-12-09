@@ -29,6 +29,8 @@ TrialDetailPhase = typing.Union[
 class TrialDetail(BaseModel):
     """TrialDetail
 
+    :param experimental_snapshots: experimental_snapshots, defaults to None
+    :type experimental_snapshots: bool, optional
     :param created_at: created_at
     :type created_at: str
     :param updated_at: updated_at
@@ -71,6 +73,7 @@ class TrialDetail(BaseModel):
     :type result: Dict[str, Any]
     """
 
+    experimental_snapshots: Optional[bool] = Field(default=None)
     created_at: str
     updated_at: str
     started_at: Optional[str]

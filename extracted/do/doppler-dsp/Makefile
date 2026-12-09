@@ -150,6 +150,28 @@ CMAKE       := cmake
 # Not a `$(error)`: standard.mk's _std_require expands PYEXT_CMD and
 # COVERAGE_CMD at parse time, so an error there would stop `make lint` and
 # every other target on the same box, not just the ones that need Python.
+#
+# The interpreter every `uv sync`/`uv run` here builds its venv on, derived
+# by scripts/python_versions.py --dev from pyproject.toml's classifiers and
+# never typed (doppler#3303): the venv's own Python when it is a supported
+# one, else the NEWEST SUPPORTED. Without it uv takes the newest interpreter
+# on the box, which may be one the lock has no wheels for (3.15 against
+# pillow 12.2.0, #3049), and a fresh checkout or worktree fails to set up.
+# A supported venv is kept because naming another Python makes uv REBUILD
+# it: a bare-environment `make` (test_make_env_budget.py's) did that to a
+# CI leg's 3.12 venv under the suite still running on it. Read once, at
+# parse time (`:=`), and only when the caller has not set UV_PYTHON: CI's
+# legs set it per leg through setup-uv, and `UV_PYTHON=3.12 make ...` still
+# picks another by hand. It sits ABOVE the probe below because the probe's
+# `uv run` creates the venv when there is none, and the probe names it on
+# its own command line as well, since make before 4.4 does not export to
+# $(shell).
+ifeq ($(origin UV_PYTHON),undefined)
+UV_PYTHON := $(shell python3 scripts/python_versions.py --dev \
+    --venv "$(or $(UV_PROJECT_ENVIRONMENT),.venv)")
+endif
+export UV_PYTHON
+_PY_UV_ENV := $(if $(UV_PYTHON),UV_PYTHON=$(UV_PYTHON) )
 _PY_UV := $(or $(UV),uv)
 ifneq ($(JUST_BUILDIT_PYTHON),)
 PYTHON_EXECUTABLE := $(JUST_BUILDIT_PYTHON)
@@ -157,7 +179,7 @@ else ifeq ($(origin PYTHON_EXECUTABLE),undefined)
 ifeq ($(shell command -v $(_PY_UV) 2>/dev/null),)
 PYTHON_EXECUTABLE := $(shell command -v python3 2>/dev/null)
 else
-_PY_PROBE := $(shell out=$$($(_PY_UV) run python -c \
+_PY_PROBE := $(shell out=$$($(_PY_UV_ENV)$(_PY_UV) run python -c \
     'import sys; print(sys.executable)' 2>/dev/null) && echo "ok $$out")
 ifeq ($(firstword $(_PY_PROBE)),ok)
 PYTHON_EXECUTABLE := $(wordlist 2,$(words $(_PY_PROBE)),$(_PY_PROBE))
@@ -165,8 +187,8 @@ else
 PYTHON_EXECUTABLE :=
 # uv's error line, not a `warning:` printed ahead of it; the first line of
 # any kind when uv says nothing starting `error`.
-_PY_ERROR := $(or $(shell out=$$($(_PY_UV) run python -c pass 2>&1 \
-    >/dev/null); printf '%s\n' "$$out" | grep -m1 '^error' \
+_PY_ERROR := $(or $(shell out=$$($(_PY_UV_ENV)$(_PY_UV) run python \
+    -c pass 2>&1 >/dev/null); printf '%s\n' "$$out" | grep -m1 '^error' \
     || printf '%s\n' "$$out" | head -n 1),`$(_PY_UV) run python` failed)
 endif
 endif
@@ -294,7 +316,7 @@ LINT_TOOLS   = conflict ruff ruff-format mdformat clang-format \
                ring-internals size-mul named-args acq-pfa-split \
                budget-windows \
                finding-citations test-all-ci changelog-fragments dup-include \
-               windows-macro-names source-fields
+               windows-macro-names source-fields fixed-tmp-paths
 FORMAT_TOOLS = ruff-format ruff mdformat named-args clang-format
 
 # ruff reads its own excludes from pyproject's [tool.ruff] extend-exclude
@@ -517,6 +539,11 @@ LINT_gnu-flags = $(UV) run python scripts/check_gnu_flags.py
 # threads (#1260). dp_lgamma() in clib_common.h wraps lgamma_r() once; a
 # bare lgamma in library C is the next race. No allowlist.
 LINT_lgamma-reentrant = $(UV) run python scripts/check_lgamma_sites.py
+
+# A benchmark's scratch file at a fixed /tmp/ path is shared by every copy
+# running at once; bench-ab's parallel mode runs ten, and the wfm_reader
+# bench segfaulted in five (#3640). The function is bench-ab's check too.
+LINT_fixed-tmp-paths = $(UV) run python scripts/check_fixed_tmp_paths.py
 
 # A header included twice in one preprocessor branch is invisible to the
 # compiler -- the include guard swallows the copy -- so nothing failed when
@@ -1151,7 +1178,8 @@ GATES_CI_EXTRA = issues-check
 NATS_FRESH_DIR = build-nats-fresh
 nats-vendor-fresh-check: ## Prove the vendored nats.c keeps its options after a compiler change
 	@python3 scripts/check_nats_vendor_fresh.py \
-	    --build-dir $(NATS_FRESH_DIR) --protect $(BUILD_DIR) --cmake "$(CMAKE)"
+	    --build-dir $(NATS_FRESH_DIR) --protect $(BUILD_DIR) --cmake "$(CMAKE)" \
+	    $(if $(NATS_REQUIRE_PREMISE),--require-premise)
 
 # Compile through ccache when it is installed, and silently not when it is
 # not: bootstrap.toml lists it, but a checkout predating that, or a box
@@ -2028,7 +2056,7 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 release-freshness-check \
                 print-jm-version print-stock-registry stock-registry \
                 print-uv-version \
-                print-python-matrix print-python-primary lock \
+                print-python-matrix print-python-primary print-uv-python lock \
                 nats-up nats-down nats-purge \
                 docs-relink docs-drift-check drift-check changelog-check \
                 release-notes-size-check workflow-syntax-check \
@@ -2265,6 +2293,7 @@ endif
 BENCH_LABELS_BASE ?= origin/main
 bench-coverage-check: ## Verify every tested component has a benchmark that runs
 	@$(UV) run python scripts/check_bench_coverage.py
+	@$(UV) run python scripts/bench_report.py --check-publish
 	@$(UV) run python scripts/bench_report.py --check-labels \
 	    --base $(BENCH_LABELS_BASE)
 
@@ -3920,6 +3949,9 @@ print-python-matrix: ## Print the supported Pythons as JSON (ci.yml and release.
 print-python-primary: ## Print the primary Python leg, the floor (ci.yml reads it here)
 	@python3 scripts/python_versions.py --primary
 
+print-uv-python: ## Print the interpreter uv builds the dev venv on (UV_PYTHON)
+	@echo "$(UV_PYTHON)"
+
 lock: ## Re-lock uv.lock with the pinned uv (LOCK_CMD, the one spelling)
 	$(LOCK_CMD)
 
@@ -4057,10 +4089,11 @@ validate-py: ## Regenerate the Python validation reports only (VALIDATORS=<valid
 	    $(UV) run python $$v || exit 1; \
 	 done
 
-# The AsyncDsssReceiver certification commits its two full sweeps as
-# data/sweep.txt (lock and EVM, about 45 s) and data/ber_sweep.txt (the error
-# rate against the BPSK bound, about 30 s) and renders them, never re-running
-# them on a push. This re-runs both on purpose, after the receiver, a harness
+# The AsyncDsssReceiver certification commits its full sweeps as
+# data/sweep.txt (lock and EVM), data/ber_sweep.txt (the error rate against
+# the BPSK bound), data/loss_sweep.txt and data/pullin_windows.txt, and
+# renders them, never re-running them on a push: 2770 s in all on
+# swiftgo-ai9465, 20 cores, 2026-12-07, most of it the lock harness. This re-runs both on purpose, after the receiver, a harness
 # or the toolchain changes, then the report. It needs `make build` first: the
 # sweeps are the C harnesses'.
 validate-async-receiver-sweep: ## Re-run the AsyncDsssReceiver certification's full sweeps into its data/, then its report
@@ -4068,8 +4101,8 @@ validate-async-receiver-sweep: ## Re-run the AsyncDsssReceiver certification's f
 
 # The AsyncDsssPool certification commits its full ghost sweep as
 # data/forced.csv, data/second.csv and data/alone.csv (twenty draws a cell,
-# both carriers; about 4 minutes in 8 shards) and renders them, never
-# re-running them on a push. This re-runs it on purpose, after the pool, the
+# both carriers; 502 s in 8 shards on swiftgo-ai9465, 20 cores,
+# 2026-12-07) and renders them, never re-running them on a push. This re-runs it on purpose, after the pool, the
 # receiver, the harness or the toolchain changes, then the report. It needs
 # `make build` first: the sweep is the C harness's.
 validate-async-pool-sweep: ## Re-run the AsyncDsssPool certification's full ghost sweep into its data/, then its report
@@ -4891,6 +4924,15 @@ endif
 
 # Linux-only: both inspect ELF with objdump/nm/ldd. The link smoke below is
 # the cross-platform one.
+# Per-sample bodies that must inline into their callers. Each is reached once
+# per input sample; left a function of its own, its call is the cost. v0.88.0
+# shipped rc_push_impl out of line and the M-PSK receiver ran 17% slower
+# (doppler#3544). It is marked JM_FORCEINLINE; this holds the mark, and
+# HOT_INLINE_SEEN, its public caller, must be in the archive, so a
+# missing or unreadable archive fails rather than reading as clean.
+HOT_INLINE_RE := rc_push_impl
+HOT_INLINE_SEEN := dp_RateConverter_execute_ctrl_push_tap
+
 abi-check: ## Verify the built libraries are portable and C++-free (Linux)
 	@fail=0; \
 	 echo "=== portable SIMD (no leaked AVX2/AVX-512) ==="; \
@@ -4915,6 +4957,23 @@ abi-check: ## Verify the built libraries are portable and C++-free (Linux)
 	   || ldd $(BUILD_DIR)/libdoppler_stream.so 2>/dev/null | grep -qi 'libstdc++'; then \
 	     echo "  FAIL: a dynamic libstdc++ dependency"; fail=1; \
 	 else echo "  OK — C++-free everywhere; links -lm only."; fi; \
+	 echo "=== per-sample bodies inlined (doppler#3544) ==="; \
+	 syms=$$(nm $(BUILD_DIR)/libdoppler.a 2>/dev/null) \
+	     || { echo "  FAIL: nm could not read $(BUILD_DIR)/libdoppler.a"; syms=; fail=1; }; \
+	 if ! printf "%s\n" "$$syms" \
+	      | grep -q -E ' T $(HOT_INLINE_SEEN)$$'; then \
+	     echo "  FAIL: no $(HOT_INLINE_SEEN) in the archive, so the check saw nothing"; \
+	     fail=1; \
+	 else \
+	     bad=$$(printf "%s\n" "$$syms" \
+	           | awk '$$2 ~ /^[tT]$$/ {print $$3}' \
+	           | grep -E '^($(HOT_INLINE_RE))(\.|$$)' | sort -u || true); \
+	     if [ -n "$$bad" ]; then \
+	         echo "  FAIL: a per-sample body is a function of its own:" $$bad; \
+	         echo "        a call per input sample cost the M-PSK receiver 17%"; \
+	         fail=1; \
+	     else echo "  OK — the per-sample push body is inlined into its callers."; fi; \
+	 fi; \
 	 echo "=== versioned SONAME (libdoppler.so.MAJOR.MINOR, doppler#1407) ==="; \
 	 want=$$($(VERSION_SITES_CMD) --read CMakeLists.txt | cut -d. -f1,2); \
 	 for lib in libdoppler libdoppler_stream; do \

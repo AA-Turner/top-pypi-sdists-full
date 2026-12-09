@@ -24,7 +24,14 @@ every host.
 The policy also bounds how long a stream may stay silent after its first output:
 `stream_idle_timeout_seconds` applies when the agent sets no limit, and an agent
 limit above `max_stream_idle_timeout_seconds` fails Session start
-(`resolve_stream_idle_seconds`).
+(`resolve_stream_idle_seconds`). `image_source_timeout_seconds` bounds how
+long the source images of a request may take to read (retries and backoffs included),
+`image_source_retries` how many times a transiently unreadable source image is retried
+within that time limit, `image_source_retry_delay_seconds` the initial backoff in
+seconds before retrying one, `max_resolved_image_bytes` how many bytes of images it
+shows the model (each image part counted each time it appears), and
+`max_concurrent_image_resolutions` how many source images it reads at once (see
+`image_source_resolution`).
 
 The persisted request never carries these overrides, so they do not change
 recorded Session state.
@@ -50,6 +57,28 @@ from .structured_output import response_format_output_type
 
 MAX_STREAM_IDLE_TIMEOUT_SECONDS = 86_400.0
 """The default ceiling on an agent's stream idle limit: one day."""
+
+IMAGE_SOURCE_TIMEOUT_SECONDS = 60.0
+"""The default time the source images of one completion have to be read."""
+
+IMAGE_SOURCE_RETRIES = 2
+"""The default retries for a source image that cannot be read right now."""
+
+IMAGE_SOURCE_RETRY_DELAY_SECONDS = 1.0
+"""Initial backoff in seconds before retrying a transiently unreadable source image."""
+
+MAX_CONCURRENT_IMAGE_RESOLUTIONS = 4
+"""The default number of source images of one completion read at the same time."""
+
+MAX_RESOLVED_IMAGE_BYTES = 16 * 1024 * 1024
+"""The default base64 bytes the images of one completion may hold together.
+
+A source image shown twice counts twice, since the provider receives its bytes twice.
+
+Each image is already at most 5 MiB once normalized, under Mistral's 10 MB per image. The total
+stays under the smallest whole-request limits (Bedrock and Vertex, which carry Anthropic models
+with a lower total than its own API's 128 MB) with room left for the conversation, and bounds
+the memory one completion takes on a worker."""
 
 STRUCTURED_OUTPUT_INSTRUCTION = (
     "When you give your final answer, output only the raw JSON that matches the requested "
@@ -94,6 +123,45 @@ class CompletionRequestPolicy(RuntimeModel):
     max_stream_idle_timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = Field(
         default=MAX_STREAM_IDLE_TIMEOUT_SECONDS,
         exclude_if=lambda value: value == MAX_STREAM_IDLE_TIMEOUT_SECONDS,
+    )
+
+    # Seconds the source images of one completion have to be read (retries and backoffs
+    # included), before its provider call. An image still unread when the time limit expires
+    # becomes unavailable text. The call deadline of a host that sets one covers this time
+    # too. Left out of the wire at its default, so a Workflow worker that predates the field
+    # accepts the completion activity request.
+    image_source_timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = Field(
+        default=IMAGE_SOURCE_TIMEOUT_SECONDS,
+        exclude_if=lambda value: value == IMAGE_SOURCE_TIMEOUT_SECONDS,
+    )
+    # Retries inside image source resolution for an image that cannot be read right now,
+    # bounded across all attempts and backoffs by `image_source_timeout_seconds`. Left out
+    # of the wire at its default, as above.
+    image_source_retries: Annotated[int, Field(ge=0)] = Field(
+        default=IMAGE_SOURCE_RETRIES,
+        exclude_if=lambda value: value == IMAGE_SOURCE_RETRIES,
+    )
+    # Initial backoff in seconds before retrying a transiently unreadable source image
+    # (doubled on each retry, bounded by `image_source_timeout_seconds`). Left out of the
+    # wire at its default, as above.
+    image_source_retry_delay_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] = Field(
+        default=IMAGE_SOURCE_RETRY_DELAY_SECONDS,
+        exclude_if=lambda value: value == IMAGE_SOURCE_RETRY_DELAY_SECONDS,
+    )
+    # The most base64 bytes the images of one completion may hold together, each image part
+    # counted each time it appears. The most recent images are shown; past the limit the older
+    # ones reach the model as text saying why they are not shown. Image count limits belong in
+    # Core per model, not here. Left out of the wire at its default, as above.
+    max_resolved_image_bytes: Annotated[int, Field(ge=0)] = Field(
+        default=MAX_RESOLVED_IMAGE_BYTES,
+        exclude_if=lambda value: value == MAX_RESOLVED_IMAGE_BYTES,
+    )
+    # The most source images of one completion read at the same time, so one request with
+    # many images does not open as many downloads at once. Left out of the wire at its
+    # default, as above.
+    max_concurrent_image_resolutions: Annotated[int, Field(gt=0)] = Field(
+        default=MAX_CONCURRENT_IMAGE_RESOLUTIONS,
+        exclude_if=lambda value: value == MAX_CONCURRENT_IMAGE_RESOLUTIONS,
     )
 
     @model_validator(mode="after")
@@ -210,6 +278,7 @@ def estimate_input_tokens(request: CompletionRequest) -> int:
     images = 0
     for message in request.messages:
         serialized_bytes += len(message.model_dump_json(exclude_none=True).encode())
+        # A source image is not resolved yet: it costs an image all the same.
         for url in _image_urls(message):
             images += 1
             serialized_bytes -= len(url.encode())
@@ -237,6 +306,11 @@ def approximate_tokens(byte_count: int) -> int:
 
 __all__ = [
     "DEFAULT_COMPLETION_REQUEST_POLICY",
+    "IMAGE_SOURCE_RETRIES",
+    "IMAGE_SOURCE_RETRY_DELAY_SECONDS",
+    "IMAGE_SOURCE_TIMEOUT_SECONDS",
+    "MAX_CONCURRENT_IMAGE_RESOLUTIONS",
+    "MAX_RESOLVED_IMAGE_BYTES",
     "MAX_STREAM_IDLE_TIMEOUT_SECONDS",
     "STRUCTURED_OUTPUT_INSTRUCTION",
     "CompletionRequestPolicy",

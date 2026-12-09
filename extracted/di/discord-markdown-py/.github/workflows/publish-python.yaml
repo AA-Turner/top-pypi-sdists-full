@@ -83,3 +83,23 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/
+
+  # Tags the published version as discord-markdown-py@<version> on the commit it was built
+  # from. A separate job keeps the write token away from the build jobs.
+  tag:
+    needs: publish
+    if: inputs.publish
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Tag published version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' ffi/py/pyproject.toml | head -1)
+          .github/workflows/tag-release.sh "discord-markdown-py@$version"

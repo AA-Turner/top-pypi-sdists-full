@@ -70,6 +70,7 @@ class PapersMixin:
         *,
         relation: str | None = None,
         reason: str | None = None,
+        can_queue: bool = False,
     ) -> None:
         """Record that ``project_id`` references ``to_project_id``.
 
@@ -80,7 +81,8 @@ class PapersMixin:
         writer's own words) says why the two are linked; a re-add with a reason
         replaces the stored one, a re-add without one keeps it. The same link
         is a lineage edge: ``add_edge`` with ``project`` ends and relation
-        ``references`` writes it too.
+        ``references`` writes it too. ``can_queue``: a send Probe did not answer is queued (`Client.write`,
+        outbox T9.13).
         """
         refuse_part_of(relation)
         body = {"to_project_id": to_project_id}
@@ -88,10 +90,17 @@ class PapersMixin:
             body["relation"] = relation
         if reason is not None:
             body["reason"] = reason
+        if can_queue:
+            self.write("POST", f"/v1/projects/{project_id}/references", body)
+            return
         self.transport.post(f"/v1/projects/{project_id}/references", body)
 
-    def remove_project_reference(self, project_id: str, to_project_id: str) -> None:
-        """Drop one directed reference; the opposite direction is untouched."""
+    def remove_project_reference(self, project_id: str, to_project_id: str, *, can_queue: bool = False) -> None:
+        """Drop one directed reference; the opposite direction is untouched. ``can_queue``: a send Probe did not
+        answer is queued (`Client.write`, outbox T9.13)."""
+        if can_queue:
+            self.write("DELETE", f"/v1/projects/{project_id}/references/{to_project_id}", None)
+            return
         self.transport.delete(f"/v1/projects/{project_id}/references/{to_project_id}")
 
     # -- papers (0152) -------------------------------------------------------
@@ -116,7 +125,8 @@ class PapersMixin:
         lineage: dict | None = None,
         relates_to: dict | None = None,
         relevance: str | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """Record one paper against a project.
 
         ``relevance`` is why this paper matters to THIS project, one line of at
@@ -174,6 +184,8 @@ class PapersMixin:
         ``reason`` and ``provenance`` are required with a paper. Pick it by what
         the papers say, never the paper added last. A link written with the
         Probe daemon's key is stored ``inferred`` whatever it says.
+
+        ``can_queue``: a send Probe did not answer is queued (`Client.write`) and None returned (outbox T9.13).
         """
         body = {
             key: value
@@ -193,7 +205,12 @@ class PapersMixin:
         }
         body["title"] = title
         body["source_url"] = source_url
-        row = self.transport.post(f"/v1/projects/{project_id}/papers", body)
+        if can_queue:
+            row = self.write("POST", f"/v1/projects/{project_id}/papers", body)
+            if row is None:
+                return None
+        else:
+            row = self.transport.post(f"/v1/projects/{project_id}/papers", body)
         if tags is not None:
             # A pre-0176 backend drops `tags` from the body and answers 201 with
             # an untagged paper -- the 0066 write failure, one entity later.
@@ -245,7 +262,8 @@ class PapersMixin:
         discrepancies_md: str | None = None,
         tags: list[str] | None = None,
         relevance: str | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """Field-replace: an omitted field is untouched, ``""`` clears it —
         except ``title`` and ``source_url``, which are required and cannot be
         emptied (an empty replacement is a 422). A cleared ``relevance`` is
@@ -254,7 +272,7 @@ class PapersMixin:
         ``tags`` replaces the WHOLE list (``[]`` clears it), which is the tag
         contract on every entity. To add or drop one tag without knowing the
         rest, read the paper first — that read-modify-write is what the CLI's
-        ``probe paper tag`` verb does."""
+        ``probe paper tag`` verb does. ``can_queue``: as :meth:`add_paper`'s."""
         body = {
             key: value
             for key, value in {
@@ -269,7 +287,12 @@ class PapersMixin:
             }.items()
             if value is not None
         }
-        row = self.transport.patch(f"/v1/papers/{paper_id}", body)
+        if can_queue:
+            row = self.write("PATCH", f"/v1/papers/{paper_id}", body)
+            if row is None:
+                return None
+        else:
+            row = self.transport.patch(f"/v1/papers/{paper_id}", body)
         if tags is not None:
             self._verify_tags_written(tags, row, "PATCH /v1/papers/{id}")
         return row

@@ -3,7 +3,12 @@
 use sqlbuild_host::entries::models::{AdapterHost, ExecutorHost};
 
 use sqlbuild_python_base::boundary::main::keywords::keywords;
+use sqlbuild_python_base::invocation_phases::constants::PLANNED_PHASE;
+use sqlbuild_python_base::invocation_phases::main::phase_since::phase_since;
+use sqlbuild_python_base::invocation_phases::main::publish_started_execution::publish_started_execution;
+use sqlbuild_python_base::invocation_phases::models::InvocationPhase;
 use sqlbuild_python_base::native_host::main::connection_failure::connection_failure;
+use sqlbuild_python_base::native_host::main::publish_invocation_phase::publish_invocation_phase;
 use sqlbuild_python_compile::compile_driver::main::setup::build_compiled_project::build_compiled_project;
 use sqlbuild_python_compile::compile_driver::main::setup::project_target_settings::project_target_settings;
 use std::time::Instant;
@@ -29,6 +34,10 @@ use sqlbuild_python_base::records::types::ErrorId;
 use sqlbuild_python_front::command_runtime::main::resolve_concurrency::resolve_concurrency;
 use sqlbuild_python_output::build_progress::models::ConnectionProgressReporter;
 use sqlbuild_python_output::build_progress::models::PlanningProgressReporter;
+use sqlbuild_python_planner::planner_phases::constants::{
+    COMPILING, CONNECTING, READING_WAREHOUSE,
+};
+use sqlbuild_python_planner::planner_phases::main::timing::started_step::started_step;
 
 const UNKNOWN_VIEW_CODE: &str = "C503";
 const UNKNOWN_VIEW_HELP: &str =
@@ -84,7 +93,7 @@ pub(crate) fn compile_janitor_project<'py>(
         ),
         true,
     )?;
-    let started: Instant = Instant::now();
+    let started: Instant = started_step(COMPILING);
     let status: Bound<'py, PyAny> = Bound::new(
         py,
         PlanningProgressReporter::new(py, &output_stream(invocation)?, use_color(invocation)?)?,
@@ -168,7 +177,7 @@ pub(crate) fn connect_janitor_warehouse<'py>(
         )?,
     )?
     .into_any();
-    let started: Instant = Instant::now();
+    let started: Instant = started_step(CONNECTING);
     progress.call_method1("on_connection_start", (1,))?;
     let connected: PyResult<Bound<'py, PyAny>> = within(
         &lifecycle(py, ("janitor", "janitor_target_connection"))?,
@@ -231,7 +240,7 @@ pub(crate) fn build_janitor_execution_plan<'py>(
     connection: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let py: Python<'py> = invocation.py();
-    let started: Instant = Instant::now();
+    let started: Instant = started_step(READING_WAREHOUSE);
     let status: Bound<'py, PyAny> =
         status_reporter(&output_stream(invocation)?, use_color(invocation)?)?;
     status.call_method1("start", ("Inspecting warehouse state...",))?;
@@ -261,7 +270,7 @@ pub(crate) fn build_janitor_execution_plan<'py>(
                     ("connection", connection.clone()),
                 ],
             )?;
-            let plan: Bound<'py, PyAny> = within(&catalog, |_| {
+            let (plan, inspected): (Bound<'py, PyAny>, Instant) = within(&catalog, |_| {
                 build_plan(
                     (
                         &compiled.project,
@@ -295,7 +304,16 @@ pub(crate) fn build_janitor_execution_plan<'py>(
                 )
             })?;
             let metadata: Bound<'py, PyDict> = PyDict::new(py);
-            metadata.set_item("item_count", candidate_count(&plan)?)?;
+            let candidates: usize = candidate_count(&plan)?;
+            publish_invocation_phase(
+                py,
+                &InvocationPhase {
+                    count: Some(i64::try_from(candidates).unwrap_or(i64::MAX)),
+                    name: Some(format!("candidates: {candidates}")),
+                    ..phase_since(PLANNED_PHASE, inspected)
+                },
+            )?;
+            metadata.set_item("item_count", candidates)?;
             let options: Bound<'py, PyDict> = PyDict::new(py);
             options.set_item("metadata", metadata)?;
             lifecycle.call_method("completed", (), Some(&options))?;
@@ -355,6 +373,7 @@ pub(crate) fn execute_janitor_cleanup<'py>(
         &native_field(invocation, "selected_target")?,
     )?
     .limit;
+    publish_started_execution(py, concurrency)?;
     let connection_progress: Bound<'py, PyAny> = Bound::new(
         py,
         ConnectionProgressReporter::new(

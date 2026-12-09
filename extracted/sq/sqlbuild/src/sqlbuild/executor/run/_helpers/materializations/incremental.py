@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from sqlbuild._native import (
+    DELTA_RELATION_SUFFIX,
     CursorBounds,
     CursorType,
     IncrementalMode,
@@ -26,7 +27,7 @@ from sqlbuild._native import cursor_sentinel_to_token as sentinel_to_token
 from sqlbuild.adapter.contract.classes.base_adapter import BaseAdapter
 from sqlbuild.adapter.contract.classes.statement_recorder import StatementRecorder
 from sqlbuild.adapter.contract.main.column_name_key import column_name_key
-from sqlbuild.adapter.contract.models import ColumnInfo
+from sqlbuild.adapter.contract.models import ColumnInfo, ReplacementKey
 from sqlbuild.adapter.relations.main.resolve_qualified_name_parts import (
     resolve_qualified_name_parts,
 )
@@ -66,7 +67,6 @@ from sqlbuild.executor.run._helpers.validation.cursor_bounds import (
 )
 from sqlbuild.executor.run._helpers.validation.type_enforcement import enforce_types_staged
 from sqlbuild.executor.run.constants import (
-    DELTA_RELATION_SUFFIX,
     RUN_NULL_MERGE_KEY_CODE,
     RUN_ROWS_OUTSIDE_WINDOW_CODE,
     RUN_STAGING_FAILED_CODE,
@@ -1263,14 +1263,17 @@ def _execute_dml(
                 cursor_end=cursor_end,
                 columns=dml_columns,
                 statement_recorder=statement_recorder,
+                key=ReplacementKey(
+                    columns=_cursor_replacement_key(entry=entry, unique_key=unique_key),
+                    groups=bool(entry.replace_key),
+                ),
                 cursor_type=entry.cursor_type,
-                unique_key=_cursor_replacement_key(entry=entry, unique_key=unique_key),
             )
         return adapter.delete_insert(
             connection=connection,
             destination=target_qualified,
             sql=dml_sql,
-            unique_key=unique_key,
+            key=ReplacementKey(columns=unique_key, groups=bool(entry.replace_key)),
             columns=dml_columns,
             statement_recorder=statement_recorder,
         )

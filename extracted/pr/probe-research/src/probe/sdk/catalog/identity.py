@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 from .vocab import HashMode, Identity
 from probe.sdk.catalog.manifest import Manifest, ManifestFile, _hash_cache, _shown_relpath, build_manifest
-from probe.sdk.catalog.refs import CatalogRefused, check_name, ref_of
+from probe.sdk.catalog.refs import CatalogRefused, check_name, ref_of, set_event_at
 from probe.sdk.catalog.server import _warn_once
 
 #: Counts a version's `change.stats` may carry (whole numbers >= 0): the server's closed
@@ -303,7 +303,9 @@ def registration_body(
 ) -> dict:
     """The `POST /v1/catalog/datasets` body: exactly one of ``run_file``,
     ``reference`` or ``hosted``. ``step`` (`{name, project_id, inputs}`) records
-    a data step on a project as the version's maker: never with a run."""
+    a data step on a project as the version's maker: never with a run. Every body
+    carries `event_at` (`set_event_at`): the version's `made_at`, and when a moving
+    dataset part of ``composition`` is read."""
     given = [k for k, v in (("run_file", run_file), ("reference", reference), ("hosted", hosted)) if v]
     if len(given) != 1:
         raise CatalogRefused("a registration names exactly one of run_file, reference or hosted")
@@ -344,4 +346,5 @@ def registration_body(
             raise CatalogRefused("a step and a run: pick one")
         body["step"] = {"name": str(step["name"]), "project_id": str(step["project_id"]),
                         "inputs": [str(ref) for ref in step["inputs"]]}
-    return body
+    # When it was made, by this machine's clock: the version's `made_at`, and a moving part reads as of it (T9.22).
+    return set_event_at(body)

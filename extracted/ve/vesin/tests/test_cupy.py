@@ -6,6 +6,7 @@ import ase.neighborlist
 import numpy as np
 import pytest
 
+from _utils import TEST_CUTOFFS, TEST_SYSTEMS, canonical_half_pair
 from vesin import NeighborList
 
 
@@ -130,12 +131,7 @@ def test_large_box_small_cutoff(full_list):
 def test_neighbors(system, algorithm):
     atoms = ase.io.read(f"{CURRENT_DIR}/../../vesin/tests/data/{system}.xyz")
 
-    # make the cell bigger for MIC
-    if not np.allclose(atoms.cell, np.zeros((3, 3))):
-        atoms = atoms.repeat((2, 2, 2))
-
     cutoff = 2.0
-
     ase_i, ase_j, ase_S, ase_D = ase.neighborlist.neighbor_list("ijSD", atoms, cutoff)
 
     calculator = NeighborList(cutoff=cutoff, full_list=True, algorithm=algorithm)
@@ -237,31 +233,18 @@ def test_no_neighbors():
 
 @pytest.mark.parametrize("algorithm", ["auto", "brute_force", "cell_list"])
 def test_sorted_output(algorithm):
-    if algorithm == "brute_force":
-        # brute force uses MIC and requires cutoff <= min(box_length) / 2
-        points = cp.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]], dtype=cp.float64)
-        box = cp.array(
-            [
-                [3.0, 0.0, 0.0],
-                [0.0, 3.0, 0.0],
-                [0.0, 0.0, 3.0],
-            ],
-            dtype=cp.float64,
-        )
-        cutoff = 1.45
-    else:
-        # single atom in a small box gives multiple (i, j) with different shifts,
-        # exercising the tie-break on S
-        points = cp.array([[0.0, 0.0, 0.0]], dtype=cp.float64)
-        box = cp.array(
-            [
-                [0.5, 0.0, 0.0],
-                [0.0, 0.5, 0.0],
-                [0.0, 0.0, 0.5],
-            ],
-            dtype=cp.float64,
-        )
-        cutoff = 0.6
+    # single atom in a small box gives multiple (i, j) with different shifts,
+    # exercising the tie-break on S
+    points = cp.array([[0.0, 0.0, 0.0]], dtype=cp.float64)
+    box = cp.array(
+        [
+            [0.5, 0.0, 0.0],
+            [0.0, 0.5, 0.0],
+            [0.0, 0.0, 0.5],
+        ],
+        dtype=cp.float64,
+    )
+    cutoff = 0.6
 
     calculator = NeighborList(
         cutoff=cutoff, full_list=False, sorted=True, algorithm=algorithm
@@ -274,6 +257,72 @@ def test_sorted_output(algorithm):
     assert np.all(sorted_i == np.sort(sorted_i))
 
 
+@pytest.mark.parametrize("full_list", [False, True])
+@pytest.mark.parametrize("skin", [0.0, 0.5])
+@pytest.mark.parametrize("cutoff", TEST_CUTOFFS)
+@pytest.mark.parametrize("system", TEST_SYSTEMS, ids=[s.name for s in TEST_SYSTEMS])
+def test_sorted_only_reorders(system, cutoff, skin, full_list):
+    """
+    `sorted=True` must change nothing but the order: the same pairs come out,
+    carrying the same shifts and distances, grouped by `i`.
+
+    `skin > 0` goes through the Verlet path, the only one that has to sort a
+    pair list as long as the whole neighbor list.
+    """
+    points = cp.asarray(system.points, dtype=cp.float64)
+    box = cp.asarray(system.box, dtype=cp.float64)
+    periodic = cp.asarray(system.periodic)
+
+    def compute(sort):
+        calculator = NeighborList(
+            cutoff=cutoff, full_list=full_list, sorted=sort, skin=skin
+        )
+        i, j, S, d = calculator.compute(
+            points=points, box=box, periodic=periodic, quantities="ijSd"
+        )
+        i, j, S, d = cp.asnumpy(i), cp.asnumpy(j), cp.asnumpy(S), cp.asnumpy(d)
+
+        pairs = zip(
+            i.tolist(),
+            j.tolist(),
+            *[S[:, k].tolist() for k in range(3)],
+            d.tolist(),
+            strict=True,
+        )
+
+        if not full_list:
+            pairs = (canonical_half_pair(*pair[:5]) + pair[5:] for pair in pairs)
+
+        return i, set(pairs)
+
+    _, unsorted_pairs = compute(sort=False)
+    sorted_i, sorted_pairs = compute(sort=True)
+
+    assert np.all(sorted_i[1:] >= sorted_i[:-1])
+    assert sorted_pairs == unsorted_pairs
+
+
+def test_brute_force_too_many_images():
+    # a box this much smaller than the cutoff makes the brute force kernels walk
+    # 25^3 periodic images of every pair, which they refuse to do
+    points = cp.zeros((1, 3), dtype=cp.float64)
+    box = cp.eye(3, dtype=cp.float64) * 0.5
+
+    calculator = NeighborList(cutoff=6.0, full_list=True, algorithm="brute_force")
+    message = (
+        "the cutoff \\(6\\.000000\\) is so large compared to the box that the "
+        "brute force algorithm would have to check 15625 periodic images of every "
+        "pair of points \\(the limit is 4096\\); use the cell list instead"
+    )
+    with pytest.raises(RuntimeError, match=message):
+        calculator.compute(points, box, True, "ij")
+
+    # the cell list handles it
+    calculator = NeighborList(cutoff=6.0, full_list=True, algorithm="cell_list")
+    i, _ = calculator.compute(points, box, True, "ij")
+    assert len(i) > 0
+
+
 @pytest.mark.parametrize("dtype", [cp.float32, cp.float64])
 def test_dtype(dtype):
     box = cp.eye(3, dtype=dtype) * 3.0
@@ -282,58 +331,11 @@ def test_dtype(dtype):
     calculator = NeighborList(cutoff=1, full_list=True)
     i, j, s, D, d = calculator.compute(points, box, True, "ijSDd")
 
-    assert i.dtype == cp.uint64
-    assert j.dtype == cp.uint64
+    assert i.dtype == cp.int64
+    assert j.dtype == cp.int64
     assert s.dtype == cp.int32
     assert D.dtype == dtype
     assert d.dtype == dtype
-
-
-def test_max_pairs():
-    """
-    With the default VESIN_CUDA_MAX_PAIRS_PER_POINT=512 and 100 points,
-    a cutoff of 4.0 generates too many pairs and should raise an error.
-    """
-    dtype = cp.float64
-
-    box = cp.eye(3, dtype=dtype) * 3.0
-    points = cp.array(np.random.default_rng(0).random((100, 3), dtype=dtype) * 3.0)
-
-    message = (
-        "The number of neighbor pairs exceeds the maximum capacity of 12800 "
-        "\\(max_pairs_per_point=128; n_points=100\\). Consider reducing the "
-        "cutoff distance, or explicitly setting VESIN_CUDA_MAX_PAIRS_PER_POINT as "
-        "an environment variable."
-    )
-    calculator = NeighborList(cutoff=4, full_list=True)
-    with pytest.raises(RuntimeError, match=message):
-        _ = calculator.compute(points, box, True, "ijSDd")
-
-    os.environ["VESIN_CUDA_MAX_PAIRS_PER_POINT"] = "1000"
-    # This should now work without error
-    calculator = NeighborList(cutoff=4, full_list=True)
-    _ = calculator.compute(points, box, True, "ijSDd")
-
-    os.environ["VESIN_CUDA_MAX_PAIRS_PER_POINT"] = "10"
-    message = (
-        "The number of neighbor pairs exceeds the maximum capacity of 1000 "
-        "\\(max_pairs_per_point=10; n_points=100\\). Consider reducing the "
-        "cutoff distance, or explicitly setting VESIN_CUDA_MAX_PAIRS_PER_POINT as "
-        "an environment variable."
-    )
-    # error message should show the new value of VESIN_CUDA_MAX_PAIRS_PER_POINT
-    calculator = NeighborList(cutoff=4, full_list=True)
-    with pytest.raises(RuntimeError, match=message):
-        _ = calculator.compute(points, box, True, "ijSDd")
-
-    for invalid in ["-3", "44 ABC", "0", "-1", "1.5", ""]:
-        os.environ["VESIN_CUDA_MAX_PAIRS_PER_POINT"] = invalid
-        message = f"Invalid value for VESIN_CUDA_MAX_PAIRS_PER_POINT: '{invalid}'"
-        calculator = NeighborList(cutoff=4, full_list=True)
-        with pytest.raises(RuntimeError, match=message):
-            _ = calculator.compute(points, box, True, "ijSDd")
-
-    del os.environ["VESIN_CUDA_MAX_PAIRS_PER_POINT"]
 
 
 def test_gigantic_cell():
@@ -388,7 +390,7 @@ def test_all_negative_coordinates():
     assert set(zip(translated_i, translated_j, strict=True)) == (expected_pairs)
 
 
-def compare_nl_results(expected, actual):
+def compare_nl_results(expected, actual, full_list=False):
     i, j, S = expected
     i = cp.asnumpy(i)
     j = cp.asnumpy(j)
@@ -415,6 +417,13 @@ def compare_nl_results(expected, actual):
         )
     )
 
+    if not full_list:
+        # Half-list pair ordering is not guaranteed to be stable, and the direct
+        # and Verlet paths build their cells at different cutoffs, so they can
+        # disagree on which way round a pair comes out
+        expected = {canonical_half_pair(*pair) for pair in expected}
+        actual = {canonical_half_pair(*pair) for pair in actual}
+
     if expected != actual:
         missing = expected - actual
         extra = actual - expected
@@ -437,7 +446,7 @@ def test_verlet_matches_direct(cutoff, full_list):
     nl = NeighborList(cutoff=cutoff, full_list=full_list, skin=1.5)
     verlet = nl.compute(points=points, box=box, periodic=True, quantities="ijS")
 
-    compare_nl_results(direct, verlet)
+    compare_nl_results(direct, verlet, full_list=full_list)
 
 
 def test_verlet_pair_gets_inside_cutoff():
@@ -567,3 +576,177 @@ def test_verlet_trajectory_changing_box_mixed_pbc():
         verlet = nl.compute(points, box, periodic=periodic, quantities="ijS")
 
         compare_nl_results(direct, verlet)
+
+
+def test_fixed_n_pairs():
+    points = cp.asarray([[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
+    box = cp.eye(3, dtype=cp.float64)
+
+    calculator = NeighborList(cutoff=1.5, full_list=True, fixed_n_pairs=10)
+    P, S, D, d = calculator.compute(points, box, False, "PSDd")
+
+    assert isinstance(P, cp.ndarray)
+    assert P.dtype == cp.int64
+    assert P.shape == (10, 2)
+
+    # the 6 actual pairs come first, followed by padding
+    assert cp.all(P[:6] >= 0)
+    assert cp.all(P[6:] == -1)
+    assert cp.all(S[6:] == 0)
+    assert cp.all(D[6:] == 0)
+    assert cp.all(d[6:] == 0)
+
+
+@pytest.mark.parametrize("gpu_algorithm", ["cell_list", "brute_force", "verlet"])
+def test_n_pairs(gpu_algorithm):
+    if gpu_algorithm == "verlet":
+        algorithm, skin = "cell_list", 0.5
+    else:
+        algorithm, skin = gpu_algorithm, 0.0
+
+    # each point has 2 neighbors, for 6 pairs in total
+    points = cp.asarray([[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
+    box = cp.eye(3, dtype=cp.float64)
+
+    def check_n_pairs(n, expected):
+        assert isinstance(n, cp.ndarray)
+        assert n.device == points.device
+        assert n.shape == ()
+        assert n.dtype == cp.int64
+        assert int(n) == expected
+
+    options = {"cutoff": 1.5, "full_list": True, "algorithm": algorithm, "skin": skin}
+
+    nl = NeighborList(**options)
+    _, n = nl.compute(points, box, False, "in")
+    check_n_pairs(n, 6)
+
+    nl = NeighborList(**options, fixed_n_pairs=10)
+    _, n = nl.compute(points, box, False, "in")
+    check_n_pairs(n, 6)
+
+    # without enough room, the calculation does not fail and only returns padding
+    nl = NeighborList(**options, fixed_n_pairs=4)
+    P, S, n = nl.compute(points, box, False, "PSn")
+    check_n_pairs(n, 6)
+    assert cp.all(P == -1)
+    assert cp.all(S == 0)
+
+    nl = NeighborList(**options, padded_to=1)
+    P, n = nl.compute(points, box, False, "Pn")
+    check_n_pairs(n, 6)
+    assert P.shape == (3, 2)
+    assert cp.all(P == -1)
+
+
+@pytest.mark.parametrize("gpu_algorithm", ["cell_list", "brute_force", "verlet"])
+def test_gpu_padded_errors(gpu_algorithm):
+    if gpu_algorithm == "verlet":
+        algorithm, skin = "cell_list", 0.5
+    else:
+        algorithm, skin = gpu_algorithm, 0.0
+
+    points = cp.asarray([[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
+    box = cp.eye(3, dtype=cp.float64)
+    periodic = cp.asarray([False, False, False])
+
+    nl = NeighborList(
+        cutoff=1.5,
+        full_list=True,
+        padded_to=1,
+        algorithm=algorithm,
+        skin=skin,
+    )
+    message = "point 0 has more neighbors than the requested `padded_to` \\(1\\)"
+    with pytest.raises(RuntimeError, match=message):
+        nl.compute(points, box, periodic, "ij")
+
+
+def cuda_sleep(cycles):
+    # the kernel is compiled for the current device
+    kernel = cp.RawKernel(
+        r"""
+extern "C" __global__ void sleep(long long cycles) {
+    long long start = clock64();
+    while (clock64() - start < cycles) {}
+}
+""",
+        "sleep",
+    )
+    kernel((1,), (1,), (cp.int64(cycles),))
+
+
+def random_system(scale=1.0):
+    rng = np.random.default_rng(0xDEADBEEF)
+    points = 5.0 * rng.random((100, 3))
+    box = 5.0 * np.eye(3)
+    return cp.asarray(scale * points), cp.asarray(box)
+
+
+def sorted_pairs(i, j, S):
+    return sorted(zip(i.tolist(), j.tolist(), map(tuple, S.tolist()), strict=True))
+
+
+def delayed_copy(points):
+    """
+    Copy ``points`` into a new zero-initialized array, after making the current
+    stream wait for a while. Any code running on another stream will see the zeros
+    instead of the points.
+    """
+    lazy_points = cp.zeros_like(points)
+    # make sure the data created on other streams is ready
+    cp.cuda.Device().synchronize()
+
+    # This should be long enough for the kernels to run on the wrong stream before the
+    # data is ready, if it ignores the current stream.
+    cuda_sleep(200_000_000)
+    lazy_points[...] = points
+    return lazy_points
+
+
+@pytest.mark.parametrize("algorithm", ["brute_force", "cell_list"])
+def test_cuda_stream(algorithm):
+    points, box = random_system()
+    calculator = NeighborList(cutoff=2.0, full_list=True, algorithm=algorithm)
+    expected = sorted_pairs(*calculator.compute(points, box, True, "ijS"))
+
+    with cp.cuda.Stream(non_blocking=True):
+        lazy_points = delayed_copy(points)
+        i, j, S = calculator.compute(lazy_points, box, True, "ijS")
+        # use the outputs on the same stream, without explicit synchronization
+        actual = sorted_pairs(i, j, S)
+
+    assert actual == expected
+
+
+@pytest.mark.parametrize("skin", [0.0, 0.5])
+def test_cuda_multiple_streams(skin):
+    reference = NeighborList(cutoff=2.0, full_list=True)
+    calculator = NeighborList(cutoff=2.0, full_list=True, skin=skin)
+
+    # use the same calculator on different streams, one after the other. The
+    # points move a bit between calls, to check the Verlet cache when skin > 0.
+    # Each stream is destroyed before the next call, so vesin must not rely on
+    # the stream of the previous call still existing.
+    for step in range(4):
+        points, box = random_system(scale=1.0 + 0.02 * step)
+        expected = sorted_pairs(*reference.compute(points, box, True, "ijS"))
+
+        stream = cp.cuda.Stream(non_blocking=True)
+        with stream:
+            lazy_points = delayed_copy(points)
+            actual = sorted_pairs(*calculator.compute(lazy_points, box, True, "ijS"))
+        del stream
+
+        assert actual == expected
+
+    # back on the default stream
+    points, box = random_system()
+    expected = sorted_pairs(*reference.compute(points, box, True, "ijS"))
+    actual = sorted_pairs(*calculator.compute(points, box, True, "ijS"))
+    assert actual == expected
+
+    # free the calculator after the last stream it used was destroyed
+    with cp.cuda.Stream(non_blocking=True):
+        calculator.compute(points, box, True, "ijS")
+    del calculator

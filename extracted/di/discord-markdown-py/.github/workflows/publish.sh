@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Publish a single workspace package to npm, skipping it (rather than failing)
 # if this exact version is already on the registry. Reads $TAG and $PUBLISH
-# ("true" for a real publish, anything else for a dry run).
+# ("true" for a real publish, anything else for a dry run). After a real publish
+# it sets the step output `tag` to "<name>@<version>" for the release tag job.
 set -euo pipefail
 
 pkg="$1"
@@ -24,3 +25,7 @@ args=(--access public --tag "${TAG:-latest}" --no-git-checks)
 [ "${PUBLISH:-false}" = "true" ] || args+=(--dry-run)
 
 pnpm publish "${args[@]}"
+
+if [ "${PUBLISH:-false}" = "true" ] && [ -n "${GITHUB_OUTPUT:-}" ]; then
+  echo "tag=$name@$version" >> "$GITHUB_OUTPUT"
+fi

@@ -44,6 +44,7 @@ from ..trajectory.authoring import (
     vertex_problems,
 )
 from ..action_state import ActionState
+from ..metrics import ROUTE_METRICS, TIMED_ROUTE_METRICS
 from ..constants import FIXED_DELTA_SECONDS, MIN_BACKGROUND_SPEED_KMH
 from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .field_bounds import bounds_text, within_bounds
@@ -1721,6 +1722,101 @@ def _check_elapsed_equal(
     )
 
 
+def _check_metric_route(out: _Collector, path: str, node: ConditionNode) -> None:
+    """A Metric card gives a route to a route metric, and to no other; a timed
+    one (lanelets with a speed) to ``progress_rel`` and
+    ``dist_to_gt_location``.  All are refused when the condition is built, at
+    setup (``MetricCondition``, ``MapRoute``)."""
+    metric = str(_value(node, "metric"))
+    source = str(_value(node, "route_source"))
+    if metric not in ROUTE_METRICS:
+        if source != "none":
+            out.error(
+                f"{path}.route_source",
+                f"{metric} reads no route: set Route to None, or pick a route "
+                "metric.",
+                node.id,
+            )
+        return
+    if source == "none":
+        out.error(
+            f"{path}.route_source",
+            f"{metric} reads the ego against a route: give one (Vertices or "
+            "Lanelets).",
+            node.id,
+        )
+        return
+    if source == "vertices":
+        try:
+            rows = parse_vertices(_value(node, "route_vertices"))
+        except ValueError:
+            return  # The field's own check reports the row.
+        if len(rows) < 2:
+            out.error(
+                f"{path}.route_vertices",
+                "A route of vertices needs at least two points.",
+                node.id,
+            )
+    if source == "lanelets" and _value(node, "route_lanelet_ids") in (None, [], ()):
+        out.error(
+            f"{path}.route_lanelet_ids",
+            "A route of lanelets needs at least one lanelet.",
+            node.id,
+        )
+    if metric in TIMED_ROUTE_METRICS:
+        speed = _node_number(node, "route_speed_kmh")
+        if source != "lanelets":
+            out.error(
+                f"{path}.route_source",
+                f"{metric} compares the ego with where the route has it at "
+                "each time, so it needs a timed route: lanelets with a speed.",
+                node.id,
+            )
+        elif speed is not None and speed <= 0:
+            out.error(
+                f"{path}.route_speed_kmh",
+                f"{metric} needs a timed route: give the route a speed above "
+                "0 km/h.",
+                node.id,
+            )
+
+
+def _metric_route_key(node: ConditionNode) -> tuple[Any, ...]:
+    """What a Metric card's route is, to compare with another card's: the
+    fields its source reads, as they compile."""
+    source = str(_value(node, "route_source"))
+    if source == "vertices":
+        return (source, repr(_value(node, "route_vertices")))
+    return (
+        source,
+        repr(_value(node, "route_lanelet_ids")),
+        _value(node, "route_speed_kmh"),
+        _value(node, "route_start_s"),
+        _value(node, "route_lateral_offset_m"),
+    )
+
+
+def _check_metric_routes(out: _Collector, document: ScenarioDocument) -> None:
+    """The Metric cards of a scenario read the ego against one route:
+    ``register_fail_condition`` refuses a second one, at setup."""
+    first: Optional[tuple[Any, ...]] = None
+    for index, node in enumerate(document.assertions.fail_conditions):
+        if node.type != "metric" or str(_value(node, "route_source")) == "none":
+            continue
+        if str(_value(node, "metric")) not in ROUTE_METRICS:
+            continue
+        key = _metric_route_key(node)
+        if first is None:
+            first = key
+        elif key != first:
+            out.error(
+                f"assertions.fail[{index}].route_source",
+                "The route metrics of a scenario read the ego against one "
+                "route: give this card the same route as the first one.",
+                node.id,
+            )
+
+
 def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> None:
     """A Distance condition measures to a place it names (a route pose or a
     lanelet: lanelet 0 is the empty field); an Entity Distance's signed
@@ -1738,6 +1834,8 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
             "Temporary Stop needs at least one lanelet to stop on.",
             node.id,
         )
+    if node.type == "metric":
+        _check_metric_route(out, path, node)
     if node.type == "distance" and not _has_place(node):
         out.error(
             f"{path}.lanelet_id",
@@ -2753,6 +2851,7 @@ def _validate_concrete(document: ScenarioDocument) -> ValidationReport:
     _check_sweep_shape(out, document)
     _check_signal_controllers(out, document)
     _check_route(out, document)
+    _check_metric_routes(out, document)
     _check_gate(out, document)
 
     return ValidationReport(issues=tuple(out.issues))
@@ -2871,7 +2970,15 @@ def _check_document_sweep(
     """Check the document's sweep, and return the grid points it lays out
     (every enumerated combination the relations keep, its derived values
     worked out, the defaults standing in for the rest) with the parameters
-    a derived key reads.
+    the sweep reads: those a derived key reads, and the unswept ones a
+    relation or a tag reads (#3157).  A relation or a tag reads an unswept
+    parameter at its default, so that parameter decides which cases expand
+    or carry the tag, and it is read though no expression names it.  A swept
+    one -- a key of ``sweep.constraints`` or of ``sweep.derived``, whose
+    value each case sets -- that a relation or a tag alone reads is not
+    counted: the value a case gives it changes nothing in the scenario (a
+    constrained one makes the grid repeat the same scenario), and the "not
+    read by any expression" warning is what says so.
 
     The sweep's sections are read by the sweeper's own parsers
     (:mod:`~autoware_carla_scenario.sweeper.grid`), with the document's
@@ -2960,7 +3067,8 @@ def _check_document_sweep(
                 f"outside {name}'s range {_range_shown(parameter)}; truncate it "
                 f"to that range with {' and '.join(unbounded)}.",
             )
-    derived_reads: set[str] = set()
+    sweep_reads: set[str] = set()
+    swept = set(sweep.constraints) | set(sweep.derived)
     for name, text in sweep.derived.items():
         path = f"sweep.derived.{name}"
         if undeclared(path, [name], "The sweep"):
@@ -2972,7 +3080,7 @@ def _check_document_sweep(
             out.error(path, str(exc))
             ok = False
             continue
-        derived_reads |= set(term.keys)
+        sweep_reads |= set(term.keys)
         if undeclared(path, term.keys, f"Derived {name}"):
             ok = False
     relations: list[Relation] = []
@@ -2985,6 +3093,7 @@ def _check_document_sweep(
             ok = False
             continue
         relations.append(relation)
+        sweep_reads |= set(relation.keys) - swept
         if undeclared(path, relation.keys, "The relation"):
             ok = False
     for tag, text in sweep.tags.items():
@@ -2995,10 +3104,11 @@ def _check_document_sweep(
             out.error(path, str(exc))
             ok = False
             continue
+        sweep_reads |= set(relation.keys) - swept
         if undeclared(path, relation.keys, f"Tag {tag!r}"):
             ok = False
     if not ok:
-        return [], derived_reads
+        return [], sweep_reads
     raw = sweep.to_dict()
     try:
         # The export adds the cases the grid applies to -- the route search,
@@ -3012,14 +3122,14 @@ def _check_document_sweep(
         grid = parse_grid(raw, distributions)
     except ValueError as exc:
         out.error("sweep", str(exc))
-        return [], derived_reads
+        return [], sweep_reads
     if math.prod(len(d.values) for d in grid.enumerated.values()) > _GRID_POINTS:
         out.warn(
             "sweep.constraints",
             f"The grid has more than {_GRID_POINTS} combinations; only the "
             "defaults are checked.",
         )
-        return [], derived_reads
+        return [], sweep_reads
     drawn = {
         k for k, d in distributions.items() if not isinstance(d, ValuesDistribution)
     }
@@ -3028,7 +3138,7 @@ def _check_document_sweep(
         combos = grid.combinations(lambda key: defaults.get(key))
     except ValueError as exc:
         out.error("sweep.derived", str(exc))
-        return [], derived_reads
+        return [], sweep_reads
     # A derived key reads only enumerated values, earlier derived keys and
     # the defaults -- never a drawn one, which parse_grid refuses -- so the
     # combinations hold every value it takes: each, as the case writes it,
@@ -3066,14 +3176,14 @@ def _check_document_sweep(
             "The relations hold for none of the grid's combinations: the sweep "
             "expands to no case.",
         )
-    return points, derived_reads
+    return points, sweep_reads
 
 
 def _check_expressions(
     out: _Collector,
     document: ScenarioDocument,
     points: list[_GridPoint],
-    derived_reads: set[str],
+    sweep_reads: set[str],
 ) -> set[str]:
     """Check every expression: its syntax, its names, and its value at the
     defaults and at each grid point.  Returns the paths an expression error
@@ -3082,7 +3192,7 @@ def _check_expressions(
     declared = {p.name for p in document.parameters}
     shown = ", ".join(sorted(declared)) or "none"
     bad: set[str] = set()
-    used: set[str] = set(derived_reads)
+    used: set[str] = set(sweep_reads)
     sound: list[tuple[str, Any]] = []
     for path, value in document_expression_sites(document):
         if not has_expression(value):
@@ -3236,8 +3346,8 @@ def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
     """
     out = _Collector()
     _check_parameters(out, document)
-    points, derived_reads = _check_document_sweep(out, document)
-    bad = _check_expressions(out, document, points, derived_reads)
+    points, sweep_reads = _check_document_sweep(out, document)
+    bad = _check_expressions(out, document, points, sweep_reads)
 
     def follows(issue: Issue) -> bool:
         return any(
@@ -3707,35 +3817,66 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 "A route pose is",
             )
 
-    for root in document.condition_roots():
-        for node in root.walk():
-            if node.type in ("place_clear", "distance") and node.params.get(
-                "route_pose"
-            ):
-                route_rows(
-                    node.id, node.id, node.params.get("route_pose"), "A route pose is"
-                )
+    conditions = _condition_nodes(document)
+    for path, node in conditions:
+        if node.type in ("place_clear", "distance") and node.params.get("route_pose"):
+            route_rows(
+                f"{path}.route_pose",
+                node.id,
+                node.params.get("route_pose"),
+                "A route pose is",
+            )
 
-    for root in document.condition_roots():
-        for node in root.walk():
-            if node.type != "route_progress":
-                continue
-            if route is None:
-                out.error(
-                    node.id,
-                    "Route progress is measured on the scenario's route, and "
-                    "this scenario has no route search.",
-                    node.id,
-                )
-                continue
-            problem = anchor_problem(node.params.get("anchor"), segments, junctions)
-            if problem is not None:
-                out.error(node.id, f"Route progress: {problem}.", node.id)
-                continue
-            unasked = _anchor_crossing_unasked(route, node.params.get("anchor"))
-            if unasked is not None:
-                out.warn(node.id, f"Route progress: {unasked}.", node.id)
-            _check_route_progress_bounds(out, node, route)
+    for path, node in conditions:
+        if node.type != "route_progress":
+            continue
+        if route is None:
+            out.error(
+                path,
+                "Route progress is measured on the scenario's route, and "
+                "this scenario has no route search.",
+                node.id,
+            )
+            continue
+        problem = anchor_problem(node.params.get("anchor"), segments, junctions)
+        if problem is not None:
+            out.error(f"{path}.anchor", f"Route progress: {problem}.", node.id)
+            continue
+        unasked = _anchor_crossing_unasked(route, node.params.get("anchor"))
+        if unasked is not None:
+            out.warn(f"{path}.anchor", f"Route progress: {unasked}.", node.id)
+        _check_route_progress_bounds(out, path, node, route)
+
+
+def _condition_nodes(
+    document: ScenarioDocument,
+) -> "list[tuple[str, ConditionNode]]":
+    """Every condition node in *document* with its dotted path (#3156).
+
+    The trees :meth:`ScenarioDocument.condition_roots` returns -- each
+    action's trigger and waypoint conditions, then the assertions -- walked
+    as :func:`_node_ids` walks them, so an issue about a condition is
+    reported at the path the rest of the validator uses for it
+    (``assertions.fail[2]``), its id going in ``object_id``.
+    """
+    found: "list[tuple[str, ConditionNode]]" = []
+
+    def walk(path: str, node: ConditionNode) -> None:
+        found.append((path, node))
+        for index, child in enumerate(node.children):
+            walk(f"{path}.children[{index}]", child)
+
+    for index, action in enumerate(document.actions):
+        path = f"actions[{index}]"
+        if action.trigger is not None:
+            walk(f"{path}.trigger", action.trigger)
+        for gate_index, gate in enumerate(action.advance_conditions):
+            walk(f"{path}.advance_conditions[{gate_index}].condition", gate.condition)
+    for index, condition in enumerate(document.assertions.pass_conditions):
+        walk(f"assertions.pass[{index}]", condition)
+    for index, condition in enumerate(document.assertions.fail_conditions):
+        walk(f"assertions.fail[{index}]", condition)
+    return found
 
 
 def _route_bound(anchor: Any, route: RouteSearch) -> Optional[str]:
@@ -3750,7 +3891,7 @@ def _route_bound(anchor: Any, route: RouteSearch) -> Optional[str]:
 
 
 def _check_route_progress_bounds(
-    out: _Collector, node: ConditionNode, route: RouteSearch
+    out: _Collector, path: str, node: ConditionNode, route: RouteSearch
 ) -> None:
     """Warn about a ``route_progress`` whose target lies off the route (#1385).
 
@@ -3775,7 +3916,7 @@ def _check_route_progress_bounds(
         EQUAL_TO_DEFAULT_TOLERANCE,
     )
     if message is not None:
-        out.warn(node.id, message, node.id)
+        out.warn(f"{path}.value", message, node.id)
 
 
 def _check_lanelet_slots(out: _Collector, document: ScenarioDocument) -> None:

@@ -65,7 +65,7 @@ class SessionsMixin:
         params = {"limit": limit} if limit is not None else None
         return self.transport.get(f"/v1/sessions/{session_id}/work", params=params)
 
-    def send_session_message(self, session_id: str, body: str) -> dict:
+    def send_session_message(self, session_id: str, body: str) -> dict | None:
         """``POST /v1/sessions/{id}/messages`` — a message for a running session
         of your own: its Probe daemon hands it to the agent at the agent's next
         prompt or tool call (and wakes an idle Claude Code or pi). Sent with a
@@ -73,9 +73,10 @@ class SessionsMixin:
         one, when the request names it), never as from you. 403 for another
         person's session, 429 past 20 a minute. Returns the message with its
         ``state`` (``queued``, ``unreachable``: no Probe daemon polled in 2 min,
-        ...) and ``reachable``. Never retried: a lost answer is no reason to say
-        it twice."""
-        return self.transport.post(f"/v1/sessions/{session_id}/messages", {"body": body})
+        ...) and ``reachable``. Probe not answering: queued under its own key,
+        sent once Probe is back and said once however often it is resent
+        (None; outbox T9.20). A refusal raises."""
+        return self.send("POST", f"/v1/sessions/{session_id}/messages", {"body": body}, raise_permanent=True)
 
     def delete_session(self, session_id: str, *, dry_run: bool = False) -> dict:
         """``DELETE /v1/sessions/{id}`` -- delete one of your captured sessions

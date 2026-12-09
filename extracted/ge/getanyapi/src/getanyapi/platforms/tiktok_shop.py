@@ -75,6 +75,63 @@ class TiktokShopProductInput(TypedDict, total=False):
     """TikTok Shop product detail page URL (e.g. https://www.tiktok.com/shop/pdp/.../1729587769570529799)."""
 
 
+class TiktokShopProductAffiliatesInput(TypedDict, total=False):
+    """Input for TikTok Shop Product Affiliates."""
+
+    activeWithinDays: NotRequired[int]
+    """Only creators who promoted a product within this many days. Range: 1 to 3650."""
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    categoryIds: NotRequired[str]
+    """Comma-separated TikTok Shop category ids: only creators who promote products in them."""
+    excludePromotersOfProducts: NotRequired[str]
+    """Comma-separated TikTok Shop product ids or links: leave out creators who promoted any of them."""
+    excludePromotersOfShops: NotRequired[str]
+    """Comma-separated TikTok Shop shop ids or links: leave out creators who promoted any of their products."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    limit: NotRequired[int]
+    """How many creators to return, 1 to 25. Default 10. You are charged per creator returned. Range: 1 to 25. Default: 10."""
+    markets: NotRequired[str]
+    """Comma-separated TikTok Shop markets to search: US, GB, SG (up to 3). Default all three."""
+    maxFollowers: NotRequired[int]
+    """Maximum followers. Minimum: 0."""
+    maxGmvUsd: NotRequired[float]
+    """Maximum sales (GMV) over the period, USD. Minimum: 0."""
+    maxGpmUsd: NotRequired[float]
+    """Maximum sales per 1,000 video views, USD. Minimum: 0."""
+    maxMedianComments: NotRequired[int]
+    """Maximum median comments of the creator's recent videos. Minimum: 0."""
+    maxMedianLikes: NotRequired[int]
+    """Maximum median likes of the creator's recent videos. Minimum: 0."""
+    maxMedianPlays: NotRequired[int]
+    """Maximum median plays of the creator's recent videos. Minimum: 0."""
+    minFollowers: NotRequired[int]
+    """Minimum followers. Minimum: 0."""
+    minGmvUsd: NotRequired[float]
+    """Minimum sales (GMV) over the period, USD. Minimum: 0."""
+    minGpmUsd: NotRequired[float]
+    """Minimum sales per 1,000 video views, USD. Minimum: 0."""
+    minGrowthPct: NotRequired[float]
+    """Minimum sales growth on the period before, percent."""
+    minMedianComments: NotRequired[int]
+    """Minimum median comments of the creator's recent videos. Minimum: 0."""
+    minMedianLikes: NotRequired[int]
+    """Minimum median likes of the creator's recent videos. Minimum: 0."""
+    minMedianPlays: NotRequired[int]
+    """Minimum median plays of the creator's recent videos. Minimum: 0."""
+    periodDays: NotRequired[Literal["7", "30", "90"]]
+    """The period, in days, that the sales figures and the sort use: 7, 30 or 90. Default 30."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    sortBy: NotRequired[Literal["gmv", "growth", "followers"]]
+    """Order, highest first: gmv (sales, the default), growth (sales growth on the period before) or followers."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    url: Required[str]
+    """The product's TikTok Shop link, such as https://shop.tiktok.com/us/pdp/1732321194921726640, or its 19-digit product id."""
+
+
 class TiktokShopProductReviewsInput(TypedDict, total=False):
     """Input for TikTok Shop Product Reviews."""
 
@@ -135,6 +192,61 @@ class TiktokShopSearchInput(TypedDict, total=False):
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
 
+class TiktokShopSearchAffiliatesInput(TypedDict, total=False):
+    """Input for TikTok Shop Affiliate Search."""
+
+    activeWithinDays: NotRequired[int]
+    """Only creators who promoted a product within this many days. Range: 1 to 3650."""
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    categoryIds: NotRequired[str]
+    """Comma-separated TikTok Shop category ids: only creators who promote products in them."""
+    excludePromotersOfProducts: NotRequired[str]
+    """Comma-separated TikTok Shop product ids or links: leave out creators who promoted any of them."""
+    excludePromotersOfShops: NotRequired[str]
+    """Comma-separated TikTok Shop shop ids or links: leave out creators who promoted any of their products."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    limit: NotRequired[int]
+    """How many creators to return, 1 to 25. Default 10. You are charged per creator returned. Range: 1 to 25. Default: 10."""
+    markets: NotRequired[str]
+    """Comma-separated TikTok Shop markets to search: US, GB, SG (up to 3). Default all three."""
+    maxFollowers: NotRequired[int]
+    """Maximum followers. Minimum: 0."""
+    maxGmvUsd: NotRequired[float]
+    """Maximum sales (GMV) over the period, USD. Minimum: 0."""
+    maxGpmUsd: NotRequired[float]
+    """Maximum sales per 1,000 video views, USD. Minimum: 0."""
+    maxMedianComments: NotRequired[int]
+    """Maximum median comments of the creator's recent videos. Minimum: 0."""
+    maxMedianLikes: NotRequired[int]
+    """Maximum median likes of the creator's recent videos. Minimum: 0."""
+    maxMedianPlays: NotRequired[int]
+    """Maximum median plays of the creator's recent videos. Minimum: 0."""
+    minFollowers: NotRequired[int]
+    """Minimum followers. Minimum: 0."""
+    minGmvUsd: NotRequired[float]
+    """Minimum sales (GMV) over the period, USD. Minimum: 0."""
+    minGpmUsd: NotRequired[float]
+    """Minimum sales per 1,000 video views, USD. Minimum: 0."""
+    minGrowthPct: NotRequired[float]
+    """Minimum sales growth on the period before, percent."""
+    minMedianComments: NotRequired[int]
+    """Minimum median comments of the creator's recent videos. Minimum: 0."""
+    minMedianLikes: NotRequired[int]
+    """Minimum median likes of the creator's recent videos. Minimum: 0."""
+    minMedianPlays: NotRequired[int]
+    """Minimum median plays of the creator's recent videos. Minimum: 0."""
+    periodDays: NotRequired[Literal["7", "30", "90"]]
+    """The period, in days, that the sales figures and the sort use: 7, 30 or 90. Default 30."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    sortBy: NotRequired[Literal["gmv", "growth", "followers"]]
+    """Order, highest first: gmv (sales, the default), growth (sales growth on the period before) or followers."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
 class TiktokShopSearchSuggestionsInput(TypedDict, total=False):
     """Input for TikTok Shop Search Suggestions."""
 
@@ -177,6 +289,63 @@ class TiktokShopShopProductsInput(TypedDict, total=False):
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
     url: Required[str]
     """TikTok Shop store URL (e.g. https://www.tiktok.com/shop/store/<name>/<id> or https://shop.tiktok.com/us/store/<name>/<id>). The link must include the store's numeric id, the long number after the store name: a link with only the name (tiktok.com/shop/store/<name>) does not open a store page on TikTok. A link without the store id, a vt.tiktok.com or vm.tiktok.com share link, or any link that is not a store page, is refused as invalid input, with no charge; send the store page link with its id (tiktok.com/shop/store/<name>/<id>) instead."""
+
+
+class TiktokShopSimilarAffiliatesInput(TypedDict, total=False):
+    """Input for TikTok Shop Similar Affiliates."""
+
+    activeWithinDays: NotRequired[int]
+    """Only creators who promoted a product within this many days. Range: 1 to 3650."""
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    categoryIds: NotRequired[str]
+    """Comma-separated TikTok Shop category ids: only creators who promote products in them."""
+    excludePromotersOfProducts: NotRequired[str]
+    """Comma-separated TikTok Shop product ids or links: leave out creators who promoted any of them."""
+    excludePromotersOfShops: NotRequired[str]
+    """Comma-separated TikTok Shop shop ids or links: leave out creators who promoted any of their products."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    limit: NotRequired[int]
+    """How many creators to return, 1 to 25. Default 10. You are charged per creator returned. Range: 1 to 25. Default: 10."""
+    markets: NotRequired[str]
+    """Comma-separated TikTok Shop markets to search: US, GB, SG (up to 3). Default all three."""
+    maxFollowers: NotRequired[int]
+    """Maximum followers. Minimum: 0."""
+    maxGmvUsd: NotRequired[float]
+    """Maximum sales (GMV) over the period, USD. Minimum: 0."""
+    maxGpmUsd: NotRequired[float]
+    """Maximum sales per 1,000 video views, USD. Minimum: 0."""
+    maxMedianComments: NotRequired[int]
+    """Maximum median comments of the creator's recent videos. Minimum: 0."""
+    maxMedianLikes: NotRequired[int]
+    """Maximum median likes of the creator's recent videos. Minimum: 0."""
+    maxMedianPlays: NotRequired[int]
+    """Maximum median plays of the creator's recent videos. Minimum: 0."""
+    minFollowers: NotRequired[int]
+    """Minimum followers. Minimum: 0."""
+    minGmvUsd: NotRequired[float]
+    """Minimum sales (GMV) over the period, USD. Minimum: 0."""
+    minGpmUsd: NotRequired[float]
+    """Minimum sales per 1,000 video views, USD. Minimum: 0."""
+    minGrowthPct: NotRequired[float]
+    """Minimum sales growth on the period before, percent."""
+    minMedianComments: NotRequired[int]
+    """Minimum median comments of the creator's recent videos. Minimum: 0."""
+    minMedianLikes: NotRequired[int]
+    """Minimum median likes of the creator's recent videos. Minimum: 0."""
+    minMedianPlays: NotRequired[int]
+    """Minimum median plays of the creator's recent videos. Minimum: 0."""
+    periodDays: NotRequired[Literal["7", "30", "90"]]
+    """The period, in days, that the sales figures and the sort use: 7, 30 or 90. Default 30."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    query: Required[str]
+    """Describe your product in 3 to 500 characters, such as "vitamin C face serum"."""
+    sortBy: NotRequired[Literal["gmv", "growth", "followers"]]
+    """Order, highest first: gmv (sales, the default), growth (sales growth on the period before) or followers."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
 
 class TiktokShopUserShowcaseInput(TypedDict, total=False):
@@ -452,6 +621,160 @@ class TiktokShopProductSpecification(BaseModel):
     value: str = Field(description="Attribute value as the seller entered it.")
 
 
+class TiktokShopProductAffiliatesData(BaseModel):
+    creators: list[TiktokShopProductAffiliatesCreator] = Field(
+        description="Matching TikTok Shop affiliate creators, highest first by the chosen sort."
+    )
+
+
+class TiktokShopProductAffiliatesCreator(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    avg_item_price_usd: float | None = Field(
+        default=None,
+        alias="avgItemPriceUsd",
+        description="Average price of the items the creator sold, USD.",
+    )
+    bio: str | None = Field(default=None, description="The creator's profile bio.")
+    categories: list[str] | None = Field(
+        default=None,
+        description="TikTok Shop categories of the products the creator promotes.",
+    )
+    display_name: str | None = Field(
+        default=None, alias="displayName", description="The creator's display name."
+    )
+    followers: int | None = Field(default=None, description="Follower count.")
+    following: int | None = Field(
+        default=None, description="How many accounts the creator follows."
+    )
+    gmv_growth_pct30d: float | None = Field(
+        default=None,
+        alias="gmvGrowthPct30d",
+        description="Sales growth over the last 30 days against the 30 days before, percent.",
+    )
+    gmv_growth_pct7d: float | None = Field(
+        default=None,
+        alias="gmvGrowthPct7d",
+        description="Sales growth over the last 7 days against the 7 days before, percent.",
+    )
+    gmv_growth_pct90d: float | None = Field(
+        default=None,
+        alias="gmvGrowthPct90d",
+        description="Sales growth over the last 90 days against the 90 days before, percent. Often null.",
+    )
+    gmv_usd30d: float | None = Field(
+        default=None,
+        alias="gmvUsd30d",
+        description="Sales the creator drove in the last 30 days, USD.",
+    )
+    gmv_usd7d: float | None = Field(
+        default=None,
+        alias="gmvUsd7d",
+        description="Sales (gross merchandise value) the creator drove in the last 7 days, USD.",
+    )
+    gmv_usd90d: float | None = Field(
+        default=None,
+        alias="gmvUsd90d",
+        description="Sales the creator drove in the last 90 days, USD.",
+    )
+    gpm_usd: float | None = Field(
+        default=None, alias="gpmUsd", description="Sales per 1,000 video views, USD."
+    )
+    handle: str = Field(
+        description="The creator's TikTok username, without the @. Populated whenever the provider has data for the entity."
+    )
+    image: str | None = Field(default=None, description="Avatar image URL. Often null.")
+    last_promotion_utc: int | None = Field(
+        default=None,
+        alias="lastPromotionUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. The day the creator last promoted a product.",
+    )
+    lifetime_gmv_usd: float | None = Field(
+        default=None,
+        alias="lifetimeGmvUsd",
+        description="Sales the creator has driven in total, USD.",
+    )
+    likes: int | None = Field(
+        default=None, description="Total likes across the creator's videos."
+    )
+    products: list[TiktokShopProductAffiliatesProduct] | None = Field(
+        default=None,
+        description="Products the creator promotes, with their sales through the creator.",
+    )
+    products_promoted: int | None = Field(
+        default=None,
+        alias="productsPromoted",
+        description="How many products the creator has promoted.",
+    )
+    sales_market: str | None = Field(
+        default=None,
+        alias="salesMarket",
+        description="The TikTok Shop market the sales figures are for: US, GB or SG.",
+    )
+    sec_uid: str | None = Field(
+        default=None,
+        alias="secUid",
+        description="TikTok's secure user id for the creator, accepted by the other TikTok APIs.",
+    )
+    shops_promoted: int | None = Field(
+        default=None,
+        alias="shopsPromoted",
+        description="How many shops' products the creator has promoted.",
+    )
+    units_sold: int | None = Field(
+        default=None,
+        alias="unitsSold",
+        description="Units sold through the creator over the requested period.",
+    )
+    url: str | None = Field(
+        default=None, description="The creator's TikTok profile URL."
+    )
+    verified: bool | None = Field(
+        default=None, description="True when the account carries a verified badge."
+    )
+    videos: int | None = Field(
+        default=None, description="How many videos the creator has posted."
+    )
+
+
+class TiktokShopProductAffiliatesProduct(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    gmv_usd30d: float | None = Field(
+        default=None,
+        alias="gmvUsd30d",
+        description="Sales of the product through the creator in the last 30 days, USD.",
+    )
+    last_promoted_utc: int | None = Field(
+        default=None,
+        alias="lastPromotedUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. The day the creator last promoted the product.",
+    )
+    name: str | None = Field(default=None, description="Product name.")
+    price_usd: float | None = Field(
+        default=None, alias="priceUsd", description="Product price, USD."
+    )
+    product_id: str = Field(alias="productId", description="TikTok Shop product id.")
+    seller_id: str | None = Field(
+        default=None, alias="sellerId", description="TikTok Shop seller id."
+    )
+    shop_name: str | None = Field(
+        default=None,
+        alias="shopName",
+        description="Name of the shop selling the product.",
+    )
+    units_sold30d: int | None = Field(
+        default=None,
+        alias="unitsSold30d",
+        description="Units of the product sold through the creator in the last 30 days.",
+    )
+    url: str | None = Field(default=None, description="TikTok Shop product page URL.")
+    videos: int | None = Field(
+        default=None,
+        description="How many of the creator's videos promote the product.",
+    )
+
+
 class TiktokShopProductReviewsData(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -570,6 +893,160 @@ class TiktokShopSearchItem(BaseModel):
     )
 
 
+class TiktokShopSearchAffiliatesData(BaseModel):
+    creators: list[TiktokShopSearchAffiliatesCreator] = Field(
+        description="Matching TikTok Shop affiliate creators, highest first by the chosen sort."
+    )
+
+
+class TiktokShopSearchAffiliatesCreator(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    avg_item_price_usd: float | None = Field(
+        default=None,
+        alias="avgItemPriceUsd",
+        description="Average price of the items the creator sold, USD.",
+    )
+    bio: str | None = Field(default=None, description="The creator's profile bio.")
+    categories: list[str] | None = Field(
+        default=None,
+        description="TikTok Shop categories of the products the creator promotes.",
+    )
+    display_name: str | None = Field(
+        default=None, alias="displayName", description="The creator's display name."
+    )
+    followers: int | None = Field(default=None, description="Follower count.")
+    following: int | None = Field(
+        default=None, description="How many accounts the creator follows."
+    )
+    gmv_growth_pct30d: float | None = Field(
+        default=None,
+        alias="gmvGrowthPct30d",
+        description="Sales growth over the last 30 days against the 30 days before, percent.",
+    )
+    gmv_growth_pct7d: float | None = Field(
+        default=None,
+        alias="gmvGrowthPct7d",
+        description="Sales growth over the last 7 days against the 7 days before, percent.",
+    )
+    gmv_growth_pct90d: float | None = Field(
+        default=None,
+        alias="gmvGrowthPct90d",
+        description="Sales growth over the last 90 days against the 90 days before, percent. Often null.",
+    )
+    gmv_usd30d: float | None = Field(
+        default=None,
+        alias="gmvUsd30d",
+        description="Sales the creator drove in the last 30 days, USD.",
+    )
+    gmv_usd7d: float | None = Field(
+        default=None,
+        alias="gmvUsd7d",
+        description="Sales (gross merchandise value) the creator drove in the last 7 days, USD.",
+    )
+    gmv_usd90d: float | None = Field(
+        default=None,
+        alias="gmvUsd90d",
+        description="Sales the creator drove in the last 90 days, USD.",
+    )
+    gpm_usd: float | None = Field(
+        default=None, alias="gpmUsd", description="Sales per 1,000 video views, USD."
+    )
+    handle: str = Field(
+        description="The creator's TikTok username, without the @. Populated whenever the provider has data for the entity."
+    )
+    image: str | None = Field(default=None, description="Avatar image URL. Often null.")
+    last_promotion_utc: int | None = Field(
+        default=None,
+        alias="lastPromotionUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. The day the creator last promoted a product.",
+    )
+    lifetime_gmv_usd: float | None = Field(
+        default=None,
+        alias="lifetimeGmvUsd",
+        description="Sales the creator has driven in total, USD.",
+    )
+    likes: int | None = Field(
+        default=None, description="Total likes across the creator's videos."
+    )
+    products: list[TiktokShopSearchAffiliatesProduct] | None = Field(
+        default=None,
+        description="Products the creator promotes, with their sales through the creator.",
+    )
+    products_promoted: int | None = Field(
+        default=None,
+        alias="productsPromoted",
+        description="How many products the creator has promoted.",
+    )
+    sales_market: str | None = Field(
+        default=None,
+        alias="salesMarket",
+        description="The TikTok Shop market the sales figures are for: US, GB or SG.",
+    )
+    sec_uid: str | None = Field(
+        default=None,
+        alias="secUid",
+        description="TikTok's secure user id for the creator, accepted by the other TikTok APIs.",
+    )
+    shops_promoted: int | None = Field(
+        default=None,
+        alias="shopsPromoted",
+        description="How many shops' products the creator has promoted.",
+    )
+    units_sold: int | None = Field(
+        default=None,
+        alias="unitsSold",
+        description="Units sold through the creator over the requested period.",
+    )
+    url: str | None = Field(
+        default=None, description="The creator's TikTok profile URL."
+    )
+    verified: bool | None = Field(
+        default=None, description="True when the account carries a verified badge."
+    )
+    videos: int | None = Field(
+        default=None, description="How many videos the creator has posted."
+    )
+
+
+class TiktokShopSearchAffiliatesProduct(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    gmv_usd30d: float | None = Field(
+        default=None,
+        alias="gmvUsd30d",
+        description="Sales of the product through the creator in the last 30 days, USD.",
+    )
+    last_promoted_utc: int | None = Field(
+        default=None,
+        alias="lastPromotedUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. The day the creator last promoted the product.",
+    )
+    name: str | None = Field(default=None, description="Product name.")
+    price_usd: float | None = Field(
+        default=None, alias="priceUsd", description="Product price, USD."
+    )
+    product_id: str = Field(alias="productId", description="TikTok Shop product id.")
+    seller_id: str | None = Field(
+        default=None, alias="sellerId", description="TikTok Shop seller id."
+    )
+    shop_name: str | None = Field(
+        default=None,
+        alias="shopName",
+        description="Name of the shop selling the product.",
+    )
+    units_sold30d: int | None = Field(
+        default=None,
+        alias="unitsSold30d",
+        description="Units of the product sold through the creator in the last 30 days.",
+    )
+    url: str | None = Field(default=None, description="TikTok Shop product page URL.")
+    videos: int | None = Field(
+        default=None,
+        description="How many of the creator's videos promote the product.",
+    )
+
+
 class TiktokShopSearchSuggestionsData(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -641,6 +1118,160 @@ class TiktokShopShopProductsProduct(BaseModel):
     )
     url: str = Field(
         description="Populated whenever the provider has data for the entity."
+    )
+
+
+class TiktokShopSimilarAffiliatesData(BaseModel):
+    creators: list[TiktokShopSimilarAffiliatesCreator] = Field(
+        description="Matching TikTok Shop affiliate creators, highest first by the chosen sort."
+    )
+
+
+class TiktokShopSimilarAffiliatesCreator(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    avg_item_price_usd: float | None = Field(
+        default=None,
+        alias="avgItemPriceUsd",
+        description="Average price of the items the creator sold, USD.",
+    )
+    bio: str | None = Field(default=None, description="The creator's profile bio.")
+    categories: list[str] | None = Field(
+        default=None,
+        description="TikTok Shop categories of the products the creator promotes.",
+    )
+    display_name: str | None = Field(
+        default=None, alias="displayName", description="The creator's display name."
+    )
+    followers: int | None = Field(default=None, description="Follower count.")
+    following: int | None = Field(
+        default=None, description="How many accounts the creator follows."
+    )
+    gmv_growth_pct30d: float | None = Field(
+        default=None,
+        alias="gmvGrowthPct30d",
+        description="Sales growth over the last 30 days against the 30 days before, percent.",
+    )
+    gmv_growth_pct7d: float | None = Field(
+        default=None,
+        alias="gmvGrowthPct7d",
+        description="Sales growth over the last 7 days against the 7 days before, percent.",
+    )
+    gmv_growth_pct90d: float | None = Field(
+        default=None,
+        alias="gmvGrowthPct90d",
+        description="Sales growth over the last 90 days against the 90 days before, percent. Often null.",
+    )
+    gmv_usd30d: float | None = Field(
+        default=None,
+        alias="gmvUsd30d",
+        description="Sales the creator drove in the last 30 days, USD.",
+    )
+    gmv_usd7d: float | None = Field(
+        default=None,
+        alias="gmvUsd7d",
+        description="Sales (gross merchandise value) the creator drove in the last 7 days, USD.",
+    )
+    gmv_usd90d: float | None = Field(
+        default=None,
+        alias="gmvUsd90d",
+        description="Sales the creator drove in the last 90 days, USD.",
+    )
+    gpm_usd: float | None = Field(
+        default=None, alias="gpmUsd", description="Sales per 1,000 video views, USD."
+    )
+    handle: str = Field(
+        description="The creator's TikTok username, without the @. Populated whenever the provider has data for the entity."
+    )
+    image: str | None = Field(default=None, description="Avatar image URL. Often null.")
+    last_promotion_utc: int | None = Field(
+        default=None,
+        alias="lastPromotionUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. The day the creator last promoted a product.",
+    )
+    lifetime_gmv_usd: float | None = Field(
+        default=None,
+        alias="lifetimeGmvUsd",
+        description="Sales the creator has driven in total, USD.",
+    )
+    likes: int | None = Field(
+        default=None, description="Total likes across the creator's videos."
+    )
+    products: list[TiktokShopSimilarAffiliatesProduct] | None = Field(
+        default=None,
+        description="Products the creator promotes, with their sales through the creator.",
+    )
+    products_promoted: int | None = Field(
+        default=None,
+        alias="productsPromoted",
+        description="How many products the creator has promoted.",
+    )
+    sales_market: str | None = Field(
+        default=None,
+        alias="salesMarket",
+        description="The TikTok Shop market the sales figures are for: US, GB or SG.",
+    )
+    sec_uid: str | None = Field(
+        default=None,
+        alias="secUid",
+        description="TikTok's secure user id for the creator, accepted by the other TikTok APIs.",
+    )
+    shops_promoted: int | None = Field(
+        default=None,
+        alias="shopsPromoted",
+        description="How many shops' products the creator has promoted.",
+    )
+    units_sold: int | None = Field(
+        default=None,
+        alias="unitsSold",
+        description="Units sold through the creator over the requested period.",
+    )
+    url: str | None = Field(
+        default=None, description="The creator's TikTok profile URL."
+    )
+    verified: bool | None = Field(
+        default=None, description="True when the account carries a verified badge."
+    )
+    videos: int | None = Field(
+        default=None, description="How many videos the creator has posted."
+    )
+
+
+class TiktokShopSimilarAffiliatesProduct(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    gmv_usd30d: float | None = Field(
+        default=None,
+        alias="gmvUsd30d",
+        description="Sales of the product through the creator in the last 30 days, USD.",
+    )
+    last_promoted_utc: int | None = Field(
+        default=None,
+        alias="lastPromotedUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. The day the creator last promoted the product.",
+    )
+    name: str | None = Field(default=None, description="Product name.")
+    price_usd: float | None = Field(
+        default=None, alias="priceUsd", description="Product price, USD."
+    )
+    product_id: str = Field(alias="productId", description="TikTok Shop product id.")
+    seller_id: str | None = Field(
+        default=None, alias="sellerId", description="TikTok Shop seller id."
+    )
+    shop_name: str | None = Field(
+        default=None,
+        alias="shopName",
+        description="Name of the shop selling the product.",
+    )
+    units_sold30d: int | None = Field(
+        default=None,
+        alias="unitsSold30d",
+        description="Units of the product sold through the creator in the last 30 days.",
+    )
+    url: str | None = Field(default=None, description="TikTok Shop product page URL.")
+    videos: int | None = Field(
+        default=None,
+        description="How many of the creator's videos promote the product.",
     )
 
 
@@ -760,6 +1391,26 @@ class TiktokShopNamespace:
         )
         return parse_run_result(raw, TiktokShopProductData)
 
+    def product_affiliates(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TiktokShopProductAffiliatesInput],
+    ) -> RunResult[TiktokShopProductAffiliatesData]:
+        """TikTok Shop Product Affiliates
+
+        Find the TikTok creators who promote a TikTok Shop product, with the sales
+        each drives and the other products they promote. Charged per creator
+        returned.
+
+        Example:
+            res = client.tiktok_shop.product_affiliates(limit=2, url="https://shop.tiktok.com/us/pdp/1732321194921726640")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "tiktok_shop.product_affiliates", dict(input), options
+        )
+        return parse_run_result(raw, TiktokShopProductAffiliatesData)
+
     def product_reviews(
         self,
         *,
@@ -797,6 +1448,27 @@ class TiktokShopNamespace:
             "tiktok_shop.search", dict(input), options
         )
         return parse_run_result(raw, TiktokShopSearchData)
+
+    def search_affiliates(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TiktokShopSearchAffiliatesInput],
+    ) -> RunResult[TiktokShopSearchAffiliatesData]:
+        """TikTok Shop Affiliate Search
+
+        Find TikTok Shop affiliate creators ranked by the sales they drive, their
+        sales growth or their followers, filtered by market, category, sales,
+        followers and engagement. Each creator comes with their sales figures and
+        the products they promote. Charged per creator returned.
+
+        Example:
+            res = client.tiktok_shop.search_affiliates(limit=2, markets="US")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "tiktok_shop.search_affiliates", dict(input), options
+        )
+        return parse_run_result(raw, TiktokShopSearchAffiliatesData)
 
     def search_suggestions(
         self,
@@ -858,6 +1530,26 @@ class TiktokShopNamespace:
             bare=False,
             options=options,
         )
+
+    def similar_affiliates(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TiktokShopSimilarAffiliatesInput],
+    ) -> RunResult[TiktokShopSimilarAffiliatesData]:
+        """TikTok Shop Similar Affiliates
+
+        Describe a product and find the TikTok Shop affiliate creators who promote
+        products like it, with their sales figures and the products they promote.
+        Charged per creator returned.
+
+        Example:
+            res = client.tiktok_shop.similar_affiliates(limit=2, query="vitamin C face serum")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "tiktok_shop.similar_affiliates", dict(input), options
+        )
+        return parse_run_result(raw, TiktokShopSimilarAffiliatesData)
 
     def user_showcase(
         self,
@@ -966,6 +1658,26 @@ class AsyncTiktokShopNamespace:
         )
         return parse_run_result(raw, TiktokShopProductData)
 
+    async def product_affiliates(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TiktokShopProductAffiliatesInput],
+    ) -> RunResult[TiktokShopProductAffiliatesData]:
+        """TikTok Shop Product Affiliates
+
+        Find the TikTok creators who promote a TikTok Shop product, with the sales
+        each drives and the other products they promote. Charged per creator
+        returned.
+
+        Example:
+            res = client.tiktok_shop.product_affiliates(limit=2, url="https://shop.tiktok.com/us/pdp/1732321194921726640")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "tiktok_shop.product_affiliates", dict(input), options
+        )
+        return parse_run_result(raw, TiktokShopProductAffiliatesData)
+
     async def product_reviews(
         self,
         *,
@@ -1003,6 +1715,27 @@ class AsyncTiktokShopNamespace:
             "tiktok_shop.search", dict(input), options
         )
         return parse_run_result(raw, TiktokShopSearchData)
+
+    async def search_affiliates(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TiktokShopSearchAffiliatesInput],
+    ) -> RunResult[TiktokShopSearchAffiliatesData]:
+        """TikTok Shop Affiliate Search
+
+        Find TikTok Shop affiliate creators ranked by the sales they drive, their
+        sales growth or their followers, filtered by market, category, sales,
+        followers and engagement. Each creator comes with their sales figures and
+        the products they promote. Charged per creator returned.
+
+        Example:
+            res = client.tiktok_shop.search_affiliates(limit=2, markets="US")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "tiktok_shop.search_affiliates", dict(input), options
+        )
+        return parse_run_result(raw, TiktokShopSearchAffiliatesData)
 
     async def search_suggestions(
         self,
@@ -1064,6 +1797,26 @@ class AsyncTiktokShopNamespace:
             bare=False,
             options=options,
         )
+
+    async def similar_affiliates(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[TiktokShopSimilarAffiliatesInput],
+    ) -> RunResult[TiktokShopSimilarAffiliatesData]:
+        """TikTok Shop Similar Affiliates
+
+        Describe a product and find the TikTok Shop affiliate creators who promote
+        products like it, with their sales figures and the products they promote.
+        Charged per creator returned.
+
+        Example:
+            res = client.tiktok_shop.similar_affiliates(limit=2, query="vitamin C face serum")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "tiktok_shop.similar_affiliates", dict(input), options
+        )
+        return parse_run_result(raw, TiktokShopSimilarAffiliatesData)
 
     async def user_showcase(
         self,

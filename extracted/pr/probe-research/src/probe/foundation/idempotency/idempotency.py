@@ -14,7 +14,7 @@ import re
 from typing import NamedTuple
 
 #: The newest list version. Bump it when appending; the new entries take it as `since`.
-LIST_VERSION = 1
+LIST_VERSION = 2
 #: How long the server keeps a key's receipt: past it, the same key runs the write again. Covers the
 #: client's longest resend path (a day's transient budget plus a day's dead-letter retry), 5 days spare.
 KEY_TTL_SECONDS = 7 * 24 * 3600
@@ -109,6 +109,14 @@ ALLOWLIST: tuple[KeyedRoute, ...] = (
     _make_keyed("POST", _EXPERIMENT + r"/versions$"),
     _make_keyed("POST", r"^/v1/runs/[^/]+/(?:inputs|outputs|delivery-stalled|writer-gone)$"),
     _make_keyed("DELETE", r"^/v1/edges/[^/]+$"),
+    # v2 (T9.13): unlinks a queued CLI write sends; each deletes no data. A metric PUT is a whole value a second
+    # person can edit (E15), so keyed, not replay-safe.
+    _make_keyed("PUT", r"^/v1/projects/[^/]+/metric$", since=2),
+    _make_keyed("DELETE", r"^/v1/projects/[^/]+/metric$", since=2),
+    _make_keyed("PUT", _EXPERIMENT + r"/metric$", since=2),
+    _make_keyed("DELETE", _EXPERIMENT + r"/metric$", since=2),
+    _make_keyed("DELETE", r"^/v1/(?:projects|workspaces)/[^/]+/best$", since=2),
+    _make_keyed("DELETE", r"^/v1/projects/[^/]+/references/[^/]+$", since=2),
 )
 
 
@@ -123,11 +131,17 @@ REPLAY_SAFE: tuple[ReplaySafeRoute, ...] = (
           "points, steps, spans and samples are stored by their own identity (ON CONFLICT DO NOTHING)"),
     _make_safe("POST", r"^/ingest/", "the ingest queue stores each item by its own identity (ON CONFLICT DO NOTHING)"),
     _make_safe("POST", r"^/v1/runs/[^/]+/writers/[^/]+/release$", "releasing a released lease changes nothing"),
+    _make_safe("POST", r"^/v1/runs/[^/]+/launches/[^/]+/release$",
+               "it releases the launch's leases still beating: a resend finds none (outbox T9.9, A19)"),
     _make_safe("POST", r"^/v1/runs$", "a create carries its creation key (0268): a resend answers the same run"),
     _make_safe("POST", r"^/v1/projects/[^/]+/pins$", "pinning a pinned view answers the existing pin (200)"),
     _make_safe("PUT", r"^/v1/projects/[^/]+/plan$", "a resend is the same plan on the same base version"),
     _make_safe("POST", r"^/v1/team-note/sync$", "it merges against `base_version`; a resend merges nothing new"),
     _make_safe("PUT", r"^/v1/catalog/manifests/[^/]+$", "content-addressed: the path is the body's hash"),
+    _make_safe("POST", r"^/v1/runs/[^/]+/interruptions$",
+               "one preemption notice per attempt (run_interruptions_attempt_uq): a resend answers it (outbox T9.19)"),
+    _make_safe("POST", r"^/v1/runs/[^/]+/execution-record$",
+               "content-addressed: a resend answers the same record and sets the run's env_ref to the same hash"),
 )
 
 

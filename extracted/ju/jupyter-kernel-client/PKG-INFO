@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: jupyter_kernel_client
-Version: 1.1.2
+Version: 1.2.0
 Project-URL: Home, https://github.com/datalayer/jupyter-kernel-client
 Author-email: Datalayer <info@datalayer.io>
 License: BSD 3-Clause License
@@ -40,7 +40,10 @@ Classifier: Intended Audience :: System Administrators
 Classifier: License :: OSI Approved :: BSD License
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Requires-Python: >=3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Requires-Python: >=3.11
 Requires-Dist: jupyter-client>=8.6.3
 Requires-Dist: jupyter-core
 Requires-Dist: jupyter-mimetypes
@@ -56,8 +59,7 @@ Requires-Dist: mdformat>0.7; extra == 'lint'
 Requires-Dist: pre-commit; extra == 'lint'
 Requires-Dist: ruff; extra == 'lint'
 Provides-Extra: test
-Requires-Dist: ipykernel<7; (python_version < '3.11') and extra == 'test'
-Requires-Dist: ipykernel>=7.4; (python_version >= '3.11') and extra == 'test'
+Requires-Dist: ipykernel>=7.4; extra == 'test'
 Requires-Dist: jupyter-server<3,>=2.10; extra == 'test'
 Requires-Dist: numpy; extra == 'test'
 Requires-Dist: pandas; extra == 'test'

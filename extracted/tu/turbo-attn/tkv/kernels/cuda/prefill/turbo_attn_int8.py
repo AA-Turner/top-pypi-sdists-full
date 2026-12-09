@@ -11,6 +11,11 @@ import torch
 from tkv.core import codec_table_revision
 from tkv.kernels._jit_common import compile_kernel
 from tkv.kernels.cuda.prefill.arch_support import prefill_arch_refusal, prefill_arch_supported
+from tkv.kernels.cuda.prefill.block_sparse import (
+    BlockSparseKV,
+    block_sparse_unsupported_reason,
+    sparse_tile,
+)
 from tkv.kernels.cuda.prefill.predec_scratch import (
     acquire_predec_scratch,
     predec_bytes_per_key,
@@ -50,7 +55,8 @@ void ni8_prefill_forward(torch::Tensor q, torch::Tensor q_i8, torch::Tensor q_sc
                          c10::optional<torch::Tensor> alibi_slopes, c10::optional<torch::Tensor> rel_r,
                          c10::optional<torch::Tensor> rel_p, c10::optional<torch::Tensor> norm_q,
                          c10::optional<torch::Tensor> norm_k, double norm_eps,
-                         c10::optional<torch::Tensor> rope_cos, c10::optional<torch::Tensor> rope_sin, int64_t mb_part, int64_t pool_splits);
+                         c10::optional<torch::Tensor> rope_cos, c10::optional<torch::Tensor> rope_sin, int64_t mb_part, int64_t pool_splits,
+                         c10::optional<torch::Tensor> sp_ids, int64_t sp_bs);
 int64_t ni8_prefill_ctas_per_sm(int64_t device);
 """
 
@@ -1036,6 +1042,7 @@ def _wave_parts_uncached(
         and "warp_mt" not in tile
         and not int(tile.get("persist", 0))
         and not int(tile.get("pair", 0))
+        and not int(tile.get("sparse", 0))
         and int(batch) == 1
         and wide_layout_serves(head_dim, {k: v for k, v in tile.items() if k != "wide"})
     )
@@ -1270,6 +1277,11 @@ def _module_uncached(
     warp_mt = int(tile.get("warp_mt", 1))
     if warp_mt not in (1, 2):
         raise ValueError(f"warp_mt is 1 or 2, got {warp_mt}")
+    # 1 = the block-sparse walk (NI8_SPARSE, :mod:`.block_sparse`): a codec build, in-loop or
+    # pre-decoded, with no score modifier.
+    sparse = int(bool(tile.get("sparse", 0)))
+    if sparse and (fresh or ring or pair or persist or softcap or alibi or relbias):
+        raise ValueError("the block-sparse build is a codec build with no score modifier")
     # The P scale's lift, from the one place its default lives, so the parity
     # emulation reads the same policy this build compiles. See _SCALE_DEFAULTS.
     policy = scale_policy(tile)
@@ -1280,6 +1292,8 @@ def _module_uncached(
     lut_copies = int(tile.get("lut_copies", 32))  # smem replication of the byte LUT
     if lut_copies not in (1, 2, 4, 8, 16, 32):
         raise ValueError(f"lut_copies is a power of two in 1..32, got {lut_copies}")
+    minb = int(tile.get("minb", 1))  # __launch_bounds__ min blocks per SM
+    qsmem = int(tile.get("qsmem", 0))  # Q fragments read from smem at warp_mt 1
     k_dec, v_dec = int(k_dec), int(v_dec)
     if (k_dec and k_bit_width > 4) or (v_dec and v_bit_width > 4):
         raise ValueError("prmt decode serves widths <= 4")
@@ -1300,6 +1314,8 @@ def _module_uncached(
         pair_ring,
         phase,
         lut_copies,
+        minb,
+        qsmem,
         persist,
         sched,
         vref,
@@ -1313,6 +1329,7 @@ def _module_uncached(
         *((("relbias",) if relbias == 1 else ("relbias", "logits")) if relbias else ()),
         *(("fresh",) if fresh else ()),
         *((("warp_mt", warp_mt),) if warp_mt != 1 else ()),
+        *(("sparse",) if sparse else ()),
     )
     builder, device = compile_kernel, {}
     # The launch pipeline's shared header (_tkv_launch.h) is the in-process
@@ -1340,6 +1357,8 @@ def _module_uncached(
         + ("_ring" if pair_ring else "")
         + (f"_ph{phase}" if phase != 1 else "")
         + (f"_lc{lut_copies}" if lut_copies != 32 else "")
+        + (f"_mb{minb}" if minb != 1 else "")
+        + ("_qsm" if qsmem else "")
         + ("_persist" if persist else "")
         + ("_sched1" if sched else "")
         + ("_vref" if vref else "")
@@ -1360,6 +1379,7 @@ def _module_uncached(
         + (("_relbias" if relbias == 1 else "_relbias_logits") if relbias else "")
         + ("_fresh" if fresh else "")
         + (f"_wm{warp_mt}" if warp_mt != 1 else "")
+        + ("_sparse" if sparse else "")
         + "_v7",
         defines={
             "NI8_HEAD_DIM": head_dim,
@@ -1378,6 +1398,8 @@ def _module_uncached(
             "NI8_PAIR_RING": pair_ring,
             "NI8_PHASE": phase,
             "NI8_LUT_COPIES": lut_copies,
+            "NI8_MINB": minb,
+            "NI8_QSMEM": qsmem,
             "NI8_PERSIST": persist,
             "NI8_SCHED": sched,
             "NI8_VREF": vref,
@@ -1392,6 +1414,7 @@ def _module_uncached(
             **({"NI8_RELBIAS": relbias} if relbias else {}),
             **({"NI8_FRESH": 1} if fresh else {}),
             **({"NI8_WARP_MT": warp_mt} if warp_mt != 1 else {}),
+            **({"NI8_SPARSE": 1} if sparse else {}),
         },
         cache_dict=_module_cache,
         key=key,
@@ -1819,6 +1842,7 @@ def turbo_attn_int8_paged_varlen(
     softcap: float = 0.0,
     alibi_slopes: torch.Tensor | None = None,
     rel_bias: RelBias | None = None,
+    block_sparse: BlockSparseKV | None = None,
 ) -> torch.Tensor:
     "Run int8 attention on a paged codec cache."
     if partials not in ("arena", "eager"):
@@ -1859,6 +1883,20 @@ def turbo_attn_int8_paged_varlen(
     wave_pin = (tile or {}).get("wave_plan")
     if wave_pin is not None:
         tile = {k: v for k, v in tile.items() if k != "wave_plan"}
+    if block_sparse is not None:
+        reason = block_sparse_unsupported_reason(
+            fresh_key=fresh_key, window_size_left=window_size_left,
+            window_size_right=window_size_right, ancestor_mask=ancestor_mask, ring=ring,
+            softcap=softcap, alibi_slopes=alibi_slopes, rel_bias=rel_bias,
+            max_seqlen_k_bound=max_seqlen_k_bound,
+        )  # fmt: skip
+        if reason is not None:
+            raise ValueError(reason)
+        if block_sparse.ids.shape[0] < total_q:
+            raise ValueError(
+                f"block_sparse.ids has {block_sparse.ids.shape[0]} rows for {total_q} q rows"
+            )
+        tile, wave_pin = sparse_tile(tile, int(max_seqlen_k_bound or 0)), None
     _t = tile or {}
     pair = bool(_t.get("pair", 0))
     # The pair prototype and the bisect builds take the side kernels' scratch;
@@ -1927,6 +1965,7 @@ def turbo_attn_int8_paged_varlen(
     if (
         num_splits > 1
         and batch > 1
+        and block_sparse is None
         and learnable_sink is None
         and fresh_key is None
         and (window_size_left is None or int(window_size_left) < 0)
@@ -1997,6 +2036,10 @@ def turbo_attn_int8_paged_varlen(
     walk_keys = predec_walk_keys(
         block_table, kv_cache, max_seqlen_k_bound, int(fresh_key.shape[0]) if fresh_s8 else 0
     )
+    if block_sparse is not None:
+        # The packed selected blocks: at most every whole block of the longest sequence.
+        bs = int(block_sparse.block_size)
+        walk_keys = -(-int(max_seqlen_k_bound) // bs) * bs
     if wanted_predec:
         capturing = q.device.type == "cuda" and torch.cuda.is_current_stream_capturing()
         walk, pd_scratch, group = acquire_predec_scratch(
@@ -2011,13 +2054,17 @@ def turbo_attn_int8_paged_varlen(
             # LSE; a tree mask walks only its trailing keys; and a captured
             # graph would bake every piece of the host's bound into each replay.
             pieceable=num_splits == 1
+            and block_sparse is None
             and learnable_sink is None
             and lse_out is None
             and ancestor_mask is None
             and not capturing,
             # Groups partition the rows, so a sink and an LSE output ride
             # along; a tree mask's width is checked against the whole batch.
-            groupable=num_splits == 1 and ancestor_mask is None and not capturing,
+            groupable=num_splits == 1
+            and ancestor_mask is None
+            and block_sparse is None
+            and not capturing,
         )
         if walk and pd_scratch is not None:
             # The walk's running LSE; its running O lives in out.
@@ -2086,6 +2133,7 @@ def turbo_attn_int8_paged_varlen(
         softcap=softcap,
         alibi_slopes=alibi_slopes,
         rel_bias=rel_bias,
+        block_sparse=block_sparse,
     )
     if group < batch:
         _grouped(args, group, walk, walk_keys, vmax, pd_scratch)
@@ -2198,8 +2246,9 @@ def _forward(
     alibi_slopes=None,
     rel_bias=None,
     pool_splits=0,
+    block_sparse=None,
 ) -> None:
-    "Launch the prefill kernel for each planned grid part."
+    "Launch the prefill kernel once per grid part of the call."
     parts = _wave_parts(plan_in, int(kv_lo), int(kv_hi))
     for i, (mod, mb_part) in enumerate(parts):
         if i:
@@ -2266,6 +2315,8 @@ def _forward(
             None,
             int(mb_part),
             int(pool_splits),
+            block_sparse.ids if block_sparse is not None else None,
+            int(block_sparse.block_size) if block_sparse is not None else 0,
         )
 
 

@@ -804,6 +804,28 @@ def test_lazy_init_with_pre_resolved_connection(mock_session_cls, mock_boto_clie
 
 @patch("boto3.client")
 @patch("boto3.Session")
+def test_lazy_init_uses_compute_arn_region_over_domain_region(mock_session_cls, mock_boto_client):
+    """Ensure EMR Serverless and STS clients target the application's Region from the compute ARN."""
+    mock_conn = MagicMock()
+    mock_conn.data.compute_arn = "arn:aws:emr-serverless:us-west-2:123:/applications/app-xr"
+    mock_conn._Connection__connection_data = {"props": {}, "configurations": []}
+
+    with patch(
+        "sagemaker_studio.utils.spark.session.emr_serverless.emr_serverless_spark_session_manager.InternalUtils"
+    ) as mu, patch(
+        "sagemaker_studio.utils.spark.session.emr_serverless.emr_serverless_spark_session_manager._ensure_project"
+    ):
+        mu.return_value._get_domain_region.return_value = "us-east-1"
+
+        mgr = EMRServerlessSparkSessionManager(connection=mock_conn)
+        mgr._lazy_init()
+
+    assert mock_session_cls.return_value.client.call_args[1]["region_name"] == "us-west-2"
+    assert mock_boto_client.call_args[1]["region_name"] == "us-west-2"
+
+
+@patch("boto3.client")
+@patch("boto3.Session")
 def test_lazy_init_no_compute_arn_raises(mock_session_cls, mock_boto_client):
     """Ensure _lazy_init raises ValueError when compute_arn is missing."""
     mock_conn = MagicMock()

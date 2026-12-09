@@ -1,6 +1,5 @@
 from functools import reduce
 from pathlib import Path
-from typing import List, Tuple
 from polylith_cli.polylith import check, distributions, libs
 
 def extract_libs_from_project_lock_file(project_data: dict) -> dict:
@@ -32,7 +31,7 @@ def with_third_party_libs_from_lock_file(root: Path, project_data: dict) -> dict
     third_party_libs = extract_libs_from_lock_file(root, project_data)
     return {**project_data, **third_party_libs}
 
-def check_libs_versions(projects_data: List[dict], all_projects_data: List[dict], options: dict) -> bool:
+def check_libs_versions(projects_data: list[dict], all_projects_data: list[dict], options: dict) -> bool:
     is_strict = options['strict']
     is_quiet = options['quiet']
     if not is_strict:
@@ -41,9 +40,9 @@ def check_libs_versions(projects_data: List[dict], all_projects_data: List[dict]
     libraries = libs.report.libs_with_different_versions(development_data, projects_data)
     if not is_quiet:
         libs.report.print_libs_with_different_versions(libraries, development_data, projects_data, options)
-    return False if libraries else True
+    return not libraries
 
-def run_each(root: Path, ns: str, project_data: dict, options: dict) -> Tuple[bool, dict]:
+def run_each(root: Path, ns: str, project_data: dict, options: dict) -> tuple[bool, dict]:
     is_quiet = options['quiet']
     is_strict = options['strict']
     is_verbose = options['verbose']
@@ -73,16 +72,16 @@ def run_each(root: Path, ns: str, project_data: dict, options: dict) -> Tuple[bo
         check.report.print_excluded_deps(libs_exclude, name)
     return (res, details)
 
-def _merge(data: List[dict], key: str) -> dict:
+def _merge(data: list[dict], key: str) -> dict:
     return reduce(lambda acc, d: {**acc, **d[key]}, data, {})
 
-def _print_brick_imports(all_imports: List[dict]) -> None:
+def _print_brick_imports(all_imports: list[dict]) -> None:
     merged_bases = _merge(all_imports, 'bases')
     merged_components = _merge(all_imports, 'components')
     merged = {'bases': merged_bases, 'components': merged_components}
     check.report.print_brick_imports(merged)
 
-def run(root: Path, ns: str, projects_data: List[dict], options: dict) -> bool:
+def run(root: Path, ns: str, projects_data: list[dict], options: dict) -> bool:
     is_verbose = options['verbose'] and (not options['quiet'])
     res = [run_each(root, ns, p, options) for p in projects_data]
     if is_verbose:

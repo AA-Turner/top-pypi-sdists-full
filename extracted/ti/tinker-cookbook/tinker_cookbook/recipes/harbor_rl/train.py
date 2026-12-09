@@ -1,17 +1,33 @@
 """CLI entry point for Harbor RL training."""
 
+from __future__ import annotations
+
 import logging
+from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
+from uuid import UUID
 
 import chz
+from typing_extensions import override
 
 from tinker_cookbook import cli_utils, model_info
+from tinker_cookbook.completers import TinkerTokenCompleter, TokenCompleter
 from tinker_cookbook.recipes.harbor_rl.harbor_env import (
+    HarborDataset,
     HarborDatasetBuilder,
     HarborTask,
     SandboxFactory,
+    shuffled_tasks,
 )
+from tinker_cookbook.recipes.harbor_rl.relay import RelayKey, RelaySession, relay_pool
 from tinker_cookbook.rl.train import AsyncConfig, Config, main
+from tinker_cookbook.rl.types import RLDataset, RLDatasetBuilder, RolloutLoop, TrajectoryGroup
+
+if TYPE_CHECKING:
+    from harbor import AsyncHarbor  # pyright: ignore[reportMissingImports]
+    from harbor.server.models import RolloutSummary  # pyright: ignore[reportMissingImports]
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +59,7 @@ class CLIConfig:
     learning_rate: float = 1e-5
     kl_penalty_coef: float = 0.0
     num_substeps: int = 1
+    seed: int = 0  # Random seed for shuffling the training tasks
 
     # Logging / eval / checkpoints
     log_path: str | None = None
@@ -55,6 +72,11 @@ class CLIConfig:
     save_every: int = 5
 
     # Service configuration
+    harbor_server_url: str | None = None
+    # Harbor environment type that jobs submitted to harbor_server_url run in.
+    harbor_environment: str = "modal"
+    # Harbor agent that runs each rollout of those jobs.
+    harbor_agent: str = "pi"
     base_url: str | None = None
     behavior_if_log_dir_exists: cli_utils.LogdirBehavior = "ask"
 
@@ -66,11 +88,47 @@ class CLIConfig:
     max_steps: int | None = None
 
 
+# With harbor_server_url, the Harbor server runs the sandboxes, the agent's tools and
+# context, and the grader, so the training loop has nowhere to apply these options.
+_DIRECT_MODE_OPTIONS = (
+    "sandbox_timeout",
+    "command_timeout",
+    "grader_timeout",
+    "max_trajectory_tokens",
+    "max_generation_tokens",
+    "context_overflow_reward",
+)
+
+
+def _reject_direct_mode_options(
+    cli_config: CLIConfig, sandbox_factory: SandboxFactory | None
+) -> None:
+    defaults = CLIConfig()
+    unsupported = [
+        name
+        for name in _DIRECT_MODE_OPTIONS
+        if getattr(cli_config, name) != getattr(defaults, name)
+    ]
+    if sandbox_factory is not None:
+        unsupported.append("sandbox_factory")
+    if unsupported:
+        raise ValueError(
+            f"{', '.join(unsupported)} cannot be set together with harbor_server_url: the "
+            "Harbor server runs the sandboxes, tools and grading. Remove these options, or "
+            "unset harbor_server_url to run sandboxes from the training loop."
+        )
+
+
 async def cli_main(
     cli_config: CLIConfig,
     tasks: list[HarborTask],
     sandbox_factory: SandboxFactory | None = None,
+    eval_tasks: list[HarborTask] | None = None,
 ) -> None:
+    """Train on ``tasks`` and, every ``eval_every`` steps, evaluate on ``eval_tasks``.
+
+    Without ``eval_tasks`` the run has no periodic evaluation.
+    """
     renderer_name = cli_config.renderer_name or model_info.get_recommended_renderer_name(
         cli_config.model_name
     )
@@ -91,21 +149,51 @@ async def cli_main(
         else cli_config.max_tokens
     )
 
-    dataset_builder = HarborDatasetBuilder(
-        tasks=tasks,
-        batch_size=cli_config.groups_per_batch,
-        group_size=cli_config.group_size,
-        model_name=cli_config.model_name,
-        renderer_name=renderer_name,
-        max_turns=cli_config.max_turns,
-        sandbox_timeout=cli_config.sandbox_timeout,
-        command_timeout=cli_config.command_timeout,
-        grader_timeout=cli_config.grader_timeout,
-        max_trajectory_tokens=cli_config.max_trajectory_tokens,
-        max_generation_tokens=max_generation_tokens,
-        context_overflow_reward=cli_config.context_overflow_reward,
-        sandbox_factory=sandbox_factory,
-    )
+    dataset_builder: RLDatasetBuilder
+    if cli_config.harbor_server_url:
+        _reject_direct_mode_options(cli_config, sandbox_factory)
+        dataset_builder = HarborRelayDatasetBuilder(
+            tasks=tasks,
+            eval_tasks=eval_tasks,
+            seed=cli_config.seed,
+            batch_size=cli_config.groups_per_batch,
+            group_size=cli_config.group_size,
+            model_name=cli_config.model_name,
+            harbor_server_url=cli_config.harbor_server_url,
+            harbor_environment=cli_config.harbor_environment,
+            harbor_agent=cli_config.harbor_agent,
+            renderer_name=renderer_name,
+            max_turns=cli_config.max_turns,
+        )
+    else:
+        if cli_config.harbor_environment != CLIConfig().harbor_environment:
+            raise ValueError(
+                "harbor_environment only applies together with harbor_server_url. Without a "
+                "Harbor server, pass a sandbox_factory to cli_main() to change the sandbox "
+                "backend."
+            )
+        if cli_config.harbor_agent != CLIConfig().harbor_agent:
+            raise ValueError(
+                "harbor_agent only applies together with harbor_server_url. Without a Harbor "
+                "server, the training loop runs its own agent loop."
+            )
+        dataset_builder = HarborDatasetBuilder(
+            tasks=tasks,
+            eval_tasks=eval_tasks,
+            seed=cli_config.seed,
+            batch_size=cli_config.groups_per_batch,
+            group_size=cli_config.group_size,
+            model_name=cli_config.model_name,
+            renderer_name=renderer_name,
+            max_turns=cli_config.max_turns,
+            sandbox_timeout=cli_config.sandbox_timeout,
+            command_timeout=cli_config.command_timeout,
+            grader_timeout=cli_config.grader_timeout,
+            max_trajectory_tokens=cli_config.max_trajectory_tokens,
+            max_generation_tokens=max_generation_tokens,
+            context_overflow_reward=cli_config.context_overflow_reward,
+            sandbox_factory=sandbox_factory,
+        )
 
     config = Config(
         learning_rate=cli_config.learning_rate,
@@ -138,4 +226,168 @@ async def cli_main(
 
     cli_utils.check_log_dir(log_path, behavior_if_exists=cli_config.behavior_if_log_dir_exists)
 
-    await main(config)
+    if not cli_config.harbor_server_url:
+        await main(config)
+    else:
+        from tinker_cookbook.capture.store import capture_to_store
+
+        with capture_to_store(run_name, data_dir=Path(log_path) / "capture"):
+            await main(config)
+
+
+@dataclass(frozen=True)
+class HarborRelayGroupBuilder(RolloutLoop):
+    """Run one task's rollout group as a Harbor server job that samples through the relay."""
+
+    task: HarborTask
+    model_name: str
+    renderer_name: str | None
+    max_turns: int
+    group_size: int
+    harbor_server_url: str
+    harbor_environment: str = "modal"
+    harbor_agent: str = "pi"
+
+    @override
+    async def run(self, policy: TokenCompleter) -> TrajectoryGroup:
+        from harbor import AsyncHarbor  # pyright: ignore[reportMissingImports]
+
+        policy = cast(TinkerTokenCompleter, policy)
+        key = RelayKey(
+            sampling_client=policy.sampling_client,
+            max_tokens=policy.max_tokens,
+            temperature=policy.temperature,
+            harbor_server_url=self.harbor_server_url,
+            model_name=self.model_name,
+            renderer_name=self.renderer_name
+            or model_info.get_recommended_renderer_name(self.model_name),
+        )
+        async with (
+            relay_pool().acquire(key) as session,
+            AsyncHarbor(base_url=self.harbor_server_url) as client,
+        ):
+            summaries = await _run_job(client, session, self)
+            try:
+                rollouts = [session.finish_rollout(summary) for summary in summaries]
+            finally:
+                # The session outlives this group, so an incomplete rollout must not
+                # leave the rest of the group's turns behind.
+                session.discard_rollouts(summaries)
+            if len(rollouts) != self.group_size:
+                raise ValueError(
+                    f"Incomplete Harbor rollout group: expected {self.group_size} rollouts, "
+                    f"received {len(rollouts)}"
+                )
+            return TrajectoryGroup(
+                [trajectory for trajectory, _ in rollouts],
+                final_rewards_G=[reward for _, reward in rollouts],
+                metrics_G=[{} for _ in rollouts],
+            )
+
+    @override
+    def logging_tags(self) -> list[str]:
+        return ["harbor"]
+
+
+@chz.chz
+class HarborRelayDatasetBuilder(RLDatasetBuilder):
+    """Build an RL dataset whose rollout groups run as Harbor server jobs.
+
+    Training batches take ``tasks`` in a random order fixed by ``seed``. With
+    ``eval_tasks``, the second dataset runs each of them as a one-rollout job, in the
+    order given; without, there is no eval dataset.
+    """
+
+    tasks: list[HarborTask]
+    batch_size: int
+    group_size: int
+    model_name: str
+    harbor_server_url: str
+    eval_tasks: list[HarborTask] | None = None
+    seed: int = 0
+    harbor_environment: str = "modal"
+    harbor_agent: str = "pi"
+    renderer_name: str | None = None
+    max_turns: int = 10
+
+    def _make_group_builders(
+        self, tasks: list[HarborTask], group_size: int
+    ) -> list[HarborRelayGroupBuilder]:
+        return [
+            HarborRelayGroupBuilder(
+                task=task,
+                model_name=self.model_name,
+                renderer_name=self.renderer_name,
+                max_turns=self.max_turns,
+                group_size=group_size,
+                harbor_server_url=self.harbor_server_url,
+                harbor_environment=self.harbor_environment,
+                harbor_agent=self.harbor_agent,
+            )
+            for task in tasks
+        ]
+
+    async def __call__(self) -> tuple[RLDataset, RLDataset | None]:
+        train_dataset = HarborDataset(
+            self._make_group_builders(shuffled_tasks(self.tasks, self.seed), self.group_size),
+            self.batch_size,
+        )
+        if not self.eval_tasks:
+            return train_dataset, None
+        eval_dataset = HarborDataset(
+            self._make_group_builders(self.eval_tasks, group_size=1), self.batch_size
+        )
+        return train_dataset, eval_dataset
+
+
+async def _run_job(
+    client: AsyncHarbor, session: RelaySession, group: HarborRelayGroupBuilder
+) -> list[RolloutSummary]:
+    """Run one Harbor job to a terminal state and return its rollout summaries."""
+    job = await client.jobs.submit(
+        {
+            "tasks": [{"path": str(group.task.task_dir.resolve())}],
+            "agents": [
+                {
+                    "name": group.harbor_agent,
+                    "model_name": group.model_name,
+                    # pi has no default API format for a relayed endpoint.
+                    "model_api_format": "anthropic_messages",
+                    "skip_model_parsing": True,
+                    "kwargs": {"max_turns": group.max_turns},
+                }
+            ],
+            "environment": {"type": group.harbor_environment, "delete": True},
+            "n_attempts": group.group_size,
+            "n_concurrent_trials": group.group_size,
+            "retry": {"max_retries": 0},
+        },
+        relay_inference=True,
+        session_id=session.session_id,
+    )
+    logger.info("Harbor job %s using relay session %s", job.job_id, session.session_id)
+    try:
+        while (await client.jobs.get(job.job_id)).state not in {"finished", "cancelled"}:
+            await session.wait(1)
+    except BaseException:
+        # A failure here must not replace the error or cancellation being handled.
+        try:
+            await client.jobs.cancel(job.job_id)
+            session.discard_rollouts(await _list_rollouts(client, job.job_id))
+        except Exception:
+            logger.exception(
+                "Failed to cancel Harbor job %s and discard its captured turns", job.job_id
+            )
+        raise
+    return await _list_rollouts(client, job.job_id)
+
+
+async def _list_rollouts(client: AsyncHarbor, job_id: UUID | str) -> list[RolloutSummary]:
+    rollouts: list[RolloutSummary] = []
+    token = ""
+    while True:
+        page = await client.rollouts.list(job_ids=[job_id], page_token=token)
+        rollouts.extend(page.items)
+        if not page.next_page_token:
+            return rollouts
+        token = page.next_page_token

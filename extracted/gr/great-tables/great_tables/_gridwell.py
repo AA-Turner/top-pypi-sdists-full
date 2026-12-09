@@ -58,12 +58,24 @@ if TYPE_CHECKING:
 
 def as_gridwell(self: GT) -> str:
     """
-    Output a GT object as gridwell IR
+    Output a GT object as gridwell IR.
 
-    The `as_gridwell()` method outputs a GT object as the IR of
-    [gridwell](https://github.com/rich-iannone/gridwell), a JSON document that gridwell renders
-    to HTML, LaTeX, Typst, RTF, SVG, Word, Excel, PowerPoint and other formats. The IR is IR 1.0,
-    and the same table always gives the same JSON. Great Tables doesn't need gridwell to write it.
+    Each output format has its own way of describing a table, and a table made for one of them
+    (like HTML) can't simply be turned into another (like a Word document). Instead, a table can be
+    described once, as its parts, their text and their styles, in a form that each format's
+    renderer reads. The `as_gridwell()` method outputs a GT object as such a description: the IR
+    of [gridwell](https://github.com/rich-iannone/gridwell), a JSON document that gridwell renders
+    to HTML, LaTeX, Typst, RTF, SVG, Word, Excel, PowerPoint and other formats.
+
+    The IR is IR 1.0, and the same table always gives the same JSON, so it can be stored, compared
+    or sent elsewhere to be rendered. It has the table as Great Tables builds it for HTML (with the
+    cells formatted and the columns merged), along with the styles from
+    [`tab_style()`](`great_tables.GT.tab_style`) and the table's options. Great Tables doesn't need
+    gridwell to write it.
+
+    Most of the time, [`gtsave()`](`great_tables.GT.gtsave`) is simpler: it writes the IR and has
+    gridwell render it to a file, in one step. The User Guide has more on this in [Saving as Word,
+    Excel, PowerPoint, Typst, and SVG](../user-guide/exporting-and-saving.qmd#saving-documents).
 
     :::{.callout-warning}
     `as_gridwell()` is still experimental, until gridwell's IR 1.0 is frozen.
@@ -76,7 +88,23 @@ def as_gridwell(self: GT) -> str:
 
     Examples
     --------
-    gridwell reads the IR and renders it (here, as Typst):
+    The IR is a JSON string. Here it's read back with `json.loads()`, to see the parts of the
+    table it describes, and the header's title.
+
+    ```{python}
+    import json
+    from great_tables import GT, exibble
+
+    gt_tbl = GT(exibble[["num", "char"]].head(3)).tab_header(title="A small table")
+
+    ir = json.loads(gt_tbl.as_gridwell())
+
+    list(ir), ir["header"]["title"]
+    ```
+
+    gridwell reads the IR and renders it (here, as Typst). To save a table to one of gridwell's
+    formats in one step, use [`gtsave()`](`great_tables.GT.gtsave`) with that format's file
+    extension.
 
     ```python
     from great_tables import GT, exibble
@@ -498,7 +526,7 @@ def _spanner_rows(
     all_cols: list, n_stub: int, built: Any, decor: _Decor, label_cells: list[dict]
 ) -> list:
     """One spanner row per spanner level, the top level first, as Great Tables
-    draws them: a spanner covers a run of adjacent columns with the same label,
+    draws them: a spanner covers a run of adjacent columns with the same spanner,
     followed by placeholder cells. In the lowest spanner row each column without
     a spanner is a blank cell of its own (the label row's cell reaches up to it in
     Great Tables' HTML), and so is each stub column; in the rows above, adjacent
@@ -545,7 +573,7 @@ def _spanner_rows(
             label, span_id = labels[j], ids[j]
             blank = label is None or label == ""
             span = 1
-            while j + span < len(labels) and _same_spanner(label, labels[j + span], lowest):
+            while j + span < len(labels) and _same_spanner(span_id, ids[j + span], lowest):
                 span += 1
             if blank:
                 content: list[dict] = []
@@ -571,11 +599,9 @@ def _spanner_rows(
     return rows
 
 
-def _same_spanner(a: Any, b: Any, lowest: bool) -> bool:
-    """Whether two adjacent columns' spanner labels are one spanner cell."""
-    if lowest:
-        return a is not None and b is not None and a == b
-    return ("" if a is None else a) == ("" if b is None else b)
+def _same_spanner(a: str | None, b: str | None, lowest: bool) -> bool:
+    """Whether two adjacent columns belong to the same spanner cell."""
+    return a == b and (a is not None or not lowest)
 
 
 def _build_tbody(
@@ -798,7 +824,7 @@ def _summary_rows(
 
     Styles and footnotes are found as Great Tables finds them: by the row's index
     among its group's rows on the same side (a grand summary row's among all of
-    them, the top ones first), and a footnote also by its group (a style isn't).
+    them, the top ones first), and by its group.
     The label has the stub's table options under the row's, as Great Tables
     draws it."""
     if not summaries:
@@ -835,14 +861,19 @@ def _summary_rows(
                 }
             )
         if stub.group is not None:
-            styles = decor.styles(stub_loc, lambda x, index=index: x.rownum == index)
+            styles = decor.styles(
+                stub_loc, lambda x, index=index: x.rownum == index and in_group(x)
+            )
         else:
             styles = decor.styles(
-                cell_loc, lambda x, index=index: x.rownum == index and x.colname == label_var
+                cell_loc,
+                lambda x, index=index: x.rownum == index and x.colname == label_var and in_group(x),
             ) + decor.styles(
                 stub_loc,
                 lambda x, index=index: (
-                    (x.colname is None or x.colname == label_var) and x.rownum == index
+                    (x.colname is None or x.colname == label_var)
+                    and x.rownum == index
+                    and in_group(x)
                 ),
             )
         stub_opts = decor.options.stub
@@ -880,7 +911,9 @@ def _summary_rows(
                     "style_id": decor.style_id(
                         decor.styles(
                             cell_loc,
-                            lambda x, index=index, var=var: x.rownum == index and x.colname == var,
+                            lambda x, index=index, var=var: (
+                                x.rownum == index and x.colname == var and in_group(x)
+                            ),
                         )
                     ),
                     "is_stub": False,

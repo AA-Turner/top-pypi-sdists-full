@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence, Union, cast
 from weakref import proxy
 
 from ormar.relations.relation import RELATION_TYPE_BY_KIND, Relation
@@ -82,15 +82,52 @@ class RelationsManager:
             field, parent, child
         )
 
-        # print('adding parent', parent.get_name(), child.get_name(), child_name)
         parent_relation = parent._orm._get(child_name)
         if parent_relation:
             parent_relation.add(child)  # type: ignore
 
-        # print('adding child', child.get_name(), parent.get_name(), to_name)
         child_relation = child._orm._get(to_name)
         if child_relation:
             child_relation.add(parent)
+
+    def detach(self, name: str) -> None:
+        """
+        Sets the relation with given name to ``None`` when it holds one model,
+        and removes the owner from the other side of that model, so
+        ``album.tracks`` no longer lists ``track`` after ``track.album = None``.
+        Relations holding many models are left unchanged.
+
+        :param name: name of the relation
+        :type name: str
+        """
+        cast(Relation, self._get(name)).detach()
+
+    def unlink(self, name: str, child: "Model") -> None:
+        """
+        Removes ``child``, a model that moved to another parent or to ``None``,
+        from the relation with given name (see ``Relation.unlink``).
+
+        :param name: name of the relation
+        :type name: str
+        :param child: model that no longer points at the owner
+        :type child: Model
+        """
+        relation = self._get(name)
+        if relation is not None:
+            relation.unlink(child=child)
+
+    def refresh_children_keys(self) -> None:
+        """
+        Passes the new key of the owner (its primary key, or a field a
+        ``to_field`` foreign key references) to the loaded children that refer
+        to it weakly, so they keep the current key once the owner is dropped.
+        """
+        field_map = self._field_map
+        for name, relation in self._relations.items():
+            field = field_map[name]
+            # only reverse relations hold children
+            if field.virtual:
+                relation.refresh_children_keys(field=field)
 
     def remove(
         self, name: str, child: Union["NewBaseModel", type["NewBaseModel"]]
@@ -128,6 +165,38 @@ class RelationsManager:
         relation_name = item.ormar_config.model_fields[name].get_related_name()
         item._orm.remove(name, parent)
         parent._orm.remove(relation_name, item)
+
+    def copy_to(
+        self,
+        target: "RelationsManager",
+        copy_value: Callable[[Any], Any],
+    ) -> None:
+        """
+        Fill ``target``, the empty manager of a copy of the owner, with the
+        owner's relations (see ``Relation.copy_to``) and set the relation
+        values in the copy's ``__dict__``: the copied related models where the
+        owner holds its related models, ``copy_value(value)`` for other values
+        (``None`` or ``[]`` of a relation without models).
+
+        :param target: relations manager of the copy
+        :type target: RelationsManager
+        :param copy_value: returns the value the copy holds for a related model
+            or another value of the owner
+        :type copy_value: Callable[[Any], Any]
+        """
+        owner_values = self.owner.__dict__
+        copy_values = target.owner.__dict__
+        for name, relation in self._relations.items():
+            target._relations[name] = relation.copy_to(
+                manager=target, copy_value=copy_value
+            )
+        for name in self._field_map.keys() & owner_values.keys():
+            value = owner_values[name]
+            source = self._relations.get(name)
+            if source is not None and value is source.related_models:
+                copy_values[name] = target._relations[name].related_models
+            else:
+                copy_values[name] = copy_value(value)
 
     def _get(self, name: str) -> Optional[Relation]:
         """

@@ -1,7 +1,7 @@
 import sysconfig
 from pathlib import Path
-from polylith_cli.polylith import configuration, environment, info, repo
 from typer import Typer
+from polylith_cli.polylith import configuration, environment, info, repo
 app = Typer()
 
 @app.command('setup')
@@ -13,5 +13,8 @@ def setup_command():
     dev_project = next((p for p in projects_data if p['type'] == 'development'), None)
     if not dev_project:
         return
-    env_dir = Path(sysconfig.get_paths().get('purelib'))
+    p = sysconfig.get_paths().get('purelib')
+    if not p:
+        return
+    env_dir = Path(p)
     environment.add_paths(dev_project, env_dir, root)

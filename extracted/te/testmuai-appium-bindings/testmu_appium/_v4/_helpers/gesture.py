@@ -713,9 +713,21 @@ def normalize_click_modifier(modifier) -> Optional[ClickModifier]:
     )
 
 
+def click_modifier_applies(modifier) -> bool:
+    """Whether a recorded modifier changes the tap: a long press, or a multi-click of
+    more than one tap. Raises ValueError for an unknown gesture."""
+    resolved = normalize_click_modifier(modifier)
+    if resolved is None:
+        return False
+    return resolved.gesture == "long_press" or resolved.frequency > 1
+
+
 def apply_click_modifier(driver, element, modifier) -> bool:
-    """Run a modified click on an element. Returns False when there is no modifier to
-    apply and the caller should fall through to a plain tap."""
+    """Run a modified click on an element, measured right before the press. Returns
+    False, before reading anything from the device, when there is no modifier to apply
+    and the caller should fall through to a plain tap."""
+    if not click_modifier_applies(modifier):
+        return False
     x, y = element_center(element)
     return apply_click_modifier_at(driver, x, y, modifier)
 

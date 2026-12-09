@@ -65,6 +65,8 @@ class LockTypedDict(TypedDict):
     r"""Unix timestamp (ms) when the lock automatically expires and releases the held balance. At most 24 hours from now. If omitted, a lock that is never finalized is confirmed 24 hours after it was created, and the held balance stays deducted."""
     overage_behavior: NotRequired[CheckOverageBehavior]
     r"""How to handle a lock that exceeds the available balance. \"reject\" (default) returns allowed: false and reserves nothing. \"cap\" reserves only what fits and returns allowed: true. \"overflow\" reserves the full value: the balance can go negative, though spend limits still apply. balances.finalize reuses the behavior chosen here."""
+    deduct: NotRequired[bool]
+    r"""Defaults to true. Set to false to hold no balance: the check still answers allowed as usual and records the usage event, but nothing is deducted. balances.finalize reuses it: a confirm records any difference without deducting, and a release takes the event back."""
 
 
 class Lock(BaseModel):
@@ -85,9 +87,12 @@ class Lock(BaseModel):
     overage_behavior: Optional[CheckOverageBehavior] = None
     r"""How to handle a lock that exceeds the available balance. \"reject\" (default) returns allowed: false and reserves nothing. \"cap\" reserves only what fits and returns allowed: true. \"overflow\" reserves the full value: the balance can go negative, though spend limits still apply. balances.finalize reuses the behavior chosen here."""
 
+    deduct: Optional[bool] = None
+    r"""Defaults to true. Set to false to hold no balance: the check still answers allowed as usual and records the usage event, but nothing is deducted. balances.finalize reuses it: a confirm records any difference without deducting, and a release takes the event back."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["expires_at", "overage_behavior"])
+        optional_fields = set(["expires_at", "overage_behavior", "deduct"])
         serialized = handler(self)
         m = {}
 
@@ -646,6 +651,8 @@ class CheckFeature2TypedDict(TypedDict):
     r"""Whether the feature is archived and hidden from the dashboard."""
     combine: NotRequired[CheckCombine2]
     r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
+    monetary_credits: NotRequired[bool]
+    r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
     event_names: NotRequired[List[str]]
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
     credit_schema: NotRequired[List[CheckCreditSchemaUnion2TypedDict]]
@@ -683,6 +690,9 @@ class CheckFeature2(BaseModel):
     combine: Optional[CheckCombine2] = None
     r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
 
+    monetary_credits: Optional[bool] = None
+    r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
+
     event_names: Optional[List[str]] = None
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
 
@@ -709,6 +719,7 @@ class CheckFeature2(BaseModel):
         optional_fields = set(
             [
                 "combine",
+                "monetary_credits",
                 "event_names",
                 "credit_schema",
                 "model_markups",
@@ -2479,6 +2490,8 @@ class CheckFeature1TypedDict(TypedDict):
     r"""Whether the feature is archived and hidden from the dashboard."""
     combine: NotRequired[CheckCombine1]
     r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
+    monetary_credits: NotRequired[bool]
+    r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
     event_names: NotRequired[List[str]]
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
     credit_schema: NotRequired[List[CheckCreditSchemaUnion1TypedDict]]
@@ -2516,6 +2529,9 @@ class CheckFeature1(BaseModel):
     combine: Optional[CheckCombine1] = None
     r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
 
+    monetary_credits: Optional[bool] = None
+    r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
+
     event_names: Optional[List[str]] = None
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
 
@@ -2542,6 +2558,7 @@ class CheckFeature1(BaseModel):
         optional_fields = set(
             [
                 "combine",
+                "monetary_credits",
                 "event_names",
                 "credit_schema",
                 "model_markups",

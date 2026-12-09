@@ -7507,7 +7507,7 @@ class ResponseFuture(object):
                 self._timer = self.session.cluster.connection_class.create_timer(0.01, self._on_speculative_execute)
                 return
 
-            self.send_request(error_no_hosts=False)
+            self.send_request(error_no_hosts=False, is_speculative=True)
             self._start_timer()
 
     def _make_query_plan(self):
@@ -7522,7 +7522,7 @@ class ResponseFuture(object):
             # they last left off
             self.query_plan = iter(self._load_balancer.make_query_plan(self.session.keyspace, self.query))
 
-    def send_request(self, error_no_hosts=True):
+    def send_request(self, error_no_hosts=True, is_speculative=False):
         """ Internal """
         # query_plan is an iterator, so this will resume where we last left
         # off if send_request() is called multiple times
@@ -7550,7 +7550,10 @@ class ResponseFuture(object):
                           host.host_id)
                 req_id = None
             else:
-                req_id = self._query(host)
+                req_id = self._query(host, is_speculative=is_speculative)
+            if req_id is _NOT_SET:
+                # The failed send has a retry decision or final result.
+                return True
             if req_id is not None:
                 self._req_id = req_id
                 return True
@@ -8008,9 +8011,13 @@ class ResponseFuture(object):
             request_id=request_id,
             provisional_session=provisional_session)
 
-    def _query(self, host, message=None, cb=None):
+    def _query(self, host, message=None, cb=None, is_speculative=False):
         if message is None:
             message = self.message
+
+        use_retry_policy = (not is_speculative and
+                            message is self.message and cb is None and
+                            not isinstance(message, PrepareMessage))
 
         self._control_connection_query_attempted = False
 
@@ -8033,6 +8040,7 @@ class ResponseFuture(object):
         request_id = None
         request_sent = False
         replace_failed_connection = False
+        send_error = None
         try:
             # TODO get connectTimeout from cluster settings
             borrow_options = {'allow_keyspace_mismatch': True} \
@@ -8102,6 +8110,7 @@ class ResponseFuture(object):
         except ConnectionSendError as exc:
             log.debug("Error pushing request to host %s", host, exc_info=True)
             self._errors[host] = exc
+            send_error = exc
             if self._metrics is not None:
                 self._metrics.on_connection_error()
             if connection:
@@ -8141,6 +8150,16 @@ class ResponseFuture(object):
                     pool.return_connection(connection, replace_only=True)
                 else:
                     pool.return_connection(connection)
+
+        if send_error is not None and use_retry_policy:
+            # A failed push may have queued bytes. Finish cleanup before
+            # consulting application policy or scheduling a retry.
+            try:
+                if not self._is_final():
+                    self._handle_request_error(send_error, host)
+            except Exception as exc:
+                self._set_final_exception(exc)
+            return _NOT_SET
 
         return None
 
@@ -8222,8 +8241,9 @@ class ResponseFuture(object):
         self._start_timer()
         self.send_request()
 
-    def _reprepare(self, prepare_message, host, connection, pool):
-        cb = partial(self.session.submit, self._execute_after_prepare, host, connection, pool)
+    def _reprepare(self, prepare_message, host, connection, pool, query_id=None):
+        cb = partial(self.session.submit, self._execute_after_prepare, host, connection, pool,
+                     expected_query_id=query_id)
         if pool is None and connection is not None and connection.is_control_connection:
             request_id = self._query_control_connection(prepare_message, cb=cb,
                                                         connection=connection, host=host)
@@ -8428,7 +8448,8 @@ class ResponseFuture(object):
                                                      keyspace=prepared_keyspace)
                     # since this might block, run on the executor to avoid hanging
                     # the event loop thread
-                    self.session.submit(self._reprepare, prepare_message, host, connection, pool)
+                    self.session.submit(self._reprepare, prepare_message, host, connection, pool,
+                                        query_id=query_id)
                     return
                 else:
                     if hasattr(response, 'to_exception'):
@@ -8443,10 +8464,7 @@ class ResponseFuture(object):
                     self._metrics.on_connection_error()
                 if not isinstance(response, ConnectionShutdown):
                     self._connection.defunct(response)
-                cl = getattr(self.message, 'consistency_level', None)
-                retry = self._retry_policy.on_request_error(
-                    self.query, cl, error=response, retry_num=self._query_retries)
-                self._handle_retry_decision(retry, response, host)
+                self._handle_request_error(response, host)
             elif isinstance(response, Exception):
                 if hasattr(response, 'to_exception'):
                     self._set_final_exception(response.to_exception())
@@ -8479,7 +8497,7 @@ class ResponseFuture(object):
             self._set_final_exception(ConnectionException(
                 "Failed to set keyspace on all hosts: %s" % (errors,)))
 
-    def _execute_after_prepare(self, host, connection, pool, response):
+    def _execute_after_prepare(self, host, connection, pool, response, expected_query_id=None):
         """
         Handle the response to our attempt to prepare a statement.
         If it succeeded, run the original query again against the same host.
@@ -8493,15 +8511,23 @@ class ResponseFuture(object):
         if isinstance(response, ResultMessage):
             if response.kind == RESULT_KIND_PREPARED:
                 if self.prepared_statement:
-                    if self.prepared_statement.query_id != response.query_id:
-                        self._set_final_exception(DriverException(
-                            "ID mismatch while trying to reprepare (expected {expected}, got {got}). "
-                            "This prepared statement won't work anymore. "
-                            "This usually happens when you run a 'USE...' "
-                            "query after the statement was prepared.".format(
-                                expected=hexlify(self.prepared_statement.query_id), got=hexlify(response.query_id)
-                            )
-                        ))
+                    expected_query_id = self.prepared_statement.query_id
+                if expected_query_id is not None and expected_query_id != response.query_id:
+                    self._set_final_exception(DriverException(
+                        "ID mismatch while trying to reprepare (expected {expected}, got {got}). "
+                        "This prepared statement won't work anymore. "
+                        "This usually happens when you run a 'USE...' "
+                        "query after the statement was prepared.".format(
+                            expected=hexlify(expected_query_id), got=hexlify(response.query_id)
+                        )
+                    ))
+                    return
+                if self.prepared_statement:
+                    # Replace all bind metadata for subsequent binds, including
+                    # names and types. Keep the original routing indexes and this
+                    # request's serialized values; type/layout changes require a
+                    # fresh prepare and bind.
+                    self.prepared_statement.column_metadata = response.bind_metadata
                     # Update the metadata/id pair atomically from exactly what this
                     # reprepare response carries. Falling back to the previously
                     # cached id when this response has none would risk pairing it
@@ -8513,7 +8539,12 @@ class ResponseFuture(object):
                     # b'' sentinel path a never-prepared id would.
                     self.prepared_statement.update_result_metadata(
                         response.column_metadata, response.result_metadata_id)
-                
+                else:
+                    prepared_statement = self.session.cluster._prepared_statements.get(
+                        response.query_id)
+                    if prepared_statement is not None:
+                        prepared_statement.column_metadata = response.bind_metadata
+
                 # use self._query to re-use the same host and
                 # at the same time properly borrow the connection
                 if pool is None and connection is not None and connection.is_control_connection:
@@ -8616,6 +8647,12 @@ class ResponseFuture(object):
         # apply each callback
         for callback_partial in to_call:
             callback_partial()
+
+    def _handle_request_error(self, response, host):
+        cl = getattr(self.message, 'consistency_level', None)
+        retry = self._retry_policy.on_request_error(
+            self.query, cl, error=response, retry_num=self._query_retries)
+        self._handle_retry_decision(retry, response, host)
 
     def _handle_retry_decision(self, retry_decision, response, host):
 

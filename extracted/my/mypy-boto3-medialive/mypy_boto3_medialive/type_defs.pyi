@@ -849,9 +849,14 @@ __all__ = (
     "MediaResourceNeighborTypeDef",
     "MediaResourceTypeDef",
     "MonitorDeploymentTypeDef",
+    "MotionGraphicsActivateScheduleActionSettingsOutputTypeDef",
     "MotionGraphicsActivateScheduleActionSettingsTypeDef",
+    "MotionGraphicsActivateScheduleActionSettingsUnionTypeDef",
     "MotionGraphicsConfigurationOutputTypeDef",
     "MotionGraphicsConfigurationTypeDef",
+    "MotionGraphicsOverlayActivateSettingsTypeDef",
+    "MotionGraphicsOverlayOutputTypeDef",
+    "MotionGraphicsOverlayTypeDef",
     "MotionGraphicsSettingsOutputTypeDef",
     "MotionGraphicsSettingsTypeDef",
     "Mp2SettingsTypeDef",
@@ -2288,14 +2293,22 @@ class MediaResourceNeighborTypeDef(TypedDict):
     Arn: str
     Name: NotRequired[str]
 
-class MotionGraphicsActivateScheduleActionSettingsTypeDef(TypedDict):
-    Duration: NotRequired[int]
+class MotionGraphicsOverlayActivateSettingsTypeDef(TypedDict):
+    Name: str
+    Url: str
     PasswordParam: NotRequired[str]
-    Url: NotRequired[str]
     Username: NotRequired[str]
+
+class MotionGraphicsOverlayOutputTypeDef(TypedDict):
+    Name: str
+    VideoDescriptionNames: list[str]
 
 class MotionGraphicsSettingsOutputTypeDef(TypedDict):
     HtmlMotionGraphicsSettings: NotRequired[dict[str, Any]]
+
+class MotionGraphicsOverlayTypeDef(TypedDict):
+    Name: str
+    VideoDescriptionNames: Sequence[str]
 
 class MotionGraphicsSettingsTypeDef(TypedDict):
     HtmlMotionGraphicsSettings: NotRequired[Mapping[str, Any]]
@@ -3970,13 +3983,29 @@ class MediaResourceTypeDef(TypedDict):
     Name: NotRequired[str]
     Sources: NotRequired[list[MediaResourceNeighborTypeDef]]
 
+class MotionGraphicsActivateScheduleActionSettingsOutputTypeDef(TypedDict):
+    Duration: NotRequired[int]
+    PasswordParam: NotRequired[str]
+    Url: NotRequired[str]
+    Username: NotRequired[str]
+    Overlays: NotRequired[list[MotionGraphicsOverlayActivateSettingsTypeDef]]
+
+class MotionGraphicsActivateScheduleActionSettingsTypeDef(TypedDict):
+    Duration: NotRequired[int]
+    PasswordParam: NotRequired[str]
+    Url: NotRequired[str]
+    Username: NotRequired[str]
+    Overlays: NotRequired[Sequence[MotionGraphicsOverlayActivateSettingsTypeDef]]
+
 class MotionGraphicsConfigurationOutputTypeDef(TypedDict):
     MotionGraphicsSettings: MotionGraphicsSettingsOutputTypeDef
     MotionGraphicsInsertion: NotRequired[MotionGraphicsInsertionType]
+    MotionGraphicsOverlays: NotRequired[list[MotionGraphicsOverlayOutputTypeDef]]
 
 class MotionGraphicsConfigurationTypeDef(TypedDict):
     MotionGraphicsSettings: MotionGraphicsSettingsTypeDef
     MotionGraphicsInsertion: NotRequired[MotionGraphicsInsertionType]
+    MotionGraphicsOverlays: NotRequired[Sequence[MotionGraphicsOverlayTypeDef]]
 
 class NetworkInputSettingsTypeDef(TypedDict):
     HlsInputSettings: NotRequired[HlsInputSettingsTypeDef]
@@ -4809,6 +4838,11 @@ class StartUpdateSignalMapResponseTypeDef(TypedDict):
     Tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
 
+MotionGraphicsActivateScheduleActionSettingsUnionTypeDef = Union[
+    MotionGraphicsActivateScheduleActionSettingsTypeDef,
+    MotionGraphicsActivateScheduleActionSettingsOutputTypeDef,
+]
+
 class MultiplexOutputSettingsTypeDef(TypedDict):
     Destination: OutputLocationRefTypeDef
     ContainerSettings: NotRequired[MultiplexContainerSettingsTypeDef]
@@ -5610,7 +5644,7 @@ class ScheduleActionSettingsOutputTypeDef(TypedDict):
     InputPrepareSettings: NotRequired[InputPrepareScheduleActionSettingsOutputTypeDef]
     InputSwitchSettings: NotRequired[InputSwitchScheduleActionSettingsOutputTypeDef]
     MotionGraphicsImageActivateSettings: NotRequired[
-        MotionGraphicsActivateScheduleActionSettingsTypeDef
+        MotionGraphicsActivateScheduleActionSettingsOutputTypeDef
     ]
     MotionGraphicsImageDeactivateSettings: NotRequired[dict[str, Any]]
     PauseStateSettings: NotRequired[PauseStateScheduleActionSettingsOutputTypeDef]
@@ -5665,7 +5699,7 @@ class ScheduleActionSettingsTypeDef(TypedDict):
     InputPrepareSettings: NotRequired[InputPrepareScheduleActionSettingsUnionTypeDef]
     InputSwitchSettings: NotRequired[InputSwitchScheduleActionSettingsUnionTypeDef]
     MotionGraphicsImageActivateSettings: NotRequired[
-        MotionGraphicsActivateScheduleActionSettingsTypeDef
+        MotionGraphicsActivateScheduleActionSettingsUnionTypeDef
     ]
     MotionGraphicsImageDeactivateSettings: NotRequired[Mapping[str, Any]]
     PauseStateSettings: NotRequired[PauseStateScheduleActionSettingsUnionTypeDef]

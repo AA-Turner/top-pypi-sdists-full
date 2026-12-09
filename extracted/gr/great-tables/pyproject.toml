@@ -41,11 +41,9 @@ classifiers = [
 ]
 dependencies = [
     "multimark>=0.1.3",
-    "importlib-metadata",
     "nokap>=0.1.0",
-    "typing_extensions>=3.10.0.0",
     "Babel>=2.13.1",
-    "importlib-resources"
+    "narwhals>=2.11",
 ]
 requires-python = ">=3.10"
 
@@ -58,18 +56,18 @@ all = [
     "great_tables[solara]",
     "great_tables[marimo]",
     "great_tables[gridwell]",
+    "great_tables[brand]",
     "great_tables[dev]",
 ]
 
 extra = [
-    "css-inline>=0.20.2,<0.21",
+    "css-inline>=0.22.0,<0.26",
     "selenium>=4.18.1",
     "Pillow>=10.2.0",
 ]
 
 widget = [
     "anywidget>=0.9",
-    "narwhals",
 ]
 
 # For `GT.gtsave()` to SVG, Word, Excel, PowerPoint, RTF, and Typst
@@ -79,30 +77,32 @@ gridwell = [
 
 streamlit = [
     "streamlit>=1.56",
-    "narwhals",
 ]
 
 panel = [
     "panel>=1.6.2",
-    "narwhals",
 ]
 
 solara = [
     "solara>=1.40",
     "anywidget>=0.9",
-    "narwhals",
 ]
 
 marimo = [
     "marimo>=0.19.8",
     "anywidget>=0.9",
-    "narwhals",
+]
+
+# For `Theme.from_brand()`
+brand = [
+    "brand_yml>=0.2.0",
 ]
 
 dev = [
     "great_tables[dev-no-pandas]",
     "ibis-framework[duckdb]",
-    "pandas",
+    "sqlglot!=30.34.0",  # writes Ibis's `IS NOT NULL` as `IS (NOT NULL)`, which DuckDB can't parse
+    "pandas>=2.1.0",
     "plotnine",
     "numpy>=1.22.4",
     "streamlit",
@@ -117,15 +117,15 @@ dev = [
 dev-no-pandas = [
     "ruff==0.17.4",
     "anywidget",
+    "brand_yml>=0.2.0",
     "duckdb",
     "jupyter",
     "gt-extras>=0.0.7",
     "hypothesis",
     "jsonschema",
-    "narwhals",
-    "polars",
+    "polars>=0.20.31",
     "pre-commit>=3.2.0",
-    "pyarrow",
+    "pyarrow>=14.0.0",
     "pyright>=1.1.244",
     "pytest>=3",
     "pytest-cov",
@@ -136,7 +136,9 @@ dev-no-pandas = [
 
 [project.urls]
 homepage = "https://github.com/posit-dev/great-tables"
+repository = "https://github.com/posit-dev/great-tables"
 documentation = "https://posit-dev.github.io/great-tables/"
+bug_tracker = "https://github.com/posit-dev/great-tables/issues"
 
 [tool.pytest.ini_options]
 minversion = "6.0"
@@ -173,6 +175,12 @@ ignore = [
     "PLR0124", # comparison with itself: `x != x` is the NaN check
     "TRY004",  # TypeError for invalid types: switching from ValueError would break callers
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# (A marimo notebook's cells show their last expression, and each returns what it defines)
+"demos/marimo/*" = ["B018", "PLR1711"]
+# (An example's code ends with the name of its table, which its page shows)
+"examples/*/*/table.py" = ["B018"]
 
 [tool.coverage.report]
 exclude_also = [

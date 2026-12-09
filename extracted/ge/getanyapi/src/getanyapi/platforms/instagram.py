@@ -356,17 +356,26 @@ class InstagramPostInput(TypedDict, total=False):
             Literal[
                 "altText",
                 "audioId",
+                "carouselCount",
+                "coauthors",
                 "countsHidden",
                 "durationSeconds",
                 "hasAudio",
+                "height",
                 "locationId",
                 "locationLat",
                 "locationLng",
+                "media",
                 "paidPartnership",
                 "plays",
+                "reposts",
                 "reshares",
+                "saves",
                 "soundAuthor",
                 "soundTitle",
+                "taggedUsers",
+                "username",
+                "width",
             ]
             | str
         ]
@@ -472,7 +481,18 @@ class InstagramProfileContactInput(TypedDict, total=False):
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     requireFields: NotRequired[
-        list[Literal["bioLinks", "isBusiness", "title", "url"] | str]
+        list[
+            Literal[
+                "bioLinks",
+                "followers",
+                "following",
+                "isBusiness",
+                "posts",
+                "title",
+                "url",
+            ]
+            | str
+        ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `isBusiness`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a profile that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
@@ -511,6 +531,8 @@ class InstagramReelsSearchInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     query: Required[str]
     """Search keyword (e.g. "crossfit")."""
+    requireFields: NotRequired[list[Literal["reposts", "saves"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `saves`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a reel that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
@@ -663,6 +685,21 @@ class InstagramSearchProfilesContactInput(TypedDict, total=False):
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
 
+class InstagramShopAboutInput(TypedDict, total=False):
+    """Input for Instagram Shop About."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    handle: Required[str]
+    """Instagram username of the shop, without the leading @."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
 class InstagramSimilarProfilesInput(TypedDict, total=False):
     """Input for Instagram Similar Profiles."""
 
@@ -755,7 +792,20 @@ class InstagramTaggedPostsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["carouselCount", "reshares"] | str]]
+    requireFields: NotRequired[
+        list[
+            Literal[
+                "carouselCount",
+                "displayName",
+                "media",
+                "reposts",
+                "reshares",
+                "saves",
+                "sponsors",
+            ]
+            | str
+        ]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `reshares`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -857,7 +907,9 @@ class InstagramUserReelsInput(TypedDict, total=False):
                 "locationName",
                 "paidPartnership",
                 "productType",
+                "reposts",
                 "reshares",
+                "saves",
                 "soundAuthor",
                 "soundTitle",
                 "taggedUsers",
@@ -2040,6 +2092,15 @@ class InstagramPostData(BaseModel):
         default=None,
         description="Caption text of the post, including its hashtags and @mentions. Empty when the post has no caption. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
+    carousel_count: int | None = Field(
+        default=None,
+        alias="carouselCount",
+        description="Number of slides, present on carousel posts only. Null when the serving source does not report it.",
+    )
+    coauthors: list[InstagramPostCoauthor] | None = Field(
+        default=None,
+        description="Accounts listed as coauthors of the post. Null when the serving source does not report it.",
+    )
     comments: int | None = Field(
         default=None, description="Number of comments on the post."
     )
@@ -2110,6 +2171,10 @@ class InstagramPostData(BaseModel):
         alias="locationName",
         description="Name of the tagged place, when the post tags one.",
     )
+    media: list[InstagramPostMedia] | None = Field(
+        default=None,
+        description="Every photo and video in the post, one per carousel slide in order, or the single media item of a non-carousel post. Null when the serving source does not report it.",
+    )
     mentions: list[str] | None = Field(
         default=None,
         description="Accounts mentioned in the caption, each including its leading @, in caption order. Empty when the caption mentions none.",
@@ -2131,9 +2196,17 @@ class InstagramPostData(BaseModel):
         alias="productType",
         description="Instagram product type of the media, for example feed, clips or igtv.",
     )
+    reposts: int | None = Field(
+        default=None,
+        description="Number of times the post has been reposted to other accounts' profiles. Null when the serving source does not report it.",
+    )
     reshares: int | None = Field(
         default=None,
         description="Number of times the post has been reshared. Null when this source does not report it.",
+    )
+    saves: int | None = Field(
+        default=None,
+        description="Number of times the post has been saved. Null when the serving source does not report it.",
     )
     shortcode: str
     sound_author: str | None = Field(
@@ -2146,6 +2219,11 @@ class InstagramPostData(BaseModel):
         alias="soundTitle",
         description='Name of the sound. "Original audio" means the creator\'s own audio rather than a licensed track. Null when the media has no sound or this source does not report it.',
     )
+    tagged_users: list[InstagramPostTaggedUser] | None = Field(
+        default=None,
+        alias="taggedUsers",
+        description="Accounts tagged in the media. Null when the serving source does not report it.",
+    )
     type_: str = Field(alias="type")
     user_id: str | None = Field(
         default=None,
@@ -2157,6 +2235,60 @@ class InstagramPostData(BaseModel):
         description="True when the posting account carries a verified badge.",
     )
     video_url: str = Field(alias="videoUrl")
+
+
+class InstagramPostCoauthor(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    display_name: str | None = Field(
+        default=None, alias="displayName", description="Account display name."
+    )
+    user_id: str | None = Field(
+        default=None,
+        alias="userId",
+        description="Instagram's numeric account id, as a string.",
+    )
+    username: str = Field(description="Instagram username without the leading @.")
+    verified: bool | None = Field(
+        default=None,
+        description="Whether the account carries Instagram's verified badge.",
+    )
+
+
+class InstagramPostMedia(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    height: int | None = Field(
+        default=None,
+        description="Pixel height of the media item, when the lane reports it.",
+    )
+    type_: str = Field(alias="type", description="One of photo, video, or gif.")
+    url: str = Field(
+        description="Image URL. For a video or GIF this is the poster/thumbnail frame."
+    )
+    video_url: str | None = Field(
+        default=None,
+        alias="videoUrl",
+        description="Playable video file URL. Present only for video and gif items.",
+    )
+    width: int | None = Field(
+        default=None,
+        description="Pixel width of the media item, when the lane reports it.",
+    )
+
+
+class InstagramPostTaggedUser(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    display_name: str | None = Field(
+        default=None, alias="displayName", description="Account display name."
+    )
+    user_id: str | None = Field(
+        default=None,
+        alias="userId",
+        description="Instagram's numeric account id, as a string.",
+    )
+    username: str = Field(description="Instagram username without the leading @.")
 
 
 class InstagramPostCommentsData(BaseModel):
@@ -2526,6 +2658,14 @@ class InstagramProfileContactData(BaseModel):
         alias="externalUrl",
         description="The website link on the profile. Absent when the account publishes no link.",
     )
+    followers: int | None = Field(
+        default=None,
+        description="Follower count. Null when this source does not report it.",
+    )
+    following: int | None = Field(
+        default=None,
+        description="Number of accounts this account follows. Null when this source does not report it.",
+    )
     handle: str = Field(
         description="Instagram username without the leading @. Populated whenever the provider has data for the entity."
     )
@@ -2537,6 +2677,10 @@ class InstagramProfileContactData(BaseModel):
     phones: list[str] | None = Field(
         default=None,
         description="Phone numbers found for the account. A number read from the bio (written with + and a country code) is in E.164 form; a contact number a source supplies is as the source writes it, and a number found both ways appears once when the source writes it with its country code. Empty when none is found.",
+    )
+    posts: int | None = Field(
+        default=None,
+        description="Total number of posts on the account. Null when this source does not report it.",
     )
     private: bool | None = Field(
         default=None, description="Whether the account is private."
@@ -2771,9 +2915,17 @@ class InstagramReelsSearchReel(BaseModel):
         alias="productType",
         description="Instagram product type of the media, for example clips.",
     )
+    reposts: int | None = Field(
+        default=None,
+        description="Number of times the post has been reposted to other accounts' profiles. Null when the serving source does not report it.",
+    )
     reshares: int | None = Field(
         default=None,
         description="Number of times the post has been reshared, when Instagram reports it. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    saves: int | None = Field(
+        default=None,
+        description="Number of times the post has been saved. Null when the serving source does not report it.",
     )
     shortcode: str = Field(
         description="Instagram media shortcode. Populated whenever the provider has data for the entity."
@@ -3248,6 +3400,40 @@ class InstagramSearchProfilesContactProfile(BaseModel):
     verified: bool = Field(description="Whether the account has a verified badge.")
 
 
+class InstagramShopAboutData(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    business_address: str | None = Field(
+        default=None,
+        alias="businessAddress",
+        description="The business address the shop lists.",
+    )
+    email: str | None = Field(
+        default=None, description="The business email the shop lists."
+    )
+    image: str | None = Field(
+        default=None,
+        description="The shop's logo image URL (a signed Instagram CDN link that expires).",
+    )
+    name: str | None = Field(
+        default=None, description="The business name the shop lists."
+    )
+    phone: str | None = Field(
+        default=None,
+        description="The business phone number the shop lists, as written.",
+    )
+    privacy_policy_url: str | None = Field(
+        default=None,
+        alias="privacyPolicyUrl",
+        description="The shop's privacy policy URL.",
+    )
+    website_url: str | None = Field(
+        default=None,
+        alias="websiteUrl",
+        description="The shop's website or checkout URL.",
+    )
+
+
 class InstagramSimilarProfilesData(BaseModel):
     profiles: list[InstagramSimilarProfilesProfile] = Field(
         description="Accounts Instagram's website lists as related to the requested profile. Populated whenever the provider has data for the entity."
@@ -3593,6 +3779,11 @@ class InstagramTaggedPostsPost(BaseModel):
         alias="createdUtc",
         description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
     )
+    display_name: str | None = Field(
+        default=None,
+        alias="displayName",
+        description="Display name of the posting account. Null when the serving source does not report it.",
+    )
     duration_seconds: float | None = Field(
         default=None,
         alias="durationSeconds",
@@ -3628,6 +3819,10 @@ class InstagramTaggedPostsPost(BaseModel):
         alias="locationName",
         description="Name of the location the post is tagged at. Null when the serving source does not report it.",
     )
+    media: list[InstagramTaggedPostsMedia] | None = Field(
+        default=None,
+        description="Photo, video, and GIF attachments on the post, one per carousel slide. Null when the serving source does not report it.",
+    )
     mentions: list[str] | None = Field(
         default=None,
         description="Accounts @mentioned in the caption, each including its leading @. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
@@ -3642,9 +3837,17 @@ class InstagramTaggedPostsPost(BaseModel):
         alias="productType",
         description="Instagram's own surface label for the post, such as feed, clips or carousel_container. Null when the serving source does not report it.",
     )
+    reposts: int | None = Field(
+        default=None,
+        description="Number of times the post has been reposted to other accounts' profiles. Null when the serving source does not report it.",
+    )
     reshares: int | None = Field(
         default=None,
         description="Number of times the post has been reshared, when Instagram reports it. Null when the serving source does not report it.",
+    )
+    saves: int | None = Field(
+        default=None,
+        description="Number of times the post has been saved. Null when the serving source does not report it.",
     )
     sound_author: str | None = Field(
         default=None,
@@ -3655,6 +3858,10 @@ class InstagramTaggedPostsPost(BaseModel):
         default=None,
         alias="soundTitle",
         description='Name of the sound on a reel or a post with music. "Original audio" means the creator\'s own audio rather than a licensed track. Absent when the post has no sound. Null when the serving source does not report it.',
+    )
+    sponsors: list[InstagramTaggedPostsSponsor] | None = Field(
+        default=None,
+        description="Brand accounts the post names as its paid-partnership sponsors. Empty when it names none. Null when the serving source does not report it.",
     )
     tagged_users: list[InstagramTaggedPostsTaggedUser] | None = Field(
         default=None,
@@ -3672,6 +3879,42 @@ class InstagramTaggedPostsPost(BaseModel):
         default=None,
         description="Number of views on the post, when the upstream reports one.",
     )
+
+
+class InstagramTaggedPostsMedia(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    height: int | None = Field(
+        default=None,
+        description="Pixel height of the media item, when the lane reports it.",
+    )
+    type_: str = Field(alias="type", description="One of photo, video, or gif.")
+    url: str = Field(
+        description="Image URL. For a video or GIF this is the poster/thumbnail frame."
+    )
+    video_url: str | None = Field(
+        default=None,
+        alias="videoUrl",
+        description="Playable video file URL. Present only for video and gif items.",
+    )
+    width: int | None = Field(
+        default=None,
+        description="Pixel width of the media item, when the lane reports it.",
+    )
+
+
+class InstagramTaggedPostsSponsor(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    display_name: str | None = Field(
+        default=None, alias="displayName", description="Account display name."
+    )
+    user_id: str | None = Field(
+        default=None,
+        alias="userId",
+        description="Instagram's numeric account id, as a string.",
+    )
+    username: str = Field(description="Instagram username without the leading @.")
 
 
 class InstagramTaggedPostsTaggedUser(BaseModel):
@@ -4098,9 +4341,17 @@ class InstagramUserReelsReel(BaseModel):
         alias="productType",
         description="Instagram's own surface label for the post, such as feed, clips or carousel_container. Null when the serving source does not report it.",
     )
+    reposts: int | None = Field(
+        default=None,
+        description="Number of times the post has been reposted to other accounts' profiles. Null when the serving source does not report it.",
+    )
     reshares: int | None = Field(
         default=None,
         description="Number of times the post has been reshared, when Instagram reports it. Null when the serving source does not report it.",
+    )
+    saves: int | None = Field(
+        default=None,
+        description="Number of times the post has been saved. Null when the serving source does not report it.",
     )
     shortcode: str = Field(
         description="Populated whenever the provider has data for the entity."
@@ -5620,6 +5871,26 @@ class InstagramNamespace:
             options=options,
         )
 
+    def shop_about(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[InstagramShopAboutInput],
+    ) -> RunResult[InstagramShopAboutData]:
+        """Instagram Shop About
+
+        Get what an Instagram shop's About page shows for a handle: the shop's
+        business name, address, email, phone, website and privacy policy link, and
+        its logo.
+
+        Example:
+            res = client.instagram.shop_about(handle="nike")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "instagram.shop_about", dict(input), options
+        )
+        return parse_run_result(raw, InstagramShopAboutData)
+
     def similar_profiles(
         self,
         *,
@@ -6927,6 +7198,26 @@ class AsyncInstagramNamespace:
             bare=False,
             options=options,
         )
+
+    async def shop_about(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[InstagramShopAboutInput],
+    ) -> RunResult[InstagramShopAboutData]:
+        """Instagram Shop About
+
+        Get what an Instagram shop's About page shows for a handle: the shop's
+        business name, address, email, phone, website and privacy policy link, and
+        its logo.
+
+        Example:
+            res = client.instagram.shop_about(handle="nike")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "instagram.shop_about", dict(input), options
+        )
+        return parse_run_result(raw, InstagramShopAboutData)
 
     async def similar_profiles(
         self,

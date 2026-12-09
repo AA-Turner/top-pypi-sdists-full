@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 
 from numpy_groupies import npg_numba
-from numpy_groupies.npg_numba.specials import _tick_pair_average
+from numpy_groupies.npg_numba.ops.order import _tick_pair_average
 from numpy_groupies.tests.helpers import impl_name
 
 pytestmark = pytest.mark.usefixtures("skip_purepy")
@@ -35,7 +35,7 @@ def _round_half_even(fr):
     return q
 
 
-def test_average_of_two_ticks_is_exact_over_whole_int64_range():
+def test_average_of_two_ticks_is_exact_over_whole_int64_range(rng):
     # the mean of the two middles of an even group must not take the sum of
     # the two: pairs at the ends of the int64 range sum past it, and the
     # wraparound answers a tick of no value of the group.  The average is
@@ -63,7 +63,6 @@ def test_average_of_two_ticks_is_exact_over_whole_int64_range():
     assert int(_tick_pair_average(np.int64(hi), np.int64(hi))) == hi
     assert int(_tick_pair_average(np.int64(lo), np.int64(lo))) == lo
     # and twenty thousand pairs drawn over the whole range
-    rng = np.random.default_rng(11)
     first = [int(v) for v in rng.integers(lo, hi, 20_000, dtype=np.int64)]
     second = [int(v) for v in rng.integers(lo, hi, 20_000, dtype=np.int64)]
     for a, b in zip(first, second):
@@ -97,11 +96,10 @@ def test_timedelta_mean_rounds_half_to_even(impl, unit):
     assert int(np.asarray(res_tie).view(np.int64)[0]) == 2
 
 
-def test_datetime_mean_is_exact_beyond_float64(impl):
+def test_datetime_mean_is_exact_beyond_float64(impl, rng):
     # ns ticks around 2**62: their sums leave the window float64 represents
     # exactly - the limb sums of the wrapper keep the mean exact, and the
     # python integers are the yardstick
-    rng = np.random.default_rng(42)
     group_idx = rng.integers(0, 8, size=200)
     ticks = rng.integers(2**62, 2**62 + 10**7, size=200, dtype=np.int64)
     a = ticks.view("M8[ns]")
@@ -112,10 +110,9 @@ def test_datetime_mean_is_exact_beyond_float64(impl):
         assert int(np.asarray(res).view(np.int64)[g]) == want
 
 
-def test_datetime_mean_negative_ticks_exact(impl):
+def test_datetime_mean_negative_ticks_exact(impl, rng):
     # the ticks before 1970 are negative - the limb sums of the signed
     # pattern are corrected by the count of the negatives
-    rng = np.random.default_rng(7)
     group_idx = rng.integers(0, 5, size=120)
     ticks = -rng.integers(0, 2**62, size=120, dtype=np.int64)
     a = ticks.view("M8[ns]")
@@ -178,6 +175,21 @@ def test_nanmean_float_dtype_leaves_nat_out(impl):
     assert res[1] == float(ticks[3])
 
 
+@pytest.mark.parametrize("func", ["mean", "nanmean"])
+@pytest.mark.parametrize("fill_value", [None, np.nan, 0, 7])
+def test_mean_float_dtype_fills_absent_groups_like_a_float(impl, func, fill_value):
+    # the missing answer of a float is the nan and not the tick of the NaT
+    # read as a number; a number the caller names is that number
+    a = np.array(["2000-01-01", "NaT"], dtype="M8[s]")
+    kwargs = {} if fill_value is None else {"fill_value": fill_value}
+    res = impl.aggregate(np.array([0, 1]), a, func=func, size=3, dtype=np.float64, **kwargs)
+    assert res[0] == float(a[:1].view(np.int64)[0])
+    # a group of nothing but a NaT: poisoned by it, or left without a value
+    expected_missing = np.nan if fill_value is None or fill_value != fill_value else float(fill_value)
+    np.testing.assert_array_equal(res[2], expected_missing)
+    np.testing.assert_array_equal(res[1], np.nan if func == "mean" else expected_missing)
+
+
 def test_mean_of_spanning_group_with_nat_answers_nat(impl):
     # a NaT and a value of this epoch: the span of the ticks alone would
     # overflow the deviations of the kernel, and the limb sums take over -
@@ -230,13 +242,13 @@ def test_mean_of_ticks_keeps_unit(impl):
     np.testing.assert_array_equal(res, np.array([2], dtype="m8[ns]"))
 
 
-def test_parallel_path_of_mean_answers_same(impl):
+@pytest.mark.mt
+def test_parallel_path_of_mean_answers_same(impl, rng):
     # the parallel path splits the data into chunks, and every chunk measures
     # its deviations from its own origin - the mean must not depend on the
     # origin, and the chunks of the data know their values by their place in
     # the chunk, not by their place in the data.  The data is big enough for
     # the parallel path to run at all.
-    rng = np.random.default_rng(3)
     size = 300_000
     groups = 500
     group_idx = rng.integers(0, groups, size).astype(np.int64)
@@ -247,7 +259,7 @@ def test_parallel_path_of_mean_answers_same(impl):
     parallel = impl.aggregate(group_idx, a, func="mean", size=groups)
     if impl_name(impl) == "numba":
         # the sequential kernel of the numba backend is the yardstick
-        sequential = npg_numba.ops._tick_ops["mean"](group_idx, ticks, groups)
+        sequential = npg_numba.dispatching._tick_ops["mean"](group_idx, ticks, groups)
         np.testing.assert_array_equal(np.asarray(parallel).view(np.int64), sequential)
     # and the answer is the exact mean of the ticks, NaT and all
     for g in range(groups):
@@ -264,19 +276,18 @@ def test_bare_tick_mean_poisons_nat_of_group():
     # kernel leaves it out
     group_idx = np.array([0, 0, 1, 1])
     ticks = np.array([10, np.iinfo(np.int64).min, 3, 5], dtype=np.int64)
-    plain = npg_numba.ops._tick_ops["mean"](group_idx, ticks, 2)
+    plain = npg_numba.dispatching._tick_ops["mean"](group_idx, ticks, 2)
     np.testing.assert_array_equal(plain, np.array([np.iinfo(np.int64).min, 4], dtype=np.int64))
-    nan = npg_numba.ops._tick_ops["nanmean"](group_idx, ticks, 2)
+    nan = npg_numba.dispatching._tick_ops["nanmean"](group_idx, ticks, 2)
     np.testing.assert_array_equal(nan, np.array([10, 4], dtype=np.int64))
 
 
-def test_timedelta_median_of_huge_ticks_is_exact(impl):
+def test_timedelta_median_of_huge_ticks_is_exact(impl, rng):
     # ticks around 2**62 carry more bits than the 53 of a float64 mantissa:
     # the mean of the two middles of an even group rounds the answer off the
     # tick grid where float64 averages it, as np.median and the numeric
     # kernel of the numba backend do - the exact integer mean of the ticks
     # does not
-    rng = np.random.default_rng(7)
     group_idx = rng.integers(0, 40, 400).astype(np.int64)
     ticks = rng.integers(2**62, 2**62 + 10**6, 400, dtype=np.int64)
     a = ticks.view("m8[ns]")
@@ -299,11 +310,11 @@ def test_timedelta_median_of_huge_ticks_is_exact(impl):
     np.testing.assert_array_equal(np.asarray(res_nan).view(np.int64), np.asarray(res_nan_ref).view(np.int64))
 
 
-def test_parallel_path_of_median_answers_same(impl):
+@pytest.mark.mt
+def test_parallel_path_of_median_answers_same(impl, rng):
     # the groups are cut into ranges the threads work on alone - the answer
     # must not depend on where the cut falls.  The data is big enough for the
     # parallel path to run at all.
-    rng = np.random.default_rng(5)
     size = 300_000
     groups = 500
     group_idx = rng.integers(0, groups, size).astype(np.int64)
@@ -319,8 +330,8 @@ def test_parallel_path_of_median_answers_same(impl):
         # as the plain answer of the aggregation (the NaT of the wrapper)
         nat_groups = np.zeros(groups, dtype=bool)
         np.maximum.at(nat_groups, group_idx[a.view(np.int64) == np.iinfo(np.int64).min], True)
-        sequential = npg_numba.ops._tick_ops["median"](group_idx, ticks, groups)
-        sequential_nan = npg_numba.ops._tick_ops["nanmedian"](group_idx, ticks, groups)
+        sequential = npg_numba.dispatching._tick_ops["median"](group_idx, ticks, groups)
+        sequential_nan = npg_numba.dispatching._tick_ops["nanmedian"](group_idx, ticks, groups)
         np.testing.assert_array_equal(
             np.asarray(parallel).view(np.int64)[~nat_groups], np.asarray(sequential)[~nat_groups]
         )
@@ -331,11 +342,11 @@ def test_parallel_path_of_median_answers_same(impl):
         np.testing.assert_array_equal(np.asarray(parallel_nan).view(np.int64), sequential_nan)
 
 
-def test_parallel_path_of_quantile_answers_same(impl):
+@pytest.mark.mt
+def test_parallel_path_of_quantile_answers_same(impl, rng):
     # the groups are cut into ranges the threads work on alone - the answer
     # must not depend on where the cut falls.  The data is big enough for the
     # parallel path to run at all.
-    rng = np.random.default_rng(5)
     size = 300_000
     groups = 500
     group_idx = rng.integers(0, groups, size).astype(np.int64)
@@ -366,14 +377,16 @@ def test_bare_tick_median_poisons_nat_of_group():
     # on its own and answers the middle of the ticks that remain
     group_idx = np.array([0, 0, 1, 1])
     ticks = np.array([np.iinfo(np.int64).min, 10, 3, 5], dtype=np.int64)
-    plain = npg_numba.ops._tick_ops["median"](group_idx, ticks, 2)
+    plain = npg_numba.dispatching._tick_ops["median"](group_idx, ticks, 2)
     # the NaT of the unit
     assert int(plain[0]) == np.iinfo(np.int64).min
     assert int(plain[1]) == 4
-    nan = npg_numba.ops._tick_ops["nanmedian"](group_idx, ticks, 2)
+    nan = npg_numba.dispatching._tick_ops["nanmedian"](group_idx, ticks, 2)
     np.testing.assert_array_equal(nan, np.array([10, 4], dtype=np.int64))
     # an even group whose middles sum beyond the window of int64 - the exact
     # average of (2**62, 2**62 + 1) is a half above 2**62, and half to even
     # keeps the even neighbour
-    edge = npg_numba.ops._tick_ops["nanmedian"](np.array([0, 0]), np.array([2**62, 2**62 + 1], dtype=np.int64), 1)
+    edge = npg_numba.dispatching._tick_ops["nanmedian"](
+        np.array([0, 0]), np.array([2**62, 2**62 + 1], dtype=np.int64), 1
+    )
     assert int(edge[0]) == 2**62

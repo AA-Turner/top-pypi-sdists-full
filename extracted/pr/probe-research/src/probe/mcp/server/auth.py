@@ -30,15 +30,34 @@ def _oauth_discovery() -> dict | None:
     on; unset, the single ``PROBE_MCP_RESOURCE_URL`` is read as before. The list
     has its own name so an older image given a newer manifest (apply_only, an
     image rollback) ignores it instead of naming the whole list as one origin.
-    Each request is told the one it arrived at (`get_host_resource`); the
-    authorization server is one issuer for all of them."""
+    Each request is told the one it arrived at (`get_host_resource`).
+
+    ``PROBE_MCP_AUTH_SERVERS`` pairs each resource, by position, with its own
+    authorization server (`get_resource_auth_server`); unset, or not the same
+    length as the resources, every resource names ``PROBE_MCP_AUTH_SERVER``."""
     if _env("MCP_OAUTH", "1") != "1":
         return None
     raw = _env("MCP_RESOURCE_URLS") or _env("MCP_RESOURCE_URL", "https://mcp.research.prbe.ai") or ""
-    resources = [origin.strip().rstrip("/") for origin in raw.split(",")]
-    resources = [origin for origin in resources if origin] or [""]
+    resources = _split_origins(raw) or [""]
     auth_server = _env("MCP_AUTH_SERVER", "https://api.research.prbe.ai").rstrip("/")
-    return {"resources": resources, "authorization_servers": [auth_server]}
+    paired = _split_origins(_env("MCP_AUTH_SERVERS") or "")
+    if len(paired) != len(resources):
+        paired = [auth_server] * len(resources)
+    return {
+        "resources": resources,
+        "authorization_servers": [auth_server],
+        "auth_servers_by_resource": dict(zip(resources, paired)),
+    }
+
+
+def _split_origins(raw: str) -> list[str]:
+    """A comma list of origins: trimmed, trailing slash dropped, empty entries skipped."""
+    return [origin for origin in (item.strip().rstrip("/") for item in raw.split(",")) if origin]
+
+
+def get_resource_auth_server(discovery: dict, resource: str) -> str:
+    """The authorization server paired with `resource`, else the single configured one."""
+    return discovery.get("auth_servers_by_resource", {}).get(resource) or discovery["authorization_servers"][0]
 
 
 def _normalize_host(host: str | None) -> str:

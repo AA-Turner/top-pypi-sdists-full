@@ -41,9 +41,10 @@ class SnapshotMixin:
         upload: bool = True,
         max_upload_bytes: int = _snapshot.DEFAULT_MAX_UPLOAD_BYTES,
         include: list[str] | None = None,
-        reference_over_bytes: int = _snapshot.DEFAULT_REFERENCE_OVER_BYTES,
+        reference_over_bytes: int | None = None,
         strict: bool | None = None,
         argv: list[str] | None = None,
+        is_env_optional: bool = False,
     ) -> dict:
         """Capture code + deps + GPUs as a content-addressed execution record
         (fold #7), with git provenance (HEAD, branch, dirty -- read, never
@@ -51,6 +52,10 @@ class SnapshotMixin:
 
         ``argv`` — the command this run executes, when a caller launches a
         child process; defaults to this process's argv.
+
+        ``is_env_optional`` — an environment that cannot be read (a venv that
+        cannot list its packages) is warned about and left out, and the code is
+        still recorded from the same scan (`probe exec`).
 
         ``venv`` / ``detect_venv`` choose WHICH environment is recorded. The
         default records this interpreter's, which is correct here and only here:
@@ -60,8 +65,13 @@ class SnapshotMixin:
         (or an explicit ``venv``), otherwise it records its OWN packages with
         full confidence. See :func:`probe.sdk.capture.code.environment.capture_env`.
 
-        The execution record pins ``run.env_ref`` to its content hash via RunPatch
-        (fold #7 + the RunPatch env_ref parity), the same column the ingest path sets.
+        The execution record pins ``run.env_ref`` to its content hash: its own route sets it
+        (fold #7, T9.11), the same column the ingest path sets; a server without the route takes
+        the record and an env_ref PATCH, as before. While Probe does not answer, or an older code
+        record of this run waits in the outbox (it must not land after this one), the record is
+        queued in the run's lane and the bytes are staged as one archive (the open's path), so the
+        snapshot lands, env_ref included, once the queue ahead of it does. Metrics and logs queued
+        ahead never hold it back. ``strict=True`` sends the older record first, or raises.
 
         Git is provenance, NOT the code record -- neither the retired shadow ref
         (it lived in the object database of whatever machine ran the job, so on an
@@ -83,7 +93,10 @@ class SnapshotMixin:
         The one thing still recorded rather than copied is a file ABOVE
         ``reference_over_bytes`` -- a base checkpoint or a dataset shard, whose
         path, host and sha256 are recorded as a file-path reference. That is a
-        deliberate size decision, not a bet on a remote still existing.
+        deliberate size decision, not a bet on a remote still existing. Left
+        None it is 100 MB, lowered for this capture (one warning) when the files
+        under it would pass ``max_upload_bytes``, so the run keeps its code; a
+        value passed here is kept and refused when over.
 
         Manifests of 200+ entries are ordinary; the per-file path batches them
         (one presign and one confirm per window, 16 PUTs in flight) so the cost
@@ -97,21 +110,29 @@ class SnapshotMixin:
             cwd=cwd, include_env=include_env, include_gpu=include_gpu, venv=venv,
             detect_venv=detect_venv, upload=upload, max_upload_bytes=max_upload_bytes,
             include=include, reference_over_bytes=reference_over_bytes, strict=strict,
-            probe_remote=True,
+            probe_remote=True, is_env_optional=is_env_optional,
         )
         manifest = cap.manifest
-        exec_rec = self._client.transport.post("/v1/execution-records", cap.body)
+        n_dropped = getattr(self._client, "dropped_writes", 0)
+        exec_rec, is_old_way = self._send_execution_record(cap.body, is_strict=strict)
         content_hash = exec_rec.get("content_hash") if exec_rec else None
+        # Neither sent nor queued: the outbox refused the record (a full disk, below its floor; fix round 1, I2).
+        is_record_dropped = exec_rec is None and getattr(self._client, "dropped_writes", 0) > n_dropped
 
         # Store the bytes git cannot supply. Runs BEFORE the code-snapshot
         # artifact is written, so its meta records the real outcome rather than
         # a promise: `pending_upload` in that meta means those bytes are gone,
         # and it must never say 0 because an upload was merely attempted.
-        code_bytes = self._upload_pending_code(
-            manifest, cwd, upload=upload, max_upload_bytes=max_upload_bytes, strict=strict
-        )
+        if exec_rec is None:
+            # The record waits in the outbox (T9.11): the bytes take the open's queued path too, one
+            # archive staged now, never a live upload that could fail while Probe is down.
+            code_bytes = self._stage_pending_code(manifest, cwd, should_upload=upload, max_upload_bytes=max_upload_bytes)
+        else:
+            code_bytes = self._upload_pending_code(
+                manifest, cwd, upload=upload, max_upload_bytes=max_upload_bytes, strict=strict
+            )
 
-        launch_block = self._pin_env_ref(content_hash, argv=argv, cwd=cwd, strict=strict)
+        launch_block = self._pin_env_ref(content_hash, argv=argv, cwd=cwd, strict=strict, is_old_way=is_old_way)
         self.log_artifact(
             "code-snapshot",
             **self._snapshot_row(cap, content_hash, code_bytes, launch_block),
@@ -125,6 +146,7 @@ class SnapshotMixin:
             "deps": cap.deps,
             "env_provenance": cap.env_provenance,
             "execution_record": exec_rec,
+            "is_record_dropped": is_record_dropped,
             "content_hash": content_hash,
             "launch": launch_block,
         }
@@ -140,9 +162,10 @@ class SnapshotMixin:
         upload: bool,
         max_upload_bytes: int,
         include: list[str] | None,
-        reference_over_bytes: int,
+        reference_over_bytes: int | None,
         strict: bool | None,
         probe_remote: bool,
+        is_env_optional: bool = False,
     ) -> SimpleNamespace:
         """The local half of a snapshot: git provenance, manifest, environment, and the
         execution record's body. No network unless ``probe_remote`` (`ls-remote`)."""
@@ -165,9 +188,12 @@ class SnapshotMixin:
             # Every file that could be uploaded is content-scanned and withheld
             # when it holds a credential (snapshot._ContentGate) -- whether or not
             # this capture uploads, so the tree's identity never depends on the
-            # flag. Bounded by the upload cap only when uploading.
+            # flag. The upload cap picks the automatic reference threshold either
+            # way (same tree, same manifest, same env_ref); only an upload refuses
+            # over it.
             scan=True,
-            scan_budget_bytes=max_upload_bytes if upload else None,
+            scan_budget_bytes=max_upload_bytes,
+            is_uploading=upload,
             # `.probeignore` (plan (n)): excluded after the safety stops, and
             # never over an explicit `include=`.
             ignore=self._ignore_rules(cwd),
@@ -178,16 +204,21 @@ class SnapshotMixin:
         # Identity is hashed into the execution record; provenance is NOT --
         # a venv path in `deps` would make two identical environments at
         # different paths produce different env_refs. See split_env_provenance.
-        deps, env_provenance = _snapshot.split_env_provenance(
-            _snapshot.capture_env(
-                cwd,
-                venv=venv,
-                detect_venv=detect_venv,
-                strict=strict if strict is not None else not self._client.fail_open,
-            )
-            if include_env
-            else {}
-        )
+        env: dict = {}
+        if include_env:
+            try:
+                env = _snapshot.capture_env(
+                    cwd,
+                    venv=venv,
+                    detect_venv=detect_venv,
+                    strict=strict if strict is not None else not self._client.fail_open,
+                )
+            except _snapshot.SnapshotError as exc:
+                if not is_env_optional:
+                    raise
+                # The manifest above is kept: one scan, never a second one without the environment (T11).
+                warnings.warn(f"auto-snapshot kept the code without its environment: {exc}", stacklevel=3)
+        deps, env_provenance = _snapshot.split_env_provenance(env)
         # Warn HERE rather than in the CLI's display code, because `probe exec`
         # reaches this same `detect_venv=True` path (see `execute`) and has no
         # display layer to carry the notice. Without this the exec path records
@@ -234,10 +265,41 @@ class SnapshotMixin:
             body=record.model_dump(mode="json", exclude_none=True),
         )
 
+    def _send_execution_record(self, body: dict, *, is_strict: bool | None) -> tuple[dict | None, bool]:
+        """Send the record now, its route setting the run's env_ref (T9.11): ``(answer, is_old_way)``.
+        ``is_old_way``: a server without the route took it at the old door, so env_ref is still to
+        PATCH (review of #6875, B1). The answer is None when it was queued in the run's lane instead,
+        where it sets env_ref once it lands: Probe did not answer, or an older record of this run waits
+        in the outbox (D2: sent around it, this record would land first and the older one put env_ref
+        back). A strict send drains the run's lane first and raises if that record is still queued."""
+        from ...delivery.sender import queue_only
+
+        client = self._client
+        is_supported = ask_record_route(client)
+        if is_supported is False:
+            return send_record_old_way(client, body), True
+        should_raise = is_strict is True or (is_strict is None and not client.fail_open)
+        is_record_queued = has_queued_record(client, self.id)
+        if is_record_queued and should_raise:
+            client.flush(run_ref=self.id)
+            if has_queued_record(client, self.id, should_scan_any_size=True):
+                raise errors.TransportError(
+                    "an older code record of this run is still in the outbox; this snapshot was not sent"
+                )
+        elif (is_supported is None and not should_raise) or is_record_queued:
+            with queue_only():
+                client.write("POST", path_for(WriteOp.EXECUTION_RECORD, self.id), body, strict=is_strict)
+            return None, False
+        reply = client.send("POST", path_for(WriteOp.EXECUTION_RECORD, self.id), body, strict=is_strict)
+        return (reply if isinstance(reply, dict) and reply.get("content_hash") else None), False
+
     def _pin_env_ref(
-        self, content_hash: str | None, *, argv: list[str] | None, cwd: str | None, strict: bool | None
+        self, content_hash: str | None, *, argv: list[str] | None, cwd: str | None, strict: bool | None,
+        is_old_way: bool = False,
     ) -> dict:
-        """PATCH the run's env_ref (when known) and launch block; returns the launch block."""
+        """PATCH the run's launch block, and its env_ref when the record went the old way (``is_old_way``: a
+        server without the record route); returns the launch block. The route sets env_ref itself, and a run
+        token may not PATCH it (review of #6875, S2)."""
         # Pin the real runs.env_ref column (FK to the execution record just
         # created). Launch ephemera ride the SAME patch as env_ref: one write, and
         # the metadata merge is client-side (read-modify-write) because RunPatch
@@ -245,10 +307,13 @@ class SnapshotMixin:
         # (probe exec holds the run lock; SDK runs are process-bound).
         fields = get_launch_fields(self)
         with fields.lock:  # held to the queueing below: a later launch PATCH never carries an older view
-            return self._send_launch_block(fields, content_hash, argv=argv, cwd=cwd, is_strict=strict)
+            return self._send_launch_block(
+                fields, content_hash, argv=argv, cwd=cwd, is_strict=strict, is_old_way=is_old_way
+            )
 
     def _send_launch_block(
-        self, fields, content_hash: str | None, *, argv: list[str] | None, cwd: str | None, is_strict: bool | None
+        self, fields, content_hash: str | None, *, argv: list[str] | None, cwd: str | None, is_strict: bool | None,
+        is_old_way: bool,
     ) -> dict:
         """`_pin_env_ref` under the launch fields' lock: the fresh block, with what other parts of the run
         added to it (`config_inputs`, config-file errors), PATCHed with the env_ref."""
@@ -259,11 +324,13 @@ class SnapshotMixin:
         ))
         fields.last_block = launch_block
         current_meta = dict((self._data or {}).get("metadata") or {})
-        patch_body: dict = {"metadata": {**current_meta, "launch": launch_block}}
+        # A run whose row was never read (`probe snapshot` while Probe is down) has no metadata to merge into, and
+        # RunPatch REPLACES metadata: its launch block is not sent rather than erasing the rest.
+        patch_body: dict = {} if self._is_row_unread else {"metadata": {**current_meta, "launch": launch_block}}
         if content_hash is not None:
-            patch_body["env_ref"] = content_hash
-            # Before the write, so no reader sees the PATCH queued and the pin
-            # missing (the hardware rail's never-clobber check).
+            if is_old_way:
+                patch_body["env_ref"] = content_hash
+            # Before the write, so no reader sees the pin missing (the hardware rail's never-clobber check).
             self._pinned_env_ref = content_hash
         # Deliberately NOT sync. `finish()` orders its completeness check after
         # the drain precisely so this PATCH and the code-snapshot artifact are
@@ -275,12 +342,15 @@ class SnapshotMixin:
         # backend that accepts the field, ignores it and answers 200 -- only runs
         # when a row comes back. A queued write is the normal path, so it is logged,
         # not warned (a warning on every run); `probe run check` verifies it.
+        if not patch_body:
+            return launch_block
         data = self._client.write("PATCH", path_for(WriteOp.RUN_PATCH, self.id), patch_body, strict=is_strict)
-        if data is None and content_hash is not None:
+        is_env_ref_patched = "env_ref" in patch_body
+        if data is None and is_env_ref_patched:
             logger.debug(ENV_REF_QUEUED)
         if data:
             self._data = data
-            if content_hash is not None and data.get("env_ref") != content_hash:
+            if is_env_ref_patched and data.get("env_ref") != content_hash:
                 message = (
                     "Probe API did not persist run.env_ref after snapshot "
                     f"(expected {content_hash}, got {data.get('env_ref')!r})"
@@ -399,9 +469,9 @@ class SnapshotMixin:
         and is queued before this returns, so a process killed a moment later still has it on
         disk: the launch PATCH, the code-bytes archive (built and staged now, the open-time
         bytes) and the code-snapshot row. The execution record (its hash is the server's) is
-        POSTed by `PendingSnapshot`'s thread, with the pushed base in it; its answer queues
-        the env_ref PATCH and the row again with its env_ref and pushed base (same uri, so
-        the server updates the row). Any close, terminal status or explicit `snapshot()`
+        sent by `PendingSnapshot`'s thread, with the pushed base in it, and sets the run's
+        env_ref (queued in the run's lane when Probe does not answer); then the row is queued
+        again with its env_ref and pushed base (same uri, so the server updates the row). Any close, terminal status or explicit `snapshot()`
         settles it first (`_settle_open_snapshot`).
         """
         client = self._client
@@ -413,7 +483,7 @@ class SnapshotMixin:
         cap = self._capture_snapshot(
             cwd=None, include_env=True, include_gpu=True, venv=None, detect_venv=False,
             upload=True, max_upload_bytes=_snapshot.DEFAULT_MAX_UPLOAD_BYTES, include=None,
-            reference_over_bytes=_snapshot.DEFAULT_REFERENCE_OVER_BYTES, strict=None,
+            reference_over_bytes=None, strict=None,
             probe_remote=False,
         )
         code_bytes, archive, archive_meta = self._archive_pending_code(
@@ -446,14 +516,17 @@ class SnapshotMixin:
                 except OSError:
                     pass
 
-        def pin(content_hash: str | None) -> None:
-            if content_hash is None:
+        def pin(content_hash: str | None, body: dict, is_old_way: bool) -> None:
+            if content_hash is not None:
+                # The record's own send set the run's env_ref (T9.11): only this handle learns it. A server
+                # without the route took it at the old door: env_ref is PATCHed, as before.
+                self._pinned_env_ref = content_hash
+                if is_old_way:
+                    self._client.write("PATCH", path_for(WriteOp.RUN_PATCH, self.id), {"env_ref": content_hash})
                 return None
-            # Before the write, so no reader sees the PATCH queued and the pin missing.
-            self._pinned_env_ref = content_hash
-            # Queued is the normal path, and nothing is said of it: this runs under the gate's lock,
-            # where even a log line could hold the close (`probe run check` verifies the field).
-            self._client.write("PATCH", path_for(WriteOp.RUN_PATCH, self.id), {"env_ref": content_hash})
+            # No answer: the same write queued in the run's lane, ahead of the close; it sets env_ref when it lands.
+            # Nothing is said of it: this runs under the gate's lock, where even a log line could hold the close.
+            self._client.write("POST", path_for(WriteOp.EXECUTION_RECORD, self.id), body)
             return None
 
         def rewrite_row(content_hash: str | None, base: str | None, remote: str | None) -> None:
@@ -465,7 +538,7 @@ class SnapshotMixin:
                 self.log_artifact("code-snapshot", **row)
 
         pending = PendingSnapshot(
-            client, cap.body, pin=pin, rewrite_row=rewrite_row,
+            client, cap.body, run_id=self.id, pin=pin, rewrite_row=rewrite_row,
             should_wait_for_pushed=bool(cap.git),
         )
         if cap.git:
@@ -505,6 +578,7 @@ class SnapshotMixin:
 
 from probe.sdk.run.launch.fields import get_launch_fields  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.files.snapshot_queue import PendingSnapshot  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.run.files.record_route import ask_record_route, has_queued_record, send_record_old_way  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.files.code_upload import CODE_STORAGE_ARCHIVE, CODE_STORAGE_ARTIFACTS, _warn_credential_skips  # noqa: E402 -- pieces need each other; the front door loads this one first
 
 

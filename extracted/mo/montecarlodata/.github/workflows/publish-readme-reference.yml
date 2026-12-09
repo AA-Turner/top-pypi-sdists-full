@@ -8,11 +8,10 @@ name: Publish CLI reference to ReadMe
 # the docs from. The pages land on one fixed branch, and a pull request into the live docs branch
 # is opened only when they changed.
 #
-# A release tag merges that pull request only while the repository variable README_AUTO_MERGE is
-# `true`, and only once that version is on PyPI (the run waits for it, since CircleCI publishes the
-# release separately). Leave the variable unset until a first pull request has been reviewed by
-# hand, or set it back to anything else to hold releases for review again. A manual run leaves the
-# pull request open unless `merge` is ticked, and merges only when run from master or a tag.
+# The pages are generated, so the pull request merges without review. A release tag merges it once
+# that version is on PyPI (the run waits for it, since CircleCI publishes the release separately).
+# A manual run leaves it open unless `merge` is ticked, since master's help text can describe
+# options that aren't released yet. It merges only when run from master or a tag.
 
 on:
   push:
@@ -20,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       merge:
-        description: "Merge the docs pull request instead of leaving it open for review"
+        description: "Merge the docs pull request (master's help text may include unreleased changes)"
         type: boolean
         default: false
 
@@ -147,7 +146,7 @@ jobs:
         # whose tests or PyPI deploy failed.
         if: >-
           steps.commit.outputs.changed == 'true' &&
-          github.event_name == 'push' && vars.README_AUTO_MERGE == 'true'
+          github.event_name == 'push'
         id: pypi
         env:
           TAG: ${{ github.ref_name }}
@@ -171,7 +170,7 @@ jobs:
         if: >-
           steps.commit.outputs.changed == 'true' &&
           (github.ref_type == 'tag' || github.ref == 'refs/heads/master') &&
-          ((github.event_name == 'push' && vars.README_AUTO_MERGE == 'true') || inputs.merge) &&
+          (github.event_name == 'push' || inputs.merge) &&
           (github.event_name != 'push' || steps.pypi.outputs.released == 'true')
         env:
           GH_TOKEN: ${{ steps.generate_token.outputs.token }}

@@ -1,5 +1,5 @@
 # Set version ----
-from importlib_metadata import version as _v
+from importlib.metadata import version as _v
 
 __version__ = _v("great_tables")
 
@@ -28,7 +28,9 @@ from ._helpers import (
     stub,
     system_fonts,
 )
+from ._shared_css import shared_css
 from ._styles import FromColumn as from_column
+from ._theme import Theme
 from .gt import GT
 from .gti import GTI
 
@@ -36,6 +38,7 @@ __all__ = (
     "GT",
     "GTI",
     "LETTERS",
+    "Theme",
     "col_bin",
     "col_factor",
     "col_numeric",
@@ -52,6 +55,7 @@ __all__ = (
     "pct",
     "px",
     "random_id",
+    "shared_css",
     "stub",
     "style",
     "system_fonts",

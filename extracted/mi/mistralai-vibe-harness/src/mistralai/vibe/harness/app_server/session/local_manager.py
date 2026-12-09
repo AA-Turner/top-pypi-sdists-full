@@ -6,9 +6,9 @@ import functools
 import os
 import secrets
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Literal
@@ -18,6 +18,7 @@ from pydantic import JsonValue
 
 from ...agent_messages import AgentMessageRecipient, AgentMessageSource
 from ...core import protocol as core_protocol
+from ...runtime.agents.child_operations.state import has_pending_child_operations
 from ...runtime.agents.commands import (
     build_agent_command,
     message_path_is_allowed,
@@ -42,6 +43,7 @@ from ...runtime.agents.execution import AgentRuntimeBinding
 from ...runtime.agents.models import (
     AgentTopology,
     ChildLineage,
+    ChildRecord,
     FailedChild,
     IdleChild,
     RunningChild,
@@ -67,6 +69,7 @@ from ...runtime.hosts.local.residency import (
     DEFAULT_LOCAL_SESSION_RESIDENCY_POLICY,
     LocalSessionResidencyPolicy,
 )
+from ...runtime.hosts.local.session import MovedTools
 from ...runtime.http_pool import HttpTransportPool
 from ...runtime.logging import get_logger, session_log_ids
 from ...runtime.observability import ObservabilitySink
@@ -98,6 +101,7 @@ from ...runtime.session.programs import DEFAULT_PROGRAM_EXECUTION_POLICY, Progra
 from ...runtime.session.state import RuntimeSessionState
 from ...runtime.session.turn_policy import DEFAULT_TURN_EXECUTION_POLICY, TurnExecutionPolicy
 from ...runtime.tools.processes import BUILTIN_PROCESS_TOOLS
+from .cold_history import ColdHistory
 from .local_binding import (
     LocalSessionBinding,
     LocalSessionBindingFactory,
@@ -143,9 +147,12 @@ from .local_saved import (
     SavedSessionsPolicy,
     SessionStorage,
     check_reopen,
+    check_saved_root,
+    child_reopen_refusal,
     file_journal,
     inspect_unloaded_children,
     load_saved_journal,
+    read_session_summary,
     saved_journal,
     saved_tree,
     with_committed_config,
@@ -158,8 +165,10 @@ from .local_store import (
 )
 from .models.base import SessionModel
 from .models.configuration import AgentConfig
+from .models.configuration import SubagentPolicy as SubagentPolicyConfig
 from .models.content import TextContentBlock
 from .models.history import CheckpointHistoryEntry
+from .models.state import SessionState
 from .procedures.session import (
     BackgroundProcessOutputChunk,
     BackgroundProcessOutputParams,
@@ -275,6 +284,7 @@ class LocalSessionManager(SessionControlPlane):
         saved_sessions: SavedSessionsPolicy | None = None,
         binds_workdir: bool = False,
         http_transport_pool: HttpTransportPool | None = None,
+        fork_session_id_factory: Callable[[str], str] | None = None,
     ) -> None:
         """``saved_sessions`` makes the manager serve Sessions saved by earlier processes; see
         ``SavedSessionsPolicy``. Without it, only ``reopen`` brings a saved Session back.
@@ -283,6 +293,15 @@ class LocalSessionManager(SessionControlPlane):
         definition's ``agent_config.workdir`` names. Only then does a ``config/write`` that
         changes ``workdir`` move a Session to another folder; otherwise ``workdir`` is
         immutable.
+
+        ``fork_session_id_factory`` gives a fork its Session ID from its source's Session ID;
+        without it, a fork gets a new UUIDv7. It must return a UUID in canonical form
+        (lowercase, with hyphens) that no Session has or had: a repeat of a key whose fork was
+        deleted would otherwise return the new Session. A key that keeps a receipt calls it once:
+        a repeat of the key returns the fork that the first request created. Any other ID
+        raises ``ValueError``, and an ID the manager already knows is refused as a start with
+        that ID is; neither keeps a receipt, so a repeat of the key calls the factory again. An
+        exception the factory raises reaches the fork's caller unchanged.
         """
         if contextual_binding_factory is not None and binding_factory is not default_binding:
             raise ValueError("Pass binding_factory or contextual_binding_factory, not both")
@@ -301,6 +320,7 @@ class LocalSessionManager(SessionControlPlane):
         self._completion_policy = completion_policy
         self._residency_policy = residency_policy
         self._binds_workdir = binds_workdir
+        self._fork_session_id_factory = fork_session_id_factory
         self._callback_timeout = callback_timeout
         self._sink = sink
         self._genai_trace_parents = genai_trace_parents
@@ -335,6 +355,9 @@ class LocalSessionManager(SessionControlPlane):
         # Set, by root, once a tree being reopened is whole again or dropped. Until then its
         # Sessions are in the table but not ready, so a request for them waits.
         self._reopening: dict[str, asyncio.Event] = {}
+        # The deadline of each tree reopen that runs, by root. A close brings it forward to now: a
+        # reopen whose setup waits on I/O that never ends, such as a sandbox's, then stops.
+        self._reopen_deadlines: dict[str, asyncio.Timeout] = {}
         # Journal-only root moves found at reopen before the read model recorded them, kept per
         # held root so unloaded children follow them when reopened on demand.
         self._reopen_moves: dict[str, tuple[int, tuple[str | None, str | None]]] = {}
@@ -406,29 +429,76 @@ class LocalSessionManager(SessionControlPlane):
         The Session keeps its saved Agent configuration. ``definition`` supplies the resources
         this process rebuilds, such as capabilities and the sandbox, and must declare the same
         ones as the saved definition. With ``saved_sessions``, the root's running children
-        reopen with it (a running child that cannot reopen fails the reopen); idle and failed
-        children stay unloaded on disk until targeted.
+        reopen with it (a running child that cannot reopen fails the reopen), and so does an idle
+        or failed child with a running Turn in its tree; other idle and failed children stay
+        unloaded on disk until targeted.
         """
-        async with self._lifecycle_lock:
-            self._ensure_open()
-            if self._sessions.knows(session_id):
-                raise LocalSessionProcedureError(f"Session {session_id!r} already exists")
-            await self._reopen_tree(session_id, definition.for_session(session_id))
+        expected_definition = definition.for_session(session_id)
+        while True:
+            async with self._lifecycle_lock:
+                self._ensure_open()
+                reopening = self._reopening.get(session_id)
+                if reopening is None:
+                    if self._sessions.knows(session_id):
+                        raise LocalSessionProcedureError(f"Session {session_id!r} already exists")
+                    # The manager lock does not cover a reopen, so a saved child, whose root's
+                    # reopen may be taking its lock now, is told apart first.
+                    saved_root = await self._saved_root(session_id)
+                    if saved_root is not None:
+                        raise child_reopen_refusal(session_id, saved_root)
+                    tree_lock = await self._reserve_reopen(session_id)
+                    break
+            # Another reopen of this ID runs: once it ends, look again.
+            await reopening.wait()
+        await self._reopen_tree(session_id, expected_definition, tree_lock)
 
-    async def _reopen_tree(
-        self, session_id: str, expected_definition: SessionDefinition | None
-    ) -> None:
-        """Reopen a saved root and its running children, under the manager lock.
+    async def _reserve_reopen(self, session_id: str) -> asyncio.Lock:
+        """Reserve the tree of a saved root for ``_reopen_tree``, under the manager lock.
 
-        ``expected_definition`` is checked against the saved one; ``None`` skips the check.
-        The reopen holds the tree lock, as a start does, so a disposal or a child start waits
+        Returns the tree lock, taken, as a start takes it: a disposal or a child start waits
         until the tree is whole again. A request for a Session of the tree waits too.
         """
         tree_lock = self._sessions.reserve_tree(session_id)
-        reopened = self._reopening[session_id] = asyncio.Event()
+        # Taken before the manager lock is let go, so a close waits for this reopen.
+        await tree_lock.acquire()
+        self._reopening[session_id] = asyncio.Event()
+        return tree_lock
+
+    async def _reopen_tree(
+        self,
+        session_id: str,
+        expected_definition: SessionDefinition | None,
+        tree_lock: asyncio.Lock,
+        *,
+        interrupt_left_turns: str | None = None,
+    ) -> None:
+        """Reopen a saved root that ``_reserve_reopen`` reserved, and its running children.
+
+        It runs outside the manager lock, so a reopen whose setup never ends delays no other
+        Session. A close cuts it off: it then fails with ``LocalSessionClosedError``.
+        ``expected_definition`` is checked against the saved one; ``None`` skips the check.
+        ``interrupt_left_turns``: see ``following``.
+        """
+        reopened = self._reopening[session_id]
+        deadline = asyncio.timeout(None)
         try:
-            async with tree_lock:
-                await self._reopen_whole_tree(session_id, expected_definition)
+            try:
+                async with deadline:
+                    self._reopen_deadlines[session_id] = deadline
+                    try:
+                        await self._reopen_whole_tree(
+                            session_id,
+                            expected_definition,
+                            interrupt_left_turns=interrupt_left_turns,
+                        )
+                    finally:
+                        del self._reopen_deadlines[session_id]
+            except TimeoutError:
+                if deadline.expired():
+                    raise LocalSessionClosedError("The local Session manager is closed") from None
+                raise
+            finally:
+                tree_lock.release()
         except BaseException:
             # A reopen that failed before its root was admitted leaves only the lock to drop;
             # one that failed later has forgotten the tree, lock included.
@@ -443,44 +513,50 @@ class LocalSessionManager(SessionControlPlane):
             reopened.set()
 
     async def _reopen_whole_tree(
-        self, session_id: str, expected_definition: SessionDefinition | None
+        self,
+        session_id: str,
+        expected_definition: SessionDefinition | None,
+        *,
+        interrupt_left_turns: str | None = None,
     ) -> None:
-        state, moved = await self._reopen_saved(session_id, expected_definition)
+        children, moved = await self._reopen_saved(
+            session_id, expected_definition, interrupt_left_turns=interrupt_left_turns
+        )
         # Parents learn of children that could not reopen once the tree is whole: a tree whose
         # reopen fails is dropped, and tells nobody.
         lost: list[tuple[AgentMessageSource, str, str]] = []
         try:
-            if state is not None and self._storage.serves_saved_sessions:
+            if children is not None and self._storage.serves_saved_sessions:
                 root = self._sessions.records[session_id]
-                history_moves = _history_moves(root)
+                history_moves = await _history_moves(root)
                 if moved is not None:
                     self._reopen_moves[session_id] = (len(history_moves), moved)
                 # A child whose save failed during a move, also when its root's read model was
                 # saved later, follows the moves its root's history records, then the one only
                 # its root's journal holds.
-                moves = self._moves_for_root(root)
-                await self._reopen_children(root, state, lost, moves)
+                moves = await self._moves_for_root(root)
+                await self._reopen_children(
+                    root, children, lost, moves, interrupt_left_turns=interrupt_left_turns
+                )
             if moved is not None:
                 await _save_committed_config(self._sessions.records[session_id])
-            tree = [
-                (record, self._sessions.worker(record.session_id))
-                for record in self._sessions.tree(session_id)
-            ]
-            # Parents first: a child's result then reaches a parent whose cut-off tool calls are
-            # already dropped.
-            for record, worker in tree:
-                if record.files is None or not record.files.crash_pending:
-                    continue
-                if worker is not None:
-                    await worker.end_turn_cut_off_by_crash()
-                record.files.crash_handled()
+            if interrupt_left_turns is not None:
+                workers = [
+                    self._sessions.worker(record.session_id)
+                    for record in self._sessions.tree(session_id)
+                ]
+                # Parents first: a child's result then reaches a parent whose cut-off tool calls
+                # are already dropped.
+                for worker in workers:
+                    if worker is not None:
+                        await worker.end_left_turn(interrupt_left_turns)
         except BaseException as error:
-            # The crash marker of a Turn not yet ended stays, so the next reopen ends it.
             await self._drop_reopened_tree(session_id, error)
             raise
         # The Runtimes run only once the whole tree is back, so a restored parent never sends
         # to a child that is not reopened yet.
-        for _record, worker in tree:
+        for record in self._sessions.tree(session_id):
+            worker = self._sessions.worker(record.session_id)
             if worker is not None:
                 worker.mark_addressable()
         for child, parent_session_id, reason in lost:
@@ -495,7 +571,8 @@ class LocalSessionManager(SessionControlPlane):
         moves: Sequence[_Move] = (),
         creation_order: int | None = None,
         for_disposal: bool = False,
-    ) -> tuple[RuntimeSessionState | None, tuple[str | None, str | None] | None]:
+        interrupt_left_turns: str | None = None,
+    ) -> tuple[Mapping[str, ChildRecord] | None, tuple[str | None, str | None] | None]:
         """Reopen one saved Session, a root or a child of ``parent``, without running it yet.
 
         ``definition`` is checked against the saved one; ``None`` takes the saved one. Returns
@@ -510,11 +587,16 @@ class LocalSessionManager(SessionControlPlane):
             raise SessionControlPlaneError(
                 SESSION_NOT_FOUND, f"Unknown local Session {session_id!r}"
             )
+        unrestored: LocalSessionBinding | None = None
+        if parent is None:
+            # Before the lock: only the process holding its tree takes a subagent's lock.
+            await asyncio.to_thread(check_saved_root, journal.path, session_id)
         files = self._session_files(journal, session_id)
         # Locked first, so no other process changes the Session while it is read.
         snapshot = await files.lock(session_id)
         try:
-            state = await load_saved_journal(journal, session_id)
+            # The worker reads the Core checkpoint when it restores; the reopen does not.
+            state = await load_saved_journal(journal, session_id, without_checkpoint=True)
             if state is None or snapshot is None:
                 raise SessionControlPlaneError(
                     SESSION_NOT_FOUND, f"Local Session {session_id!r} has no saved read model"
@@ -550,11 +632,21 @@ class LocalSessionManager(SessionControlPlane):
                     )
             config = snapshot.agent_config
             definition = snapshot.definition.with_agent_config(config)
+            subagent_policy = (
+                parent.subagent_policy
+                if parent is not None
+                else tree_subagent_policy(definition.agent_config, self._subagent_policy)
+            )
+            if subagent_policy is None and state.children:
+                subagent_policy = tree_subagent_policy(
+                    definition.agent_config.model_copy(
+                        update={"subagent_policy": SubagentPolicyConfig()}
+                    ),
+                    self._subagent_policy,
+                )
             record = LocalSessionRecord.from_snapshot(
                 snapshot,
-                subagent_policy=parent.subagent_policy
-                if parent is not None
-                else tree_subagent_policy(definition.agent_config, self._subagent_policy),
+                subagent_policy=subagent_policy,
                 max_retained_events=self._residency_policy.max_retained_events,
             )
             if parent is not None:
@@ -565,6 +657,7 @@ class LocalSessionManager(SessionControlPlane):
             record.tree_changes = self._tree_changes
             record.has_children = bool(state.children)
             record.files = files
+            record.cold = files.take_cold()
             # The reopened Session appends to the log file of the earlier process.
             if self._event_log_factory is not None:
                 record.event_log = self._event_log_factory(session_id)
@@ -582,13 +675,24 @@ class LocalSessionManager(SessionControlPlane):
                     None,
                     None,
                 )
+            elif (
+                not self._residency_policy.restore_runtime_on_reopen
+                and parent is None
+                and not state.has_work_to_resume()
+            ):
+                # Nothing runs until a command comes, so the Runtime restores then (`_reload`):
+                # a Session only read or listed never restores it.
+                binding = await self._bind(definition, None, record.binding_context)
+                record.agent_config = binding.definition.agent_config
+                worker, kept_journal = None, journal
+                unrestored = binding
             else:
                 binding, worker = await self._restore_worker(
                     record,
                     definition,
                     root.workspace if root is not None else None,
                     journal,
-                    start_actions=not files.crash_pending and not for_disposal,
+                    start_actions=interrupt_left_turns is None and not for_disposal,
                 )
                 kept_journal = journal
         except BaseException:
@@ -603,17 +707,20 @@ class LocalSessionManager(SessionControlPlane):
             reason="reopened",
             creation_order=creation_order,
         )
-        return (state if worker is not None else None), moved
+        if unrestored is not None:
+            self._sessions.residency(session_id).unrestored_binding = unrestored
+        return (state.children if kept_journal is not None else None), moved
 
     async def _reopen_children(
         self,
         parent: LocalSessionRecord,
-        state: RuntimeSessionState,
+        children: Mapping[str, ChildRecord],
         lost: list[tuple[AgentMessageSource, str, str]],
         moves: Sequence[_Move],
         *,
         reopened: list[str] | None = None,
         for_disposal: bool = False,
+        interrupt_left_turns: str | None = None,
     ) -> None:
         """Eagerly reopen running children (and any ancestor of a running descendant); keep
         purely idle and failed subtrees unloaded on disk until targeted.
@@ -622,7 +729,7 @@ class LocalSessionManager(SessionControlPlane):
         """
         deferred = [
             child
-            for child in state.children.values()
+            for child in children.values()
             if isinstance(child, IdleChild | FailedChild)
             and str(child.session_id) not in self._sessions.records
         ]
@@ -631,13 +738,16 @@ class LocalSessionManager(SessionControlPlane):
             if deferred and not for_disposal
             else {}
         )
-        for child in state.children.values():
+        for child in children.values():
             if isinstance(child, IdleChild | FailedChild):
                 child_id = str(child.session_id)
                 if child_id in self._sessions.records:
                     continue
                 info = inspected.get(child_id)
-                if info is not None and not info.has_running_descendant:
+                # A child held here as idle or failed whose own summary says it runs a Turn
+                # counts as running: its own subagent's result woke it
+                # (``builtins.wake_idle_on_commands``).
+                if info is not None and not info.subtree_running:
                     self._register_unloaded_subtree(parent.root_session_id, parent.session_id, info)
                     self._tree_changes.notify()
                     continue
@@ -655,8 +765,13 @@ class LocalSessionManager(SessionControlPlane):
                 continue
             child_id = str(child.session_id)
             try:
-                child_state, _ = await self._reopen_saved(
-                    child_id, None, parent=parent, moves=moves, for_disposal=for_disposal
+                child_children, _ = await self._reopen_saved(
+                    child_id,
+                    None,
+                    parent=parent,
+                    moves=moves,
+                    for_disposal=for_disposal,
+                    interrupt_left_turns=interrupt_left_turns,
                 )
             except Exception as error:
                 # The parent waits on a running child's result, so it cannot go on without it.
@@ -680,14 +795,15 @@ class LocalSessionManager(SessionControlPlane):
                 continue
             if reopened is not None:
                 reopened.append(child_id)
-            if child_state is not None:
+            if child_children is not None:
                 await self._reopen_children(
                     self._sessions.records[child_id],
-                    child_state,
+                    child_children,
                     lost,
                     moves,
                     reopened=reopened,
                     for_disposal=for_disposal,
+                    interrupt_left_turns=interrupt_left_turns,
                 )
 
     def _register_unloaded_subtree(
@@ -711,9 +827,9 @@ class LocalSessionManager(SessionControlPlane):
         for descendant in info.descendants:
             self._register_unloaded_subtree(root_session_id, child_id, descendant)
 
-    def _moves_for_root(self, root: LocalSessionRecord) -> list[_Move]:
+    async def _moves_for_root(self, root: LocalSessionRecord) -> list[_Move]:
         """Moves of ``root`` that an unloaded child must follow when reopened."""
-        moves = _history_moves(root)
+        moves = await _history_moves(root)
         recorded = self._reopen_moves.get(root.session_id)
         if recorded is not None:
             initial_count, moved = recorded
@@ -790,11 +906,11 @@ class LocalSessionManager(SessionControlPlane):
                 raise _unavailable_session_error(child_id)
             raise SessionControlPlaneError(SESSION_NOT_FOUND, f"Unknown local Session {child_id!r}")
         prior_descendants = self._sessions.unloaded_descendants(child_id)
-        moves = self._moves_for_root(root)
+        moves = await self._moves_for_root(root)
         lost: list[tuple[AgentMessageSource, str, str]] = []
         newly_loaded: list[str] = []
         try:
-            child_state, _ = await self._reopen_saved(
+            child_children, _ = await self._reopen_saved(
                 child_id,
                 None,
                 parent=parent,
@@ -803,23 +919,15 @@ class LocalSessionManager(SessionControlPlane):
                 for_disposal=for_disposal,
             )
             newly_loaded.append(child_id)
-            if child_state is not None:
+            if child_children is not None:
                 await self._reopen_children(
                     self._sessions.records[child_id],
-                    child_state,
+                    child_children,
                     lost,
                     moves,
                     reopened=newly_loaded,
                     for_disposal=for_disposal,
                 )
-            for loaded_id in newly_loaded:
-                loaded_record = self._sessions.records[loaded_id]
-                loaded_worker = self._sessions.worker(loaded_id)
-                if loaded_record.files is None or not loaded_record.files.crash_pending:
-                    continue
-                if loaded_worker is not None and not for_disposal:
-                    await loaded_worker.end_turn_cut_off_by_crash()
-                loaded_record.files.crash_handled()
         except BaseException as error:
             if newly_loaded:
                 try:
@@ -1467,7 +1575,7 @@ class LocalSessionManager(SessionControlPlane):
         return SessionForkResponse(state=read.state, last_event_id=read.last_event_id)
 
     async def _relocate(self, params: ConfigWriteParams) -> ConfigWriteResponse | ConfigWriteParams:
-        """Move an idle root Session and its tree to the folder a ``config/write`` names, or
+        """Move a root Session and its tree to the folder a ``config/write`` names, or
         return the write as a plain one when it keeps the Session's folder, under any path
         that names it.
 
@@ -1476,7 +1584,14 @@ class LocalSessionManager(SessionControlPlane):
         configuration with its `relocation` checkpoint, the tree's executions close, and the
         root runs on the new binding. A child that worked in the root's folder moves with it
         and takes the new workspace when it next loads. Last, the model is told, before its
-        next message, that the working directory changed.
+        next message, that the working directory changed; during a Turn that note commits with
+        the move instead, so the Turn's next model call reads it.
+
+        During the root's Turn the move lands between two of its steps: the root's execution
+        keeps running, and takes the new folder's built-in tools and file system at its next
+        model call, so the calls the model already made run where it made them. A binding
+        that holds resources of its own, such as a sandbox, cannot move so, and is refused
+        while a Turn runs.
         """
         written = params.config
         current = (await self._held_record(params.session_id)).agent_config
@@ -1518,9 +1633,13 @@ class LocalSessionManager(SessionControlPlane):
                         if child is not root
                     ]
                     worker = residence.worker or await self._reload(root, residence)
-                    await self._refuse_busy_tree(root, worker, children, held_children)
+                    during_turn = await self._refuse_busy_tree(
+                        root, worker, children, held_children
+                    )
                     config = written.model_copy(update={"workdir": workdir})
                     # Before the bind, so a refused configuration opens nothing, such as a Sandbox.
+                    # A provider move during a Turn is refused only at the commit, which the
+                    # runtime decides under its lock; the binding is closed then.
                     relocation = worker.check_relocation(config)
                     binding = await self._bind(
                         residence.definition.with_agent_config(config), None, root.binding_context
@@ -1537,13 +1656,40 @@ class LocalSessionManager(SessionControlPlane):
                     try:
                         if bound.workdir is None or not await _same_folder(bound.workdir, workdir):
                             raise ValueError("The binding factory must keep the Session's workdir")
+                        if during_turn is not None and _holds_folder_resources(
+                            residence, worker, binding
+                        ):
+                            raise LocalSessionBusyError(
+                                "The local Session cannot move while a Turn runs: its binding "
+                                "holds resources of its own, such as a sandbox",
+                                active_turn_id=during_turn,
+                            )
                     except BaseException as error:
                         await self._cleanup_failed_binding(None, binding, error)
                         raise
                     before = root.agent_config
+                    # During a Turn the running execution takes the new folder's tools at its
+                    # next model call, staged with the commit.
+                    moved_tools = (
+                        None if during_turn is None else _moved_tools(_root_workspace(binding))
+                    )
+                    # During a Turn the note commits with the move, so the Turn's next model
+                    # call reads it.
+                    note = (
+                        None
+                        if during_turn is None
+                        else _moved_note(relocation.previous_workdir, bound.workdir)
+                    )
                     try:
-                        await worker.relocate(config, bound, before_save=move_children)
-                        moved = (root.session_id, relocation.previous_workdir, bound.workdir)
+                        await worker.relocate(
+                            config,
+                            bound,
+                            before_save=move_children,
+                            note=note,
+                            moved_tools=moved_tools,
+                        )
+                        if during_turn is None:
+                            moved = (root.session_id, relocation.previous_workdir, bound.workdir)
                     except BaseException as error:
                         # A commit replaces the record's configuration; until then nothing
                         # applied, also when the binding built the folder the Session has.
@@ -1552,10 +1698,15 @@ class LocalSessionManager(SessionControlPlane):
                             raise
                         # The move committed, and only saving the read model failed: the Session
                         # still runs in the new folder.
-                        moved = (root.session_id, relocation.previous_workdir, bound.workdir)
-                        await self._rebind_tree(root, residence, children, binding)
+                        if during_turn is None:
+                            moved = (root.session_id, relocation.previous_workdir, bound.workdir)
+                        await self._rebind_tree(
+                            root, residence, children, binding, during_turn=during_turn is not None
+                        )
                         raise
-                    await self._rebind_tree(root, residence, children, binding)
+                    await self._rebind_tree(
+                        root, residence, children, binding, during_turn=during_turn is not None
+                    )
                     return ConfigWriteResponse(
                         config=bound.model_copy(deep=True), last_event_id=root._last_event_id
                     )
@@ -1578,10 +1729,7 @@ class LocalSessionManager(SessionControlPlane):
 
         Best effort, as there: the move or the fork stands when the note fails, which is logged.
         """
-        note = (
-            f"The working directory changed from {previous} to {workdir}. Paths earlier "
-            "in this conversation refer to the previous directory."
-        )
+        note = _moved_note(previous, workdir)
         try:
             async with self._using_execution(session_id) as execution:
                 # Context steered to a Turn that does not run waits for the next Turn's start,
@@ -1611,22 +1759,44 @@ class LocalSessionManager(SessionControlPlane):
         worker: LocalSessionExecution,
         children: list[SessionResidency],
         held_children: AsyncExitStack,
-    ) -> None:
-        """Refuse a move while the root runs a Turn, or anything in its tree has work.
+    ) -> str | None:
+        """Refuse a move while anything in the root's tree has work, but the root's own Turn;
+        return the ID of that Turn, or None between Turns.
 
-        A Turn that just ended still writes itself down for a moment, so the move waits a
-        bounded time for that first. Input waiting for a Session's next Turn, such as the
-        notice of a background process that ended, also refuses the move: the tree must not
-        leave it behind. The caller holds the root's residency lock; the children's are taken
-        here into ``held_children``, for the rest of the move.
+        Between Turns, a Turn that just ended still writes itself down for a moment, so the
+        move waits a bounded time for that first, and input waiting for the root's next Turn,
+        such as the notice of a background process that ended, refuses the move: the tree must
+        not leave it behind, and so does a running compaction. During a Turn, that input goes
+        to the Turn. Either way a running background process or subagent refuses the move, as
+        does a child's waiting input. The caller holds the root's residency lock; the
+        children's are taken here into ``held_children``, for the rest of the move.
         """
         state = root._require_state()
-        if state.active_turn_id is not None:
-            raise LocalSessionBusyError(
-                "The local Session cannot move while a Turn runs",
-                active_turn_id=state.active_turn_id,
+        during_turn = state.active_turn_id
+        # The Runtime's own records too: a Host may not report its processes to clients.
+        runtime_state = worker.runtime_state()
+        process_runs = any(
+            process.status == "running" for process in state.background_processes
+        ) or (
+            runtime_state is not None
+            and BackgroundProcessSupervisor.needs_polling(
+                runtime_state.process_records, runtime_state.abandoned_process_starts
             )
-        if not any(process.status == "running" for process in state.background_processes):
+        )
+        # During a Turn, a child operation of the root retries through this manager, under the
+        # tree lock the move holds: it would wait for the move, and the move for it.
+        # TODO: a spawn that starts after this check and is abandoned before the move commits
+        # can still deadlock so; closing it needs the manager and the Runtime to take their
+        # locks in one order.
+        child_work = (
+            during_turn is not None
+            and runtime_state is not None
+            and (
+                has_pending_child_operations(runtime_state)
+                or bool(runtime_state.abandonment_outbox)
+            )
+        )
+        if during_turn is None and not process_runs:
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(_MOVE_SETTLE_SECONDS):
                     await worker.wait_until_awaiting_command()
@@ -1641,21 +1811,32 @@ class LocalSessionManager(SessionControlPlane):
             # The Session can also fail while the move waits for a child's lock.
             raise _unavailable_session_error(root.session_id)
         # The move holds every residency lock of the tree, so a new command waits for it; one
-        # already in pins its Session, which counts as busy.
+        # already in pins its Session, which counts as busy, the root's too. During a Turn
+        # the root runs.
+        busy = (
+            (pinned, running)
+            for pinned, running in self._busy_sessions(root.session_id)
+            if during_turn is None or pinned is not None or running is not worker
+        )
         if (
-            not worker.awaiting_command
-            or next(self._busy_sessions(root.session_id), None) is not None
+            process_runs
+            or child_work
+            or (during_turn is None and not worker.awaiting_command)
+            or next(busy, None) is not None
         ):
             raise SessionBusyError(
                 "The local Session cannot move while a compaction, a background process or "
                 "a subagent runs"
             )
         held = (child.worker for child in children if child.worker is not None)
-        if not worker.safely_idle or not all(child.safely_idle for child in held):
+        if (during_turn is None and not worker.safely_idle) or not all(
+            child.safely_idle for child in held
+        ):
             raise SessionBusyError(
                 "The local Session cannot move while it holds input for its next Turn, such "
                 "as the notice of a background process that ended; send a Turn first"
             )
+        return during_turn
 
     async def _rebind_tree(
         self,
@@ -1663,6 +1844,8 @@ class LocalSessionManager(SessionControlPlane):
         residence: SessionResidency,
         children: list[SessionResidency],
         binding: LocalSessionBinding,
+        *,
+        during_turn: bool = False,
     ) -> None:
         """Run the tree on ``binding``, its root's new folder's, and close the old executions.
 
@@ -1670,14 +1853,25 @@ class LocalSessionManager(SessionControlPlane):
         is in place before anything old closes, so a Session whose old resources fail to close,
         or whose restore fails, still reloads in its new folder on its next command. The move
         already saved the children's records in the new folder (`_move_child_records`).
+
+        ``during_turn``: the root runs a Turn, and its binding holds no resources of its own.
+        Its execution keeps running, with the new workspace's built-in tools and file system
+        that the move staged on it; it reloads on the new binding once it leaves memory.
         """
         journal = residence.journal
         if journal is None:
             raise LocalSessionClosedError("A disposed local Session cannot move")
+        if root.agent_config is not None:
+            # The move saved the configuration with the fields a newer build saved, which the
+            # binding's does not hold (ADR 0050): the Session runs and saves with the saved one.
+            binding = replace(
+                binding, definition=binding.definition.with_agent_config(root.agent_config)
+            )
+        running = residence.worker if during_turn else None
         old_workers = [
             worker
             for worker in (*(child.worker for child in reversed(children)), residence.worker)
-            if worker is not None
+            if worker is not None and worker is not running
         ]
         old_resources = residence.session_resources
         previous_workdir = residence.definition.agent_config.workdir
@@ -1686,7 +1880,7 @@ class LocalSessionManager(SessionControlPlane):
         residence.definition = binding.definition
         residence.workspace = workspace
         residence.session_resources = binding.session_resources
-        residence.worker = None
+        residence.worker = running
         errors: list[BaseException] = []
         for child in children:
             child.workspace = workspace
@@ -1711,6 +1905,9 @@ class LocalSessionManager(SessionControlPlane):
                 errors.append(error)
         # The Runtime restores under the definition the binding built in this process.
         root.agent_config = binding.definition.agent_config
+        if running is not None:
+            _raise_cleanup_errors("Closing the old folder's Session failed after a move", errors)
+            return
         worker = self._build_execution(root, binding, journal)
         try:
             await worker.restore()
@@ -1733,14 +1930,17 @@ class LocalSessionManager(SessionControlPlane):
         return LocalSessionFiles(
             journal.path,
             session_lock=self._storage.lock(session_id),
-            tracks_crashes=self._storage.serves_saved_sessions,
+            resident_history_bytes=self._residency_policy.resident_history_bytes,
         )
 
-    async def _held_record(self, session_id: str) -> LocalSessionRecord:
+    async def _held_record(
+        self, session_id: str, *, interrupt_left_turns: str | None = None
+    ) -> LocalSessionRecord:
         """The record of ``session_id``, reopened first when only its saved files hold it.
 
         The Session reopens from its own saved definition, so the tools it was created with
         come back with it. An unknown or unsaved Session stays unknown.
+        ``interrupt_left_turns``: see ``following``.
         """
         while True:
             if session_id not in self._sessions.records:
@@ -1753,19 +1953,36 @@ class LocalSessionManager(SessionControlPlane):
             if self._storage.serves_saved_sessions and session_id not in self._sessions.records:
                 unloaded_retry = False
                 starting: asyncio.Lock | None = None
+                reserved: asyncio.Lock | None = None
                 async with self._lifecycle_lock:
                     self._ensure_open()
+                    # The manager lock does not cover a reopen, so a saved child, whose root may
+                    # be reopening now, is told apart first.
+                    saved_root = await self._saved_root(session_id)
+                    root_reopening = self._reopening.get(saved_root) if saved_root else None
                     if session_id in self._sessions.unloaded_children:
                         unloaded_retry = True
-                    else:
+                    elif root_reopening is not None:
+                        pass
+                    elif saved_root is None or session_id in self._sessions.records:
                         starting = self._sessions.find_tree_lock(session_id)
                         # A concurrent request may have reopened it while this one waited.
                         if session_id not in self._sessions.records and starting is None:
-                            await self._reopen_tree(session_id, None)
+                            reserved = await self._reserve_reopen(session_id)
+                    else:
+                        # Refused before its lock is taken: its root's reopen may take it.
+                        raise child_reopen_refusal(session_id, saved_root)
+                if root_reopening is not None:
+                    await root_reopening.wait()
+                    continue
                 if unloaded_retry:
                     continue
+                if reserved is not None:
+                    await self._reopen_tree(
+                        session_id, None, reserved, interrupt_left_turns=interrupt_left_turns
+                    )
                 if starting is not None:
-                    # A start of this ID holds the tree: once it succeeds or fails, look again.
+                    # A start or reopen of this ID holds the tree: once it ends, look again.
                     async with starting:
                         pass
                     continue
@@ -1776,16 +1993,36 @@ class LocalSessionManager(SessionControlPlane):
             # Its tree is still reopening: wait, then look again, since a failed reopen drops it.
             await reopening.wait()
 
+    async def _saved_root(self, session_id: str) -> str | None:
+        """The root of ``session_id`` when it is a saved child, read without its lock.
+
+        ``None`` for a root, an unsaved Session, or files that cannot be read: the caller then
+        reopens it as a root, which reports what it finds.
+        """
+        journal = await asyncio.to_thread(saved_journal, self._journal_factory, session_id)
+        if journal is None:
+            return None
+        try:
+            session, _cached = await asyncio.to_thread(
+                read_session_summary, journal.path, session_id
+            )
+        except (OSError, SessionControlPlaneError):
+            return None
+        if session is None or session.parent_session_id is None:
+            return None
+        return str(session.root_session_id)
+
     @asynccontextmanager
     async def _holding(
-        self, session_id: str
+        self, session_id: str, *, interrupt_left_turns: str | None = None
     ) -> AsyncIterator[tuple[LocalSessionRecord, SessionResidency]]:
         """Hold the Session's residency lock, reopening it first if it left memory meanwhile.
 
         Leaving memory takes this lock too, so the record cannot leave while it is held.
+        ``interrupt_left_turns``: see ``following``.
         """
         while True:
-            record = await self._held_record(session_id)
+            record = await self._held_record(session_id, interrupt_left_turns=interrupt_left_turns)
             residence = self._sessions.residency(session_id)
             async with residence.lock:
                 if self._sessions.records.get(session_id) is not record:
@@ -1795,14 +2032,22 @@ class LocalSessionManager(SessionControlPlane):
                 return
 
     @asynccontextmanager
-    async def following(self, session_id: str) -> AsyncIterator[LocalSessionRecord]:
+    async def following(
+        self, session_id: str, *, interrupt_left_turns: str | None = None
+    ) -> AsyncIterator[LocalSessionRecord]:
         """Follow a Session's events: reopen it if only its files hold it, and keep it in memory.
 
         Following holds the Session, so it is refused where a command is: another process holds
-        it, or it is a saved subagent.
+        it, or it is a saved subagent. With ``interrupt_left_turns``, a reopen from its files
+        interrupts, with that reason, the Turns an earlier process left running in the tree,
+        before any of their saved model or tool calls starts, whether that process closed or
+        crashed. A Session already in memory keeps its running Turns.
         """
         self._ensure_open()
-        async with self._holding(session_id) as (record, residence):
+        async with self._holding(session_id, interrupt_left_turns=interrupt_left_turns) as (
+            record,
+            residence,
+        ):
             residence.followers += 1
             residence.unfollowed.clear()
         try:
@@ -1964,17 +2209,31 @@ class LocalSessionManager(SessionControlPlane):
         await finish_local_cleanup(self._close_task)
 
     async def dispose_session(self, session_id: str) -> None:
-        """Close only this logical Session; retain its reads and independent descendants."""
+        """Close only this logical Session; retain its reads and independent descendants.
+
+        A saved root Session that left memory, or leaves it meanwhile, reopens first, so it ends
+        in its saved files too. A saved subagent whose tree left memory is refused, as a command
+        to it is: dispose of its root's tree instead.
+        """
         self._ensure_open()
-        if session_id not in self._sessions.records:
-            chain = self._find_unloaded_chain(session_id)
-            if chain is not None:
-                await self._reopen_unloaded_chain(*chain)
-        self._require_record(session_id)
         task = asyncio.create_task(
-            self._dispose(session_id), name=f"local-session-dispose:{session_id}"
+            self._dispose_held(session_id, tree=False), name=f"local-session-dispose:{session_id}"
         )
         await finish_local_cleanup(task)
+
+    async def _dispose_held(self, session_id: str, *, tree: bool) -> None:
+        """Close this Session, or with ``tree`` its whole Session Tree, holding it in memory.
+
+        Its saved files keep a Session that leaves memory before the close takes its lock, and
+        the next command would reopen it: as a cancel does, reopen it and close it again.
+        """
+        while True:
+            record = await self._held_record(session_id)
+            if tree and record.parent_session_id is not None:
+                raise LocalSessionProcedureError("This procedure requires a root Session")
+            closed = await (self._dispose_tree(session_id) if tree else self._dispose(session_id))
+            if closed or not self._storage.serves_saved_sessions:
+                return
 
     async def wait_until_tree_idle(self, root_session_id: str) -> None:
         """Return once nothing runs in this Session Tree until a client sends a command.
@@ -2032,20 +2291,28 @@ class LocalSessionManager(SessionControlPlane):
                 yield pinned, running
 
     async def dispose_tree(self, root_session_id: str) -> None:
-        """Close every Session of this Session Tree, children first; retain their reads."""
+        """Close every Session of this Session Tree, children first; retain their reads.
+
+        A saved root that left memory, or leaves it meanwhile, reopens first, so its tree ends
+        in its saved files too.
+        """
         self._ensure_open()
-        self._require_root(root_session_id)
         task = asyncio.create_task(
-            self._dispose_tree(root_session_id), name=f"local-tree-dispose:{root_session_id}"
+            self._dispose_held(root_session_id, tree=True),
+            name=f"local-tree-dispose:{root_session_id}",
         )
         await finish_local_cleanup(task)
 
-    async def _dispose_tree(self, root_session_id: str) -> None:
+    async def _dispose_tree(self, root_session_id: str) -> bool:
+        """Close the tree; ``False`` when its root left memory first, or was forgotten closed."""
         tree_lock = self._sessions.find_tree_lock(root_session_id)
-        if root_session_id not in self._sessions.records or tree_lock is None:
-            # Forgotten meanwhile: every Session of the tree had closed already.
-            return
+        root = self._sessions.records.get(root_session_id)
+        if root is None or tree_lock is None:
+            return False
         async with tree_lock:
+            if self._sessions.records.get(root_session_id) is not root:
+                # It left memory while this waited, its lock with it.
+                return False
             # A delete holds every child's file lock already and is about to remove all files.
             if root_session_id not in self._deletes:
                 await self._reopen_all_unloaded_under_tree_lock(root_session_id)
@@ -2054,11 +2321,16 @@ class LocalSessionManager(SessionControlPlane):
                 self._mark_cancelled(root_session_id)
             tree = [record.session_id for record in self._sessions.tree(root_session_id)]
             await self._dispose_all(tree, "Local Session Tree disposal failed")
+        return True
 
     async def _close(self) -> None:
         await self._child_ends.cancel()
         try:
             async with self._lifecycle_lock, AsyncExitStack() as trees:
+                # A reopen may wait on I/O that never ends: it stops and lets its tree go.
+                now = asyncio.get_running_loop().time()
+                for deadline in self._reopen_deadlines.values():
+                    deadline.reschedule(now)
                 # No tree starts once the manager closes; wait for those still starting or closing.
                 # A fork whose Session is starting finishes first and records its receipt. If
                 # this close overtakes the receipt's save, the reservation stays, and a repeat
@@ -2342,13 +2614,14 @@ class LocalSessionManager(SessionControlPlane):
                 errors.append(error)
         _raise_cleanup_errors(failure, errors)
 
-    async def _dispose(self, session_id: str, *, mode: _CloseMode = "end") -> None:
+    async def _dispose(self, session_id: str, *, mode: _CloseMode = "end") -> bool:
+        """Close the Session; ``False`` when it left memory first, which unloaded it as a
+        closing manager does, or was forgotten closed."""
         # A parent's Action may dispose this Session: its lines carry this Session's ids only.
         with session_log_ids(session_id):
             residence = self._sessions.find_residency(session_id)
             if residence is None:
-                # It left memory meanwhile, which unloaded it as a closing manager does.
-                return
+                return False
             idle_task = residence.idle_task
             if idle_task is not None:
                 idle_task.cancel()
@@ -2356,7 +2629,11 @@ class LocalSessionManager(SessionControlPlane):
                 # A cancelled task keeps its traceback, and with it the unloaded worker.
                 residence.idle_task = None
             async with residence.lock:
+                if self._sessions.find_residency(session_id) is not residence:
+                    # It left memory while this waited for the lock.
+                    return False
                 await self._close_residency(residence, mode)
+            return True
 
     async def _close_residency(self, residence: SessionResidency, mode: _CloseMode) -> None:
         """Close what this process holds for the Session; the caller holds ``residence.lock``.
@@ -2379,11 +2656,23 @@ class LocalSessionManager(SessionControlPlane):
             unloaded_files, record.files = record.files, None
             record.event_log = None
         execution, residence.worker = residence.worker, None
+        unrestored, residence.unrestored_binding = residence.unrestored_binding, None
+        for resource in reversed(unrestored.owned_resources if unrestored is not None else ()):
+            try:
+                await resource.close()
+            except BaseException as error:
+                errors.append(error)
         try:
             if execution is not None and not execution.closed:
                 await execution.dispose()
             elif residence.workspace.process_gateway is not None and residence.journal is not None:
-                state = await residence.journal.load()
+                journal = residence.journal
+                # Only its process records matter: the Core checkpoint stays unread.
+                state = (
+                    await load_saved_journal(journal, session_id, without_checkpoint=True)
+                    if isinstance(journal, JsonFileSessionJournal)
+                    else await journal.load()
+                )
                 if state is not None:
                     await BackgroundProcessSupervisor(
                         residence.workspace.process_gateway, limit=state.process_limit
@@ -2576,6 +2865,54 @@ class LocalSessionManager(SessionControlPlane):
             self._log_residency("local_session_execution_loaded", record, reason=reason)
         self._schedule_idle_release(record, residence, worker)
 
+    def _build_agent_binding(
+        self,
+        record: LocalSessionRecord,
+        definition: SessionDefinition,
+        policy: SubagentPolicy | None,
+    ) -> AgentRuntimeBinding | None:
+        if policy is None:
+            return None
+        return AgentRuntimeBinding(
+            control_plane=self,
+            topology=AgentTopology(
+                session_id=UUID(record.session_id),
+                root_session_id=UUID(record.root_session_id),
+                parent_session_id=UUID(record.parent_session_id)
+                if record.parent_session_id
+                else None,
+                agent_path=record.agent_path,
+            ),
+            policy=policy,
+            definition=definition,
+            # The Session's own accepted lineage, which its children's requests extend.
+            # Unknown ancestry passes none on: the parent check keeps its children unknown.
+            lineage=(record.binding_context.lineage or ChildLineage())
+            if self._contextual_binding_factory is not None
+            else ChildLineage(),
+        )
+
+    def _resolve_agents_for_config(
+        self,
+        record: LocalSessionRecord,
+        fallback_definition: SessionDefinition,
+        config: AgentConfig,
+        definition: SessionDefinition | None,
+    ) -> tuple[SubagentPolicy | None, AgentRuntimeBinding | None, SessionDefinition | None]:
+        if record.subagent_policy is not None or record.parent_session_id is not None:
+            return record.subagent_policy, None, definition
+        policy = tree_subagent_policy(config, self._subagent_policy)
+        if policy is None:
+            return None, None, definition
+        resolved_definition = (
+            definition if definition is not None else fallback_definition.with_agent_config(config)
+        )
+        return (
+            policy,
+            self._build_agent_binding(record, resolved_definition, policy),
+            resolved_definition,
+        )
+
     def _build_execution(
         self,
         record: LocalSessionRecord,
@@ -2585,26 +2922,7 @@ class LocalSessionManager(SessionControlPlane):
         conversation: core_protocol.ConversationSeed | None = None,
         seed: ForkCut | None = None,
     ) -> LocalSessionExecution:
-        agents = None
-        if record.subagent_policy is not None:
-            agents = AgentRuntimeBinding(
-                control_plane=self,
-                topology=AgentTopology(
-                    session_id=UUID(record.session_id),
-                    root_session_id=UUID(record.root_session_id),
-                    parent_session_id=UUID(record.parent_session_id)
-                    if record.parent_session_id
-                    else None,
-                    agent_path=record.agent_path,
-                ),
-                policy=record.subagent_policy,
-                definition=binding.definition,
-                # The Session's own accepted lineage, which its children's requests extend.
-                # Unknown ancestry passes none on: the parent check keeps its children unknown.
-                lineage=(record.binding_context.lineage or ChildLineage())
-                if self._contextual_binding_factory is not None
-                else ChildLineage(),
-            )
+        agents = self._build_agent_binding(record, binding.definition, record.subagent_policy)
         return LocalSessionExecution(
             completion_provider_factory=(
                 binding.completion_provider_factory
@@ -2633,6 +2951,9 @@ class LocalSessionManager(SessionControlPlane):
             record=record,
             journal=journal,
             agents=agents,
+            resolve_agents=lambda config, definition: self._resolve_agents_for_config(
+                record, binding.definition, config, definition
+            ),
             intake_limits=self._intake_limits,
             program_policy=self._program_policy,
             wait_policy=self._wait_policy,
@@ -2677,9 +2998,24 @@ class LocalSessionManager(SessionControlPlane):
             journal = residence.journal
             if journal is None:
                 raise LocalSessionClosedError("A disposed local Session cannot reload")
-            binding, worker = await self._restore_worker(
-                record, definition, residence.workspace, journal, reloading=True
-            )
+            if (binding := residence.unrestored_binding) is not None:
+                # Reopened without its Runtime: it restores under the binding of its reopen.
+                worker = self._build_execution(record, binding, journal)
+                try:
+                    await worker.restore(start_actions=True)
+                except BaseException as error:
+                    # The failed worker closed what the binding owned: a retry binds again.
+                    residence.unrestored_binding = None
+                    try:
+                        await worker.close()
+                    except BaseException as cleanup_error:
+                        error.add_note(f"Local execution cleanup also failed: {cleanup_error!r}")
+                    raise
+                residence.unrestored_binding = None
+            else:
+                binding, worker = await self._restore_worker(
+                    record, definition, residence.workspace, journal, reloading=True
+                )
             residence.definition = binding.definition
             residence.worker = worker
             worker.mark_addressable()
@@ -3027,12 +3363,34 @@ class _LocalForkPorts:
         return await self.manager._start_fork(self.source_id, start)
 
     def new_session_id(self) -> str:
-        return _new_session_id()
+        factory = self.manager._fork_session_id_factory
+        if factory is None:
+            return _new_session_id()
+        fork_id = factory(self.source_id)
+        # Checked before the key's receipt keeps it: a start reads an empty ID as "mint one",
+        # a Session with subagents reads its ID as a UUID, and its journal's folder is named
+        # after it, so a fork under any other ID would fail again on each repeat of its key.
+        if not _is_canonical_uuid(fork_id):
+            raise ValueError(
+                f"fork_session_id_factory returned {fork_id!r}, which is not a UUID in canonical "
+                "form (lowercase, with hyphens)"
+            )
+        return fork_id
 
 
 def _new_session_id() -> str:
     """A new Session ID: a UUIDv7, so IDs sort by creation time."""
     return str(uuid7(time.time_ns() // 1_000_000, secrets.randbits(74)))
+
+
+def _is_canonical_uuid(value: object) -> bool:
+    """Whether ``value`` is a string that writes a UUID as ``str(UUID(...))`` writes it."""
+    if not isinstance(value, str):
+        return False
+    try:
+        return str(UUID(value)) == value
+    except ValueError:
+        return False
 
 
 def _unavailable_session_error(session_id: str) -> SessionControlPlaneError:
@@ -3042,6 +3400,34 @@ def _unavailable_session_error(session_id: str) -> SessionControlPlaneError:
         "The local Session is closed or failed",
         session_loss=SessionLoss(session_id=UUID(session_id), reason="execution_not_running"),
     )
+
+
+def _moved_note(previous: str | None, workdir: str | None) -> str:
+    """The note the CLI gives the model after its Session moved to ``workdir``."""
+    return (
+        f"The working directory changed from {previous} to {workdir}. Paths earlier "
+        "in this conversation refer to the previous directory."
+    )
+
+
+def _holds_folder_resources(
+    residence: SessionResidency, worker: LocalSessionExecution, binding: LocalSessionBinding
+) -> bool:
+    """Whether the old or the new binding of a root holds resources of its own, which a move
+    during a Turn cannot hand over between two steps."""
+    return bool(
+        residence.session_resources
+        or worker.holds_own_resources
+        or binding.session_resources
+        or binding.owned_resources
+        or binding.sandbox is not None
+    )
+
+
+def _moved_tools(workspace: LocalSessionWorkspace) -> MovedTools:
+    """The built-in tools and file system a root that moves during a Turn takes from its new
+    ``workspace``; its process tools stay with the process handler it runs."""
+    return (workspace.runtime_builtin_tools, workspace.filesystem)
 
 
 def _root_workspace(binding: LocalSessionBinding) -> LocalSessionWorkspace:
@@ -3188,14 +3574,22 @@ async def _same_folder(first: str, second: str) -> bool:
     return first_real == second_real
 
 
-def _history_moves(record: LocalSessionRecord) -> list[_Move]:
-    """The moves ``record``'s saved history holds, oldest first."""
-    history = record.state.history if record.state is not None else None
+async def _history_moves(record: LocalSessionRecord) -> list[_Move]:
+    """The moves ``record``'s saved history holds, oldest first; the entries a reopen left on
+    disk are scanned in a worker thread."""
+    return await record.read_history(_moves_in)
+
+
+def _moves_in(state: SessionState, cold: ColdHistory | None) -> list[_Move]:
+    history = state.history
+    # A relocation checkpoint names its kind in its saved JSON: only those are read back.
+    cold_items = cold.matching(b'"checkpointKind":"relocation"') if cold is not None else []
+    resident = history.items if history is not None else []
     moves: list[_Move] = []
     entries = sorted(
         (
             entry
-            for entry in (history.items if history is not None else [])
+            for entry in (*cold_items, *resident)
             if isinstance(entry, CheckpointHistoryEntry) and entry.checkpoint_kind == "relocation"
         ),
         key=lambda entry: entry.index,

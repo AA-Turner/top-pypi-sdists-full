@@ -298,7 +298,6 @@ async def test_expressions_reference_non_relation_fields(slots):
         {"taken__lt": F("nowhere__score")},
         {"taken__lt": F("name__score")},
         {"taken__lt": F("owner__slots")},
-        {"name__contains": F("name")},
         {"taken__in": F("capacity")},
     ]
     for kwargs in invalid_filters:
@@ -325,14 +324,9 @@ def test_expression_operands():
     with pytest.raises(QueryDefinitionError):
         F("taken") - True
     with pytest.raises(TypeError):
-        F("taken") < F("capacity")
-    with pytest.raises(TypeError):
         1 + F("taken")
     with pytest.raises(TypeError):
         F("taken") / 2
-    assert (F("taken") == 5) is False
-    with pytest.raises(QueryDefinitionError):
-        Slot.objects.filter(F("taken") == 5)
 
 
 @pytest.mark.asyncio

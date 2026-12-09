@@ -18,6 +18,7 @@ from .routes import (
     run_ref_of,
     unplaced_experiment,
     unplaced_experiment_path,
+    get_unplaced_pin_scope,
 )
 
 __all__ = [
@@ -38,4 +39,5 @@ __all__ = [
     "run_ref_of",
     "unplaced_experiment",
     "unplaced_experiment_path",
+    "get_unplaced_pin_scope",
 ]

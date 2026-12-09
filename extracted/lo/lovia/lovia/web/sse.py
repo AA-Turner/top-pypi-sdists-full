@@ -130,13 +130,20 @@ class ApprovalRequiredData(TypedDict):
     expires_at: float | None
 
 
-class ApprovalResolvedData(TypedDict):
+class _ApprovalResolvedRequired(TypedDict):
     id: str
     approved: bool
-    # Who decided: the user (from any tab), a stop, or the chat's permission
-    # mode, switched while the request waited. (Nobody in time: the run
-    # suspends instead, see ``suspended``.)
+    # Who decided: the user (from any tab), a stop or send now, or the chat's
+    # permission mode, switched while the request waited. (Nobody in time:
+    # the run suspends instead, see ``suspended``.)
     cause: Literal["user", "cancel", "policy"]
+
+
+class ApprovalResolvedData(_ApprovalResolvedRequired, total=False):
+    # Present (true) when send now settled it: the call did not run because
+    # a new message came first — not a stop. (``user_injected`` says when
+    # the run reads that message.)
+    superseded: Literal[True]
 
 
 class SuspendedData(TypedDict):
@@ -277,6 +284,8 @@ class ApprovalResolved:
     # The decision's reason: kept with the outcome (a person's, for a
     # denial's badge), not sent.
     reason: str = ""
+    # Send now denied it (cause ``cancel``): a new message came first.
+    superseded: bool = False
 
 
 @dataclass(frozen=True)
@@ -392,10 +401,16 @@ class RunStatusData(TypedDict):
     status: LiveStatus
 
 
-class SessionCreatedData(TypedDict):
+class _SessionCreatedRequired(TypedDict):
     session_id: str
     agent: str | None
     title: str | None
+
+
+class SessionCreatedData(_SessionCreatedRequired, total=False):
+    # Set when the chat was started in a directory that may be new to the
+    # folder list (``start_session(workspace=)``): the page reloads the list.
+    workspace_root: str
 
 
 class SessionRetitledData(TypedDict):
@@ -600,10 +615,10 @@ def event_to_sse(ev: events.Event | LegFrame) -> dict[str, str] | None:
     if isinstance(ev, ApprovalAsked):
         return frame("approval_required", approval_data(ev))
     if isinstance(ev, ApprovalResolved):
-        return frame(
-            "approval_resolved",
-            ApprovalResolvedData(id=ev.call_id, approved=ev.approved, cause=ev.cause),
-        )
+        data = ApprovalResolvedData(id=ev.call_id, approved=ev.approved, cause=ev.cause)
+        if ev.superseded:
+            data["superseded"] = True
+        return frame("approval_resolved", data)
     if isinstance(ev, Suspended):
         return frame("suspended", SuspendedData(id=ev.call_id))
     if isinstance(ev, LegTiming):

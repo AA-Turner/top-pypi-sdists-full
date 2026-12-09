@@ -10,10 +10,35 @@ from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
 from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
+from .._pagination import (
+    AsyncPaginator,
+    Paginator,
+    apaginate,
+    paginate,
+)
 
 if TYPE_CHECKING:
     from .._async_client import AsyncAnyAPI
     from .._client import AnyAPI
+
+
+class EtsyCategoryListingsInput(TypedDict, total=False):
+    """Input for Etsy Category Listings."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    category: Required[str]
+    """Etsy category path, as in https://www.etsy.com/c/<category>, e.g. jewelry/necklaces."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    page: NotRequired[int]
+    """Page of the category, from 1 (Etsy serves at most 250). Range: 1 to 250."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    requireFields: NotRequired[list[Literal["shopName"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `shopName`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
 
 class EtsyProductInput(TypedDict, total=False):
@@ -99,6 +124,65 @@ class EtsyShopListingsInput(TypedDict, total=False):
     """Etsy shop name, as in the shop URL (https://www.etsy.com/shop/<name>), e.g. StudioStelleHD. The Etsy Search and Etsy Product SKUs return it as shopName."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
+class EtsyShopReviewsInput(TypedDict, total=False):
+    """Input for Etsy Shop Reviews."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Pagination cursor: pass the previous response's nextCursor; omit for the first page."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    shopName: Required[str]
+    """Etsy shop name, as in the shop URL (https://www.etsy.com/shop/<name>), e.g. StudioStelleHD. Etsy Search and Etsy Product return it as shopName."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
+class EtsyCategoryListingsData(BaseModel):
+    items: list[EtsyCategoryListingsItem] = Field(
+        description="Listings on the category page, in Etsy's order. Populated whenever the provider has data for the entity."
+    )
+
+
+class EtsyCategoryListingsItem(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    currency: str | None = Field(
+        default=None, description="ISO currency code of the price."
+    )
+    image: str | None = Field(default=None, description="Main listing image.")
+    is_ad: bool | None = Field(
+        default=None, alias="isAd", description="True for a paid placement."
+    )
+    listing_id: str = Field(
+        alias="listingId",
+        description="Etsy listing id. Populated whenever the provider has data for the entity.",
+    )
+    original_price: float | None = Field(
+        default=None,
+        alias="originalPrice",
+        description="Price before a sale, when the listing is reduced.",
+    )
+    price: float | None = Field(default=None, description="Current price.")
+    shop_id: str | None = Field(
+        default=None, alias="shopId", description="Etsy id of the shop selling it."
+    )
+    shop_name: str | None = Field(
+        default=None,
+        alias="shopName",
+        description="The shop's name, or null when the serving source does not report it.",
+    )
+    title: str = Field(
+        description="Listing title. Populated whenever the provider has data for the entity."
+    )
+    url: str = Field(
+        description="Listing URL. Populated whenever the provider has data for the entity."
+    )
 
 
 class EtsyProductData(BaseModel):
@@ -378,11 +462,78 @@ class EtsyShopListingsItem(BaseModel):
     )
 
 
+class EtsyShopReviewsData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    items: list[EtsyShopReviewsItem] = Field(
+        description="Reviews of the shop, newest first. Populated whenever the provider has data for the entity."
+    )
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Opaque cursor for the next page of reviews, or null when this is the last page. Pass it back as cursor to continue.",
+    )
+
+
+class EtsyShopReviewsItem(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    created_utc: int | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Etsy shows only the day a review was left, so this is midnight UTC of that day.",
+    )
+    listing_id: str | None = Field(
+        default=None,
+        alias="listingId",
+        description="The Etsy listing the review is about.",
+    )
+    listing_title: str | None = Field(
+        default=None, alias="listingTitle", description="The title of that listing."
+    )
+    listing_url: str | None = Field(
+        default=None, alias="listingUrl", description="The listing's URL."
+    )
+    rating: float = Field(
+        description="Stars given, 1 to 5. Populated whenever the provider has data for the entity."
+    )
+    review_id: str = Field(
+        alias="reviewId",
+        description="Etsy's id of the review. Populated whenever the provider has data for the entity.",
+    )
+    reviewer: str | None = Field(
+        default=None, description="The reviewer's display name."
+    )
+    text: str | None = Field(
+        default=None, description="The review text (empty for a star-only review)."
+    )
+
+
 class EtsyNamespace:
     """Typed methods for this platform. Attached lazily to the client."""
 
     def __init__(self, client: "AnyAPI") -> None:
         self._client = client
+
+    def category_listings(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EtsyCategoryListingsInput],
+    ) -> RunResult[EtsyCategoryListingsData]:
+        """Etsy Category Listings
+
+        List the listings on one page of an Etsy category (for example
+        jewelry/necklaces): each listing's id, title, link, price and sale price,
+        currency, image, the shop selling it, and whether it is an ad.
+
+        Example:
+            res = client.etsy.category_listings(category="jewelry/necklaces")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "etsy.category_listings", dict(input), options
+        )
+        return parse_run_result(raw, EtsyCategoryListingsData)
 
     def product(
         self,
@@ -459,12 +610,74 @@ class EtsyNamespace:
         )
         return parse_run_result(raw, EtsyShopListingsData)
 
+    def shop_reviews(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EtsyShopReviewsInput],
+    ) -> RunResult[EtsyShopReviewsData]:
+        """Etsy Shop Reviews
+
+        Read the reviews buyers left on one Etsy shop, by shop name, newest first:
+        each review's stars, text, reviewer, date and the listing it is about.
+
+        Example:
+            res = client.etsy.shop_reviews(shopName="StudioStelleHD")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "etsy.shop_reviews", dict(input), options
+        )
+        return parse_run_result(raw, EtsyShopReviewsData)
+
+    def iter_shop_reviews(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EtsyShopReviewsInput],
+    ) -> Paginator[EtsyShopReviewsItem, EtsyShopReviewsData]:
+        """Iterate Etsy Shop Reviews results, following pagination cursors.
+
+        Yields validated `EtsyShopReviewsItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "etsy.shop_reviews",
+            dict(input),
+            "items",
+            item_model=EtsyShopReviewsItem,
+            data_model=EtsyShopReviewsData,
+            bare=False,
+            options=options,
+        )
+
 
 class AsyncEtsyNamespace:
     """Typed methods for this platform. Attached lazily to the client."""
 
     def __init__(self, client: "AsyncAnyAPI") -> None:
         self._client = client
+
+    async def category_listings(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EtsyCategoryListingsInput],
+    ) -> RunResult[EtsyCategoryListingsData]:
+        """Etsy Category Listings
+
+        List the listings on one page of an Etsy category (for example
+        jewelry/necklaces): each listing's id, title, link, price and sale price,
+        currency, image, the shop selling it, and whether it is an ad.
+
+        Example:
+            res = client.etsy.category_listings(category="jewelry/necklaces")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "etsy.category_listings", dict(input), options
+        )
+        return parse_run_result(raw, EtsyCategoryListingsData)
 
     async def product(
         self,
@@ -540,3 +753,45 @@ class AsyncEtsyNamespace:
             "etsy.shop_listings", dict(input), options
         )
         return parse_run_result(raw, EtsyShopListingsData)
+
+    async def shop_reviews(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EtsyShopReviewsInput],
+    ) -> RunResult[EtsyShopReviewsData]:
+        """Etsy Shop Reviews
+
+        Read the reviews buyers left on one Etsy shop, by shop name, newest first:
+        each review's stars, text, reviewer, date and the listing it is about.
+
+        Example:
+            res = client.etsy.shop_reviews(shopName="StudioStelleHD")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "etsy.shop_reviews", dict(input), options
+        )
+        return parse_run_result(raw, EtsyShopReviewsData)
+
+    def iter_shop_reviews(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EtsyShopReviewsInput],
+    ) -> AsyncPaginator[EtsyShopReviewsItem, EtsyShopReviewsData]:
+        """Iterate Etsy Shop Reviews results, following pagination cursors.
+
+        Yields validated `EtsyShopReviewsItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "etsy.shop_reviews",
+            dict(input),
+            "items",
+            item_model=EtsyShopReviewsItem,
+            data_model=EtsyShopReviewsData,
+            bare=False,
+            options=options,
+        )

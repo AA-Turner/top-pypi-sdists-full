@@ -9,6 +9,10 @@ Reglas que no se rompen:
 - El estado guardado puede estar viejo: `estado_efectivo` corta en el instante exacto de
   `corta_el` / `gracia_hasta`, aunque el barrido de billing todavía no haya corrido.
 - `solo_avisar` muestra la franja y no frena nada (primer ciclo en prod).
+- `por_vencer` es el aviso PREVIO al vencimiento (`estado=aviso`, `vencio_el` futuro, `corta_el` = vencimiento + plazo):
+  nunca restringe ni bloquea antes de `corta_el`.
+- Prórrogas («gracias»): cada empresa tiene `gracias_maximas` (2) de 24 h; `gracias_usadas_efectivas` cuenta también
+  las empresas de antes, que sólo guardaban `motivo=gracia_vencida` (= 1 usada).
 - Recibir mensajes de los clientes finales NO es una acción de este catálogo: nunca se corta.
 """
 from __future__ import annotations
@@ -18,6 +22,10 @@ from enum import StrEnum
 from typing import Optional
 
 from pydantic import BaseModel, Field
+
+
+#: Prórrogas de 24 h que puede pedir una empresa por cada corte.
+MAXIMO_DE_GRACIAS = 2
 
 
 class EstadoDeCorte(StrEnum):
@@ -72,6 +80,16 @@ class CorteDeServicio(BaseModel):
     solo_avisar: bool = False
     motivo: Optional[MotivoDeCorte] = None
     calculado_en: Optional[datetime] = None
+    gracias_usadas: int = Field(default=0, ge=0, description="Prórrogas de 24 h ya usadas en este corte.")
+    gracias_maximas: int = Field(default=MAXIMO_DE_GRACIAS, ge=0, description="Prórrogas de 24 h que se pueden usar.")
+    por_vencer: bool = Field(default=False, description="Aviso previo: todavía no venció; `vencio_el` es el vencimiento futuro. Sólo con `estado=aviso`: con otro estado billing no debe mandarlo y `estado_efectivo` no lo trata distinto.")
+
+    @property
+    def gracias_usadas_efectivas(self) -> int:
+        """Las prórrogas usadas, la única vez que se cuentan: lo guardado o, en un corte de antes sin contador, 1 si
+        su motivo es `gracia_vencida` o si alguna vez tuvo `gracia_hasta` (la prueba gratis sigue en `prueba`)."""
+        de_antes = 1 if self.motivo == MotivoDeCorte.GRACIA_VENCIDA or self.gracia_hasta is not None else 0
+        return max(self.gracias_usadas, de_antes)
 
     def estado_efectivo(self, ahora: datetime) -> EstadoDeCorte:
         ahora = _utc(ahora)
@@ -79,7 +97,7 @@ class CorteDeServicio(BaseModel):
             return EstadoDeCorte.BLOQUEADA
         if self.estado == EstadoDeCorte.GRACIA and self.gracia_hasta and ahora >= _utc(self.gracia_hasta):
             return EstadoDeCorte.BLOQUEADA
-        if self.estado == EstadoDeCorte.AVISO and self.restringe_el and ahora >= _utc(self.restringe_el):
+        if self.estado == EstadoDeCorte.AVISO and not self.por_vencer and self.restringe_el and ahora >= _utc(self.restringe_el):
             return EstadoDeCorte.RESTRINGIDA
         return self.estado
 

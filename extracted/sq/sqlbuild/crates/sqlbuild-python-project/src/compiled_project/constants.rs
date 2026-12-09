@@ -1,6 +1,6 @@
 //! Public constants of compiled project.
 
-use sqlbuild_analysis::graph::constants::JOBPATH_KIND;
+use sqlbuild_analysis::graph::constants::{JOB_GROUP_KIND, JOBPATH_KIND};
 
 pub const SKIP_ACTION: &str = "skip";
 
@@ -18,8 +18,8 @@ pub const UNCHANGED_REASON: &str = "unchanged since its last build";
 /// The shortest gap between two progress reports for one running node.
 pub const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Selector kinds that can name a job: `job:<name>`, `jobpath:<folder>` and a bare name.
-pub const JOB_SELECTOR_KINDS: [&str; 3] = ["job", "name", JOBPATH_KIND];
+/// Selector kinds that can name a job: `job:<name>`, `job_group:<name>`, `jobpath:<folder>` and a bare name.
+pub const JOB_SELECTOR_KINDS: [&str; 4] = ["job", JOB_GROUP_KIND, "name", JOBPATH_KIND];
 
 /// Separates the parts of an intersection selector.
 pub const SELECTOR_INTERSECTION: char = ',';
@@ -55,5 +55,7 @@ pub const NAMED_WAREHOUSE_NAME_KEY: &str = "name";
 pub const NAMED_WAREHOUSE_WAREHOUSE_KEY: &str = "warehouse";
 /// A named-warehouse entry's reason its name is not applied, such as `duckdb has no warehouse`.
 pub const NAMED_WAREHOUSE_NOT_APPLIED_KEY: &str = "not_applied";
+/// Plan metadata mapping what decided whether SQL unit tests run (`--no-tests`, `job <name>` or `target <name>`) to its value.
+pub const RUN_TESTS_SOURCES_KEY: &str = "run_tests_sources";
 /// Plan metadata mapping each named job whose own nodes run at most so many at once to that limit.
 pub const JOB_CONCURRENCY_KEY: &str = "job_concurrency";

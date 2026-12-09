@@ -29,6 +29,10 @@ jobs:
     permissions:
       id-token: write
       contents: read
+    outputs:
+      types_tag: ${{ steps.types.outputs.tag }}
+      wasm_tag: ${{ steps.wasm.outputs.tag }}
+      react_tag: ${{ steps.react.outputs.tag }}
     env:
       TAG: ${{ inputs.tag }}
       # "true" for a real publish; anything else makes publish.sh use --dry-run.
@@ -67,13 +71,38 @@ jobs:
       # on lib/wasm, so it is published last (pnpm rewrites workspace:* at pack
       # time).
       - name: Publish @discord/markdown-types
+        id: types
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: .github/workflows/publish.sh lib/types
 
       - name: Publish @discord/markdown-wasm
+        id: wasm
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: .github/workflows/publish.sh lib/wasm
 
       - name: Publish @discord/markdown-react
+        id: react
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: .github/workflows/publish.sh lib/react
+
+  # Tags each package this run actually published as <name>@<version> on the commit it was
+  # built from. Packages publish.sh skipped set no output and get no tag. This runs as its
+  # own job so the write token never reaches the jobs that install and build dependencies.
+  # `!cancelled()` still tags the packages that did publish when another one failed.
+  tag:
+    needs: publish
+    if: ${{ !cancelled() && inputs.publish }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Tag published versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAGS: ${{ needs.publish.outputs.types_tag }} ${{ needs.publish.outputs.wasm_tag }} ${{ needs.publish.outputs.react_tag }}
+        # $TAGS is deliberately unquoted so it splits into one argument per tag.
+        run: .github/workflows/tag-release.sh $TAGS

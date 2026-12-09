@@ -339,7 +339,7 @@ class RunCommandsMixin:
         try:
             self._client.answer_run_command(self.id, command["id"], command["session_id"], state=state,
                                             reason=reason, result=result)  # fmt: skip
-        except Exception as exc:  # noqa: BLE001 -- an unanswered command reads `lost` once this writer ends
+        except Exception as exc:  # noqa: BLE001 -- refused (a queued one lands later): a read marked it `lost`
             logger.debug("probe: run %s: answering command %s failed: %s", self.id, command["id"], exc)
 
     def sync_commands(self) -> int:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal, NotRequired, TypedDict, Union, cast
@@ -631,6 +632,22 @@ class Renderer(ABC):
             ParsedResponse with structured message and stop_found flag.
         """
         ...
+
+    def parse_response_tokens(
+        self,
+        token_ids: Sequence[int],
+        *,
+        tools: list[ToolSpec] | None = None,
+    ) -> ParsedResponse:
+        """Parse sampled response token IDs into a structured Message.
+
+        Default implementation decodes ``token_ids`` and delegates to
+        :meth:`parse_response`. Renderers whose format separates structural
+        control tokens from plain-text spellings by token ID (such as Qwen4)
+        override this method to enforce boundaries directly on token IDs.
+        """
+        text = self.tokenizer.decode(list(token_ids))
+        return self.parse_response(text, tools=tools)
 
     @abstractmethod
     def build_training_example(

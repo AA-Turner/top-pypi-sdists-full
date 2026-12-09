@@ -187,10 +187,9 @@ dp_wfm_source_bandwidth (const wfm_source_t *src)
 unsigned
 dp_wfm_source_oversample (const wfm_source_t *src, double fs, const char **why)
 {
-  const double ratio = fs / dp_wfm_source_bandwidth (src);
-  const double m     = floor (ratio + 0.5);
-  const char  *no    = NULL;
-  if (!(fs > 0.0) || fabs (ratio - m) > 1e-9 * m || m < 1.0)
+  const double m  = dp_wfm_whole_multiple (fs, dp_wfm_source_bandwidth (src));
+  const char  *no = NULL;
+  if (m == 0.0)
     no = "fs must be an integer multiple of bandwidth: the oversampling "
          "is done by a larger transform, not a resampler";
   else if (m > (double)WLAN_OVERSAMPLE_MAX)
@@ -208,6 +207,10 @@ dp_wfm_source_window (const wfm_source_t *src, double fs)
   /* Only an ofdm source (type frames) has a window to resolve: any other
      type renders with none, whatever its fs and bandwidth are. */
   if (src->type != WFM_SYNTH_FRAMES)
+    return 0;
+  /* An lte or nr source (standard not auto) has no window unless one is
+     given: no 3GPP clause sets one (docs/design/cellular.md, section 9). */
+  if (src->standard)
     return 0;
   /* The standard's count at the source's oversampling, by wlan's own rule
      (the inline both share);

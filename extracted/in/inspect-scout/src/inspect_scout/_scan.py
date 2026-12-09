@@ -40,6 +40,7 @@ from inspect_ai.model._model import (
     resolve_models,
 )
 from inspect_ai.model._model_config import (
+    ModelConfig,
     model_config_to_model,
     model_roles_config_to_model_roles,
 )
@@ -88,6 +89,7 @@ from ._recorder.factory import (
     scan_recorder_type_for_location,
 )
 from ._recorder.recorder import ScanRecorder, Status
+from ._scan_credentials import ScanModels, fill_scan_credentials
 from ._scancontext import ScanContext, create_scan, resume_scan
 from ._scanjob import (
     ScanDeprecatedArgs,
@@ -305,7 +307,10 @@ async def scan_async(
     elif isinstance(scanners, ScanJobConfig):
         scanjob = ScanJob.from_config(scanners)
     else:
-        scanjob = ScanJob(scanners=scanners, worklist=await _resolve_worklist(worklist))
+        scanjob = ScanJob(scanners=scanners)
+
+    if worklist is not None:
+        scanjob._worklist = await _resolve_worklist(worklist)
 
     # Apply project defaults and merging (handles transcripts, results, model,
     # worklist union, scanners union, validation union, tags union, metadata union,
@@ -391,6 +396,9 @@ def scan_resume(
     log_level: str | None = None,
     fail_on_error: bool = False,
     predicate_overrides: Mapping[str, PredicateFn] | None = None,
+    extra_headers: dict[str, str] | None = None,
+    model_args: dict[str, Any] | str | None = None,
+    model_roles: ModelRoles | Mapping[str, ModelConfig] | None = None,
 ) -> Status:
     """Resume a previous scan.
 
@@ -402,6 +410,17 @@ def scan_resume(
        fail_on_error: Re-raise exceptions instead of capturing them in results.
        predicate_overrides: Trusted custom validation predicates keyed by scanner
             name. Required when the portable scan spec cannot recreate a predicate.
+       extra_headers: Values for request headers the scan has recorded as
+            redacted (it does not record the values of credentials). Other
+            headers are not added or changed.
+       model_args: Values for model args the scan has redacted (a dictionary,
+            or a path to a JSON or YAML config file). Other args are not added
+            or changed.
+       model_roles: For each role name, a `Model` or `ModelConfig` whose
+            headers and args give the values the scan has redacted in that
+            role. No model is created from it, a model name gives no values,
+            and nothing else about the role is changed. Not supported for a
+            role with more than one model.
 
     Returns:
        ScanStatus: Status of scan (spec, completion, summary, errors, etc.)
@@ -413,6 +432,9 @@ def scan_resume(
             log_level=log_level,
             fail_on_error=fail_on_error,
             predicate_overrides=predicate_overrides,
+            extra_headers=extra_headers,
+            model_args=model_args,
+            model_roles=model_roles,
         )
     )
 
@@ -422,6 +444,9 @@ async def scan_resume_async(
     log_level: str | None = None,
     fail_on_error: bool = False,
     predicate_overrides: Mapping[str, PredicateFn] | None = None,
+    extra_headers: dict[str, str] | None = None,
+    model_args: dict[str, Any] | str | None = None,
+    model_roles: ModelRoles | Mapping[str, ModelConfig] | None = None,
 ) -> Status:
     """Resume a previous scan.
 
@@ -432,6 +457,17 @@ async def scan_resume_async(
        fail_on_error: Re-raise exceptions instead of capturing them in results.
        predicate_overrides: Trusted custom validation predicates keyed by scanner
             name. Required when the portable scan spec cannot recreate a predicate.
+       extra_headers: Values for request headers the scan has recorded as
+            redacted (it does not record the values of credentials). Other
+            headers are not added or changed.
+       model_args: Values for model args the scan has redacted (a dictionary,
+            or a path to a JSON or YAML config file). Other args are not added
+            or changed.
+       model_roles: For each role name, a `Model` or `ModelConfig` whose
+            headers and args give the values the scan has redacted in that
+            role. No model is created from it, a model name gives no values,
+            and nothing else about the role is changed. Not supported for a
+            role with more than one model.
 
     Returns:
        ScanStatus: Status of scan (spec, completion, summary, errors, etc.)
@@ -447,17 +483,26 @@ async def scan_resume_async(
             "Cannot resume scans with transcripts shuffled without a seed."
         )
 
-    # create model
-    if scan.spec.model is not None:
-        model = model_config_to_model(scan.spec.model)
-    else:
-        model = None
+    models = fill_scan_credentials(
+        ScanModels(
+            model=scan.spec.model,
+            generate_config=scan.spec.generate_config,
+            model_roles=scan.spec.model_roles,
+        ),
+        extra_headers=extra_headers,
+        model_args=model_args,
+        model_roles=model_roles,
+    )
 
     # create/initialize models then call init runtime context
+    # Use the saved scan-level config; older specs only have the model config.
+    generate_config = models.generate_config
+    if generate_config is None and models.model is not None:
+        generate_config = models.model.config
     init_scan_model_context(
-        model=model,
-        model_config=scan.spec.model.config if scan.spec.model else None,
-        model_roles=model_roles_config_to_model_roles(scan.spec.model_roles),
+        model=model_config_to_model(models.model) if models.model else None,
+        model_config=generate_config,
+        model_roles=model_roles_config_to_model_roles(models.model_roles),
     )
 
     # create recorder and scan
@@ -1513,9 +1558,11 @@ async def _resolve_worklist(
         with open(worklist, "r") as f:
             contents = f.read().strip()
 
-        if contents.startswith("["):
+        # try JSON first so JSON files keep JSON semantics, then fall back to
+        # YAML (e.g. a flow sequence with single-quoted strings starts with "[")
+        try:
             data = json.loads(contents)
-        else:
+        except json.JSONDecodeError:
             data = yaml.safe_load(contents)
 
         if not isinstance(data, list):

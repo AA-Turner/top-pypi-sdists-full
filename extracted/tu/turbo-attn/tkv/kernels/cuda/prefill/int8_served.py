@@ -159,6 +159,9 @@ def _rebased(cu_q: torch.Tensor, s0: int, s1: int, r0: int) -> torch.Tensor:
     view = cu_q[s0 : s1 + 1]
     if not r0:
         return view
+    if torch.is_inference(cu_q):
+        # These offsets have no mutation counter to validate a cached view.
+        return view - r0
     key = id(cu_q)
     entry = _REBASED.get(key)
     if entry is None or entry[0]() is not cu_q or entry[1] != cu_q._version:
@@ -294,12 +297,21 @@ def served_int8_launch(
     q, kv_cache, block_table, cu_q, cu_k, *, k_bound, num_splits, q_lens=None, kv_lens=None,
     min_q=None, decode_rows=None,
     vq_mode_k=False, vq_mode_v=False, k_bit_width, v_bit_width, head_dim, out=None,
-    lse_out=None, fresh_cached_len=None, fresh_off=None, **kw,
+    lse_out=None, fresh_cached_len=None, fresh_off=None, block_sparse=None, **kw,
 ):  # fmt: skip
     """The int8 prefill for one served call: one launch, or a mixed step's
     runs (:func:`mixed_runs`) into the one ``out``. ``q_lens`` is the step's
     host-known query length per sequence (None: unknown, one launch),
     ``min_q`` their minimum."""
+    if block_sparse is not None:
+        # One launch over the whole step: the walk's cost is the selections', so neither the
+        # mixed-step runs nor the decode routing (both priced on dense walks) apply.
+        return ti8.turbo_attn_int8_paged_varlen(
+            q, kv_cache, block_table, cu_q, cu_k, k_bit_width=k_bit_width,
+            v_bit_width=v_bit_width, vq_mode_k=vq_mode_k, vq_mode_v=vq_mode_v,
+            num_splits=num_splits, max_seqlen_k_bound=k_bound, out=out, lse_out=lse_out,
+            block_sparse=block_sparse, **kw,
+        )  # fmt: skip
     requant = ti8.requant_side(k_bit_width, vq_mode_k) or ti8.requant_side(v_bit_width, vq_mode_v)
     common = dict(
         k_bound=k_bound, num_splits=num_splits, requant=requant, head_dim=head_dim,

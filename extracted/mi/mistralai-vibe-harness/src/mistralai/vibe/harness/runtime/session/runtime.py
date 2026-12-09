@@ -22,7 +22,7 @@ from datetime import timedelta
 from itertools import groupby
 from operator import itemgetter
 from typing import TYPE_CHECKING, Literal, NamedTuple
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 
 from pydantic import JsonValue
 
@@ -84,6 +84,7 @@ from ..capabilities.models import (
     FailedMcpSourceSnapshot,
     FailedMistralConnectorSourceSnapshot,
     HookExecutionRoute,
+    HookNotice,
     McpSourceSnapshot,
     McpStdioSourceConfiguration,
     MistralConnectorSourceSnapshot,
@@ -135,6 +136,7 @@ from ..genai import (
     ToolOperationFailed,
     ToolOperationFinished,
 )
+from ..http import shown_origin
 from ..logging import error_stack, get_logger, session_log_ids
 from ..observability import (
     COMMAND_REJECTION_CLASSIFICATION,
@@ -164,6 +166,7 @@ from .actions.executor import (
     ActionExecutor,
     ActionResultLiveOutputPublisher,
     CompletionRouteExecutor,
+    HookNoticeLiveOutputPublisher,
     RestartableActionLiveOutputPublisher,
     RetryReportingActionLiveOutputPublisher,
 )
@@ -201,6 +204,7 @@ from .commands import (
 )
 from .compaction_log import CompactionStartLogExecutor
 from .conditions import SessionConditionWaiter
+from .configuration import moves_provider
 from .continuation import SessionContinuation
 from .definition import SessionDefinition
 from .determinism import DeterminismSource
@@ -302,6 +306,7 @@ _MESSAGE_TOO_LARGE_CODE = "message_too_large"
 class _RuntimeLiveOutput(
     RestartableActionLiveOutputPublisher,
     ActionResultLiveOutputPublisher,
+    HookNoticeLiveOutputPublisher,
     RetryReportingActionLiveOutputPublisher,
 ):
     def __init__(self, runtime: "SessionRuntime") -> None:
@@ -327,6 +332,9 @@ class _RuntimeLiveOutput(
         if not isinstance(opened, OpenToolResultEntry):
             return None
         return _RuntimeToolPartialResults(self._runtime, action_id)
+
+    async def publish_hook_notice(self, action_id: str, notice: HookNotice) -> None:
+        await self._runtime._publish_hook_notice(action_id, notice)
 
     def restart_completion(self, action_id: str) -> None:
         failed = self._completion_events.pop(action_id, None)
@@ -459,6 +467,16 @@ class _WorkLock(asyncio.Lock):
         self._released()
 
 
+class RefreshTurnActiveError(ValueError):
+    """A refresh that moves the Session to another model provider found Turn `turn_id`
+    running; nothing applied, and the same refresh can be repeated once that Turn has ended.
+    A `ValueError`, as a refresh's other refusals."""
+
+    def __init__(self, turn_id: str, message: str) -> None:
+        super().__init__(message)
+        self.turn_id = turn_id
+
+
 class SessionRuntime(SessionCommandHandler):
     """Run one recoverable Session across local or Workflow hosts.
 
@@ -495,6 +513,7 @@ class SessionRuntime(SessionCommandHandler):
         # Exceptions the Host raises to cancel a Turn's driver; asyncio's own are not `Exception`.
         self._is_cancellation = is_cancellation or _never_a_cancellation
         self._condition_waiter = condition_waiter
+        self._determinism = determinism
         self._intake_limits = intake_limits
         self._program_policy = program_policy
         self._wait_policy = wait_policy
@@ -552,20 +571,11 @@ class SessionRuntime(SessionCommandHandler):
         executor = BashMaximumActionExecutor(
             executor, config=lambda: transaction.committed_state.config
         )
-        if agents is not None:
-            executor = AgentActionExecutor(
-                executor,
-                ChildSessionController(
-                    agents,
-                    transaction=transaction,
-                    input_lock=self._input_lock,
-                    condition_waiter=condition_waiter,
-                    determinism=determinism,
-                    ensure_open=self._ensure_open,
-                    before_child_input=self._deliver_child_hold_before_input,
-                    parent_wakes_idle=self._wake_idle_on_commands,
-                ),
-            )
+        self._agent_executor = AgentActionExecutor(
+            executor,
+            self._build_child_controller(agents) if agents is not None else None,
+        )
+        executor = self._agent_executor
         self._background_process_supervisor = (
             BackgroundProcessSupervisor(
                 background_process_handler.gateway,
@@ -602,7 +612,6 @@ class SessionRuntime(SessionCommandHandler):
         )
         self._scheduler = SessionActionScheduler(self._capability_executor)
         self._event_publisher = event_publisher
-        self._determinism = determinism
         # Accepted active-turn commands a Turn driver is settling; only it acknowledges them.
         self._settling_source_ids: set[str] = set()
         # Acknowledgements of steers committed by `submit_from_source`, with their receipt
@@ -2878,6 +2887,7 @@ class SessionRuntime(SessionCommandHandler):
         receipt_key: str | None = None,
         require_active_turn: bool = False,
         record_receipt: bool = True,
+        apply_staged: bool = True,
     ) -> SessionCommandResult:
         if record_receipt:
             receipt_key = receipt_key or _get_command_receipt_key(
@@ -2891,7 +2901,8 @@ class SessionRuntime(SessionCommandHandler):
         if self._intake_closed and _is_refused_at_stop(command, self._agents):
             return _session_stopping_rejection(command)
 
-        await self._apply_staged_action_result(start_new_actions=start_new_actions)
+        if apply_staged:
+            await self._apply_staged_action_result(start_new_actions=start_new_actions)
         if (
             isinstance(command, SteerTurnCommand)
             and command.context_only
@@ -3362,8 +3373,16 @@ class SessionRuntime(SessionCommandHandler):
         known_mcp_listings: Mapping[str, McpSourceListing] | None = None,
         known_connector_listing: MistralConnectorListing | None = None,
         relocation: SessionRelocation | None = None,
+        on_install: Callable[[], None] | None = None,
+        context_messages: Sequence[ContextMessage] = (),
+        agents: AgentRuntimeBinding | None = None,
     ) -> list[McpStdioSourceConfiguration]:
         """Atomically install a prepared catalog; return the stdio sources it replaced.
+
+        A `completion_config` that names another provider than the committed one (its type,
+        endpoint or credential variable) is refused with `RefreshTurnActiveError` when a Turn
+        runs as the install would commit, and nothing is installed: the Turn's next steps
+        would call the new provider with the credential its Host bound for the old one.
 
         The caller stops their processes with `_stop_stdio_mcp_sources` once its own
         post-commit work is done, out of the refresh lock: a slow stop never holds the next
@@ -3371,7 +3390,10 @@ class SessionRuntime(SessionCommandHandler):
 
         History changes only when the new completion route resolves to another model: a
         `model_change` checkpoint naming it is added with the install. A `relocation` adds
-        its `relocation` checkpoint with the install too.
+        its `relocation` checkpoint with the install too. `on_install` runs right after the
+        install, before any Action can start on it, as the route switch does.
+        `context_messages` are steered then too (`_steer_context_locked`), so the first model
+        call on the new catalog reads them.
 
         With `only_from_revision`, nothing is installed once another revision has
         replaced that one: the configuration given was read from it. MCP sources in
@@ -3385,9 +3407,6 @@ class SessionRuntime(SessionCommandHandler):
         """
 
         self._ensure_open()
-        switch_route = self._prepare_completion_route(
-            completion_config, completion_catalogue, compaction_route
-        )
         base_config = _with_background_process_mode(
             base_config,
             enabled=self._background_process_handler is not None,
@@ -3407,36 +3426,48 @@ class SessionRuntime(SessionCommandHandler):
             base_config, self._transaction.committed_state.event_producer.id_epoch
         )
         keeps_definition = agent_definition is None
-        if self._agents is not None:
-            validated = agent_definition
-            if validated is None:
-                state = self._transaction.committed_state
-                validated = state.agent_definitions[state.active_capability_revision]
-            validate_subagent_catalog(validated.agent_config)
-            base_config = _with_subagent_tools(
-                base_config,
-                self._transaction.committed_state.base_config.settings.tools.subagents,
-            )
         replaced: list[McpStdioSourceConfiguration] = []
         try:
             async with self._refresh_lock:
                 self._ensure_open()
+                # Against the route the last refresh committed: refreshes run one at a time.
+                switch_route = self._prepare_completion_route(
+                    completion_config, completion_catalogue, compaction_route
+                )
                 if (
                     only_from_revision is not None
                     and only_from_revision
                     != self._transaction.committed_state.active_capability_revision
                 ):
                     return replaced
+                state = self._transaction.committed_state
                 if keeps_definition:
                     # A refresh given no definition keeps the active one, which a reopen reads
                     # its configuration from. Read under the lock, so a write that committed
                     # while this refresh waited is kept.
-                    state = self._transaction.committed_state
                     agent_definition = state.agent_definitions.get(state.active_capability_revision)
-                revision = self._transaction.committed_state.next_capability_revision
-                previous = self._transaction.committed_state.capability_materializations.get(
-                    self._transaction.committed_state.active_capability_revision
-                )
+                # Monotonic binding: bind once when unbound; never unbind or swap controllers.
+                binding_agents = agents if self._agents is None else None
+                effective_agents = self._agents or binding_agents
+                prepared_base_config = base_config
+                if effective_agents is not None:
+                    validated = agent_definition
+                    if validated is None:
+                        validated = state.agent_definitions[state.active_capability_revision]
+                    validate_subagent_catalog(validated.agent_config)
+                    if binding_agents is not None:
+                        prepared_base_config = _with_agent_tools(
+                            prepared_base_config,
+                            binding_agents,
+                            wakes_idle=self._wake_idle_on_commands,
+                        )
+                    else:
+                        prepared_base_config = _with_subagent_tools(
+                            prepared_base_config,
+                            state.base_config.settings.tools.subagents,
+                        )
+                revision = state.next_capability_revision
+                previous = state.capability_materializations.get(state.active_capability_revision)
                 if previous is not None and (
                     configuration.builtins != previous.configuration.builtins
                     or configuration.sandbox_access != previous.configuration.sandbox_access
@@ -3444,7 +3475,7 @@ class SessionRuntime(SessionCommandHandler):
                     raise ValueError("refresh cannot change AgentConfig builtins or sandbox_access")
                 candidate = await capability_manager.prepare(
                     configuration=configuration,
-                    base_config=base_config,
+                    base_config=prepared_base_config,
                     revision=revision,
                     previous=previous,
                     known_mcp_listings=known_mcp_listings,
@@ -3454,11 +3485,27 @@ class SessionRuntime(SessionCommandHandler):
                 try:
                     async with self._input_lock:
                         self._ensure_open()
+                        moved_provider = (
+                            completion_config is not None
+                            and self._completion_config is not None
+                            and moves_provider(
+                                # By alias: the keys `config/write` reads, also for an
+                                # extension whose provider field has another name.
+                                self._completion_config.model_dump(
+                                    exclude_unset=True, by_alias=True
+                                ),
+                                completion_config.model_dump(exclude_unset=True, by_alias=True),
+                            )
+                        )
+                        if moved_provider and (turn_id := self.inspection.active_turn_id):
+                            raise RefreshTurnActiveError(
+                                turn_id, f"Turn {turn_id} runs: the model provider cannot change"
+                            )
                         if revision != self._transaction.committed_state.next_capability_revision:
                             raise RuntimeError("capability revision changed during preparation")
                         await self._transaction.install_capability_materialization(
                             candidate.materialization,
-                            base_config=base_config,
+                            base_config=prepared_base_config,
                             emitted_at=self._determinism.next().time_unix_ms,
                             agent_definition=agent_definition,
                             completion_catalogue=completion_catalogue,
@@ -3467,14 +3514,28 @@ class SessionRuntime(SessionCommandHandler):
                             replaces_completion_catalogue=completion_config is not None,
                             model_change=self._model_change(completion_config, switch_route),
                             relocation=relocation,
+                            non_quiescent_action_ids=self._scheduler.non_quiescent_action_ids,
                         )
                         self._capability_installation.install(candidate)
                         self._capability_manager = capability_manager
+                        if binding_agents is not None:
+                            self._bind_agents(binding_agents)
                         if switch_route is not None:
                             switch_route()
                             self._completion_config = completion_config
                             self._compaction_route = compaction_route
                         installed = True
+                        if moved_provider and completion_config is not None:
+                            logger.info(
+                                "session_provider_moved",
+                                session_id=self._session_id_for_logs(),
+                                provider=completion_config_type(completion_config),
+                                endpoint=_endpoint_origin(completion_config),
+                            )
+                        if on_install is not None:
+                            on_install()
+                        if context_messages:
+                            await self._steer_context_locked(context_messages)
                     await self._after_state_commit(start_new_actions=start_new_actions)
                 except BaseException:
                     if not installed:
@@ -3485,6 +3546,60 @@ class SessionRuntime(SessionCommandHandler):
             # The commit wake can run while refresh still prevents safe unloading.
             self._condition_waiter.notify_changed()
         return replaced
+
+    def _build_child_controller(self, agents: AgentRuntimeBinding) -> ChildSessionController:
+        return ChildSessionController(
+            agents,
+            transaction=self._transaction,
+            input_lock=self._input_lock,
+            condition_waiter=self._condition_waiter,
+            determinism=self._determinism,
+            ensure_open=self._ensure_open,
+            before_child_input=self._deliver_child_hold_before_input,
+            parent_wakes_idle=self._wake_idle_on_commands,
+        )
+
+    def _bind_agents(self, agents: AgentRuntimeBinding) -> None:
+        self._agents = agents
+        self._agent_executor.bind_children(self._build_child_controller(agents))
+        self._child_hold_delivery = ChildHoldDelivery(
+            agents.control_plane,
+            pending_requests=self._pending_child_holds,
+            settle=self._settle_child_hold,
+        )
+
+    async def _steer_context_locked(self, context_messages: Sequence[ContextMessage]) -> None:
+        """Steer context only, under the input lock: the running Turn's next model call reads
+        it, or the next Turn's first when none runs. No Action starts here.
+
+        A staged tool result stays staged: applied first, it could have Core build the next
+        model call before the context commits, and that call would miss it.
+
+        Best effort: the commit before it stands when this fails, which is logged.
+        """
+        command = SteerTurnCommand(
+            # A Turn that does not run holds the context for the next one (`_hold_context_locked`).
+            turn_id=self.inspection.active_turn_id or str(uuid4()),
+            context_messages=list(context_messages),
+        )
+        try:
+            result = await self._commit_command_locked(
+                command,
+                start_new_actions=False,
+                receipt_retention=CommandReceiptRetention.RECENT,
+                apply_staged=False,
+            )
+        except Exception:
+            logger.warning(
+                "session_context_steer_failed", session_id=self.state.session_id, exc_info=True
+            )
+            return
+        if isinstance(result, SessionCommandRejected):
+            logger.warning(
+                "session_context_steer_failed",
+                session_id=self.state.session_id,
+                rejection=type(result.rejection).__name__,
+            )
 
     @property
     def kept_restore(self) -> KeptRestore | None:
@@ -3565,6 +3680,7 @@ class SessionRuntime(SessionCommandHandler):
                         before=before,
                         after=self._transaction.committed_state,
                         own_path=self._agents.topology.agent_path,
+                        agent_paths_logged=not self._agents.seals_content,
                     )
                 refresh_requested = result.refresh_capabilities_requested
                 refresh_configuration = (
@@ -3651,7 +3767,11 @@ class SessionRuntime(SessionCommandHandler):
             self._emit_abandoned_tool_finished(entry.pending)
             if phase is not None:
                 log_child_operation_abandoned(
-                    result, pending=entry.pending, phase=phase, before=before
+                    result,
+                    pending=entry.pending,
+                    phase=phase,
+                    before=before,
+                    agent_paths_logged=self._agents is None or not self._agents.seals_content,
                 )
 
     def _emit_abandoned_tool_finished(self, pending: PendingAction) -> None:
@@ -5347,6 +5467,33 @@ class SessionRuntime(SessionCommandHandler):
         finally:
             self._publication_lock.release()
 
+    async def _publish_hook_notice(self, action_id: str, notice: HookNotice) -> None:
+        if self._closing or self._closed:
+            return
+        async with self._input_lock, self._post_commit_lock:
+            if self._closing or self._closed:
+                return
+            pending_action = next(
+                (
+                    pending.action
+                    for pending in self._transaction.committed_state.pending_actions
+                    if pending.action.action_id == action_id
+                ),
+                None,
+            )
+            if pending_action is None:
+                return
+            action_turn_id = getattr(pending_action, "turn_id", None)
+            cancelled = await self._transaction.append_hook_notice(
+                notice,
+                emitted_at=self._determinism.time_unix_ms(),
+                turn_id=action_turn_id if isinstance(action_turn_id, str) else None,
+            )
+        async with self._post_commit_lock:
+            await self.retry_publications()
+        if cancelled:
+            raise asyncio.CancelledError
+
     def _model_change(
         self, config: CompletionConfig | None, switch_route: Callable[[], None] | None
     ) -> str | None:
@@ -5415,6 +5562,12 @@ class SessionRuntime(SessionCommandHandler):
                 supervision_stopped=stopped,
                 error_type=type(error).__name__,
             )
+
+
+def _endpoint_origin(config: CompletionConfig) -> str | None:
+    """The origin of `config`'s endpoint, for logs (`shown_origin`)."""
+    base_url = getattr(config, "base_url", None)
+    return shown_origin(base_url) if isinstance(base_url, str) else None
 
 
 def _cause_type(error: BaseException) -> str:
@@ -6343,7 +6496,7 @@ def _agent_result_request(
     )
 
 
-__all__ = ["SessionRuntime"]
+__all__ = ["RefreshTurnActiveError", "SessionRuntime"]
 
 
 def _compaction_failure_reason(

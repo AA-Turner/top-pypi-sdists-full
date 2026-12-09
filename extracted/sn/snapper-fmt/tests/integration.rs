@@ -4,6 +4,10 @@
 //! binary links the library once. `pandoc_parity_speed` keeps its own
 //! process because it sets the pandoc cache variables other tests read.
 
+#[path = "asciidoc_format.rs"]
+mod asciidoc_format;
+#[path = "changed_mode.rs"]
+mod changed_mode;
 #[path = "check_line_diagnostics.rs"]
 mod check_line_diagnostics;
 #[path = "cli_integration.rs"]
@@ -12,6 +16,8 @@ mod cli_integration;
 mod code_block_format;
 #[path = "code_block_reflow.rs"]
 mod code_block_reflow;
+#[path = "code_span_nested_backticks.rs"]
+mod code_span_nested_backticks;
 #[path = "latex_enumerate_hang.rs"]
 mod latex_enumerate_hang;
 #[path = "latex_figure_table_captions.rs"]
@@ -46,18 +52,24 @@ mod md_dollar_period;
 mod md_empty_atx_heading;
 #[path = "md_empty_list_item.rs"]
 mod md_empty_list_item;
+#[path = "md_eof_list_quote.rs"]
+mod md_eof_list_quote;
 #[path = "md_example_list.rs"]
 mod md_example_list;
 #[path = "md_four_space_nested_list.rs"]
 mod md_four_space_nested_list;
 #[path = "md_gfm_alerts.rs"]
 mod md_gfm_alerts;
+#[path = "md_gfm_table_lazy_rows.rs"]
+mod md_gfm_table_lazy_rows;
 #[path = "md_html_comment_indent.rs"]
 mod md_html_comment_indent;
 #[path = "md_html_type6_close.rs"]
 mod md_html_type6_close;
 #[path = "md_html_type7_close.rs"]
 mod md_html_type7_close;
+#[path = "md_inline_sentence_boundaries.rs"]
+mod md_inline_sentence_boundaries;
 #[path = "md_light_table_interrupt.rs"]
 mod md_light_table_interrupt;
 #[path = "md_link_ref_dest_next_line.rs"]
@@ -86,6 +98,8 @@ mod md_ol_ten_digit;
 mod md_pandoc_citation;
 #[path = "md_pandoc_line_block.rs"]
 mod md_pandoc_line_block;
+#[path = "md_paragraph_scale.rs"]
+mod md_paragraph_scale;
 #[path = "md_quoted_definition_lists.rs"]
 mod md_quoted_definition_lists;
 #[path = "md_quoted_empty_list_item.rs"]
@@ -106,8 +120,12 @@ mod md_ref_link_interior_punct;
 mod md_shortcut_ref_label;
 #[path = "md_spanning_lrd_title.rs"]
 mod md_spanning_lrd_title;
+#[path = "md_unclosed_double_backtick.rs"]
+mod md_unclosed_double_backtick;
 #[path = "md_yaml_front_matter.rs"]
 mod md_yaml_front_matter;
+#[path = "msrv.rs"]
+mod msrv;
 #[path = "org_angle_links.rs"]
 mod org_angle_links;
 #[path = "org_brace_subscript.rs"]
@@ -184,6 +202,8 @@ mod org_wrap_created_link;
 mod org_wrap_file_token;
 #[path = "pandoc_ast_backend.rs"]
 mod pandoc_ast_backend;
+#[path = "path_rules.rs"]
+mod path_rules;
 #[path = "rst_abbrev_list_continuation.rs"]
 mod rst_abbrev_list_continuation;
 #[path = "rst_anonymous_targets.rs"]
@@ -272,3 +292,5 @@ mod same_line_lowercase_proper_noun;
 mod sentence_delim_props;
 #[path = "snapper_19jf.rs"]
 mod snapper_19jf;
+#[path = "typst_format.rs"]
+mod typst_format;

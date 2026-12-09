@@ -4,6 +4,7 @@
 #include "doppler/detection/detection_core.h"
 #include "doppler/dsss_receiver/sym_hold_private.h"
 #include "doppler/loop_filter/loop_filter_core.h"
+#include "doppler/mpsk_receiver/mpsk_receiver_private.h"
 #include "doppler/state_filter/state_filter_core.h"
 #include "doppler/util/util_core.h"
 #include <assert.h>
@@ -645,21 +646,27 @@ adr_build_track_chain (dp_async_dsss_receiver_state_t *s, double chip_phase,
    * double-counts and can alias past Nyquist at large offsets, far
    * outside MpskReceiver's own carrier_nda pull-in range. */
   /* ASYNC_DSSS_RX_DEMOD_BN_TIMING 0.005, matching dsss_receiver_core.c's
-     own dsss_rx_build_chain -- see the measurement table there. Short
-     version: the rebuild's timing
-     loop steers RateSync's accumulator rather than a Farrow interpolator, 0.01
-     is too wide for that on a despread stream, and the value is chosen on
-     steady-state EVM rather than BER (BPSK's BER saturates first, and the
-     BER-optimal 0.001 is ~8 dB worse in EVM). */
+     own dsss_rx_build_chain. The value was chosen there on steady-state EVM
+     with the Gardner detector (see the measurement table there). It is not
+     re-derived for DTTL, whose detector gain and noise differ: what 0.005
+     means under DTTL is an open measurement, and the payload-BER acceptance
+     sweep (async-dsss-receiver-measurements.md D9 §3) is its first
+     evidence. */
   /* `n` is inside dp_ratesync_m_ok(): create() derives it
      (mpsk_rx_derive_m_out) and configure_chain_raw() refuses outside it, so
      this create is never refused on `n` (doppler#2421). */
-  dp_mpsk_receiver_state_t *rx = dp_xnn (dp_mpsk_receiver_create (
+  /* Decision-directed timing (DTTL) from create, no handover
+     (async-dsss-receiver-measurements.md D9 §3): this loop runs after the
+     despread, behind the pre-despread carrier loop, so its decisions are
+     good from its first symbols. m = 8 never reaches here: create()
+     refuses it, since DTTL's per-rail sign is not the 8PSK decision. */
+  dp_mpsk_receiver_state_t *rx = dp_xnn (dp__mpsk_receiver_create_ted (
       s->m, (double)sps, (size_t)n, MPSK_RX_PULSE_IANDD,
       ASYNC_DSSS_RX_DEMOD_RRC_BETA, ASYNC_DSSS_RX_DEMOD_RRC_SPAN,
       ASYNC_DSSS_RX_DEMOD_BN_CARRIER, ASYNC_DSSS_RX_DEMOD_ZETA,
       ASYNC_DSSS_RX_DEMOD_BN_TIMING, ASYNC_DSSS_RX_DEMOD_LOCK_THRESH, 0.0,
-      s->differential, MPSK_RX_NUM_PHASES, 1, MPSK_RX_AGC_BW_RATIO));
+      s->differential, MPSK_RX_NUM_PHASES, 1, MPSK_RX_AGC_BW_RATIO,
+      RATESYNC_TED_DTTL));
 
   /* Per-CODE-PERIOD cadence (tsamps = one whole period), matching
    * dsss_receiver_core.c's own mechanism -- NOT once per dp_dll_steps()
@@ -739,7 +746,7 @@ adr_tlm_attach (dp_async_dsss_receiver_state_t *s)
       cn0[DP_TLM_NAME_MAX], ho_src[DP_TLM_NAME_MAX], had_lock[DP_TLM_NAME_MAX],
       coast[DP_TLM_NAME_MAX], hold[DP_TLM_NAME_MAX], release[DP_TLM_NAME_MAX],
       fine_hz[DP_TLM_NAME_MAX], fine_snr[DP_TLM_NAME_MAX],
-      fine_n[DP_TLM_NAME_MAX];
+      fine_n[DP_TLM_NAME_MAX], sym_t[DP_TLM_NAME_MAX];
   if (dp_tlm_name_join (car, p, "car") != DP_OK
       || dp_tlm_name_join (code, p, "code") != DP_OK
       || dp_tlm_name_join (rc, p, "rc") != DP_OK
@@ -765,7 +772,8 @@ adr_tlm_attach (dp_async_dsss_receiver_state_t *s)
       || dp_tlm_name_join (release, p, "release") != DP_OK
       || dp_tlm_name_join (fine_hz, p, "ref_fine.hz") != DP_OK
       || dp_tlm_name_join (fine_snr, p, "ref_fine.snr_db") != DP_OK
-      || dp_tlm_name_join (fine_n, p, "ref_fine.n") != DP_OK)
+      || dp_tlm_name_join (fine_n, p, "ref_fine.n") != DP_OK
+      || dp_tlm_name_join (sym_t, p, "sym.t") != DP_OK)
     return DP_ERR_INVALID;
   /* The searcher first: it is the one child whose attach allocates (a
      scratch context of its own, checked before it registers anything), so
@@ -853,6 +861,14 @@ adr_tlm_attach (dp_async_dsss_receiver_state_t *s)
       if (s->tlm_fine_hz < 0 || s->tlm_fine_snr < 0 || s->tlm_fine_n < 0)
         r = DP_ERR_INVALID;
     }
+  /* Each emitted symbol's strobe on the input clock (doppler#3177).
+     Registered last, so every probe before it keeps the id it had. */
+  if (r == DP_OK)
+    {
+      s->tlm_sym_t = dp_tlm_probe (t, sym_t, d);
+      if (s->tlm_sym_t < 0)
+        r = DP_ERR_INVALID;
+    }
   return r;
 }
 
@@ -877,6 +893,7 @@ adr_tlm_detach (dp_async_dsss_receiver_state_t *s)
   s->tlm_ho_src = s->tlm_cn0 = s->tlm_phase_car = s->tlm_phase_code = -1;
   s->tlm_had_lock = s->tlm_coast = s->tlm_hold = s->tlm_release = -1;
   s->tlm_fine_hz = s->tlm_fine_snr = s->tlm_fine_n = -1;
+  s->tlm_sym_t                                     = -1;
 }
 
 /* Size the track chain's per-period scratch for the chain just built. One
@@ -901,6 +918,132 @@ adr_size_track_scratch (dp_async_dsss_receiver_state_t *s)
       s->track_rc_out_buf = dp_xmallocn (need_rc, sizeof *s->track_rc_out_buf);
       s->track_rc_out_cap = need_rc;
     }
+}
+
+/* ── The strobe-time probe (doppler#3177) ──────────────────────────────────
+ *
+ * "<prefix>.sym.t" is each emitted symbol's strobe on the receiver's INPUT
+ * clock: where in the pushed samples the decided symbol's energy sits. The
+ * demodulator's own probes place its strobe only on its terminal stage's
+ * clock, which leaves out the code loop and the stream between them, so
+ * three maps are composed here, each the one its stage owns:
+ *
+ * 1. MpskReceiver's strobe on ITS input (dp__mpsk_receiver_steps_at()):
+ *    the terminal resampler's tick, less its cascade's group delay;
+ * 2. the rate converter between the Dll and the demodulator, which nothing
+ *    steers, so its output k carries partial k / rate - G (its own
+ *    contract, dp_RateConverter_get_group_delay());
+ * 3. the Dll's partials on the input clock. Partial j of an epoch spans
+ *    chips j to j + 1 segments of the code period that ends at the code
+ *    NCO's wrap, so its centre sits (j + 0.5) / w of the way from the wrap
+ *    before to that wrap. A wrap's time is read off the NCO's phase before
+ *    and after each period, linear in between: the loop steers the rate by
+ *    parts per million a period, so the line is good to far under a sample.
+ *    This is the map that carries the code loop's own error onto the input
+ *    clock -- the reason the probe exists.
+ *
+ * Every map only reads. Nothing here steers, and the symbols are the
+ * chain's either way (test_async_dsss_receiver_core.c holds both). */
+
+/* Size the ring and start the maps for the chain just built. The ring must
+   reach back as far as a strobe's content can lie behind the newest
+   partial: the converter's group delay and count lag, the demodulator's
+   group delay carried back through the converter's rate, two of its
+   symbols, and two epochs of batching (an epoch's partials arrive at once,
+   at its close). */
+static void
+adr_strobe_build (dp_async_dsss_receiver_state_t *s)
+{
+  const double rate  = s->rc->rate;
+  const double rc_gd = dp_RateConverter_get_group_delay (s->rc);
+  const double rx_gd = dp_RateConverter_get_group_delay (s->rx->fe.c->rc);
+  const double need  = rc_gd + dp_RateConverter_get_count_lag (s->rc)
+                       + (rx_gd + 2.0 * (double)s->sps) / rate
+                       + 2.0 * (double)s->segments + 16.0;
+  size_t       cap   = 64;
+  while ((double)cap < need)
+    cap <<= 1;
+  if (s->pt_cap != cap)
+    {
+      free (s->pt_ring);
+      s->pt_ring = dp_xmallocn (cap, sizeof *s->pt_ring);
+      s->pt_cap  = cap;
+    }
+  s->pt_n      = 0;
+  s->pt_rc_out = 0;
+  s->pt_wrap_t = NAN;
+  s->pt_rc_gd  = rc_gd;
+  s->pt_valid  = 1;
+}
+
+/* Place the partials one period's Dll call emitted (map 3). @p t0 is the
+   period's first sample on the input clock, @p ph0 and @p ph1 the code
+   NCO's phase there and at the sample after the period. A period holds
+   one wrap, or none or two as the code clock slides past the period grid;
+   each epoch the call closed ends at one of them, in order. A count that
+   does not match (a move across the wrap, which re-times an epoch) places
+   those partials as NaN, never as a guess. */
+static void
+adr_strobe_partials (dp_async_dsss_receiver_state_t *s, double t0, double ph0,
+                     double ph1, size_t n_out)
+{
+  const double L = (double)s->code_len;
+  /* The advance over the period, unwrapped: about one code length, so a
+     difference within half a code of it is the one that happened. */
+  const double d   = dp_fmod_pos (ph1 - ph0, L);
+  const double adv = d < 0.5 * L ? d + L : d;
+  double       wraps[3];
+  size_t       n_wraps = 0;
+  for (double c = L; c <= ph0 + adv && n_wraps < 3; c += L)
+    if (c > ph0)
+      wraps[n_wraps++] = t0 + (double)s->tsamps * (c - ph0) / adv;
+  const size_t w = s->segments;
+  if (n_out % w == 0 && n_out / w == n_wraps)
+    for (size_t e = 0; e < n_wraps; e++)
+      {
+        const double start = s->pt_wrap_t, end = wraps[e];
+        for (size_t j = 0; j < w; j++)
+          s->pt_ring[s->pt_n++ & (s->pt_cap - 1)]
+              = start + ((double)j + 0.5) / (double)w * (end - start);
+        s->pt_wrap_t = end;
+      }
+  else
+    {
+      for (size_t k = 0; k < n_out; k++)
+        s->pt_ring[s->pt_n++ & (s->pt_cap - 1)] = NAN;
+      if (n_wraps)
+        s->pt_wrap_t = wraps[n_wraps - 1];
+    }
+}
+
+/* The input-sample time of a strobe whose content sits at @p m on the
+   demodulator's input (the converter's output count since the build,
+   fractional): back through the converter (map 2), then between the
+   partials (map 3). NaN when the partials it falls between are not in the
+   ring, or were placed as NaN. */
+static double
+adr_strobe_time (const dp_async_dsss_receiver_state_t *s, double m)
+{
+  if (!s->pt_valid || !isfinite (m))
+    return NAN;
+  const double p = m / s->rc->rate - s->pt_rc_gd;
+  if (!(p >= 0.0))
+    return NAN;
+  const double   f  = floor (p);
+  const uint64_t j0 = (uint64_t)f;
+  if (j0 + 1 >= s->pt_n || s->pt_n - j0 > s->pt_cap)
+    return NAN;
+  const double a = s->pt_ring[j0 & (s->pt_cap - 1)];
+  const double b = s->pt_ring[(j0 + 1) & (s->pt_cap - 1)];
+  return a + (p - f) * (b - a);
+}
+
+/* Whether this call does the probe's per-symbol work: attached, and not
+   silenced by the test hook. */
+static int
+adr_strobe_on (const dp_async_dsss_receiver_state_t *s)
+{
+  return s->tlm && s->tlm_sym_t >= 0 && !s->sym_t_off;
 }
 
 static void
@@ -930,6 +1073,7 @@ adr_rebuild_track_chain (dp_async_dsss_receiver_state_t *s, double chip_phase,
   s->n             = n;
   s->car_carry_len = 0;
   adr_size_track_scratch (s);
+  adr_strobe_build (s);
   adr_reset_lock (s); /* fresh symbol-lock per pass */
   /* The rebuilt loops report under the names the old ones did, so the
      attachment -- and every probe id -- survives the seed. Same names, so
@@ -1178,8 +1322,8 @@ adr_process_refine (dp_async_dsss_receiver_state_t *s, const float _Complex *x,
  * max_out), and the count is returned. */
 static size_t
 adr_track_period (dp_async_dsss_receiver_state_t *s,
-                  const float _Complex *period, float _Complex *dll_out,
-                  size_t max_out)
+                  const float _Complex *period, double t0,
+                  float _Complex *dll_out, size_t max_out)
 {
   /* The coast (#1271). Once locked in this stint, BOTH flags down means
      the emitter is gone or faded, and both loops hold what they settled
@@ -1233,8 +1377,10 @@ adr_track_period (dp_async_dsss_receiver_state_t *s,
     }
   for (size_t i = 0; i < s->tsamps; i++)
     s->car_wiped_buf[i] = carrier_nda_wipeoff (&s->car, period[i]);
-  size_t n_out
+  const double ph0 = dp_dll_get_code_phase (s->dll);
+  size_t       n_out
       = dp_dll_steps (s->dll, s->car_wiped_buf, s->tsamps, dll_out, max_out);
+  adr_strobe_partials (s, t0, ph0, dp_dll_get_code_phase (s->dll), n_out);
   /* The Dll emits nothing until an epoch closes, then that epoch's dumps
      (or, with one segment, one output), so n_out > 0 is exactly "a new
      window sum exists" (dll_core.c's epoch close). A block that closes two
@@ -1285,16 +1431,26 @@ adr_track_period (dp_async_dsss_receiver_state_t *s,
  * Returns the symbols written. */
 static size_t
 adr_track_period_chain (dp_async_dsss_receiver_state_t *s,
-                        const float _Complex *period, float _Complex *out,
-                        size_t max_out)
+                        const float _Complex *period, double t0,
+                        float _Complex *out, double *at, size_t max_out)
 {
-  size_t n_dll = adr_track_period (s, period, s->track_dll_out_buf,
+  size_t n_dll = adr_track_period (s, period, t0, s->track_dll_out_buf,
                                    s->track_dll_out_cap);
   size_t n_rc
       = dp_RateConverter_execute (s->rc, s->track_dll_out_buf, n_dll,
                                   s->track_rc_out_buf, s->track_rc_out_cap);
-  return dp_mpsk_receiver_steps (s->rx, s->track_rc_out_buf, n_rc, out,
-                                 max_out);
+  const uint64_t m0 = s->pt_rc_out;
+  s->pt_rc_out += n_rc;
+  if (!at)
+    return dp_mpsk_receiver_steps (s->rx, s->track_rc_out_buf, n_rc, out,
+                                   max_out);
+  /* The same symbols, with each strobe's place on the demodulator's input
+     (map 1), carried onto the receiver's (maps 2 and 3). */
+  const size_t n = dp__mpsk_receiver_steps_at (s->rx, s->track_rc_out_buf,
+                                               n_rc, out, at, max_out);
+  for (size_t k = 0; k < n; k++)
+    at[k] = adr_strobe_time (s, (double)m0 + at[k]);
+  return n;
 }
 
 static size_t
@@ -1303,25 +1459,42 @@ adr_track_chain (dp_async_dsss_receiver_state_t *s, const float _Complex *x,
 {
   size_t emitted = 0;
   size_t pos     = 0;
+  /* x[0] on the input clock: every tail this runs on ends where the call's
+     input does (adr_steps_call()). */
+  const double x0 = (double)(s->samples_in - x_len);
+  double      *at = NULL;
+  if (adr_strobe_on (s))
+    {
+      if (s->sym_t_cap < max_out)
+        {
+          free (s->sym_t_buf);
+          s->sym_t_buf = dp_xmallocn (max_out, sizeof *s->sym_t_buf);
+          s->sym_t_cap = max_out;
+        }
+      at = s->sym_t_buf;
+    }
 
   if (s->car_carry_len > 0)
     {
-      size_t need = s->tsamps - s->car_carry_len;
-      size_t take = (need <= x_len) ? need : x_len;
+      size_t       need = s->tsamps - s->car_carry_len;
+      size_t       take = (need <= x_len) ? need : x_len;
+      const double t0   = x0 - (double)s->car_carry_len;
       memcpy (s->car_carry_buf + s->car_carry_len, x, take * sizeof (*x));
       s->car_carry_len += take;
       pos = take;
       if (s->car_carry_len < s->tsamps)
         return 0;
-      emitted += adr_track_period_chain (s, s->car_carry_buf, out + emitted,
-                                         max_out - emitted);
+      emitted += adr_track_period_chain (
+          s, s->car_carry_buf, t0, out + emitted, at ? at + emitted : NULL,
+          max_out - emitted);
       s->car_carry_len = 0;
     }
 
   while (pos + s->tsamps <= x_len)
     {
-      emitted += adr_track_period_chain (s, x + pos, out + emitted,
-                                         max_out - emitted);
+      emitted += adr_track_period_chain (
+          s, x + pos, x0 + (double)pos, out + emitted,
+          at ? at + emitted : NULL, max_out - emitted);
       pos += s->tsamps;
     }
 
@@ -1355,6 +1528,10 @@ adr_track_chain (dp_async_dsss_receiver_state_t *s, const float _Complex *x,
           dp_tlm_emit (s->tlm, s->tlm_sym_num, s->lock_num);
           dp_tlm_emit (s->tlm, s->tlm_sym_den, s->lock_den);
         }
+      /* The strobe's time, as an offset from the record's stamp: the
+         stamp carries the absolute index, the float only what is left. */
+      if (at)
+        dp_tlm_emit (s->tlm, s->tlm_sym_t, at[i] - (double)s->call_in0);
     }
   return emitted;
 }
@@ -1627,7 +1804,7 @@ dp_async_dsss_receiver_create (
   const double spc = sample_rate / chip_rate;
   if (!code || code_len < 1 || !(chip_rate > 0.0 && isfinite (chip_rate))
       || !(symbol_rate > 0.0 && isfinite (symbol_rate)) || !(spc >= 1.0)
-      || (m != 2 && m != 4 && m != 8) || refine_samples_per_symbol < 1
+      || (m != 2 && m != 4) || refine_samples_per_symbol < 1
       || refine_n_fft < 1 || refine_zero_pad < 1
       || !dp_correlator_carrier_freq_ok (carrier_freq_hz,
                                          chip_rate * (double)spc)
@@ -1710,6 +1887,7 @@ dp_async_dsss_receiver_create (
 
   dp_async_dsss_receiver_state_t *obj = dp_xcalloc (1, sizeof (*obj));
   obj->tlm_sym_lock = obj->tlm_sym_locked = -1; /* detached */
+  obj->tlm_sym_t                          = -1;
   obj->tlm_sym_num = obj->tlm_sym_den = -1;
   obj->tlm_state = obj->tlm_handover = obj->tlm_refused = -1;
   obj->tlm_fine_hz = obj->tlm_fine_snr = obj->tlm_fine_n = -1;
@@ -1941,6 +2119,7 @@ dp_async_dsss_receiver_create (
   obj->n             = adr_m_out (sps);
   obj->car_carry_len = 0; /* both placeholder builds share this buffer */
   adr_size_track_scratch (obj);
+  adr_strobe_build (obj);
 
   obj->seed_chip_phase     = 0.0;
   obj->seed_doppler_hz_est = 0.0;
@@ -1972,9 +2151,20 @@ dp_async_dsss_receiver_create (
   }
   /* The store holds what one call of a code period can produce, so a call of
      up to a period always consumes, even into one slot (#2469). */
-  obj->hold_len  = 0;
-  obj->hold_cap  = adr_chain_bound (obj, obj->tsamps);
-  obj->hold_buf  = dp_xmallocn (obj->hold_cap, sizeof *obj->hold_buf);
+  obj->hold_len = 0;
+  obj->hold_cap = adr_chain_bound (obj, obj->tsamps);
+  obj->hold_buf = dp_xmallocn (obj->hold_cap, sizeof *obj->hold_buf);
+  /* The code-only reference is off until configure_reference() turns it
+     on (ref_span 0 means no ring and no flip). */
+  obj->ref_win   = 0;
+  obj->ref_span  = 0;
+  obj->ref_k     = 0;
+  obj->ref_buf   = NULL;
+  obj->ref_len   = 0;
+  obj->ref_head  = 0;
+  obj->ref_pol   = 1;
+  obj->ref_known = 0;
+  obj->ref_trans = 0;
   obj->steps_buf = NULL;
   obj->steps_cap = 0;
   obj->consumed  = 0;
@@ -2004,6 +2194,19 @@ dp_async_dsss_receiver_create_ccsds415 (const uint8_t *code, size_t code_len,
       a.lost_confirm_s, a.reacquire, a.code_only_s, a.doppler_rate, a.refine);
   if (!s && why)
     *why = "dp_async_dsss_receiver_create() refused the point's arguments";
+  /* The 415 view knows its own code-only window, so it resolves the pi
+     ambiguity by default (owner ruling #2664); the knob stays for callers
+     that build a receiver directly. */
+  if (s
+      && dp_async_dsss_receiver_configure_reference (
+             s, DP_CCSDS_415_CODE_ONLY_SYM)
+             != DP_OK)
+    {
+      dp_async_dsss_receiver_destroy (s);
+      if (why)
+        *why = "configure_reference() refused the 415 window";
+      return NULL;
+    }
   return s;
 }
 
@@ -2019,12 +2222,15 @@ dp_async_dsss_receiver_destroy (dp_async_dsss_receiver_state_t *state)
   free (state->car_wiped_buf);
   free (state->car_carry_buf);
   free (state->hold_buf);
+  free (state->ref_buf);
   free (state->steps_buf);
   dp_correlator_destroy (state->acq);
   dp_resamp_destroy (state->srch_rs);
   free (state->srch_buf);
   free (state->srch_hist);
   free (state->refine_hist);
+  free (state->pt_ring);
+  free (state->sym_t_buf);
   free (state->fine_buf);
   dp_ppe_destroy (state->fine_ppe);
   free (state->code);
@@ -2052,6 +2258,14 @@ dp_async_dsss_receiver_reset (dp_async_dsss_receiver_state_t *state)
   /* reset() discards held symbols, as it discards the carry */
   state->hold_len = 0;
   state->consumed = 0;
+  /* A new stream: the reference's window and its polarity start over, and
+     the symbol phase restarts with the stream's first output. The window
+     length stays (configuration). */
+  state->ref_len   = 0;
+  state->ref_head  = 0;
+  state->ref_pol   = 1;
+  state->ref_known = 0;
+  state->ref_trans = 0;
 }
 
 int
@@ -2180,6 +2394,27 @@ dp_async_dsss_receiver_get_consumed (
     const dp_async_dsss_receiver_state_t *state)
 {
   return state->consumed;
+}
+
+size_t
+dp_async_dsss_receiver_get_window_len (
+    const dp_async_dsss_receiver_state_t *state)
+{
+  return state->ref_win;
+}
+
+int
+dp_async_dsss_receiver_get_polarity_known (
+    const dp_async_dsss_receiver_state_t *state)
+{
+  return state->ref_known;
+}
+
+int
+dp_async_dsss_receiver_get_polarity (
+    const dp_async_dsss_receiver_state_t *state)
+{
+  return state->ref_pol;
 }
 
 int
@@ -2723,6 +2958,7 @@ adr_steps_call (dp_async_dsss_receiver_state_t *state, const float _Complex *x,
   /* Counted up front: every tail adr_steps() recurses on ends where this
      call's input ends, so a tail of t samples starts at samples_in - t. */
   state->samples_in += x_len;
+  state->call_in0 = state->samples_in - x_len;
   /* The loops' NCO phases at this call's first sample, before it runs:
      the chain still holds car_carry_len samples it has not wiped, so the
      first new sample is that many past the NCOs' next one. */
@@ -2765,15 +3001,154 @@ adr_steps_call_cb (void *ctx, const float _Complex *x, size_t x_len,
   return adr_steps_call (ctx, x, x_len, out, max_out);
 }
 
+/* The code-only reference's decision ring. It keeps the RAW outputs, before
+   any flip, so the window's sign is the receiver's own and not the flip's. */
+/* A decision is the sign of the real part: BPSK's two symbols on one axis. */
+static int
+adr_ref_dec (float _Complex v)
+{
+  return crealf (v) >= 0.0f;
+}
+
+/* Append one raw output and keep ref_trans, the count of adjacent pairs
+   whose decisions differ among the ring's live entries, exact in integers.
+   Once the ring is full the oldest entry leaves first, with its pair to the
+   next one; the new entry then pairs with the newest live one. */
+static void
+adr_ref_push (dp_async_dsss_receiver_state_t *s, float _Complex v)
+{
+  const size_t W = s->ref_span;
+  if (s->ref_len == W)
+    s->ref_trans -= adr_ref_dec (s->ref_buf[s->ref_head])
+                    != adr_ref_dec (s->ref_buf[(s->ref_head + 1) % W]);
+  if (s->ref_len > 0)
+    s->ref_trans += adr_ref_dec (s->ref_buf[(s->ref_head + W - 1) % W])
+                    != adr_ref_dec (v);
+  s->ref_buf[s->ref_head] = v;
+  s->ref_head             = (s->ref_head + 1) % W;
+  if (s->ref_len < W)
+    s->ref_len++;
+}
+
+/* Declare a window when the ring is full, its transitions are below the
+   threshold (an O(1) test on the running count), and its summed real parts
+   carry at least ASYNC_DSSS_RX_REF_SIGN_FRAC of their total magnitude. The
+   sum is taken exactly, over the ring oldest first, and only on a candidate,
+   so a silent or cancelling ring is refused with no float drift to decide
+   it.
+
+   The polarity is the sign of that sum. The library's bit-to-symbol map is
+   1 - 2b (bit 0 is +1, bit 1 is -1), and the code-only window is bit 0, so
+   an upright lock reads the window positive. A window that sums negative is
+   an inverted lock, and the outputs from there on are multiplied by -1. */
+static void
+adr_ref_detect (dp_async_dsss_receiver_state_t *s)
+{
+  if (s->ref_len < s->ref_span || s->ref_trans >= s->ref_k)
+    return;
+  double sum = 0.0, total = 0.0;
+  for (size_t i = 0; i < s->ref_span; i++)
+    {
+      const double re
+          = (double)crealf (s->ref_buf[(s->ref_head + i) % s->ref_span]);
+      sum += re;
+      total += fabs (re);
+    }
+  if (!(total > 0.0)
+      || fabs (sum) < (double)ASYNC_DSSS_RX_REF_SIGN_FRAC * total)
+    return;
+  s->ref_pol   = sum < 0.0 ? -1 : 1;
+  s->ref_known = 1;
+}
+
+/* The running transition count of a ring with `len` live entries, from its
+   positional contents: what push() maintains, recomputed on set_state(). */
+static size_t
+adr_ref_trans_of (const dp_async_dsss_receiver_state_t *s)
+{
+  const size_t W = s->ref_span, len = s->ref_len;
+  size_t       n = 0;
+  if (len < 2)
+    return 0;
+  for (size_t i = 0; i + 1 < len; i++)
+    n += adr_ref_dec (s->ref_buf[(s->ref_head + W - len + i) % W])
+         != adr_ref_dec (s->ref_buf[(s->ref_head + W - len + i + 1) % W]);
+  return n;
+}
+
+/* The outputs of one call, in order. The receiver emits one output per
+   symbol (measured: a 4275-symbol record gives 3879 outputs once locked), so
+   each output is a decision. A flip is applied once a window has been
+   found, to every output from that detection on. */
+static void
+adr_ref_apply (dp_async_dsss_receiver_state_t *s, float _Complex *out,
+               size_t n_out)
+{
+  if (!s->ref_span)
+    return;
+  for (size_t k = 0; k < n_out; k++)
+    {
+      adr_ref_push (s, out[k]);
+      adr_ref_detect (s);
+      if (s->ref_known && s->ref_pol < 0)
+        out[k] = -out[k];
+    }
+}
+
+int
+dp_async_dsss_receiver_configure_reference (
+    dp_async_dsss_receiver_state_t *state, size_t window_len)
+{
+  if (window_len == 1)
+    return DP_ERR_INVALID;
+  if (window_len == 0)
+    {
+      free (state->ref_buf);
+      state->ref_buf   = NULL;
+      state->ref_win   = 0;
+      state->ref_span  = 0;
+      state->ref_k     = 0;
+      state->ref_len   = 0;
+      state->ref_head  = 0;
+      state->ref_pol   = 1;
+      state->ref_known = 0;
+      state->ref_trans = 0;
+      return DP_OK;
+    }
+  const size_t span = window_len < ASYNC_DSSS_RX_REF_SPAN
+                          ? window_len
+                          : (size_t)ASYNC_DSSS_RX_REF_SPAN;
+  uint32_t     k    = 0;
+  if (dp_det_transition_threshold (span, ASYNC_DSSS_RX_REF_PE,
+                                   ASYNC_DSSS_RX_REF_TARGET, &k, NULL)
+      != DP_OK)
+    return DP_ERR_INVALID;
+  /* The threshold above refused before anything changed, so the old ring
+     is released only here, once the new one is in hand. */
+  free (state->ref_buf);
+  state->ref_buf   = dp_xcallocn (span, 1, sizeof *state->ref_buf);
+  state->ref_win   = window_len;
+  state->ref_span  = span;
+  state->ref_k     = (size_t)k;
+  state->ref_len   = 0;
+  state->ref_head  = 0;
+  state->ref_pol   = 1;
+  state->ref_known = 0;
+  state->ref_trans = 0;
+  return DP_OK;
+}
+
 size_t
 dp_async_dsss_receiver_steps (dp_async_dsss_receiver_state_t *state,
                               const float _Complex *x, size_t x_len,
                               float _Complex *out, size_t max_out)
 {
-  return dp_sym_hold_steps (state->hold_buf, &state->hold_len, state->hold_cap,
-                            &state->steps_buf, &state->steps_cap,
-                            &state->consumed, adr_steps_bound (state, x_len),
-                            adr_steps_call_cb, state, x, x_len, out, max_out);
+  const size_t n = dp_sym_hold_steps (
+      state->hold_buf, &state->hold_len, state->hold_cap, &state->steps_buf,
+      &state->steps_cap, &state->consumed, adr_steps_bound (state, x_len),
+      adr_steps_call_cb, state, x, x_len, out, max_out);
+  adr_ref_apply (state, out, n);
+  return n;
 }
 
 int
@@ -3223,7 +3598,8 @@ dp_async_dsss_receiver_state_bytes (const dp_async_dsss_receiver_state_t *s)
          + s->tsamps * sizeof (float _Complex)
          + s->refine_hist_cap * sizeof (float _Complex)
          + s->fine_cap * sizeof (float _Complex)
-         + s->hold_cap * sizeof (float _Complex);
+         + s->hold_cap * sizeof (float _Complex)
+         + s->ref_span * sizeof (float _Complex);
 }
 
 void
@@ -3278,6 +3654,11 @@ dp_async_dsss_receiver_get_state (const dp_async_dsss_receiver_state_t *s,
   memcpy (extra.pick_phase, s->pick_phase, sizeof extra.pick_phase);
   memcpy (extra.pick_doppler, s->pick_doppler, sizeof extra.pick_doppler);
   memcpy (extra.pick_cn0, s->pick_cn0, sizeof extra.pick_cn0);
+  extra.ref_win   = (uint64_t)s->ref_win;
+  extra.ref_len   = (uint64_t)s->ref_len;
+  extra.ref_head  = (uint64_t)s->ref_head;
+  extra.ref_pol   = (int64_t)s->ref_pol;
+  extra.ref_known = (uint64_t)(s->ref_known != 0);
   dp_w_bytes (&_w, &extra, sizeof extra);
   DP_W_CHILD (&_w, dp_correlator, s->acq);
   DP_W_CHILD (&_w, dp_costas, &s->car_frozen);
@@ -3317,6 +3698,9 @@ dp_async_dsss_receiver_get_state (const dp_async_dsss_receiver_state_t *s,
   /* The held symbols, oldest first, then zeros. */
   dp_w_cf32 (&_w, s->hold_buf, s->hold_len);
   dp_w_zeros (&_w, (s->hold_cap - s->hold_len) * sizeof (float _Complex));
+  /* The reference ring, positionally, as its head indexes it. */
+  if (s->ref_span)
+    dp_w_cf32 (&_w, s->ref_buf, s->ref_span);
 }
 
 /* Is c the carrier loop create() builds for s (adr_build_track_chain)? The
@@ -3377,6 +3761,16 @@ dp_async_dsss_receiver_set_state (dp_async_dsss_receiver_state_t *s,
       || extra.refine_hist_cap != (uint64_t)s->refine_hist_cap
       || extra.hold_cap != (uint64_t)s->hold_cap
       || extra.hold_len > extra.hold_cap
+      /* The reference: its window is a layout key, its phase counts the
+         receiver's own symbol, its polarity is +-1, and a window is only
+         found on a full ring. Off means nothing is held. */
+      || extra.ref_win != (uint64_t)s->ref_win
+      || extra.ref_len > (uint64_t)s->ref_span
+      || (s->ref_span ? extra.ref_head >= (uint64_t)s->ref_span
+                      : extra.ref_head != 0)
+      || (extra.ref_pol != 1 && extra.ref_pol != -1) || extra.ref_known > 1
+      || (extra.ref_known && extra.ref_len < (uint64_t)s->ref_span)
+      || (!s->ref_span && (extra.ref_known || extra.ref_pol != 1))
       || extra.refine_hist_len
              != (extra.refine_samples_fed < extra.refine_hist_cap
                      ? extra.refine_samples_fed
@@ -3489,6 +3883,13 @@ dp_async_dsss_receiver_set_state (dp_async_dsss_receiver_state_t *s,
   if (s->fine_cap)
     dp_r_cf32 (&_r, s->fine_buf, s->fine_cap);
   dp_r_cf32 (&_r, s->hold_buf, s->hold_cap);
+  if (s->ref_span)
+    dp_r_cf32 (&_r, s->ref_buf, s->ref_span);
+  s->ref_len             = (size_t)extra.ref_len;
+  s->ref_head            = (size_t)extra.ref_head;
+  s->ref_pol             = (int)extra.ref_pol;
+  s->ref_known           = (int)extra.ref_known;
+  s->ref_trans           = adr_ref_trans_of (s);
   s->hold_len            = (size_t)extra.hold_len;
   s->fine_n              = (size_t)extra.fine_n;
   s->refine_hist_len     = (size_t)extra.refine_hist_len;
@@ -3528,5 +3929,8 @@ dp_async_dsss_receiver_set_state (dp_async_dsss_receiver_state_t *s,
   memcpy (s->pick_at, extra.pick_at, sizeof s->pick_at);
   s->excl_at = extra.excl_at;
   s->ho_src  = (int)extra.ho_src;
+  /* The strobe probe's maps count from the chain's build, which the blob
+     does not carry: silent (NaN) until the next seed rebuilds it. */
+  s->pt_valid = 0;
   return DP_OK;
 }

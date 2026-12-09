@@ -31,6 +31,7 @@ from ..session.actions.executor import (
     ActionExecutor,
     ActionLiveOutputPublisher,
     ActionResultLiveOutputPublisher,
+    HookNoticeLiveOutputPublisher,
 )
 from ..session.actions.interrupted import OUTCOME_UNKNOWN_ADVICE, interrupted_tool_call_result
 from ..session.actions.models import ActionAbandonmentResult, ActionExecutionResult, SignInRefusals
@@ -38,7 +39,7 @@ from ..session.state import PendingAction, PendingHostAction
 from ..tools.execution import execute_builtin_tool, tool_execution_result_to_core_event
 from ..tools.models import build_tool_execution_failure
 from .annotations import is_mocked_tool_result, tool_result_annotations
-from .callables import pass_result_reporter
+from .callables import pass_hook_notice_sink, pass_result_reporter
 from .handlers import (
     BoundCapabilityHandler,
     CapabilityAbandonmentHandler,
@@ -352,12 +353,22 @@ class CapabilityActionExecutor(ActionExecutor):
             | core_protocol.PreToolCallHookAction
             | core_protocol.PostToolCallHookAction,
         ):
-            return await execute_hook_action(
-                action,
-                capability_revision=pending.capability_revision,
-                bindings=self._installation,
-                session_inputs=self._session_inputs,
+            notice_sink = (
+                (
+                    lambda notice, pub=live_output, aid=action.action_id: pub.publish_hook_notice(
+                        aid, notice
+                    )
+                )
+                if isinstance(live_output, HookNoticeLiveOutputPublisher)
+                else None
             )
+            with pass_hook_notice_sink(notice_sink):
+                return await execute_hook_action(
+                    action,
+                    capability_revision=pending.capability_revision,
+                    bindings=self._installation,
+                    session_inputs=self._session_inputs,
+                )
         if not isinstance(action, core_protocol.ProvidedToolCallAction):
             return await self._delegate.execute(pending, live_output)
         resolved = self._installation.resolve_provided_tool(

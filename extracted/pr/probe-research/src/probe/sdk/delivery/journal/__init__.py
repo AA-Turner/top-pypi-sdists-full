@@ -168,6 +168,7 @@ _HOMES = {
     # probe.sdk.delivery.ops.ops
     "SCHEMA": "probe.sdk.delivery.ops.ops",
     "CATALOG_MANIFEST": "probe.sdk.delivery.ops.ops",
+    "CATALOG_HOST": "probe.sdk.delivery.ops.ops",
     "OP_KINDS": "probe.sdk.delivery.ops.ops",
     "DELIVERY_NAMESPACE": "probe.sdk.delivery.ops.ops",
     "CREDENTIAL_NAMESPACE": "probe.sdk.delivery.ops.ops",

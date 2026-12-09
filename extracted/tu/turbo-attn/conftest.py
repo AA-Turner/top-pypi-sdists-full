@@ -43,3 +43,23 @@ _ensure_writable_triton_cache()
 
 def pytest_report_header(config):
     return f"triton cache: {_triton_cache_dir()}"
+
+
+def _hygiene():
+    import importlib.util
+    import sys
+
+    if "_tkv_hygiene_set" in sys.modules:
+        return sys.modules["_tkv_hygiene_set"]
+
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "ci", "hygiene.py")
+    spec = importlib.util.spec_from_file_location("_tkv_hygiene_set", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def pytest_collection_modifyitems(config, items):
+    # ci/test-tiers/hygiene.txt: hygiene tests warn (XFAIL), never fail a gate (scripts/ci/hygiene.py).
+    _hygiene().mark(items)

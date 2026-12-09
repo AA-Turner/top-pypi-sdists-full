@@ -4,7 +4,7 @@ The trajectory log (``{stem}.trajectory.jsonl``, docs/trajectory_log.md) holds
 every vehicle, walker and traffic light of the run, tick by tick, in CARLA's
 world frame.  This module reads it back -- no CARLA, no run -- and writes it as
 a T4Scene, the Protobuf exchange contract of tier4/T4Scene
-(``t4_scene.proto``, release v0.0.0): the ego's poses and motion, every other
+(``t4_scene.proto``, commit ``217d8c6``): the ego's poses and motion, every other
 road user near it as a box, and the lights' states on the lanelets they
 govern, on one uniform time grid, in Autoware's ``map`` frame, with the
 Lanelet2 map the run was on as a separate ``MapResource``.  With the map, the
@@ -50,6 +50,7 @@ from ..rerun import TRAJECTORY_SUFFIX
 from ..run_outputs import T4SCENE_MAP_SUFFIX, T4SCENE_SUFFIX
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..utils.light_lanes import LightLanes, elements_ahead, light_lanes
+from ._proto import common_pb2 as common
 from ._proto import t4_scene_pb2 as pb
 
 # The contract's codes and the reading of a nullable number are
@@ -112,10 +113,10 @@ _ROUTE_SPACING_M = 1.0
 
 _TICK_NS = round(FIXED_DELTA_SECONDS * 1e9)
 _DTYPES = {
-    "?": pb.NumericArray.BOOL,
-    "i8": pb.NumericArray.INT64,
-    "f4": pb.NumericArray.FLOAT32,
-    "f8": pb.NumericArray.FLOAT64,
+    "?": common.NumericArray.BOOL,
+    "i8": common.NumericArray.INT64,
+    "f4": common.NumericArray.FLOAT32,
+    "f8": common.NumericArray.FLOAT64,
 }
 #: The reflection ``_FLIP_Y`` (t4_scene.frames) of an *axial* vector (an
 #: angular velocity): ``x`` and ``z`` flip, as
@@ -187,6 +188,9 @@ class _Log:
     #: What the run was asked to run (``run``: its seed and scenario hash),
     #: absent from an older log.
     run: Optional[dict[str, Any]] = None
+    #: The ego's routes to its goal as they changed (``route``): the frame
+    #: each was written on and its lanelets, in order; absent from an older log.
+    routes: list[tuple[int, list[int]]] = field(default_factory=list)
     #: Ticks between the scene's rows: only the ticks on that grid are kept.
     step_frames: int = 1
     #: Every light's state as of the last tick fed, folded from the deltas.
@@ -253,6 +257,20 @@ class _Log:
             self.result = dict(record)
         elif kind == "run":
             self.run = dict(record)
+        elif kind == "route":
+            self.routes.append(
+                (int(record["frame"]), [int(i) for i in record["lanelet_ids"]])
+            )
+
+    def route_at(self, frame: int) -> Optional[list[int]]:
+        """The lanelets of the ego's route on *frame*: the last ``route`` record
+        written by then, else the first written after (a route is made on the
+        policy's first step); ``None`` without a route then, or in a log
+        written before routes were recorded."""
+        held = [ids for at, ids in self.routes if at <= frame]
+        if held:
+            return held[-1] or None
+        return (self.routes[0][1] or None) if self.routes else None
 
     def forget_before(self, frame: int) -> None:
         """Drop the rows before *frame*: a live log keeps only a window."""
@@ -388,11 +406,11 @@ def box_poses(
 
 def _array(
     values: npt.ArrayLike, dtype: str, mask: Optional[npt.ArrayLike] = None
-) -> pb.NumericArray:
+) -> common.NumericArray:
     """*values* as a ``NumericArray``: little-endian bytes of *dtype*, zeroed
     where *mask* marks them missing."""
     data = np.array(values, dtype=dtype if dtype == "?" else "<" + dtype)
-    result = pb.NumericArray(dtype=_DTYPES[dtype], shape=data.shape)
+    result = common.NumericArray(dtype=_DTYPES[dtype], shape=data.shape)
     if mask is not None:
         missing = np.broadcast_to(np.asarray(mask, dtype=bool), data.shape)
         if missing.any():
@@ -409,10 +427,11 @@ def _register_in_map_frame(target: Any) -> None:
     ``MapReference`` also carries the planar registration, ``global_origin``;
     a ``T4Scene`` has only the 3D one."""
     if isinstance(target, pb.MapReference):
-        target.global_origin.CopyFrom(pb.Pose2D(cos_yaw=1.0))
+        target.global_origin.CopyFrom(common.Pose2D(cos_yaw=1.0))
     target.global_origin_3d.CopyFrom(
-        pb.RigidTransform3D(
-            rotation=pb.Matrix3x3(m00=1.0, m11=1.0, m22=1.0), translation=pb.Vector3()
+        common.RigidTransform3D(
+            rotation=common.Matrix3x3(m00=1.0, m11=1.0, m22=1.0),
+            translation=common.Vector3(),
         )
     )
 
@@ -566,6 +585,8 @@ def _element_lights(log: _Log, loaded: _Map, frame: _MapFrame) -> dict[int, int]
 def _fill_metadata(scene: pb.T4Scene, log: _Log, stem: str) -> None:
     metadata = scene.scene_metadata
     metadata.scene_id = stem
+    # Every object row is the simulator's world state, not a perception output.
+    metadata.object_annotation_source = pb.SceneMetadata.SIMULATOR
     if log.world.get("episode") is not None:
         metadata.recording_id = str(log.world["episode"])
     # Every tag is key:value: T4Scene refuses a bare one (data/tags.py).
@@ -765,7 +786,9 @@ def _fill_annotations(
     boxes.velocities.CopyFrom(_array(velocities, "f8", ~np.isfinite(velocities)))
     boxes.labels.CopyFrom(_array(labels, "i8"))
     boxes.orientations.CopyFrom(_array(orientations, "f8"))
-    boxes.track_ids.values.extend(pb.OptionalString(value=str(i)) for i in track_ids)
+    boxes.track_ids.values.extend(
+        common.OptionalString(value=str(i)) for i in track_ids
+    )
     counts = [len(row[0]) for row in rows]
     scene.annotations.box_offsets.CopyFrom(
         _array(np.concatenate([[0], np.cumsum(counts)]), "i8")
@@ -848,8 +871,11 @@ def trajectory_log_to_t4_scene(
         xodr_path: The OpenDRIVE file read for the map's origin, likewise.
         projector_type: The projection to read the map with, instead of the
             run's.
-        with_route: With the map, write the lanelets the ego drove along as
-            the scene's route, the same on every row (:func:`driven_route`).
+        with_route: With the map, write the scene's route, the same on every
+            row: the route the ego was driving to its goal at the decision
+            anchor, as the log recorded it (``route``, what a driver policy's
+            road ahead ran along); else, in a log with none, the lanelets the
+            ego drove along (:func:`driven_route`).
 
     Raises:
         ValueError: If the log has no tick or no ego, *step_s* or
@@ -888,7 +914,8 @@ def trajectory_log_to_t4_scene(
         source=str(path),
     )
     if with_route and loaded is not None and loaded.route is not None:
-        _fill_route(scene, driven_route(scene, loaded.route))
+        recorded = log.route_at(frames[current_index % len(frames)])
+        _fill_route(scene, recorded if recorded else driven_route(scene, loaded.route))
     return T4SceneExport(
         scene=scene, map_resource=None if loaded is None else loaded.resource
     )

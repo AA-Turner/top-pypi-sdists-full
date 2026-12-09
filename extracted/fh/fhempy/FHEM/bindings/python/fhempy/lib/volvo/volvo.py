@@ -10,6 +10,7 @@ from volvocarsapi.models import VolvoApiException, VolvoAuthException
 from yarl import URL
 
 from .. import fhem, generic, utils
+from ..core import notify
 
 AUTH_URL = "https://volvoid.eu.volvocars.com/as/authorization.oauth2"
 TOKEN_URL = "https://volvoid.eu.volvocars.com/as/token.oauth2"
@@ -346,6 +347,16 @@ class volvo(generic.FhemModule):
                     await fhem.readingsSingleUpdate(
                         self.hash, "state", "login failed, check username/password", 1
                     )
+                    await notify.login_failed(
+                        self.hash,
+                        "Volvo",
+                        message={
+                            "DE": "Volvo lehnt die Anmeldung ab, bitte Benutzer "
+                            "und Passwort prüfen.",
+                            "EN": "Volvo refuses the login, please check user "
+                            "and password.",
+                        },
+                    )
                     return
                 # e.g. no internet yet after a reboot
                 self._errors.failed("Volvo not reachable, retrying login", key="login")
@@ -366,6 +377,16 @@ class volvo(generic.FhemModule):
         )
         await fhem.readingsSingleUpdate(
             self.hash, "state", "one-time password sent by e-mail, use set otp", 1
+        )
+        await notify.login_failed(
+            self.hash,
+            "Volvo",
+            message={
+                "DE": "Volvo hat einen Einmalcode per E-Mail geschickt. Auf der "
+                "Geräteseite mit set otp <Code> eingeben.",
+                "EN": "Volvo sent a one-time password by e-mail. Enter it on "
+                "the device page with set otp <code>.",
+            },
         )
 
     def set_otp(self, hash, params):
@@ -410,7 +431,7 @@ class volvo(generic.FhemModule):
             self._update_task.cancel()
             # wait until the old update loop has stopped
             await asyncio.gather(self._update_task, return_exceptions=True)
-        self._update_task = self.create_async_task(self.update_loop())
+        self._update_task = self.create_async_task(self.update_loop, restart=True)
 
     async def update_loop(self):
         try:
@@ -432,6 +453,7 @@ class volvo(generic.FhemModule):
         self.api.vin = self.vin
         await self._update_car_details()
         await fhem.readingsSingleUpdate(self.hash, "state", "connected", 1)
+        await notify.login_ok(self.hash)
         return True
 
     async def _get_vins(self):

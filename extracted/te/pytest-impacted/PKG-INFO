@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pytest-impacted
-Version: 0.47.2
+Version: 0.47.3
 Summary: A pytest plugin that selectively runs tests impacted by code changes via git introspection, AST parsing, and dependency graph analysis.
 Author-email: PromptRomp <promptromp.contact@gmail.com>
 Maintainer-email: PromptRomp <promptromp.contact@gmail.com>

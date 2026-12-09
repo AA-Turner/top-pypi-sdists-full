@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pigeon-home-runner
-Version: 4.1.45.4
+Version: 4.1.46.5
 Summary: Self-hosted, email-driven agent: tell your cloud SI to send signed jobs via email that execute on your machine.
 Author: Pigeon-Home
 License: Apache-2.0
@@ -594,8 +594,9 @@ the argument.
 [Argon Research](docs/argon-research.md) holds Argon's ten views of the token finish, picked by her scoring from 25 candidates, with the finish stated in plain terms.
 
 [Diagram Explanation](docs/infrastructure-documents/project/statistics-4.md)
-
+Halting Penrose Compression of P vs NP
 [![How it fits together](assets/statistics-4/time-complexity-horizon-2026-12-08.svg)](https://raw.githubusercontent.com/Pigeon-Home/homing-pigeon/main/assets/statistics-4/time-complexity-horizon-2026-12-08.svg)
+Compressing an infinite non halting trajectory into a finite checkable certificate requires a formal proof of an invariant, and no computably axiomatized, Π₁ sound formal system carries enough information to certify all such trajectories, because a universal halting compressor could be inverted by Berry paradox diagonalization to print a short description of an incompressible string (Turing 1936; Chaitin 1974).
 
 ## Mirrors and links
 
@@ -605,7 +606,7 @@ the argument.
 - https://news.ycombinator.com/item?id=50397008
 - Randall Munroe: [xkcd 568](https://xkcd.com/568/) "You'll never find a programming language that frees you from the burden of clarifying your ideas." (Except with English + SI + a long context paragraph clarifying your ideas => the cycle begins again)
 - "I once saw a forklift lift a crate of forks. And it was way to literal for me" (Mitch Hedberg)
-- "No problem, here is how you build one." (Lieutenant Barclay, S04E19)
+- "[No problem, here is how you build one.](https://www.youtube.com/watch?v=VddS5IWxHd8)" (Lieutenant Barclay, S04E19)
 - CV: https://github.com/Pigeon-Home/homing-pigeon/blob/main/docs/archive/resume.txt
 - "[Humor between a system and its user is load-bearing, not decoration.](https://www.youtube.com/watch?v=uRGljemfwUE)" (Me)
 - Compression as Theory, Simplest, Theory is program, - Lack of Structure/Order/Pattern, Logical/Structure Randomness vs Physical Unpredictability -https://www.youtube.com/watch?v=39gQbNq7Bno (Noam connected idea https://en.wikipedia.org/wiki/Cognitive_closure_(philosophy))

@@ -45,6 +45,7 @@ from ..logging import get_logger
 from ..observability import ModelAttemptProgress, ObservabilitySink, guarded_sink
 from .aggregation import CompletionResultAssembler
 from .first_output import activate_stream_guard
+from .image_source_resolution import require_resolved, resolve_image_sources
 from .models import (
     CompletionError,
     CompletionExecutionFailed,
@@ -63,6 +64,7 @@ from .models import (
     ModelReasoningSummaryDelta,
     ModelReasoningTextDelta,
     ModelResponseIdentified,
+    UnsupportedCompletionRequestError,
     is_model_output,
 )
 from .policy import (
@@ -143,6 +145,7 @@ async def execute_completion(
     stream_clock: StreamClock | None = None,
     policy: CompletionRequestPolicy | None = None,
     retry_reporter: ModelCallRetryReporter | None = None,
+    session_id: str | None = None,
 ) -> CompletionExecutionResult:
     """Aggregate one provider call; unclassified infrastructure errors propagate.
 
@@ -177,22 +180,111 @@ async def execute_completion(
     `retry_reporter` is told of every retry the call waits for, the provider's own stream-open
     retries included, and of `None` once a later attempt answers or the call ends. A
     cancelled call reports nothing more: whoever cancelled it ends what it showed.
+
+    Source images are resolved first (`image_source_resolution`), within the policy's
+    `image_source_timeout_seconds`, `image_source_retries`,
+    `image_source_retry_delay_seconds`, `max_resolved_image_bytes`, and
+    `max_concurrent_image_resolutions` limits, passing `session_id` to each resolver. One
+    that cannot be read right now is retried internally within that time limit before
+    degrading to unavailable text, so a source image never fails the Turn. The call deadline
+    starts before the resolution, so the provider call gets only the time left.
     """
 
+    prepared = await _prepare_completion(
+        request, policy, call_deadline_seconds, session_id=session_id
+    )
+    if isinstance(prepared, CompletionExecutionFailed):
+        return prepared
+    resolved_request, call_deadline = prepared
     return await _execute_completion(
-        request,
+        resolved_request,
         provider,
         live_output,
         on_finished,
         first_output_timeout_seconds=first_output_timeout_seconds,
         idle_timeout_seconds=idle_timeout_seconds,
-        call_deadline_seconds=call_deadline_seconds,
+        call_deadline=call_deadline,
         showed_live_output=showed_live_output,
         on_response_identified=on_response_identified,
         stream_clock=stream_clock,
         policy=policy,
         operations=None,
         retry_reporter=retry_reporter,
+    )
+
+
+@dataclass(frozen=True)
+class _CallDeadline:
+    """A call deadline of `seconds`, which expires at the event loop time `at`."""
+
+    seconds: float
+    at: float
+
+    @classmethod
+    def start(cls, seconds: float | None) -> "_CallDeadline | None":
+        """The deadline of `seconds` from now, or None for no deadline."""
+        if seconds is None:
+            return None
+        return cls(seconds=seconds, at=asyncio.get_running_loop().time() + seconds)
+
+    def seconds_left(self) -> float:
+        return max(0.0, self.at - asyncio.get_running_loop().time())
+
+
+def _call_deadline_message(call_deadline: _CallDeadline) -> str:
+    return (
+        f"The model call did not finish within {call_deadline.seconds / 60:g} minutes "
+        "and was stopped."
+    )
+
+
+async def _prepare_completion[RequestT: CompletionRequest](
+    request: RequestT,
+    policy: CompletionRequestPolicy | None,
+    call_deadline_seconds: float | None,
+    *,
+    session_id: str | None = None,
+) -> tuple[RequestT, _CallDeadline | None] | CompletionExecutionFailed:
+    """Shape ``request`` and resolve its source images once, within the call deadline."""
+
+    resolved_policy = policy or DEFAULT_COMPLETION_REQUEST_POLICY
+    call_deadline = _CallDeadline.start(call_deadline_seconds)
+    resolved = await _resolve_image_sources(
+        shape_completion_request(request, resolved_policy),
+        resolved_policy,
+        call_deadline=call_deadline,
+        session_id=session_id,
+    )
+    if call_deadline is not None and call_deadline.seconds_left() <= 0:
+        return CompletionExecutionFailed(
+            failure=CompletionFailure(
+                kind="timeout",
+                message=_call_deadline_message(call_deadline),
+            )
+        )
+    return resolved, call_deadline
+
+
+async def _resolve_image_sources[RequestT: CompletionRequest](
+    request: RequestT,
+    policy: CompletionRequestPolicy,
+    *,
+    call_deadline: _CallDeadline | None,
+    session_id: str | None = None,
+) -> RequestT:
+    """Resolve within the policy's limits, and never past the call deadline."""
+
+    timeout_seconds = policy.image_source_timeout_seconds
+    if call_deadline is not None:
+        timeout_seconds = min(timeout_seconds, call_deadline.seconds_left())
+    return await resolve_image_sources(
+        request,
+        session_id=session_id,
+        timeout_seconds=timeout_seconds,
+        max_bytes=policy.max_resolved_image_bytes,
+        max_concurrent=policy.max_concurrent_image_resolutions,
+        retry_attempts=policy.image_source_retries,
+        retry_delay_seconds=policy.image_source_retry_delay_seconds,
     )
 
 
@@ -204,7 +296,7 @@ async def _execute_completion(
     *,
     first_output_timeout_seconds: float | None,
     idle_timeout_seconds: float | None,
-    call_deadline_seconds: float | None,
+    call_deadline: _CallDeadline | None,
     showed_live_output: Callable[[], bool] | None,
     on_response_identified: Callable[[ModelResponseIdentified | None], None] | None,
     stream_clock: StreamClock | None,
@@ -212,8 +304,16 @@ async def _execute_completion(
     operations: "_ModelOperations | None",
     retry_reporter: ModelCallRetryReporter | None,
 ) -> CompletionExecutionResult:
-    """Run `execute_completion`, recording each provider call in `operations` if given."""
+    """Run `execute_completion`, recording each provider call in `operations` if given.
 
+    `call_deadline` started before the source images were resolved.
+    """
+
+    try:
+        # The one guard of every provider: a source image never reaches one unresolved.
+        require_resolved(request)
+    except UnsupportedCompletionRequestError as error:
+        return CompletionExecutionFailed(failure=error.failure)
     async with retry_notices_scope(retry_reporter) as notices:
         resolved_policy = policy or DEFAULT_COMPLETION_REQUEST_POLICY
         request = shape_completion_request(request, resolved_policy)
@@ -224,9 +324,11 @@ async def _execute_completion(
         # The failure of the latest attempt that was retried from the start.
         cause: Exception | None = None
         guard: StreamGuard | None = None
-        call_deadline = asyncio.timeout(call_deadline_seconds)
+        call_deadline_scope = asyncio.timeout_at(
+            None if call_deadline is None else call_deadline.at
+        )
         try:
-            async with call_deadline:
+            async with call_deadline_scope:
                 while True:
                     guard = StreamGuard(
                         first_output_timeout_seconds, idle_timeout_seconds, clock=stream_clock
@@ -291,15 +393,12 @@ async def _execute_completion(
                         )
                     await asyncio.sleep(delay_seconds)
         except TimeoutError:
-            if call_deadline_seconds is not None and call_deadline.expired():
+            if call_deadline is not None and call_deadline_scope.expired():
                 if notices is not None:
                     # The deadline cuts a clear still sending; the scope's clear sends it again.
                     await notices.cut_started_clear()
                 # Returned, not raised, so a sink records a failed call, not a cancelled one.
-                message = (
-                    f"The model call did not finish within {call_deadline_seconds / 60:g} minutes "
-                    "and was stopped."
-                )
+                message = _call_deadline_message(call_deadline)
                 retry_after = guard.retry_after_seconds if guard is not None else None
                 if retry_after is None:
                     if cause is not None and guard is not None and not guard.output_started:
@@ -463,43 +562,55 @@ async def execute_observed_completion(
     stream_clock: StreamClock | None = None,
     policy: CompletionRequestPolicy | None = None,
     retry_reporter: ModelCallRetryReporter | None = None,
+    session_id: str | None = None,
 ) -> CompletionExecutionResult:
     """Run `execute_completion` while emitting a model operation to `sink` per provider call.
 
     Each provider call is its own model operation, so a stream retried from the start
     records the broken attempt and the retry separately. `next_attempt` numbers them: it
-    is called once per provider call.
+    is called once per provider call. The source images are resolved once, before any
+    provider call, so the operations record the request the provider receives; one that
+    cannot be read right now is retried internally within the resolution time limit before
+    degrading to unavailable text. Its resolution counts against the call deadline.
     """
 
-    # Observe the request the provider receives: a standalone compaction drops its tools.
-    request = shape_completion_request(request, policy or DEFAULT_COMPLETION_REQUEST_POLICY)
+    # Observe the request the provider receives: a standalone compaction drops its tools, and
+    # a source image gets its bytes.
+    prepared = await _prepare_completion(
+        request, policy, call_deadline_seconds, session_id=session_id
+    )
+    if isinstance(prepared, CompletionExecutionFailed):
+        return prepared
+    resolved_request, call_deadline = prepared
     sink = guarded_sink(sink)
     if sink is None:
-        return await execute_completion(
-            request,
+        return await _execute_completion(
+            resolved_request,
             provider,
             live_output,
-            on_finished=on_finished,
+            on_finished,
             first_output_timeout_seconds=first_output_timeout_seconds,
             idle_timeout_seconds=idle_timeout_seconds,
-            call_deadline_seconds=call_deadline_seconds,
+            call_deadline=call_deadline,
             showed_live_output=showed_live_output,
+            on_response_identified=None,
             stream_clock=stream_clock,
             policy=policy,
+            operations=None,
             retry_reporter=retry_reporter,
         )
 
-    description = _described_request(provider, request)
+    description = _described_request(provider, resolved_request)
 
     def operation_started(attempt: int) -> ModelOperationStarted:
         return ModelOperationStarted(
-            action_id=request.action_id,
-            turn_id=request.turn_id,
+            action_id=resolved_request.action_id,
+            turn_id=resolved_request.turn_id,
             provider=provider_name,
             model=model,
-            purpose=request.purpose,
+            purpose=resolved_request.purpose,
             attempt=attempt,
-            request=request,
+            request=resolved_request,
             parent=genai_parent,
             sampling=description.sampling,
             output_type=description.output_type,
@@ -508,13 +619,13 @@ async def execute_observed_completion(
     operations = _ModelOperations(sink, operation_started, next_attempt)
     try:
         outcome = await _execute_completion(
-            request,
+            resolved_request,
             provider,
             live_output,
             on_finished,
             first_output_timeout_seconds=first_output_timeout_seconds,
             idle_timeout_seconds=idle_timeout_seconds,
-            call_deadline_seconds=call_deadline_seconds,
+            call_deadline=call_deadline,
             showed_live_output=showed_live_output,
             on_response_identified=None,
             stream_clock=stream_clock,

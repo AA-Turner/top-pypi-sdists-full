@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self
 
-import httpx
 from mistralai.client.errors import MistralError, ResponseValidationError
 from pydantic import BaseModel, Field, JsonValue, StringConstraints, TypeAdapter, ValidationError
 
@@ -22,6 +21,7 @@ from ....core import protocol as core_protocol
 from ...http_pool import UNUSED_SYNC_HTTP_CLIENT, HttpTransportPool
 from ...logging import get_logger
 from ...model import RuntimeModel
+from .._httpx import client_http
 from ..credentials import (
     DEFAULT_CREDENTIAL_WAIT_S,
     CredentialWaitObserver,
@@ -90,25 +90,27 @@ _CHAT_COMPLETIONS_PATH = "/v1/chat/completions"
 _REJECT_S = 5.0
 
 
-class StreamToolCallsClient(httpx.AsyncClient):
+class StreamToolCallsClient(client_http.AsyncClient):
     """Ask the API to stream tool calls on each streaming chat completion request.
 
-    It rewrites the request in `send`, not in a custom transport: httpx reads
+    Built on the SDK's own HTTP library (httpx on mistralai 2.x, httpx2 on 3.x): the SDK's
+    tracing wraps each response in one of its own, whose close refuses another library's
+    stream. It rewrites the request in `send`, not in a custom transport: the client reads
     `HTTP(S)_PROXY` and `NO_PROXY` only when it builds its own transports.
     """
 
-    async def send(self, request: httpx.Request, **kwargs: Any) -> httpx.Response:
+    async def send(self, request: client_http.Request, **kwargs: Any) -> client_http.Response:
         return await super().send(with_streamed_tool_calls(request), **kwargs)
 
 
-def with_streamed_tool_calls(request: httpx.Request) -> httpx.Request:
+def with_streamed_tool_calls(request: client_http.Request) -> client_http.Request:
     """`request` with `stream_options` set when it is a streaming chat completion POST."""
 
     if request.method != "POST" or not request.url.path.endswith(_CHAT_COMPLETIONS_PATH):
         return request
     try:
         body = json.loads(request.content)
-    except (httpx.RequestNotRead, ValueError):
+    except (client_http.RequestNotRead, ValueError):
         # The option only shows tool calls sooner: a body it cannot read is sent as built.
         return request
     if not isinstance(body, dict) or body.get("stream") is not True:
@@ -117,7 +119,7 @@ def with_streamed_tool_calls(request: httpx.Request) -> httpx.Request:
     headers = {
         name: value for name, value in request.headers.items() if name.lower() != "content-length"
     }
-    return httpx.Request(
+    return client_http.Request(
         request.method,
         request.url,
         headers=headers,
@@ -714,7 +716,7 @@ class MistralCompletionProvider(DescribedCompletionProvider):
         self._server_url = server_url
         self._client: Mistral | None = client
         self._owns_client = client is None
-        self._http_client: httpx.AsyncClient | None = None
+        self._http_client: client_http.AsyncClient | None = None
         self._http_transport_pool = http_transport_pool
         self._model = model
         self._reasoning: ReasoningSetting | None = reasoning
@@ -1016,6 +1018,7 @@ class MistralCompletionProvider(DescribedCompletionProvider):
         if self._client is None and self._http_transport_pool is not None:
             async with self._http_transport_pool.borrow_client(
                 pool_class="completion",
+                http_module=client_http,
                 follow_redirects=True,
                 transform_request=with_streamed_tool_calls,
             ) as pooled_client:

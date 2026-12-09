@@ -314,6 +314,12 @@ class Run(
     _pinned_env_ref: str | None = None
 
     @property
+    def _is_row_unread(self) -> bool:
+        """A handle built on its id alone (the CLI's `_async_run` while Probe is down): it holds none of the
+        row's fields, so a write that replaces one (metadata) is not sent from it."""
+        return set(self._data or {}) <= {"id"}
+
+    @property
     def env_ref(self) -> str | None:
         """The execution record this handle believes the run is pinned to
         (fold #7): the hash its own `snapshot()` pinned LOCALLY, else the

@@ -1,9 +1,9 @@
 Metadata-Version: 2.5
 Name: apache-airflow-providers-common-ai
-Version: 1.2.0
+Version: 1.3.0
 Summary: Provider package apache-airflow-providers-common-ai for Apache Airflow
-Project-URL: Documentation, https://airflow.apache.org/docs/apache-airflow-providers-common-ai/1.2.0
-Project-URL: Changelog, https://airflow.apache.org/docs/apache-airflow-providers-common-ai/1.2.0/changelog.html
+Project-URL: Documentation, https://airflow.apache.org/docs/apache-airflow-providers-common-ai/1.3.0
+Project-URL: Changelog, https://airflow.apache.org/docs/apache-airflow-providers-common-ai/1.3.0/changelog.html
 Project-URL: Bug Tracker, https://github.com/apache/airflow/issues
 Project-URL: Source Code, https://github.com/apache/airflow
 Project-URL: Slack Chat, https://s.apache.org/airflow-slack
@@ -32,11 +32,11 @@ Requires-Dist: apache-airflow-providers-common-compat>=1.22.0
 Requires-Dist: apache-airflow-providers-standard>=1.20.0
 Requires-Dist: apache-airflow>=2.11.0
 Requires-Dist: httpx2>=2.7
-Requires-Dist: pydantic-ai-slim>=2.46.0
+Requires-Dist: pydantic-ai-slim>=2.66.0
 Requires-Dist: structlog>=24.2.0
 Provides-Extra: anthropic
-Requires-Dist: anthropic<2,>=1.1.0; extra == 'anthropic'
-Requires-Dist: pydantic-ai-slim[anthropic]>=2.46.0; extra == 'anthropic'
+Requires-Dist: anthropic<2,>=1.15.0; extra == 'anthropic'
+Requires-Dist: pydantic-ai-slim[anthropic]>=2.66.0; extra == 'anthropic'
 Provides-Extra: avro
 Requires-Dist: fastavro>=1.10.0; (python_version < '3.14') and extra == 'avro'
 Requires-Dist: fastavro>=1.12.1; (python_version >= '3.14') and extra == 'avro'
@@ -49,13 +49,14 @@ Requires-Dist: claude-agent-sdk>=0.2.160; extra == 'claude-agent-sdk'
 Provides-Extra: code-mode
 Requires-Dist: pydantic-ai-harness[codemode]>=0.35.0; extra == 'code-mode'
 Provides-Extra: common-sql
-Requires-Dist: apache-airflow-providers-common-sql>=3.1.0; extra == 'common-sql'
+Requires-Dist: apache-airflow-providers-common-sql>=3.2.0; extra == 'common-sql'
 Provides-Extra: docx
-Requires-Dist: python-docx>=1.0.0; extra == 'docx'
+Requires-Dist: python-docx>=1.1.2; extra == 'docx'
 Provides-Extra: git
 Requires-Dist: apache-airflow-providers-git; extra == 'git'
 Provides-Extra: google
-Requires-Dist: pydantic-ai-slim[google]>=2.46.0; extra == 'google'
+Requires-Dist: google-genai>=2.30.0; extra == 'google'
+Requires-Dist: pydantic-ai-slim[google]>=2.66.0; extra == 'google'
 Provides-Extra: islo
 Requires-Dist: islo>=0.3.19; extra == 'islo'
 Provides-Extra: langchain
@@ -71,8 +72,12 @@ Provides-Extra: modal
 Requires-Dist: apache-airflow-providers-modal; extra == 'modal'
 Requires-Dist: modal>=1.5.2; extra == 'modal'
 Provides-Extra: openai
-Requires-Dist: openai>=2.47.0; extra == 'openai'
-Requires-Dist: pydantic-ai-slim[openai]>=2.46.0; extra == 'openai'
+Requires-Dist: openai>=3.31.0; extra == 'openai'
+Requires-Dist: pydantic-ai-slim[openai]>=2.66.0; extra == 'openai'
+Provides-Extra: openai-codex
+Requires-Dist: mcp>=2.2.0; extra == 'openai-codex'
+Requires-Dist: openai-codex>=0.163.0; extra == 'openai-codex'
+Requires-Dist: uvicorn>=0.31.1; extra == 'openai-codex'
 Provides-Extra: opensandbox
 Requires-Dist: opensandbox>=1.1.0; extra == 'opensandbox'
 Provides-Extra: openshell
@@ -90,7 +95,7 @@ Provides-Extra: skills
 Requires-Dist: apache-airflow-providers-git>=0.4.0; extra == 'skills'
 Requires-Dist: pydantic-ai-skills<2,>=1.2.0; extra == 'skills'
 Provides-Extra: sql
-Requires-Dist: apache-airflow-providers-common-sql>=3.1.0; extra == 'sql'
+Requires-Dist: apache-airflow-providers-common-sql>=3.2.0; extra == 'sql'
 Requires-Dist: sqlglot>=30.0.0; extra == 'sql'
 Provides-Extra: typesafe
 Requires-Dist: typesafe-sdk>=0.6.0; extra == 'typesafe'
@@ -121,7 +126,7 @@ Description-Content-Type: text/x-rst
 
 Package ``apache-airflow-providers-common-ai``
 
-Release: ``1.2.0``
+Release: ``1.3.0``
 
 
 AI/LLM hooks and operators for Airflow pipelines using `pydantic-ai <https://ai.pydantic.dev/>`__.
@@ -134,7 +139,7 @@ This is a provider package for ``common.ai`` provider. All classes for this prov
 are in ``airflow.providers.common.ai`` python package.
 
 You can find package information and changelog for the provider
-in the `documentation <https://airflow.apache.org/docs/apache-airflow-providers-common-ai/1.2.0/>`_.
+in the `documentation <https://airflow.apache.org/docs/apache-airflow-providers-common-ai/1.3.0/>`_.
 
 Installation
 ------------
@@ -155,7 +160,7 @@ PIP package                                 Version required
 ``apache-airflow-providers-common-compat``  ``>=1.22.0``
 ``apache-airflow-providers-standard``       ``>=1.20.0``
 ``httpx2``                                  ``>=2.7``
-``pydantic-ai-slim``                        ``>=2.46.0``
+``pydantic-ai-slim``                        ``>=2.66.0``
 ``structlog``                               ``>=24.2.0``
 ==========================================  ==================
 
@@ -186,10 +191,10 @@ Optional dependencies
 ====================  =======================================================================================================================================
 Extra                 Dependencies
 ====================  =======================================================================================================================================
-``anthropic``         ``pydantic-ai-slim[anthropic]>=2.46.0``, ``anthropic>=1.1.0,<2``
+``anthropic``         ``pydantic-ai-slim[anthropic]>=2.66.0``, ``anthropic>=1.15.0,<2``
 ``bedrock``           ``pydantic-ai-slim[bedrock]>=2.46.0``
-``google``            ``pydantic-ai-slim[google]>=2.46.0``
-``openai``            ``pydantic-ai-slim[openai]>=2.46.0``, ``openai>=2.47.0``
+``google``            ``pydantic-ai-slim[google]>=2.66.0``, ``google-genai>=2.30.0``
+``openai``            ``pydantic-ai-slim[openai]>=2.66.0``, ``openai>=3.31.0``
 ``typesafe``          ``typesafe-sdk>=0.6.0``
 ``mcp``               ``pydantic-ai-slim[mcp]>=2.46.0``
 ``modal``             ``apache-airflow-providers-modal``, ``modal>=1.5.2``
@@ -202,15 +207,16 @@ Extra                 Dependencies
 ``islo``              ``islo>=0.3.19``
 ``avro``              ``fastavro>=1.10.0; python_version < "3.14"``, ``fastavro>=1.12.1; python_version >= "3.14"``
 ``parquet``           ``pyarrow>=18.0.0; python_version < '3.14'``, ``pyarrow>=22.0.0; python_version >= '3.14'``
-``sql``               ``apache-airflow-providers-common-sql>=3.1.0``, ``sqlglot>=30.0.0``
-``common.sql``        ``apache-airflow-providers-common-sql>=3.1.0``
+``sql``               ``apache-airflow-providers-common-sql>=3.2.0``, ``sqlglot>=30.0.0``
+``common.sql``        ``apache-airflow-providers-common-sql>=3.2.0``
 ``langchain``         ``langchain>=1.0.0``
 ``llamaindex``        ``dataclasses-json>=0.6.7``, ``llama-index-core>=0.14.5``, ``llama-index-embeddings-openai>=0.6.0``, ``llama-index-llms-openai>=0.6.8``
 ``pdf``               ``pypdf>=4.0.0``
-``docx``              ``python-docx>=1.0.0``
+``docx``              ``python-docx>=1.1.2``
 ``git``               ``apache-airflow-providers-git``
 ``claude-agent-sdk``  ``claude-agent-sdk>=0.2.160``
+``openai-codex``      ``openai-codex>=0.163.0``, ``mcp>=2.2.0``, ``uvicorn>=0.31.1``
 ====================  =======================================================================================================================================
 
 The changelog for the provider package can be found in the
-`changelog <https://airflow.apache.org/docs/apache-airflow-providers-common-ai/1.2.0/changelog.html>`_.
+`changelog <https://airflow.apache.org/docs/apache-airflow-providers-common-ai/1.3.0/changelog.html>`_.

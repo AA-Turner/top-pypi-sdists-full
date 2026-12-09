@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: lovia
-Version: 0.9.407
+Version: 0.9.429
 Summary: A lightweight and elegant Agent framework
 Project-URL: Homepage, https://github.com/cymoo/lovia
 Project-URL: Repository, https://github.com/cymoo/lovia
@@ -164,17 +164,12 @@ the directory you started from; `lovia web ~/code/app` picks another.
 *A profile charted in the chat, the fix it wrote, and on the right what is
 still running in the background: two tasks and two commands.*
 
-- **It works in your folders.** It reads and edits files, runs commands (one
-  that outlives its timeout carries on in the background), searches the web, keeps a plan, and hands independent work to background
-  subagents. When a subagent reports or messages mid-run, or a background
-  command exits, the chat
-  picks the work up again on its own (one stopped at its turn or budget limit
-  waits for your message, and reads them with it). A subagent's own chat is
-  view-only, and its commands stop when its run ends. Editing or regenerating
-  an earlier message stops the subagents and background commands the removed
-  turns started. `/goal` holds it to a goal until that
-  is met. The Files panel shows the folder beside the chat; ⌘P (Ctrl+P) goes
-  to any file in it.
+- **It works in your folders.** It reads and edits files, runs commands,
+  searches the web, keeps a plan, and hands independent work to background
+  subagents — when one reports, or a background command exits, the chat picks
+  the work up again on its own. `/goal` holds it to a goal until that is met;
+  `/worktree` starts a task in a git worktree of its own. The Files panel
+  shows the folder beside the chat, and the files each message changed.
 - **Many projects at once.** Chats are grouped by workspace. Each has its own
   folder, model and permission mode — on this machine, an SSH host, or in a
   container.
@@ -184,9 +179,10 @@ still running in the background: two tasks and two commands.*
   held before each message: the Files panel shows that version, compares it
   with the file now, and restores it in one click, undoably — or ask the
   assistant to put it back.
-- **A complete chat.** Streaming, branching, steering a run while it works,
-  attachments, scheduled runs, and long-term memory you can edit. A run keeps
-  going when you close the tab.
+- **A complete chat.** Streaming, branching, steering a run while it works
+  (or cutting its current step to read the steer now), attachments, scheduled runs, long-term memory you can edit, and a
+  search that finds a chat by what was said in it. A run keeps
+  going when you close the tab; Stop ends a running command at once.
 
 It keeps everything in `~/.lovia` — those earlier versions of files too —
 never in your repository; the Agent's scratch files go in the system's temp

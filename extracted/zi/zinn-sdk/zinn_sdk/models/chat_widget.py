@@ -59,6 +59,13 @@ class ChatWidget:
         limits (ChatWidgetLimits):
         premium_extra_code (str): The catalogue code to buy for the premium tier.
         business_hours (ChatWidgetBusinessHours | Unset):
+        prechat_enabled (bool | Unset):
+        prechat_email_required (bool | Unset):
+        proactive_message (str | Unset):
+        proactive_after_seconds (int | Unset):
+        proactive_path (str | Unset):
+        translate_enabled (bool | Unset):
+        team_language (str | Unset):
     """
 
     id: UUID
@@ -84,6 +91,13 @@ class ChatWidget:
     limits: ChatWidgetLimits
     premium_extra_code: str
     business_hours: ChatWidgetBusinessHours | Unset = UNSET
+    prechat_enabled: bool | Unset = UNSET
+    prechat_email_required: bool | Unset = UNSET
+    proactive_message: str | Unset = UNSET
+    proactive_after_seconds: int | Unset = UNSET
+    proactive_path: str | Unset = UNSET
+    translate_enabled: bool | Unset = UNSET
+    team_language: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -139,6 +153,20 @@ class ChatWidget:
         if not isinstance(self.business_hours, Unset):
             business_hours = self.business_hours.to_dict()
 
+        prechat_enabled = self.prechat_enabled
+
+        prechat_email_required = self.prechat_email_required
+
+        proactive_message = self.proactive_message
+
+        proactive_after_seconds = self.proactive_after_seconds
+
+        proactive_path = self.proactive_path
+
+        translate_enabled = self.translate_enabled
+
+        team_language = self.team_language
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -169,6 +197,20 @@ class ChatWidget:
         )
         if business_hours is not UNSET:
             field_dict["business_hours"] = business_hours
+        if prechat_enabled is not UNSET:
+            field_dict["prechat_enabled"] = prechat_enabled
+        if prechat_email_required is not UNSET:
+            field_dict["prechat_email_required"] = prechat_email_required
+        if proactive_message is not UNSET:
+            field_dict["proactive_message"] = proactive_message
+        if proactive_after_seconds is not UNSET:
+            field_dict["proactive_after_seconds"] = proactive_after_seconds
+        if proactive_path is not UNSET:
+            field_dict["proactive_path"] = proactive_path
+        if translate_enabled is not UNSET:
+            field_dict["translate_enabled"] = translate_enabled
+        if team_language is not UNSET:
+            field_dict["team_language"] = team_language
 
         return field_dict
 
@@ -243,6 +285,20 @@ class ChatWidget:
         else:
             business_hours = ChatWidgetBusinessHours.from_dict(_business_hours)
 
+        prechat_enabled = d.pop("prechat_enabled", UNSET)
+
+        prechat_email_required = d.pop("prechat_email_required", UNSET)
+
+        proactive_message = d.pop("proactive_message", UNSET)
+
+        proactive_after_seconds = d.pop("proactive_after_seconds", UNSET)
+
+        proactive_path = d.pop("proactive_path", UNSET)
+
+        translate_enabled = d.pop("translate_enabled", UNSET)
+
+        team_language = d.pop("team_language", UNSET)
+
         chat_widget = cls(
             id=id,
             site_id=site_id,
@@ -267,6 +323,13 @@ class ChatWidget:
             limits=limits,
             premium_extra_code=premium_extra_code,
             business_hours=business_hours,
+            prechat_enabled=prechat_enabled,
+            prechat_email_required=prechat_email_required,
+            proactive_message=proactive_message,
+            proactive_after_seconds=proactive_after_seconds,
+            proactive_path=proactive_path,
+            translate_enabled=translate_enabled,
+            team_language=team_language,
         )
 
         chat_widget.additional_properties = d

@@ -201,21 +201,13 @@ class SearchByIDHelper:
             limit=page_size,
             include_properties=None if include_properties == ALL_PROPERTIES else (include_properties or None),
             include_all_properties=include_properties == ALL_PROPERTIES)
-        # An ID predicate rather than a FixedListSearch. FixedListSearch currently errors if any of the items are not
-        # readable. ID predicate is also slightly faster due to lacking that assertion.
-        # Archived and Unsearchable only hide an item from searches by name and properties, so a lookup by ID opts out
-        # of both defaults, as the legacy lookup below does with '@includeUnsearchable'. Leaving either one out makes
-        # _add_properties_smartly() fetch each such item with its own request.
-        # TODO CRAB-66331 ID predicates work fine, but a FixedListSearch is the more correct way of achieving this. It
-        #  reads the listed IDs directly with neither default filter, so include_archived and include_unsearchable go
-        #  away along with the ID predicate.
-        builder.add_item_search(types=DEFAULT_ITEM_TYPES_FOR_ITEM_FINDER,
-                                predicates=[_item_finder.predicate(SeeqNames.Properties.id,
-                                                                   _item_finder.Operator.WITHIN, *ids)],
-                                include_archived=True,
-                                include_unsearchable=True)
+        # A fixed list reads the IDs directly, so archived and unsearchable items come back like any other. An ID that
+        # does not exist or is not readable is left out, and _add_properties_smartly() reports it with its own request.
+        # A type ItemFinder search does not expose, such as User, comes back redacted. It is treated as left out too so
+        # that its own request reads it, as the legacy lookup does.
+        builder.add_fixed_list(ids)
 
-        items = {item.id: item for item in ItemFinderPager(self.context.session, builder)}
+        items = {item.id: item for item in ItemFinderPager(self.context.session, builder) if not item.is_redacted}
         self._cache_page(items, new_current_index)
 
     def _get_next_page_via_search_items(self) -> None:

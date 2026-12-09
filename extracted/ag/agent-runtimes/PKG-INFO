@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: agent_runtimes
-Version: 1.13.36
+Version: 1.13.42
 Summary: Agent Runtimes
 Project-URL: Homepage, https://github.com/datalayer/agent-runtimes
 Project-URL: Documentation, https://agent-runtimes.datalayer.tech
@@ -22,10 +22,10 @@ Requires-Python: >=3.11
 Requires-Dist: agent-codemode>=1.2.0
 Requires-Dist: agent-skills>=1.6.0
 Requires-Dist: agent-teams<2,>=1.1.5
-Requires-Dist: agentspecs>=0.5.25
+Requires-Dist: agentspecs>=0.5.31
 Requires-Dist: code-sandboxes>=1.12.4
 Requires-Dist: croniter
-Requires-Dist: datalayer-agent-shield<0.3,>=0.2.18
+Requires-Dist: datalayer-agent-shield<0.3,>=0.2.32
 Requires-Dist: datalayer-core>=1.2.34
 Requires-Dist: datalayer-reactor>=1.5.1
 Requires-Dist: datalayer-skills>=0.7.13

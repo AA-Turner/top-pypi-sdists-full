@@ -2198,6 +2198,17 @@ class PaneCheckStatus(StrEnum):
     skipped = 'skipped'
 
 
+class PaneErrorCode(StrEnum):
+    """
+    The `code` of a pane refusal (`PaneRefusal`); the preview's own are `PanePreviewErrorCode`.
+    """
+
+    pane_not_found = 'pane_not_found'
+    run_not_found = 'run_not_found'
+    too_many_panes = 'too_many_panes'
+    pane_refused = 'pane_refused'
+
+
 class PanePartialReason(StrEnum):
     """
     Why a resolved entry is `partial`.
@@ -3271,6 +3282,23 @@ class SummaryFormat(StrEnum):
 
     markdown = 'markdown'
     html = 'html'
+
+
+class SummaryRefusalCode(StrEnum):
+    """
+    The 422 `code`s of `PUT .../summary` (CONTRACT.md, "Summary routes").
+    """
+
+    kept_block_missing = 'kept_block_missing'
+    kept_block_reordered = 'kept_block_reordered'
+    too_long = 'too_long'
+    credential_shape = 'credential_shape'
+    empty = 'empty'
+    page_refused = 'page_refused'
+    script_refused = 'script_refused'
+    series_refused = 'series_refused'
+    no_chart = 'no_chart'
+    body = 'body'
 
 
 class SummaryState(StrEnum):

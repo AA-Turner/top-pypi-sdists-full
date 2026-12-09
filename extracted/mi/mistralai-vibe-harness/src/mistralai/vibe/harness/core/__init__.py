@@ -1,6 +1,8 @@
 """Harness Core binding and Step Protocol namespace.
 
 - `HarnessSession`: create, advance, inspect, checkpoint, and restore Core.
+- `checkpoint_requires_newer_reader`: the `checkpoint_version` of a saved checkpoint that a newer
+  build saved, in a version `HarnessSession.restore` does not read; `None` for any other.
 - `hook_tool_catalog`: derive hook-visible tools from a resolved Core config.
 - `direct_tool_key`: the tool a top-level model call reaches, by its model-facing name.
 - `process_tools_timeout_advice`, `process_tools_shell_guidance`: what the model is told
@@ -21,6 +23,7 @@
 from . import protocol
 from ._native import (
     HarnessSession,
+    checkpoint_requires_newer_reader,
     direct_tool_key,
     hook_tool_catalog,
     normalize_image,
@@ -33,6 +36,7 @@ from ._native import (
 
 __all__ = [
     "HarnessSession",
+    "checkpoint_requires_newer_reader",
     "direct_tool_key",
     "hook_tool_catalog",
     "normalize_image",

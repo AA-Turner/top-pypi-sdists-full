@@ -10,6 +10,7 @@ import urllib.request
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
+from importlib import resources
 from typing import Any
 
 from bitfab import service_calls
@@ -23,6 +24,7 @@ from bitfab.sandbox import (
 )
 
 SLACK_SANDBOX_NAME = "Slack"
+READ_METHODS_FILE = "data/slack_read_methods.json"
 SLACK_INTEGRATION = "slack"
 SLACK_SPAN_PREFIX = "slack."
 READ_REAL_WRITE_FAKE = "read-real-write-fake"
@@ -82,28 +84,7 @@ REFUSED_CREDENTIAL_ERRORS = frozenset(
 )
 
 READ_METHODS = frozenset(
-    {
-        "assistant.search.context",
-        "dnd.teamInfo",
-        "team.accessLogs",
-        "team.billableInfo",
-        "team.integrationLogs",
-        "users.conversations",
-        "users.identity",
-    }
-)
-
-READ_SUFFIXES = (
-    ".list",
-    ".info",
-    ".get",
-    ".history",
-    ".replies",
-    ".members",
-    ".lookupByEmail",
-    ".getPresence",
-    ".getPermalink",
-    ".test",
+    json.loads(resources.files("bitfab").joinpath(READ_METHODS_FILE).read_text("utf-8"))
 )
 
 WRITES_ANSWERED_OK = frozenset(
@@ -160,7 +141,7 @@ class SlackCredentialError(RuntimeError):
     pass
 
 
-class SlackCallRefusedError(RuntimeError):
+class SlackCallRefusedError(service_calls.ServiceCallHeldBackError):
     pass
 
 
@@ -168,7 +149,7 @@ class SlackCutoffError(RuntimeError):
     pass
 
 
-class SlackNotRecordedError(RuntimeError):
+class SlackNotRecordedError(service_calls.ServiceCallHeldBackError):
     pass
 
 
@@ -213,7 +194,10 @@ def urllib_transport(
     )
     reading = reading_slack.set(True)
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with (
+            service_calls.sending_own_call(),
+            urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response,
+        ):
             return response.status, None, _decoded(response.read())
     except urllib.error.HTTPError as error:
         return error.code, _retry_after(error.headers), _decoded(error.read())
@@ -278,11 +262,7 @@ def is_slack_write(call: MockOverrideCtx) -> bool:
 
 
 def _is_read(method: str) -> bool:
-    return (
-        method in READ_METHODS
-        or method.startswith("search.")
-        or method.endswith(READ_SUFFIXES)
-    )
+    return method in READ_METHODS
 
 
 def start_state(ctx: SandboxStartCtx) -> dict[str, Any]:
@@ -798,14 +778,14 @@ class SlackCall:
             return self._live(self.method, self.params)
         if self.method in WRITES_ANSWERED_OK:
             return self._keep_write({"ok": True})
-        refused = SlackCallRefusedError(
-            f"The Slack sandbox does not know {self.method}, so it refused the "
-            "call instead of sending it to Slack. Answer it with your own "
-            "sandbox in replay's sandboxes, or mock the function that makes "
-            "the call."
+        raise service_calls.refuse(
+            SlackCallRefusedError(
+                f"The Slack sandbox does not know {self.method}, so it refused the "
+                "call instead of sending it to Slack. Answer it with your own "
+                "sandbox in replay's sandboxes, or mock the function that makes "
+                "the call."
+            )
         )
-        fail_replay_item(refused)
-        raise refused
 
     def _handlers(self) -> dict[str, Callable[[], dict[str, Any]]]:
         return {
@@ -869,15 +849,15 @@ class SlackCall:
             return copy.deepcopy(body)
         if self.state.get("mode") == READ_WHOLE_OBJECT:
             return {"ok": False, "error": not_found_error(method)}
-        missing = SlackNotRecordedError(
-            f"The Slack sandbox runs in {RECORDED} mode and the original trace "
-            f"recorded no {method} read it can answer this call with "
-            f"({_read_key(params)}). Replay with "
-            f'sandboxes={{"slack": "{READ_REAL_WRITE_FAKE}"}} to read the '
-            "real workspace, or seed the Slack entry of a sandbox store."
+        raise service_calls.refuse(
+            SlackNotRecordedError(
+                f"The Slack sandbox runs in {RECORDED} mode and the original trace "
+                f"recorded no {method} read it can answer this call with "
+                f"({_read_key(params)}). Replay with "
+                f'sandboxes={{"slack": "{READ_REAL_WRITE_FAKE}"}} to read the '
+                "real workspace, or seed the Slack entry of a sandbox store."
+            )
         )
-        fail_replay_item(missing)
-        raise missing
 
     def _live(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if self.state.get("mode") in FROM_TRACE_MODES:

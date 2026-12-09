@@ -35,6 +35,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import aiohttp
@@ -52,6 +54,7 @@ from unifi_core.exceptions import (
 from unifi_core.operation_gate import WriteRequestTimeout, write_request_bound
 from unifi_core.redaction import strip_url_origins
 from unifi_core.request_paths import is_safe_request_path
+from unifi_core.support_bundle import failure_label
 from unifi_core.tls import CertificateVerificationError, certificate_safe_middleware, ssl_setting
 
 logger = logging.getLogger(__name__)
@@ -80,6 +83,14 @@ _FORBIDDEN_HINT = (
 
 class DriveWriteNotSent(UniFiOperationError):
     """A change was stopped before its request was sent, so nothing on the NAS changed."""
+
+
+class DriveMethodNotSupported(UniFiOperationError):
+    """Drive has no endpoint for this method and path (HTTP 404 with no named resource, or 405).
+
+    The request changed nothing. Drive versions differ in which method an
+    endpoint takes, so a caller may try another one.
+    """
 
 
 class DriveWriteOutcomeUnknown(UniFiConnectionError):
@@ -406,8 +417,8 @@ class DriveConnectionManager:
         except asyncio.TimeoutError:
             failure = "timed out"
         except (aiohttp.ClientError, OSError) as exc:
-            # Class only: the exception text names the console's address.
-            failure = f"failed ({type(exc).__name__})"
+            # Class and transport reason only: the exception text names the console's address.
+            failure = f"failed ({failure_label(exc)})"
         logger.warning("[drive-cm] %s %s %s", method, path, failure)
         raise UniFiConnectionError(
             f"UniFi Drive request {method} {path} {failure}. Check that the configured host is reachable."
@@ -445,10 +456,12 @@ class DriveConnectionManager:
         if status == 404 and resource is not None:
             raise UniFiNotFoundError(resource[0], resource[1])
         if status == 404:
-            raise UniFiOperationError(
+            raise DriveMethodNotSupported(
                 f"UniFi Drive has no endpoint {method} {path} (404). Check that the host runs UniFi Drive "
                 "and that its firmware is current."
             )
+        if status == 405:
+            raise DriveMethodNotSupported(f"UniFi Drive API error ({status}) for {method} {path}{detail}")
         if status in (400, 409, 422):
             raise UniFiValidationError(f"UniFi Drive rejected {method} {path} ({status}){detail}")
         if status == 429:
@@ -460,3 +473,20 @@ def drive_path(version: int, *segments: str) -> str:
     """A path under the Drive API root, e.g. ``drive_path(1, "services", "nfs", "settings")``."""
     root = DRIVE_API_V1 if version == 1 else DRIVE_API_V2
     return "/".join((root, *segments))
+
+
+@asynccontextmanager
+async def reads_before_a_change(what: str) -> AsyncIterator[None]:
+    """Wrap the reads a confirmed write makes before its change request.
+
+    A hold budget that runs out here, or a read that goes unanswered, means the
+    change was never sent: both become :class:`DriveWriteNotSent`.
+    """
+    try:
+        yield
+    except WriteRequestTimeout:
+        raise DriveWriteNotSent(f"{what}: {_NOT_SENT}") from None
+    except DriveWriteOutcomeUnknown:
+        raise DriveWriteNotSent(
+            f"{what}: UniFi Drive did not answer a check made before the change, so nothing was changed"
+        ) from None

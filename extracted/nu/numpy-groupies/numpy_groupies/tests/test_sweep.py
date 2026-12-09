@@ -15,7 +15,7 @@ measures the sequential path and the parallel one with the very same test -
 the backend that has threads takes the parallel path of the big data, and
 the ones that have none answer the same at both sizes.
 
-The yardstick is the group loop of :mod:`.reference`, which shares no code
+The yardstick is the group loop of :mod:`numpy_groupies.reference`, which shares no code
 with the backends: no bincount, no ufunc trick, no compiled kernel, one
 computation per group.
 """
@@ -28,6 +28,7 @@ from numpy_groupies.tests.helpers import (
     assert_matches_the_group_loop,
     func_list,
 )
+from numpy_groupies.tests.mt.helpers import is_planned_parallel
 from numpy_groupies.tests.test_complex import complex_funcs
 
 # the values of the block and the functions that answer for them - the
@@ -94,13 +95,13 @@ def test_big_data_reaches_parallel_path(block):
     # state of the cheapest and of the dearest one of them - two threads are
     # the fewest the path takes
     for state_size in (1, 5):
-        assert mt.should_use_mt(groups, 2, n_values, state_size)
+        assert is_planned_parallel(groups, 2, n_values, state_size)
     # the path over the groups: the order statistics, the cheapest and the
     # dearest of them - four threads are the fewest theirs takes
     for ns_per_value in (13.0, 68.0):
         assert mt.should_use_group_mt(groups, 4, n_values, ns_per_value)
 
 
-# test_the_parallel_path_is_the_one_that_runs lives in test_mt_kernels.py
+# test_the_parallel_path_is_the_one_that_runs lives in mt/test_chunked.py
 # (``test_the_number_of_the_threads_of_a_call_reaches_the_kernel``): the same
 # tripwire over the same data, over every number of the threads above one.

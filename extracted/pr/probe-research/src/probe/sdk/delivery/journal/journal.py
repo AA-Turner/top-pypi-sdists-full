@@ -8,7 +8,7 @@ import logging
 import os
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Callable, ContextManager
 
 from ....foundation.os_backend import os_backend as oscompat
 from ....foundation.compose.compose import fold_parts
@@ -134,6 +134,12 @@ class Journal(_JournalParts):
         self.window_cap: float | None = None
         #: parity F4: set via register_producer; None = unstamped ops.
         self._producer_id: str | None = None
+        #: A context each op is queued inside (`_append`; a retry of the same op enters it again), which never
+        #: raises: a tokenless Ray worker's note of what it leaves on this machine (`offline.worker_token`, E9).
+        self.append_watch: Callable[[dict], ContextManager[Any]] | None = None
+        #: Called under the append lock before each write is queued, never raising: a credential queue's writer keeps
+        #: the key the write goes out with on disk while the queue holds it (`outbox/kept_key`, plan D6.2).
+        self.key_keeper: Callable[[], None] | None = None
         self._producer_role: str | None = None
         #: Backpressure state for `_append_headroom`: the pending count last seen in status.json, re-read
         #: before any refusal (a count read once refused every write: plan 0.1, DESIGN.md).
@@ -166,6 +172,13 @@ class Journal(_JournalParts):
         if base.name != DELIVERY_NAMESPACE:
             base = base / DELIVERY_NAMESPACE
         return cls(base, context=context, attribution=attribution)
+
+    def get_receipt_queue(self) -> Journal:
+        """This queue's receipt namespace (`for_receipts`), whose writes keep this queue's key as its own do
+        (`key_keeper`, plan D6.2): every receipt write of a credential queue goes through here."""
+        queue = self.for_receipts(self.dir, context=self.context, attribution=self.attribution)
+        queue.key_keeper = self.key_keeper
+        return queue
 
     @classmethod
     def for_credential(

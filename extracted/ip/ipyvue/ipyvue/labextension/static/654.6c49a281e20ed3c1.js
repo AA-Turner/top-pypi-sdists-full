@@ -1,0 +1,1 @@
+(globalThis.rspackChunkjupyter_vue||=[]).push([[654],{493(e,t,r){let u=r(411),i=r(509);e.exports={id:"jupyter-vue",requires:[u.IJupyterWidgetRegistry],activate(e,t){window.jupyterVue=i,t.registerWidget({name:"jupyter-vue",version:i.version,exports:i})},autoStart:!0}}}]);

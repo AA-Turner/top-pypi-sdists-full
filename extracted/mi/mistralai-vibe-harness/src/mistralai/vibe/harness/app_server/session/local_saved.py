@@ -1,11 +1,12 @@
 """Saved Sessions that a manager does not hold: find, read, list and check them for a reopen."""
 
 import asyncio
-import json
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
 
 from ...runtime.agents.control_plane import (
     CHILD_SESSION_REQUIRES_PARENT,
@@ -14,9 +15,13 @@ from ...runtime.agents.control_plane import (
     SessionControlPlaneError,
 )
 from ...runtime.agents.models import FailedChild, IdleChild, ProvisioningChild, RunningChild
-from ...runtime.hosts.local.journal import JsonFileSessionJournal
+from ...runtime.hosts.local.journal import (
+    JsonFileSessionJournal,
+    SavedByNewerBuildError,
+    check_saved_versions,
+)
 from ...runtime.logging import get_logger
-from ...runtime.model import validate_saved_state
+from ...runtime.model import read_without_string_field, validate_saved_state
 from ...runtime.session.configuration import MOVE_WRITABLE_CONFIG_FIELDS, WRITABLE_CONFIG_FIELDS
 from ...runtime.session.definition import SessionDefinition
 from ...runtime.session.journal import SessionJournal
@@ -36,6 +41,8 @@ from .local_store import (
     load_saved_snapshot,
     load_snapshot,
     read_delete_plan,
+    refuse_saved_by_newer_build,
+    saved_by_newer_build,
     saved_snapshot_stat,
     snapshot_version_from_stat,
 )
@@ -51,7 +58,8 @@ class SavedSessionsPolicy:
 
     The manager then lists saved Sessions (``session_ids`` names them), reads them without
     their lock, reopens one on its first command or subscription, and lets an idle one that no
-    client follows leave memory. ``lock_factory`` replaces the default ``flock`` per Session.
+    client follows leave memory. ``lock_factory`` replaces the default ``FileSessionLock`` per
+    Session.
     """
 
     session_ids: Callable[[], Iterable[str]]
@@ -62,7 +70,7 @@ class SessionStorage:
     """How a manager treats Sessions that earlier processes saved: by default, it does not.
 
     Only ``reopen`` brings a saved Session back. The manager serves only the Sessions it
-    holds, saves a child Session only in its root's journal, and keeps no crash marker.
+    holds, and saves a child Session only in its root's journal.
     ``SavedSessions`` serves saved Sessions instead.
     """
 
@@ -70,7 +78,6 @@ class SessionStorage:
     # - reopens a saved Session it does not hold on a command or subscription, so an idle
     #   Session may leave memory;
     # - gives each child Session its own saved files, and reopens it with its root;
-    # - keeps a ``.open`` marker that shows the next process the last holder crashed;
     # - refuses an event cursor from before a reopen, whose events are no longer in memory.
     serves_saved_sessions = False
 
@@ -120,6 +127,7 @@ class SavedSessions(SessionStorage):
         journal = await asyncio.to_thread(saved_journal, self._journal_factory, session_id)
         if journal is None:
             return None
+        await asyncio.to_thread(refuse_saved_by_newer_build, journal.path, session_id)
         return await load_saved_snapshot(journal.path, session_id)
 
     async def list_roots(
@@ -233,11 +241,15 @@ def read_session_summary(
 
 @dataclass(frozen=True, slots=True)
 class InspectedUnloadedChild:
-    """Summary and descendant structure of one idle or failed child read without locking."""
+    """Summary and descendant structure of one idle or failed child read without locking.
+
+    ``subtree_running`` is true when the child or one of its descendants runs a Turn, so the
+    subtree must reopen eagerly.
+    """
 
     child: IdleChild | FailedChild
     session: Session | None
-    has_running_descendant: bool
+    subtree_running: bool
     descendants: tuple["InspectedUnloadedChild", ...] = ()
 
 
@@ -245,7 +257,10 @@ def inspect_unloaded_children(
     journal_factory: Callable[[str], SessionJournal],
     children: Sequence[IdleChild | FailedChild],
 ) -> dict[str, InspectedUnloadedChild]:
-    """Read lightweight summaries for deferred children and detect any running descendants.
+    """Read lightweight summaries for deferred children and detect the subtrees that run a Turn.
+
+    A deferred child runs a Turn when its own summary says so, even though its parent holds it
+    as idle or failed (its own subagent's result woke it), or when one of its descendants does.
 
     Reads ``<stem>.summary.json`` (falling back to ``<stem>.record.json``) without acquiring
     locks or restoring Core. Reads ``session.json`` only when ``has_children`` is not ``False``.
@@ -265,14 +280,20 @@ def _inspect_unloaded_child(
 ) -> InspectedUnloadedChild:
     child_id = str(child.session_id)
     if child_id in seen:
-        return InspectedUnloadedChild(child=child, session=None, has_running_descendant=False)
+        return InspectedUnloadedChild(child=child, session=None, subtree_running=False)
     seen.add(child_id)
     session, has_children = _read_summary_and_children_hint(journal_factory, child_id)
+    # A child can run a Turn while its parent still holds it as idle or failed: work it
+    # started woke it (builtins.wake_idle_on_commands). A stale summary falls back to the
+    # snapshot, so only a stop after the journal commit that starts the Turn and before the
+    # snapshot is saved leaves the child unloaded.
+    if session is not None and session.status == "running":
+        return InspectedUnloadedChild(child=child, session=session, subtree_running=True)
     if has_children is False:
-        return InspectedUnloadedChild(child=child, session=session, has_running_descendant=False)
+        return InspectedUnloadedChild(child=child, session=session, subtree_running=False)
     saved = read_saved_children(journal_factory, child_id)
     if any(isinstance(entry, RunningChild) for entry in saved):
-        return InspectedUnloadedChild(child=child, session=session, has_running_descendant=True)
+        return InspectedUnloadedChild(child=child, session=session, subtree_running=True)
     descendants = tuple(
         _inspect_unloaded_child(journal_factory, entry, seen)
         for entry in saved
@@ -281,7 +302,7 @@ def _inspect_unloaded_child(
     return InspectedUnloadedChild(
         child=child,
         session=session,
-        has_running_descendant=any(d.has_running_descendant for d in descendants),
+        subtree_running=any(d.subtree_running for d in descendants),
         descendants=descendants,
     )
 
@@ -306,6 +327,16 @@ def _read_summary_and_children_hint(
     return (snapshot.state.session if snapshot is not None else None), None
 
 
+class _SavedChildren(BaseModel):
+    """The two fields of a saved Runtime state the children read needs: validating the journal
+    against it builds no Python object for the others."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    session_id: str | None = None
+    children: dict[str, object] | None = None
+
+
 _SAVED_CHILD_MODELS: dict[str, type[RunningChild | IdleChild | FailedChild]] = {
     "running": RunningChild,
     "idle": IdleChild,
@@ -324,16 +355,13 @@ def read_saved_children(
     if journal is None:
         return []
     try:
-        raw = json.loads(journal.path.read_text(encoding="utf-8"))
+        saved = _SavedChildren.model_validate_json(journal.path.read_bytes())
     except (OSError, ValueError):
         return []
-    if not isinstance(raw, dict) or raw.get("session_id") != session_id:
-        return []
-    children_raw = raw.get("children")
-    if not isinstance(children_raw, dict):
+    if saved.session_id != session_id:
         return []
     children: list[RunningChild | IdleChild | FailedChild] = []
-    for entry in children_raw.values():
+    for entry in (saved.children or {}).values():
         if not isinstance(entry, dict):
             continue
         child_type = entry.get("type")
@@ -445,20 +473,38 @@ async def saved_tree(
 
 
 async def load_saved_journal(
-    journal: JsonFileSessionJournal, session_id: str
+    journal: JsonFileSessionJournal, session_id: str, *, without_checkpoint: bool = False
 ) -> RuntimeSessionState | None:
     """Load the journal saved for ``session_id``; ``None`` when none is, or it is another's.
 
-    A damaged journal is refused as unreadable, not as a Runtime error.
+    ``without_checkpoint`` leaves out the Core checkpoint, the largest part of the journal, for a
+    reader that does not restore Core: its ``core_checkpoint`` is empty, so a newer build's
+    checkpoint version is not checked: the caller holds the writer lock, whose whole-journal read
+    refused it already. A damaged journal is refused as unreadable, not as a Runtime error.
     """
     try:
-        state = await journal.load()
+        if without_checkpoint:
+            state = await asyncio.to_thread(_load_without_checkpoint, journal.path)
+        else:
+            state = await journal.load()
+    except SavedByNewerBuildError as error:
+        raise saved_by_newer_build(session_id) from error
     except ValueError as error:
         raise SessionControlPlaneError(
             SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
         ) from error
     # A copied Session folder holds its source's journal, which is not this Session.
     return state if state is not None and state.session_id == session_id else None
+
+
+def _load_without_checkpoint(path: Path) -> RuntimeSessionState | None:
+    if not path.exists():
+        return None
+    value = read_without_string_field(path, "core_checkpoint")
+    # The checkpoint's own version is checked by the writer lock's whole-journal read, which
+    # every reopen takes first.
+    check_saved_versions(value)
+    return validate_saved_state(RuntimeSessionState, value)
 
 
 def check_reopen(
@@ -475,11 +521,7 @@ def check_reopen(
     session_id = snapshot.session_id
     lineage = snapshot.lineage
     if parent_session_id is None and lineage is not None:
-        raise SessionControlPlaneError(
-            CHILD_SESSION_REQUIRES_PARENT,
-            f"Local Session {session_id!r} is a subagent; "
-            f"reopen its root Session {lineage.root_session_id!r}",
-        )
+        raise child_reopen_refusal(session_id, lineage.root_session_id)
     if parent_session_id is not None and (
         lineage is None or lineage.parent_session_id != parent_session_id
     ):
@@ -495,6 +537,28 @@ def check_reopen(
             f"Local Session {session_id!r} was saved with other tools, hooks, MCP "
             "servers, connectors or sandbox; reopen it with the Agent that created it",
         )
+
+
+def check_saved_root(journal_path: Path, session_id: str) -> None:
+    """Refuse to reopen a saved subagent on its own, from its files read without its lock.
+
+    Only the process holding its tree takes a subagent's lock, so another process's reopen of
+    that tree's root never finds it held. Blocking.
+    """
+    # A newer build's read model may not parse here: refuse it before reading it, as the locked
+    # read does.
+    refuse_saved_by_newer_build(journal_path, session_id)
+    session, _ = read_session_summary(journal_path, session_id)
+    if session is not None and session.parent_session_id is not None:
+        raise child_reopen_refusal(session_id, session.root_session_id)
+
+
+def child_reopen_refusal(session_id: str, root_session_id: str) -> SessionControlPlaneError:
+    """The refusal of a reopen of the saved child ``session_id`` without its root."""
+    return SessionControlPlaneError(
+        CHILD_SESSION_REQUIRES_PARENT,
+        f"Local Session {session_id!r} is a subagent; reopen its root Session {root_session_id!r}",
+    )
 
 
 def with_committed_config(

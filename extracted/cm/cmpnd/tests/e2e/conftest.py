@@ -204,6 +204,19 @@ class ServerClient:
 
     # -- Traces -------------------------------------------------------------
 
+    def _rest_of_pages(self, trace_id: str, first: dict[str, Any]) -> dict[str, Any] | None:
+        """The trace with every page's spans, following ``next_cursor`` from
+        ``first``; ``None`` when a later page answers ``trace_read_restart``."""
+        detail, spans = first, list(first.get("spans") or [])
+        while cursor := detail.get("next_cursor"):
+            response = self._client.get(f"/api/v1/traces/{trace_id}", params={"cursor": cursor}, timeout=10.0)
+            if response.status_code == 409:
+                return None
+            response.raise_for_status()
+            detail = response.json()
+            spans.extend(detail.get("spans") or [])
+        return {**detail, "spans": spans}
+
     def get_trace(
         self,
         trace_id: str,
@@ -236,6 +249,9 @@ class ServerClient:
                 if response.status_code == 200:
                     detail = response.json()
                     assert isinstance(detail, dict), f"trace {trace_id} returned a non-object detail"
+                    detail = self._rest_of_pages(trace_id, detail)
+                    if detail is None:
+                        continue  # the walk crossed a new read model; poll again from the first page
                     last_detail = detail
                     if ready(detail) and time.monotonic() <= deadline:
                         return detail

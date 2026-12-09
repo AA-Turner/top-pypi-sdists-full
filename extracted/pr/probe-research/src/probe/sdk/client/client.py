@@ -454,9 +454,9 @@ class Client(
     UNDELIVERED_KEPT = 32
 
     def _note_undelivered(self, method: str, path: str, exc: BaseException, *, queued: bool,
-                          set_aside_op: str | None = None) -> None:
+                          set_aside_op: str | None = None, op_id: str | None = None) -> None:
         """`Delivery.note_undelivered`; never raises."""
-        self._delivery.note_undelivered(method, path, exc, queued=queued, set_aside_op=set_aside_op)
+        self._delivery.note_undelivered(method, path, exc, queued=queued, set_aside_op=set_aside_op, op_id=op_id)
 
     #: How long a direct send (below the free-space floor, plan 1.5) may hold
     #: the training thread, and how long after a failed one none is tried:

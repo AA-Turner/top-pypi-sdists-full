@@ -24,6 +24,43 @@ _PREDATES_SUMMARIES = (
 )
 
 
+def make_summary_text_fields(text: str, *, is_html: bool) -> dict[str, Any]:
+    """A checked-out draft's text as `probe summary push` hands it to `put_summary`: an HTML draft whole."""
+    return {"html": text, "whole_page": True} if is_html else {"markdown": text}
+
+
+def make_summary_push_body(text: str, *, is_html: bool, expected_version: int, session_id: str | None,
+                           is_directed: bool) -> dict[str, Any]:
+    """`probe summary push`'s PUT body, as sent live and queued: the daemon's host keeps a queued one only when this
+    gives it back field for field (`handoff._is_own_summary_body`)."""
+    fields = make_summary_text_fields(text, is_html=is_html)
+    return make_summary_body(fields.get("markdown"), html=fields.get("html"), is_whole_page="whole_page" in fields,
+                             expected_version=expected_version, session_id=session_id, is_directed=is_directed)
+
+
+def make_summary_body(markdown: str | None = None, *, expected_version: int, session_id: str | None,
+                      is_directed: bool = False, html: str | None = None, series: list | None = None,
+                      is_whole_page: bool = False) -> dict[str, Any]:
+    """The summary PUT's body, as `put_summary` sends it."""
+    if (markdown is None) == (html is None):
+        raise ValueError("put_summary takes exactly one of markdown= and html=")
+    body: dict[str, Any] = {
+        "expected_version": int(expected_version),
+        "session_id": session_id,
+        "directed": bool(is_directed),
+    }
+    if html is None:
+        return {"markdown": markdown, **body}
+    body["html"] = html
+    if series is not None:
+        body["series"] = series
+    if is_whole_page:
+        # The writer's checkout pushed whole: the only push the server
+        # judges `no_chart` (an older server ignores the field).
+        body["whole_page"] = True
+    return body
+
+
 class SummariesMixin:
     """Part of Client: its methods run with `self` the Client; compose() folds them into Client."""
 
@@ -159,23 +196,8 @@ class SummariesMixin:
         ``session_erased``; ``ValidationError`` on a 422 (``detail.code`` and
         ``detail.message`` state the limit); ``ServerError`` 503
         ``summary_writer_off`` while the team's pages are the overview lane's."""
-        if (markdown is None) == (html is None):
-            raise ValueError("put_summary takes exactly one of markdown= and html=")
-        body: dict[str, Any] = {
-            "expected_version": int(expected_version),
-            "session_id": session_id,
-            "directed": bool(directed),
-        }
-        if html is not None:
-            body["html"] = html
-            if series is not None:
-                body["series"] = series
-            if whole_page:
-                # The writer's checkout pushed whole: the only push the server
-                # judges `no_chart` (an older server ignores the field).
-                body["whole_page"] = True
-        else:
-            body = {"markdown": markdown, **body}
+        body = make_summary_body(markdown, expected_version=expected_version, session_id=session_id,
+                                 is_directed=directed, html=html, series=series, is_whole_page=whole_page)
         return self._summary_route(
             lambda p: self.transport.request(
                 "PUT", f"/v1/projects/{p}/summary", json_body=body, idempotent=False

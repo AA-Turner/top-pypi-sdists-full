@@ -22,10 +22,17 @@ from any_llm.types.model import Model
 from any_llm.utils.reasoning import normalize_reasoning_from_provider_fields_and_xml_tags
 
 
-def _create_openai_chunk_from_huggingface_chunk(chunk: HuggingFaceChatCompletionStreamOutput) -> ChatCompletionChunk:
-    """Convert a HuggingFace streaming chunk to OpenAI ChatCompletionChunk format."""
+def _create_openai_chunk_from_huggingface_chunk(
+    chunk: HuggingFaceChatCompletionStreamOutput, *, chunk_id: str | None = None
+) -> ChatCompletionChunk:
+    """Convert a HuggingFace streaming chunk to OpenAI ChatCompletionChunk format.
 
-    chunk_id = f"chatcmpl-{uuid.uuid4()}"
+    ``chunk_id`` is the id of the whole stream: OpenAI clients group the chunks
+    of one completion by ``id``, so every chunk must reuse it. A direct
+    conversion without one keeps its own generated id.
+    """
+
+    chunk_id = chunk_id or f"chatcmpl-{uuid.uuid4()}"
     created = chunk.created
     model = chunk.model
 
@@ -63,17 +70,19 @@ def _create_openai_chunk_from_huggingface_chunk(chunk: HuggingFaceChatCompletion
         if hf_delta.tool_calls:
             openai_tool_calls = []
             for idx, tc in enumerate(hf_delta.tool_calls):
-                tc_id = tc.id or f"call_{uuid.uuid4()}"
                 tc_index = tc.index if tc.index is not None else idx
                 func = tc.function
                 name = func.name if func else ""
                 arguments = func.arguments if func else ""
+                # OpenAI-style servers send the id and name only on a call's first delta. Later deltas must keep
+                # the id absent: clients join deltas by id, so an id minted for each one splits one call into several.
+                tc_id = tc.id or (f"call_{uuid.uuid4()}" if name else None)
 
                 openai_tool_calls.append(
                     ChoiceDeltaToolCall(
                         index=tc_index,
                         id=tc_id,
-                        type="function",
+                        type="function" if tc_id else None,
                         function=ChoiceDeltaToolCallFunction(
                             name=name,
                             arguments=arguments,

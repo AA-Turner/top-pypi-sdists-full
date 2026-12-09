@@ -135,9 +135,9 @@ class AwaitableGetScheduleResult(GetScheduleResult):
             starts=self.starts)
 
 
-def get_schedule(cron: Optional[Union['GetScheduleCronArgs', 'GetScheduleCronArgsDict']] = None,
+def get_schedule(cron: Optional[Union['GetScheduleCronArgs', 'GetScheduleCronArgsDict', 'outputs.GetScheduleCronResult']] = None,
                  load_test_id: Optional[_builtins.str] = None,
-                 recurrence_rule: Optional[Union['GetScheduleRecurrenceRuleArgs', 'GetScheduleRecurrenceRuleArgsDict']] = None,
+                 recurrence_rule: Optional[Union['GetScheduleRecurrenceRuleArgs', 'GetScheduleRecurrenceRuleArgsDict', 'outputs.GetScheduleRecurrenceRuleResult']] = None,
                  opts: Optional[pulumi.InvokeOptions] = None) -> AwaitableGetScheduleResult:
     """
     Retrieves a k6 schedule.
@@ -159,13 +159,13 @@ def get_schedule(cron: Optional[Union['GetScheduleCronArgs', 'GetScheduleCronArg
     \"\"\",
         opts = pulumi.ResourceOptions(depends_on=[schedule_project]))
     test_schedule = grafana.k6.Schedule("test_schedule",
-        load_test_id=schedule_load_test.id,
-        starts="2024-12-25T10:00:00Z",
         recurrence_rule={
             "frequency": "MONTHLY",
             "interval": 12,
             "count": 100,
         },
+        load_test_id=schedule_load_test.id,
+        starts="2024-12-25T10:00:00Z",
         opts = pulumi.ResourceOptions(depends_on=[schedule_load_test]))
     from_load_test = grafana.k6.get_schedule_output(load_test_id=schedule_load_test.id)
     pulumi.export("completeScheduleInfo", {
@@ -181,9 +181,9 @@ def get_schedule(cron: Optional[Union['GetScheduleCronArgs', 'GetScheduleCronArg
     ```
 
 
-    :param Union['GetScheduleCronArgs', 'GetScheduleCronArgsDict'] cron: The cron schedule to trigger the test periodically. If null, the test will run only once on the 'starts' date.
+    :param Union['GetScheduleCronArgs', 'GetScheduleCronArgsDict', 'outputs.GetScheduleCronResult'] cron: The cron schedule to trigger the test periodically. If null, the test will run only once on the 'starts' date.
     :param _builtins.str load_test_id: The identifier of the load test to retrieve the schedule for.
-    :param Union['GetScheduleRecurrenceRuleArgs', 'GetScheduleRecurrenceRuleArgsDict'] recurrence_rule: The schedule recurrence settings. If null, the test will run only once on the starts date.
+    :param Union['GetScheduleRecurrenceRuleArgs', 'GetScheduleRecurrenceRuleArgsDict', 'outputs.GetScheduleRecurrenceRuleResult'] recurrence_rule: The schedule recurrence settings. If null, the test will run only once on the starts date.
     """
     __args__ = dict()
     __args__['cron'] = cron
@@ -201,9 +201,9 @@ def get_schedule(cron: Optional[Union['GetScheduleCronArgs', 'GetScheduleCronArg
         next_run=pulumi.get(__ret__, 'next_run'),
         recurrence_rule=pulumi.get(__ret__, 'recurrence_rule'),
         starts=pulumi.get(__ret__, 'starts'))
-def get_schedule_output(cron: Optional[pulumi.Input[Optional[Union['GetScheduleCronArgs', 'GetScheduleCronArgsDict']]]] = None,
-                        load_test_id: Optional[pulumi.Input[_builtins.str]] = None,
-                        recurrence_rule: Optional[pulumi.Input[Optional[Union['GetScheduleRecurrenceRuleArgs', 'GetScheduleRecurrenceRuleArgsDict']]]] = None,
+def get_schedule_output(cron: pulumi.Input[Optional[Optional[Union['GetScheduleCronArgs', 'GetScheduleCronArgsDict', 'outputs.GetScheduleCronResult']]]] = None,
+                        load_test_id: pulumi.Input[Optional[_builtins.str]] = None,
+                        recurrence_rule: pulumi.Input[Optional[Optional[Union['GetScheduleRecurrenceRuleArgs', 'GetScheduleRecurrenceRuleArgsDict', 'outputs.GetScheduleRecurrenceRuleResult']]]] = None,
                         opts: Optional[Union[pulumi.InvokeOptions, pulumi.InvokeOutputOptions]] = None) -> pulumi.Output[GetScheduleResult]:
     """
     Retrieves a k6 schedule.
@@ -225,13 +225,13 @@ def get_schedule_output(cron: Optional[pulumi.Input[Optional[Union['GetScheduleC
     \"\"\",
         opts = pulumi.ResourceOptions(depends_on=[schedule_project]))
     test_schedule = grafana.k6.Schedule("test_schedule",
-        load_test_id=schedule_load_test.id,
-        starts="2024-12-25T10:00:00Z",
         recurrence_rule={
             "frequency": "MONTHLY",
             "interval": 12,
             "count": 100,
         },
+        load_test_id=schedule_load_test.id,
+        starts="2024-12-25T10:00:00Z",
         opts = pulumi.ResourceOptions(depends_on=[schedule_load_test]))
     from_load_test = grafana.k6.get_schedule_output(load_test_id=schedule_load_test.id)
     pulumi.export("completeScheduleInfo", {
@@ -247,9 +247,9 @@ def get_schedule_output(cron: Optional[pulumi.Input[Optional[Union['GetScheduleC
     ```
 
 
-    :param Union['GetScheduleCronArgs', 'GetScheduleCronArgsDict'] cron: The cron schedule to trigger the test periodically. If null, the test will run only once on the 'starts' date.
+    :param Union['GetScheduleCronArgs', 'GetScheduleCronArgsDict', 'outputs.GetScheduleCronResult'] cron: The cron schedule to trigger the test periodically. If null, the test will run only once on the 'starts' date.
     :param _builtins.str load_test_id: The identifier of the load test to retrieve the schedule for.
-    :param Union['GetScheduleRecurrenceRuleArgs', 'GetScheduleRecurrenceRuleArgsDict'] recurrence_rule: The schedule recurrence settings. If null, the test will run only once on the starts date.
+    :param Union['GetScheduleRecurrenceRuleArgs', 'GetScheduleRecurrenceRuleArgsDict', 'outputs.GetScheduleRecurrenceRuleResult'] recurrence_rule: The schedule recurrence settings. If null, the test will run only once on the starts date.
     """
     __args__ = dict()
     __args__['cron'] = cron

@@ -6,7 +6,7 @@ from typing import Iterable
 
 import httpx
 
-from ..types import audience_add_members_params, audience_remove_members_params
+from ..types import audience_add_members_params, audience_list_members_params, audience_remove_members_params
 from .._types import Body, Omit, Query, Headers, NoneType, NotGiven, omit, not_given
 from .._utils import path_template, maybe_transform, async_maybe_transform
 from .._compat import cached_property
@@ -101,6 +101,9 @@ class AudiencesResource(SyncAPIResource):
         self,
         key: str,
         *,
+        after: str | Omit = omit,
+        before: str | Omit = omit,
+        page_size: int | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
         # The extra values given here take precedence over values defined on the client or passed to this method.
         extra_headers: Headers | None = None,
@@ -111,7 +114,20 @@ class AudiencesResource(SyncAPIResource):
         """
         Returns a paginated list of members for the specified audience.
 
+        Static audiences list members by the time they were added, newest first.
+
+        Dynamic audiences list their current members ordered by user ID and return a
+        `null` `total_count`.
+
         Args:
+          after: The cursor to fetch entries after.
+
+          before: The cursor to fetch entries before.
+
+          page_size: The number of members per page (defaults to 25). Static audiences return at most
+              25 members per page, and dynamic audiences return at most 50. A larger value
+              returns the maximum.
+
           extra_headers: Send extra headers
 
           extra_query: Add additional query parameters to the request
@@ -125,7 +141,18 @@ class AudiencesResource(SyncAPIResource):
         return self._get(
             path_template("/v1/audiences/{key}/members", key=key),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                query=maybe_transform(
+                    {
+                        "after": after,
+                        "before": before,
+                        "page_size": page_size,
+                    },
+                    audience_list_members_params.AudienceListMembersParams,
+                ),
             ),
             cast_to=AudienceListMembersResponse,
         )
@@ -256,6 +283,9 @@ class AsyncAudiencesResource(AsyncAPIResource):
         self,
         key: str,
         *,
+        after: str | Omit = omit,
+        before: str | Omit = omit,
+        page_size: int | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
         # The extra values given here take precedence over values defined on the client or passed to this method.
         extra_headers: Headers | None = None,
@@ -266,7 +296,20 @@ class AsyncAudiencesResource(AsyncAPIResource):
         """
         Returns a paginated list of members for the specified audience.
 
+        Static audiences list members by the time they were added, newest first.
+
+        Dynamic audiences list their current members ordered by user ID and return a
+        `null` `total_count`.
+
         Args:
+          after: The cursor to fetch entries after.
+
+          before: The cursor to fetch entries before.
+
+          page_size: The number of members per page (defaults to 25). Static audiences return at most
+              25 members per page, and dynamic audiences return at most 50. A larger value
+              returns the maximum.
+
           extra_headers: Send extra headers
 
           extra_query: Add additional query parameters to the request
@@ -280,7 +323,18 @@ class AsyncAudiencesResource(AsyncAPIResource):
         return await self._get(
             path_template("/v1/audiences/{key}/members", key=key),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                query=await async_maybe_transform(
+                    {
+                        "after": after,
+                        "before": before,
+                        "page_size": page_size,
+                    },
+                    audience_list_members_params.AudienceListMembersParams,
+                ),
             ),
             cast_to=AudienceListMembersResponse,
         )

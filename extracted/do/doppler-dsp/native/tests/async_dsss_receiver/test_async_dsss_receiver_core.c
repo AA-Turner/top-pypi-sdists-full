@@ -171,7 +171,23 @@ _test_arg_validation (void)
                                            55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
                                            0.5, 4, 14.0, 64, 8, false, 100000,
                                            0.0, 0.0, false, 0.0, 0.0, true)
-            == NULL); /* m not in {2,4,8} */
+            == NULL); /* m not in {2,4} */
+  /* m = 8 is refused: the demodulator's timing loop is DTTL, whose per-rail
+     sign is not the 8PSK decision. m = 4 (QPSK) builds. Sabotage: accept
+     m = 8 at create -> the first check red. */
+  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 8,
+                                           55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
+                                           0.5, 4, 14.0, 64, 8, false, 100000,
+                                           0.0, 0.0, false, 0.0, 0.0, true)
+            == NULL);
+  {
+    dp_async_dsss_receiver_state_t *q = dp_async_dsss_receiver_create (
+        CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 4, 55.0, 1e-3, 0.9, 100.0, 4, 8, 0, 0.5,
+        4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+    DP_CHECK (q != NULL);
+    if (q)
+      dp_async_dsss_receiver_destroy (q);
+  }
   DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2,
                                            55.0, 1e-3, 0.9, 100.0, 0, 8, 0,
                                            0.5, 4, 14.0, 64, 8, false, 100000,
@@ -1818,6 +1834,104 @@ _test_lost_after_switch_off (void)
  * whole difference. And reacquire with no confirm interval is refused at
  * create: its release is the only way back to searching. Sabotage: enter lost
  * instead of resetting -> phase 2 red; never release -> phase 2 red. */
+/* The release clock across stretches with no data transitions
+ * (async-dsss-receiver.md section 10). The clock reads the symbol lock (a
+ * power-weighted cos 2 phi, a carrier-phase lock) and, without reacquire,
+ * the Dll's code lock: neither depends on data transitions, so a run of
+ * equal symbols cannot trip it. The flag that does depend on them --
+ * RateSync's sync lock inside the demodulator, which reads no timing
+ * information off a constant run -- is report-only here.
+ *
+ * Frames of 400 symbols whose first 300 are +1, so three quarters of the
+ * stream after lock has no transition; reacquire on, and a confirm time of
+ * four lock dwells (ASYNC_DSSS_RX_LOCK_DWELL, 120 symbols): longer than the
+ * symbol lock's own rise after tracking starts (one dwell, 31.5 symbols
+ * measured on this capture, during which the clock already counts), and
+ * well inside the 300-symbol constant stretch, so a flag that fell there
+ * would release the receiver. It must track to the end and never reach
+ * searching or lost, and decode. The same run holds the detector choice:
+ * the timing loop must stand still through the constant runs, which DTTL
+ * does and Gardner does not.
+ *
+ * Its failing case: point the clock at the demodulator's sync lock
+ * (dp_mpsk_receiver_get_sync_locked(s->rx)) and the receiver resets inside
+ * the first constant stretch -> this goes red. */
+static int
+_test_release_clock_ignores_constant_runs (void)
+{
+  const size_t sf = 7, spc = 4;
+  const double fs       = 1.0e6 * (double)spc;
+  const double sym_rate = 35714.29;
+  const double tsym     = fs / sym_rate;
+  const size_t te       = sf * spc;
+  const size_t n_sym    = 2400;
+  const double cn0      = 70.0;
+
+  float _Complex *x;
+  size_t          n;
+  double         *data;
+  dp_dsss_windowed_capture (CODE7, sf, spc, fs, tsym, 0.0, cn0, n_sym,
+                            te * 5 + 3, 11, 300, 400, &x, &n, &data);
+  dp_async_dsss_receiver_state_t *rx = _searching_rx (
+      cn0, sym_rate, 4.0 * (double)ASYNC_DSSS_RX_LOCK_DWELL / sym_rate, true);
+  DP_REQUIRE (rx != NULL);
+
+  float _Complex *syms    = malloc (n * sizeof *syms);
+  size_t          n_out   = 0;
+  int             tracked = 0, released = 0, locked = 0;
+  size_t          n_strobed = 0, n_still = 0;
+  double          integ = 0.0;
+  for (size_t pos = 0; pos < n; pos += te)
+    {
+      const size_t k   = n - pos < te ? n - pos : te;
+      const size_t got = dp_async_dsss_receiver_steps (
+          rx, x + pos, k, syms + n_out, n - n_out);
+      n_out += got;
+      /* The timing loop's integrator, read once a call after the symbol
+         lock: a call that strobed a symbol and left it bit-for-bit
+         unchanged had a timing error of exactly zero. */
+      if (locked && rx->rx)
+        {
+          const double g = rx->rx->l.timing.lf.integ;
+          if (got)
+            {
+              n_strobed++;
+              n_still += g == integ;
+            }
+          integ = g;
+        }
+      else if (dp_async_dsss_receiver_get_locked (rx) && rx->rx)
+        {
+          locked = 1;
+          integ  = rx->rx->l.timing.lf.integ;
+        }
+      const int st = dp_async_dsss_receiver_status (rx).state;
+      if (st == ASYNC_DSSS_RX_TRACKING)
+        tracked = 1;
+      else if (tracked
+               && (st == ASYNC_DSSS_RX_SEARCHING || st == ASYNC_DSSS_RX_LOST))
+        released = 1;
+    }
+  DP_CHECK (tracked == 1);
+  DP_CHECK (released == 0);
+  DP_CHECK (dp_async_dsss_receiver_get_tracking (rx) == 1);
+  DP_CHECK (n_out > n_sym / 2);
+  DP_CHECK (dp_dsss_sync_ber (syms, n_out, data, n_sym + 4) < 0.05);
+  /* The demodulator times on DTTL: its error is exactly zero on equal
+     decisions, so the timing loop holds still across a constant run.
+     Gardner's error is noise there, never exactly zero. Measured on this
+     capture: 1076 of 2313 strobed calls left the integrator unchanged under
+     DTTL, and 0 of 2313 under Gardner. A quarter is far from both. */
+  DP_CHECK (n_strobed > n_sym / 2);
+  DP_CHECK (4 * n_still >= n_strobed);
+
+  free (syms);
+  free (x);
+  free (data);
+  dp_async_dsss_receiver_destroy (rx);
+  return 0;
+}
+
 static int
 _test_reacquire_after_switch_off (void)
 {
@@ -5178,7 +5292,7 @@ _test_tlm_names_documented (void)
       = { "rx.state",      "rx.handover_hz", "rx.refused", "rx.sym.lock",
           "rx.sym.locked", "rx.ho_src",      "rx.cn0",     "rx.phase.car",
           "rx.phase.code", "rx.had_lock",    "rx.coast",   "rx.hold",
-          "rx.release",    "rx.sym.num",     "rx.sym.den" };
+          "rx.release",    "rx.sym.num",     "rx.sym.den", "rx.sym.t" };
   enum
   {
     N_CHILD = sizeof children / sizeof children[0],
@@ -7001,6 +7115,17 @@ _test_ring_blob_rejects (void)
   const uint16_t v16 = 16u;
   memcpy (blob + offsetof (dp_state_hdr_t, version), &v16, sizeof v16);
   DP_CHECK (dp_async_dsss_receiver_set_state (rx, blob) == DP_ERR_INVALID);
+
+  /* A v25 blob, its timing loop Gardner's, is refused: v26's child packs
+     the detector. Restored to v26, the same blob is accepted, so the
+     version alone is what refuses it. */
+  dp_async_dsss_receiver_get_state (rx, blob);
+  const uint16_t v25 = 25u;
+  memcpy (blob + offsetof (dp_state_hdr_t, version), &v25, sizeof v25);
+  DP_CHECK (dp_async_dsss_receiver_set_state (rx, blob) == DP_ERR_INVALID);
+  const uint16_t v26 = ASYNC_DSSS_RECEIVER_STATE_VERSION;
+  memcpy (blob + offsetof (dp_state_hdr_t, version), &v26, sizeof v26);
+  DP_CHECK (dp_async_dsss_receiver_set_state (rx, blob) == DP_OK);
   free (blob);
   dp_async_dsss_receiver_destroy (rx);
   free (x);
@@ -7565,10 +7690,1004 @@ _test_the_ccsds415_view_is_the_point (void)
   return 0;
 }
 
+/* ── The strobe-time probe, "<prefix>.sym.t" (doppler#3177) ─────────────────
+ *
+ * The probe places each emitted symbol's strobe on the input clock: a record
+ * at stamp n with value v names input-sample time n + v. The scene knows
+ * where every symbol was sent (dp_air_truth()'s tx_chips, through the
+ * channel's dilation and delay), so at that time the true symbol phase is
+ * p = frac(tx_chips / chips_per_symbol). A strobe that follows the symbols
+ * reads the same p every symbol; its spread about the circular mean is the
+ * probe's error plus the timing loop's jitter, and on a noiseless scene the
+ * jitter is all but zero. The statistic is ml-implementer's stage-0 one
+ * (#3177): locked symbols only, the circular mean, the rms of p less it
+ * wrapped to [-0.5, 0.5). */
+
+typedef struct
+{
+  double f0_hz;   /* carrier offset: the channel's dilation is f0 / fc */
+  double sym_ppm; /* the emitter's symbol clock against the code's */
+  double cn0;     /* emitter C/N0, dB-Hz; NAN: no noise */
+  double settle_s, measure_s;
+} sym_t_scene_t;
+
+typedef struct
+{
+  size_t          n;         /* locked symbols scored */
+  double          mean, rms; /* circular, symbols */
+  double          se; /* the mean's standard error, symbols: 10 batch means */
+  size_t          n_nan;  /* locked symbols the probe left NaN */
+  size_t          n_syms; /* every symbol emitted while measuring */
+  float _Complex *syms;
+  dp_tlm_rec_t   *recs; /* every record of the run, in order */
+  size_t          n_recs;
+  int             id_t;            /* "rx.sym.t"'s id, -1 never attached */
+  size_t          t_finite, t_nan; /* every ".sym.t" while measuring */
+} sym_t_run_t;
+
+static void
+_sym_t_run_free (sym_t_run_t *r)
+{
+  free (r->syms);
+  free (r->recs);
+  memset (r, 0, sizeof *r);
+}
+
+/* One scene through one receiver, seeded at the truth as
+   _test_sequential_handover_on_a_ramp() seeds it. `attach`: 0 never
+   attached, 1 attached, 2 attached with the probe silenced, 3 attached and
+   the receiver's own blob set back into it as the measurement opens. With
+   `keep`
+   the symbols and every record are kept for a comparison. */
+static int
+_sym_t_run (const sym_t_scene_t *sc, int attach, int keep, sym_t_run_t *r)
+{
+  memset (r, 0, sizeof *r);
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  const double     fc = DP_CCSDS_415_FC_LO, chip = dp_ccsds_415_chip_rate (fc);
+  dp_air_emitter_t e = dp_s415_emitter (
+      code, fc, sc->f0_hz, 0.0, isnan (sc->cn0) ? 60.0 : sc->cn0, 0.0, 41u);
+  e.sym_rate *= 1.0 + sc->sym_ppm * 1e-6;
+  const double cps  = e.chip_rate / e.sym_rate;
+  const size_t push = 4096;
+  dp_air_t     air;
+  DP_REQUIRE (
+      dp_air_init (&air, &e, 1, DP_CCSDS_415_FS, sc->cn0, 4242u, push));
+  dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
+      code, DP_CCSDS_415_SF, chip, DP_CCSDS_415_SYM, DP_CCSDS_415_FS, 2, 41.0,
+      1e-3, 0.9, DP_CCSDS_415_SPAN_HZ, 4, 8, 0, 0.5, 4, 14.0, 64, 8, false,
+      100000, fc, 0.0, false,
+      (double)DP_CCSDS_415_CODE_ONLY_SYM / DP_CCSDS_415_SYM, 0.0, true);
+  DP_REQUIRE (rx != NULL);
+  dp_tlm_t *t = attach ? dp_tlm_create (1 << 16) : NULL;
+  if (attach)
+    {
+      DP_REQUIRE (
+          t && dp_async_dsss_receiver_set_telemetry (rx, t, "rx", 1) == DP_OK);
+      dp__async_dsss_receiver_sym_t_off (rx, attach == 2);
+    }
+  float _Complex *x   = malloc (push * sizeof *x);
+  float _Complex *out = malloc (push * sizeof *out);
+  dp_tlm_rec_t   *got = malloc ((1u << 16) * sizeof *got);
+  DP_REQUIRE (x && out && got);
+  DP_REQUIRE (dp_air_next (&air, x, push));
+  dp_tlm_set_now (t, 0);
+  (void)dp_async_dsss_receiver_steps (rx, x, push, out, push);
+  const dp_air_truth_t t0 = dp_air_truth (&air, 0, air.n_out);
+  DP_REQUIRE (!isnan (t0.code_chips));
+  DP_REQUIRE (dp_async_dsss_receiver_seed (
+                  rx,
+                  fmod (t0.code_chips - 0.5 * chip / DP_CCSDS_415_FS
+                            + (double)DP_CCSDS_415_SF,
+                        (double)DP_CCSDS_415_SF),
+                  t0.car_hz, 41.0)
+              == DP_OK);
+  const int id_t             = t ? dp_tlm_probe_id (t, "rx.sym.t") : -1;
+  r->id_t                    = id_t;
+  const int      id_lck      = t ? dp_tlm_probe_id (t, "rx.sym.locked") : -1;
+  const uint64_t settle      = (uint64_t)(sc->settle_s * DP_CCSDS_415_FS);
+  const uint64_t measure     = (uint64_t)(sc->measure_s * DP_CCSDS_415_FS);
+  uint64_t       tracking_at = 0;
+  double         sc_sum = 0.0, ss_sum = 0.0;
+  double        *ps        = NULL;
+  size_t         ps_cap    = 0;
+  float          locked    = 0.0f;
+  int            blob_done = 0;
+  size_t         syms_cap = 0, recs_cap = 0;
+  for (;;)
+    {
+      const uint64_t at = air.n_out;
+      DP_REQUIRE (dp_air_next (&air, x, push));
+      dp_tlm_set_now (t, at);
+      if (attach == 3 && !blob_done && tracking_at
+          && at >= tracking_at + settle)
+        {
+          /* Once, ahead of the first measured call: the blob round trip a
+             hand-off makes, into the same receiver. */
+          void *blob = malloc (dp_async_dsss_receiver_state_bytes (rx));
+          DP_REQUIRE (blob);
+          dp_async_dsss_receiver_get_state (rx, blob);
+          DP_REQUIRE (dp_async_dsss_receiver_set_state (rx, blob) == DP_OK);
+          free (blob);
+          blob_done = 1;
+        }
+      const size_t n = dp_async_dsss_receiver_steps (rx, x, push, out, push);
+      if (!tracking_at && rx->state == ASYNC_DSSS_RX_TRACKING)
+        tracking_at = at;
+      const int measuring = tracking_at && at >= tracking_at + settle;
+      if (measuring && keep && n)
+        {
+          if (r->n_syms + n > syms_cap)
+            {
+              syms_cap = 2 * (r->n_syms + n);
+              r->syms  = realloc (r->syms, syms_cap * sizeof *r->syms);
+              DP_REQUIRE (r->syms);
+            }
+          memcpy (r->syms + r->n_syms, out, n * sizeof *out);
+        }
+      if (measuring)
+        r->n_syms += n;
+      size_t ng = t ? dp_tlm_read (t, 1u << 16, got, 1u << 16) : 0;
+      if (measuring && keep && ng)
+        {
+          if (r->n_recs + ng > recs_cap)
+            {
+              recs_cap = 2 * (r->n_recs + ng);
+              r->recs  = realloc (r->recs, recs_cap * sizeof *r->recs);
+              DP_REQUIRE (r->recs);
+            }
+          memcpy (r->recs + r->n_recs, got, ng * sizeof *got);
+          r->n_recs += ng;
+        }
+      for (size_t j = 0; measuring && j < ng; j++)
+        {
+          if ((int)got[j].probe == id_t)
+            {
+              if (isfinite (got[j].value))
+                r->t_finite++;
+              else
+                r->t_nan++;
+            }
+          if ((int)got[j].probe == id_lck)
+            locked = got[j].value;
+          if ((int)got[j].probe != id_t || locked < 0.5f)
+            continue;
+          const double T = (double)got[j].n + (double)got[j].value;
+          if (!isfinite (T))
+            {
+              r->n_nan++;
+              continue;
+            }
+          /* tx_chips at a fractional sample: the line between the two
+             samples either side, which the closed form is to far under a
+             chip. */
+          const uint64_t k  = (uint64_t)floor (T);
+          const double   c0 = dp_air_truth (&air, 0, k).tx_chips;
+          const double   c1 = dp_air_truth (&air, 0, k + 1).tx_chips;
+          const double   ph = (c0 + (T - (double)k) * (c1 - c0)) / cps;
+          const double   p  = ph - floor (ph);
+          if (r->n == ps_cap)
+            {
+              ps_cap = ps_cap ? 2 * ps_cap : 4096;
+              ps     = realloc (ps, ps_cap * sizeof *ps);
+              DP_REQUIRE (ps);
+            }
+          ps[r->n++] = p;
+          sc_sum += cos (2.0 * M_PI * p);
+          ss_sum += sin (2.0 * M_PI * p);
+        }
+      if (tracking_at && at >= tracking_at + settle + measure)
+        break;
+      DP_REQUIRE_MSG (air.n_out < (uint64_t)(4.0 * DP_CCSDS_415_FS) + settle
+                                      + measure,
+                      "the receiver tracks");
+    }
+  r->mean   = r->n ? atan2 (ss_sum, sc_sum) / (2.0 * M_PI) : NAN;
+  double se = 0.0;
+  for (size_t i = 0; i < r->n; i++)
+    {
+      double d = ps[i] - r->mean;
+      d -= floor (d + 0.5);
+      se += d * d;
+    }
+  r->rms = r->n ? sqrt (se / (double)r->n) : NAN;
+  /* The mean's standard error from 10 batch means: the strobe's error is
+     the timing loop's, correlated over its 1/bn ~ 200 symbols, so the
+     symbols are not independent and sigma/sqrt(n) would flatter it. */
+  enum
+  {
+    N_BATCH = 10
+  };
+  const size_t per = r->n / N_BATCH;
+  double       bm[N_BATCH], bsum = 0.0, bss = 0.0;
+  for (int b = 0; per && b < N_BATCH; b++)
+    {
+      double c = 0.0, sn = 0.0;
+      for (size_t i = (size_t)b * per; i < (size_t)(b + 1) * per; i++)
+        {
+          c += cos (2.0 * M_PI * ps[i]);
+          sn += sin (2.0 * M_PI * ps[i]);
+        }
+      double d = atan2 (sn, c) / (2.0 * M_PI) - r->mean;
+      bm[b]    = d - floor (d + 0.5);
+      bsum += bm[b];
+    }
+  for (int b = 0; per && b < N_BATCH; b++)
+    bss += (bm[b] - bsum / N_BATCH) * (bm[b] - bsum / N_BATCH);
+  r->se = per ? sqrt (bss / (N_BATCH - 1) / N_BATCH) : NAN;
+  if (r->mean < 0.0)
+    r->mean += 1.0;
+  free (ps);
+  free (x);
+  free (out);
+  free (got);
+  dp_air_free (&air);
+  dp_async_dsss_receiver_destroy (rx);
+  dp_tlm_destroy (t);
+  return 0;
+}
+
+/* The probe on the scenes it exists for, against the scene's own truth:
+ *
+ * - noiseless, the channel dilating the code by f0 / fc = +20 ppm (44 kHz
+ *   at 2.2 GHz; the receiver seeded there and aided from it, as it runs):
+ *   the strobe's time is on the truth to RMS_MAX symbol rms, and its mean
+ *   is the I&D symbol's content, its centre, within MEAN_TOL;
+ * - the symbol clock +50 and +100 ppm against the code (stage 0d): the
+ *   timing loop follows it, so the probe's times follow the truth's line,
+ *   to the same rms;
+ * - 4 dB Es/N0, printed and not asserted: there the spread is the timing
+ *   loop's own jitter (stage 0's Gardner at bn 0.005, about 0.04 symbol),
+ *   the use the probe is built for.
+ *
+ * Sabotages, each red here: the demodulator's fraction dropped (its
+ * strobe stamped at the sample it fired on) -> rms ~0.07; every partial
+ * placed on the NOMINAL chip clock instead of between the code NCO's wraps
+ * -> the +20 ppm scene drifts 220 samples a second off the truth; the
+ * probe's value one input sample late -> the mean moves past MEAN_TOL. */
+static int
+_test_sym_t_on_the_truth (void)
+{
+  enum
+  {
+    N_ROWS = 4
+  };
+  const double        rms_max      = 0.002;
+  const double        mean_tol     = DP_CCSDS_415_SYM / DP_CCSDS_415_FS;
+  const sym_t_scene_t rows[N_ROWS] = {
+    { 20e-6 * DP_CCSDS_415_FC_LO, 0.0, NAN, 1.0, 0.7 },
+    { 20e-6 * DP_CCSDS_415_FC_LO, 50.0, NAN, 1.0, 0.7 },
+    { 20e-6 * DP_CCSDS_415_FC_LO, 100.0, NAN, 1.0, 0.7 },
+    { 20e-6 * DP_CCSDS_415_FC_LO, 0.0, 4.0 + 10.0 * log10 (DP_CCSDS_415_SYM),
+      1.0, 0.7 },
+  };
+  const char *what[N_ROWS]
+      = { "noiseless, code +20 ppm", "noiseless, symbol clock +50 ppm",
+          "noiseless, symbol clock +100 ppm",
+          "Es/N0 4 dB (printed, not asserted)" };
+  for (int i = 0; i < N_ROWS; i++)
+    {
+      sym_t_run_t r;
+      DP_REQUIRE (_sym_t_run (&rows[i], 1, 0, &r) == 0);
+      const double spsym = DP_CCSDS_415_FS / DP_CCSDS_415_SYM;
+      printf ("  sym.t, %s: %zu locked symbols, mean %.5f (%+.2f samples, "
+              "se %.2f, gate +-1), rms %.5f symbol (%zu NaN)\n",
+              what[i], r.n, r.mean, (r.mean - 0.5) * spsym, r.se * spsym,
+              r.rms, r.n_nan);
+      if (i < 3)
+        {
+          DP_REQUIRE_MSG (r.n > 1000, "the scene gives a population");
+          DP_CHECK_MSG (r.rms < rms_max, what[i]);
+          /* Why 0.5. The demodulator's pulse is MPSK_RX_PULSE_IANDD, which
+             is RC_PULSE_IANDD, so the I&D window's own delay (the matched
+             terminal's bank_delay + 1) is inside
+             dp_RateConverter_get_group_delay(): the tick less G is the
+             window's CENTRE. An on-time strobe's window spans one symbol,
+             so its content sits half a symbol past the symbol's start, and
+             the truth's p reads 0.5. One input sample is 1 / 3,667 symbol
+             here, and the mean is held to it; the printed se (batch means)
+             is the scale of its own noise. */
+          DP_CHECK_MSG (fabs (r.mean - 0.5) < mean_tol, what[i]);
+          DP_CHECK_MSG (r.n_nan == 0, "every locked symbol is placed");
+        }
+      _sym_t_run_free (&r);
+    }
+  return 0;
+}
+
+/* The probe changes nothing it reports beside. One noiseless scene, three
+ * receivers: never attached, attached, and attached with the probe silenced
+ * (dp__async_dsss_receiver_sym_t_off(), which runs the chain exactly as with
+ * no probe). The symbols are byte-identical across all three, and every
+ * record but ".sym.t" is byte-identical between the live probe and the
+ * silenced one, in order. Sabotage: the probe's path steering anything (its
+ * at form handing the demodulator a different ctrl) -> red. */
+static int
+_test_sym_t_changes_nothing (void)
+{
+  const sym_t_scene_t sc = { 20e-6 * DP_CCSDS_415_FC_LO, 0.0, NAN, 0.1, 0.2 };
+  sym_t_run_t         never, live, off;
+  DP_REQUIRE (_sym_t_run (&sc, 0, 1, &never) == 0);
+  DP_REQUIRE (_sym_t_run (&sc, 1, 1, &live) == 0);
+  DP_REQUIRE (_sym_t_run (&sc, 2, 1, &off) == 0);
+  DP_REQUIRE_MSG (never.n_syms > 100, "the scene emits symbols");
+  DP_CHECK (live.n_syms == never.n_syms && off.n_syms == never.n_syms);
+  DP_CHECK (memcmp (live.syms, never.syms, never.n_syms * sizeof *never.syms)
+            == 0);
+  DP_CHECK (memcmp (off.syms, never.syms, never.n_syms * sizeof *never.syms)
+            == 0);
+  /* The live run's records without its ".sym.t", against the silenced
+     run's: the same probes, stamps and values, in the same order. */
+  size_t    n_t = 0, k = 0, same = 1;
+  const int id_t = live.id_t;
+  DP_REQUIRE (id_t >= 0 && off.id_t == id_t);
+  for (size_t j = 0; j < live.n_recs; j++)
+    {
+      if ((int)live.recs[j].probe == id_t)
+        {
+          n_t++;
+          continue;
+        }
+      same = same && k < off.n_recs
+             && memcmp (&live.recs[j], &off.recs[k], sizeof live.recs[j]) == 0;
+      k++;
+    }
+  /* The probe's state is telemetry scratch, not in the blob (the header's
+     "<prefix>.sym.t"): after a set_state() every record is NaN, never a
+     time from counts that name another stream. Sabotage: set_state()
+     leaving pt_valid 1 -> finite records here. */
+  sym_t_run_t blob;
+  DP_REQUIRE (_sym_t_run (&sc, 3, 0, &blob) == 0);
+  printf ("  sym.t after set_state: %zu symbols, %zu finite, %zu NaN\n",
+          blob.n_syms, blob.t_finite, blob.t_nan);
+  DP_CHECK (blob.n_syms > 100 && blob.t_finite == 0
+            && blob.t_nan == blob.n_syms);
+  _sym_t_run_free (&blob);
+  printf ("  sym.t changes nothing: %zu symbols, %zu other records, %zu "
+          "sym.t records\n",
+          never.n_syms, k, n_t);
+  DP_CHECK (same && k == off.n_recs);
+  DP_CHECK (n_t == live.n_syms);
+  _sym_t_run_free (&never);
+  _sym_t_run_free (&live);
+  _sym_t_run_free (&off);
+  return 0;
+}
+
+/* configure_reference() (v25): the 180 degree ambiguity is resolved from the
+ * code-only window that opens every 415 frame. A stream is built as the
+ * floor's: the 415 chips at the floor Es/N0 behind a silent lead-in, with
+ * the first 275 symbols code-only (bit 0) and then a payload. The carrier's
+ * start is set by negating the whole signal, which is the pi ambiguity the
+ * receiver must resolve. The stream is run UNSEEDED through the 415 view
+ * and scored raw, never as min(e, 1 - e): dp_dsss_sync_ber() cannot score
+ * it, since its marker de-rotates the very inversion under test.
+ *
+ * `window` is configure_reference()'s argument (0 = off), `sign` is +1 or
+ * -1 on the signal. Returns the raw BER, and reports the receiver's
+ * detection (ref_known) and the polarity it applied (ref_pol). */
+/* Raw BER of hard BPSK decisions against truth, at the lag where they
+ * correlate most strongly in MAGNITUDE. The sign is not searched: an
+ * inverted stream scores its raw error count, about 1 - BER. The shipped
+ * dp_dsss_sync_ber() cannot score this: its marker resolves the absolute
+ * constellation rotation and de-rotates by it, so it absorbs a pi
+ * inversion and reads the same either way. */
+static double
+_ref_raw_ber (const float _Complex *syms, size_t n, const double *truth,
+              size_t n_truth)
+{
+  const long span   = 40;
+  long       best   = 0;
+  double     best_m = -1.0;
+  for (long L = -span; L <= span; L++)
+    {
+      double acc = 0.0;
+      size_t cnt = 0;
+      for (size_t j = 0; j < n; j++)
+        {
+          const long t = (long)j + L;
+          if (t < 0 || (size_t)t >= n_truth)
+            continue;
+          acc += (crealf (syms[j]) >= 0.0f ? 1.0 : -1.0) * truth[t];
+          cnt++;
+        }
+      const double m = cnt ? fabs (acc) / (double)cnt : 0.0;
+      if (m > best_m)
+        {
+          best_m = m;
+          best   = L;
+        }
+    }
+  size_t err = 0, cnt = 0;
+  for (size_t j = 0; j < n; j++)
+    {
+      const long t = (long)j + best;
+      if (t < 0 || (size_t)t >= n_truth)
+        continue;
+      err += (crealf (syms[j]) >= 0.0f ? 1.0 : -1.0) != truth[t];
+      cnt++;
+    }
+  return cnt ? (double)err / (double)cnt : NAN;
+}
+
+/* The 415 floor stream the reference tests share: the signal of `bits` at
+ * `sign`, behind a silent lead-in of `*pre_out` samples, `*tot_out` samples
+ * in all. The noise is seeded, so a run is repeatable. The caller frees it. */
+static float _Complex *
+_ref_signal (const uint8_t *code, const uint8_t *bits, size_t n_sym,
+             double sign, uint32_t seed, size_t *pre_out, size_t *tot_out)
+{
+  const size_t sf = 1023, spc = 2;
+  const double chip = dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_HI);
+  const double cps  = chip / (double)DP_CCSDS_415_SYM;
+  const double fs   = chip * (double)spc;
+  const double cn0  = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+
+  size_t   n_chips = (size_t)((double)n_sym * cps) + 2 * sf;
+  uint8_t *chips   = malloc (n_chips);
+  dp_wfm_cont_dsss_chips (code, sf, bits, n_sym, cps, n_chips, chips);
+  const size_t    pre = sf * spc * 5 + 3;
+  const size_t    n   = n_chips * spc;
+  const size_t    tot = pre + n;
+  float _Complex *x   = calloc (tot, sizeof *x);
+  dp_dsss_add_awgn (x, tot, fs, cn0, seed);
+  for (size_t i = 0; i < n; i++)
+    x[pre + i] += (float)(sign * (1.0 - 2.0 * (double)chips[i / spc]));
+  free (chips);
+  *pre_out = pre;
+  *tot_out = tot;
+  return x;
+}
+
+/* The receiver the reference tests run: the floor test's construction, a
+ * 100 Hz search span, unseeded so the search finds the carrier. */
+static dp_async_dsss_receiver_state_t *
+_ref_rx_make (const uint8_t *code)
+{
+  const size_t sf = 1023, spc = 2;
+  const double chip = dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_HI);
+  const double fs   = chip * (double)spc;
+  const double cn0  = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+  return dp_async_dsss_receiver_create (
+      code, sf, chip, DP_CCSDS_415_SYM, fs, 2, cn0, 1e-3, 0.9, 100.0, 4, 8, 0,
+      0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+}
+
+/* Feed x[from..to) one frame-sized chunk at a time (the last one shorter),
+ * appending the outputs to `out`. The chunk edges sit at from + k * step, so
+ * a split taken at an edge feeds the same chunks as an unsplit run. */
+static size_t
+_ref_feed (dp_async_dsss_receiver_state_t *rx, const float _Complex *x,
+           size_t from, size_t to, float _Complex *out, size_t cap)
+{
+  const size_t step = 1023 * 2;
+  size_t       n    = 0;
+  for (size_t pos = from; pos < to; pos += step)
+    {
+      const size_t take = pos + step <= to ? step : to - pos;
+      n += dp_async_dsss_receiver_steps (rx, x + pos, take, out + n, cap - n);
+    }
+  return n;
+}
+
+static double
+_ref_run (const uint8_t *code, const uint8_t *bits, size_t n_sym, double sign,
+          size_t window, uint32_t seed, int *known, int *pol)
+{
+  const size_t    sf = 1023, spc = 2;
+  const double    chip = dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_HI);
+  const double    cps  = chip / (double)DP_CCSDS_415_SYM;
+  size_t          pre = 0, tot = 0;
+  float _Complex *x = _ref_signal (code, bits, n_sym, sign, seed, &pre, &tot);
+  dp_async_dsss_receiver_state_t *rx = _ref_rx_make (code);
+  DP_REQUIRE (rx != NULL);
+  DP_REQUIRE (dp_async_dsss_receiver_configure_reference (rx, window)
+              == DP_OK);
+  /* Before any symbol: the window reads back, and nothing is found yet. */
+  DP_CHECK (dp_async_dsss_receiver_get_window_len (rx) == window);
+  DP_CHECK (dp_async_dsss_receiver_get_polarity_known (rx) == 0);
+  DP_CHECK (dp_async_dsss_receiver_get_polarity (rx) == 1);
+
+  /* The receiver emits from its lock on, which lands inside the first
+     frame's window; the window it can use is the next frame's. So the score
+     starts at the output where the window was found, and the truth is the
+     floor test's: output j is truth symbol base + j, base from the first
+     output's sample (the record's own timing). */
+  float _Complex *syms  = malloc (tot * sizeof *syms);
+  size_t          n_out = 0, k_det = 0, first_pos = 0;
+  int             seen = 0;
+  for (size_t pos = 0; pos < tot; pos += sf * spc)
+    {
+      const size_t take = pos + sf * spc <= tot ? sf * spc : tot - pos;
+      const size_t k    = dp_async_dsss_receiver_steps (
+          rx, x + pos, take, syms + n_out, tot - n_out);
+      if (k && !seen)
+        {
+          seen      = 1;
+          first_pos = pos + take;
+        }
+      n_out += k;
+      if (!k_det && dp_async_dsss_receiver_get_polarity_known (rx))
+        k_det = n_out;
+    }
+  const size_t base = first_pos > pre
+                          ? (size_t)((double)(first_pos - pre) / (cps * spc))
+                          : 0;
+  double      *dsym = malloc (n_sym * sizeof *dsym);
+  for (size_t i = 0; i < n_sym; i++)
+    dsym[i] = 1.0 - 2.0 * (double)bits[i]; /* the library's 1 - 2b */
+  double ber = NAN;
+  if (k_det && k_det < n_out && base + k_det < n_sym)
+    ber = _ref_raw_ber (syms + k_det, n_out - k_det, dsym + base + k_det,
+                        n_sym - base - k_det);
+
+  /* Read through the getters: the stream's end, so a window found in
+     frame 1 that frame 2's window re-sets reads as the last detection. */
+  *known = dp_async_dsss_receiver_get_polarity_known (rx);
+  *pol   = dp_async_dsss_receiver_get_polarity (rx);
+  dp_async_dsss_receiver_destroy (rx);
+  free (dsym);
+  free (syms);
+  free (x);
+  return ber;
+}
+
+static int
+_test_reference_resolves_the_inverted_start (void)
+{
+  /* Three frames: each opens with its code-only window (bit 0) and then a
+     payload. The receiver locks in frame 1 and can use frame 2's window. */
+  const size_t sf = 1023, n_code = DP_CCSDS_415_CODE_ONLY_SYM, n_pay = 2000,
+               frame = n_code + n_pay, n_frames = 3, n_sym = frame * n_frames;
+  uint8_t     *code = malloc (sf);
+  dp_dsss_gold_1023 (code);
+
+  uint8_t *bits = malloc (n_sym);
+  uint8_t *pay  = malloc (n_sym);
+  uint32_t st   = 0x9e3779b9u;
+  for (size_t i = 0; i < n_sym; i++)
+    pay[i] = (uint8_t)(dp_xs32 (&st) & 1u);
+  for (size_t i = 0; i < n_sym; i++)
+    bits[i] = i % frame < n_code ? 0 : pay[i]; /* the code alone, then data */
+
+  /* The emitter's side (dp_air): its code-only symbols are 0, and its first
+     payload bit is the symbol after the window. The receiver is pinned to
+     the emitter, not to the bits this test builds. */
+  {
+    const double     cn0 = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+    dp_air_emitter_t e
+        = dp_s415_emitter (code, DP_CCSDS_415_FC_HI, 0.0, 0.0, cn0, 0.0, 41u);
+    e.bits   = pay;
+    e.n_bits = n_pay;
+    dp_air_t air;
+    DP_REQUIRE (dp_air_init (&air, &e, 1, DP_CCSDS_415_FS, cn0, 4242u, 4096));
+    for (size_t i = 0; i < n_code; i++)
+      DP_CHECK (dp_air_symbol_bit (&air, 0, (long)i) == 0);
+    DP_CHECK (dp_air_symbol_bit (&air, 0, (long)n_code) == (int)pay[0]);
+    dp_air_free (&air);
+  }
+
+  /* A start-and-seed sweep. The carrier's lock point, 0 or pi, is set by the
+     noise, so no fixed seed is a reliable inverted start: the sweep must
+     SEE both polarities before the flip is credited. Every run must
+     resolve (raw BER under 5%, delivered sign correct) and every run must
+     find its window. The sabotages are caught here: a never-flip leaves the
+     inverted runs scoring about 0.98, an always-flip the upright ones. */
+  int n_pos = 0, n_neg = 0;
+  for (uint32_t seed = 0x51ced00du; seed < 0x51ced00du + 4u; seed++)
+    for (int s = 0; s < 2; s++)
+      {
+        const double sign  = s ? -1.0 : 1.0;
+        int          known = 0, pol = 0;
+        const double ber
+            = _ref_run (code, bits, n_sym, sign, DP_CCSDS_415_CODE_ONLY_SYM,
+                        seed, &known, &pol);
+        DP_CHECK (known == 1);
+        DP_CHECK (ber < 0.05);
+        if (pol < 0)
+          n_neg++;
+        else
+          n_pos++;
+      }
+  printf ("  code-only reference sweep: %d runs with an upright lock, %d "
+          "inverted; every run resolved\n",
+          n_pos, n_neg);
+  DP_CHECK (n_pos > 0 && n_neg > 0); /* both polarities exercised */
+
+  /* A stream with no code-only window never detects one, so it never
+     flips: random data over the same receiver. */
+  for (size_t i = 0; i < n_sym; i++)
+    bits[i] = (uint8_t)(dp_xs32 (&st) & 1u);
+  int k_none = 0, p_none = 0;
+  (void)_ref_run (code, bits, n_sym, -1.0, DP_CCSDS_415_CODE_ONLY_SYM,
+                  0x51ced00du, &k_none, &p_none);
+  DP_CHECK (k_none == 0 && p_none == 1);
+
+  free (pay);
+  free (bits);
+  free (code);
+  return 0;
+}
+
+/* The reference's readback (the three getters over configure_reference()'s
+ * state). The window reads back what was taken, a refused window changes
+ * nothing, and 0 turns it off. The contract the header states: a window is
+ * refused when no transition count meets the target at its span, every
+ * window of 43 or more is taken, and 1 is refused. Below 43 nothing is
+ * promised, so the pin takes one small refused window and no more. */
+static int
+_test_reference_readback (void)
+{
+  const size_t sf   = 1023;
+  uint8_t     *code = malloc (sf);
+  dp_dsss_gold_1023 (code);
+  const double chip = dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_HI);
+  const double fs   = chip * 2.0;
+  const double cn0  = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+  dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
+      code, sf, chip, DP_CCSDS_415_SYM, fs, 2, cn0, 1e-3, 0.9, 100.0, 4, 8, 0,
+      0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+  DP_REQUIRE (rx != NULL);
+
+  DP_CHECK (dp_async_dsss_receiver_get_window_len (rx) == 0);
+  DP_CHECK (dp_async_dsss_receiver_configure_reference (rx, 275) == DP_OK);
+  DP_CHECK (dp_async_dsss_receiver_get_window_len (rx) == 275);
+  DP_CHECK (dp_async_dsss_receiver_configure_reference (rx, 1)
+            == DP_ERR_INVALID);
+  DP_CHECK (dp_async_dsss_receiver_get_window_len (rx) == 275);
+  DP_CHECK (dp_async_dsss_receiver_configure_reference (rx, 0) == DP_OK);
+  DP_CHECK (dp_async_dsss_receiver_get_window_len (rx) == 0);
+  DP_CHECK (dp_async_dsss_receiver_get_polarity_known (rx) == 0);
+  DP_CHECK (dp_async_dsss_receiver_get_polarity (rx) == 1);
+
+  /* The contract: 1 and one small window are refused, and every window of
+     43 or more is taken (43 to 126 each, then one above the span cap). */
+  DP_CHECK (dp_async_dsss_receiver_configure_reference (rx, 2)
+            == DP_ERR_INVALID);
+  DP_CHECK (dp_async_dsss_receiver_get_window_len (rx) == 0);
+  for (size_t w = 43; w <= 126; w++)
+    {
+      DP_CHECK (dp_async_dsss_receiver_configure_reference (rx, w) == DP_OK);
+      DP_CHECK (dp_async_dsss_receiver_get_window_len (rx) == w);
+    }
+  DP_CHECK (dp_async_dsss_receiver_configure_reference (rx, 275) == DP_OK);
+  DP_CHECK (dp_async_dsss_receiver_get_window_len (rx) == 275);
+
+  dp_async_dsss_receiver_destroy (rx);
+  free (code);
+  return 0;
+}
+
+/* The pi flip survives a split: the state blob carries the polarity. A run
+ * whose window has flipped its outputs is cut at a chunk edge, the blob is
+ * restored into a fresh receiver, and the rest must match the unsplit run
+ * bit for bit, with the polarity read back as -1. A blob that does not carry
+ * ref_pol restores +1, and the outputs after the cut no longer match. */
+static int
+_test_reference_pi_flip_survives_a_split (void)
+{
+  const size_t sf = 1023, step = 1023 * 2, n_code = DP_CCSDS_415_CODE_ONLY_SYM,
+               n_pay = 2000, frame = n_code + n_pay, n_frames = 3,
+               n_sym  = frame * n_frames;
+  const size_t window = DP_CCSDS_415_CODE_ONLY_SYM;
+  uint8_t     *code   = malloc (sf);
+  dp_dsss_gold_1023 (code);
+  uint8_t *bits = malloc (n_sym);
+  uint8_t *pay  = malloc (n_sym);
+  uint32_t st   = 0x9e3779b9u;
+  for (size_t i = 0; i < n_sym; i++)
+    pay[i] = (uint8_t)(dp_xs32 (&st) & 1u);
+  for (size_t i = 0; i < n_sym; i++)
+    bits[i] = i % frame < n_code ? 0 : pay[i];
+
+  /* The unsplit run, chunk by chunk, looking for the first seed whose
+     window flips the outputs before the stream ends. */
+  size_t          pre = 0, tot = 0, split_pos = 0, n_split = 0, n_a = 0;
+  float _Complex *x     = NULL;
+  float _Complex *out_a = NULL;
+  for (uint32_t seed = 0x51ced00du; seed < 0x51ced00du + 4u && !split_pos;
+       seed++)
+    for (int s = 0; s < 2 && !split_pos; s++)
+      {
+        free (x);
+        free (out_a);
+        x = _ref_signal (code, bits, n_sym, s ? -1.0 : 1.0, seed, &pre, &tot);
+        out_a                              = malloc (tot * sizeof *out_a);
+        dp_async_dsss_receiver_state_t *rx = _ref_rx_make (code);
+        DP_REQUIRE (rx != NULL);
+        DP_REQUIRE (dp_async_dsss_receiver_configure_reference (rx, window)
+                    == DP_OK);
+        n_a = 0;
+        for (size_t pos = 0; pos < tot; pos += step)
+          {
+            const size_t take = pos + step <= tot ? step : tot - pos;
+            n_a += _ref_feed (rx, x, pos, pos + take, out_a + n_a, tot - n_a);
+            /* The first chunk edge, short of the end, at which the window
+               has flipped: the unsplit run continues past it to the end. */
+            if (!split_pos && pos + take < tot
+                && dp_async_dsss_receiver_get_polarity_known (rx)
+                && dp_async_dsss_receiver_get_polarity (rx) < 0)
+              {
+                split_pos = pos + take;
+                n_split   = n_a;
+              }
+          }
+        dp_async_dsss_receiver_destroy (rx);
+      }
+  DP_REQUIRE (split_pos != 0); /* some run flips before its last chunk */
+
+  /* The first half, and its blob. */
+  dp_async_dsss_receiver_state_t *rx_b = _ref_rx_make (code);
+  DP_REQUIRE (rx_b != NULL);
+  DP_REQUIRE (dp_async_dsss_receiver_configure_reference (rx_b, window)
+              == DP_OK);
+  float _Complex *out_b = malloc (tot * sizeof *out_b);
+  const size_t    n_b   = _ref_feed (rx_b, x, 0, split_pos, out_b, tot);
+  DP_CHECK (n_b == n_split);
+  DP_CHECK (memcmp (out_b, out_a, n_b * sizeof *out_b) == 0);
+  const size_t blob_n = dp_async_dsss_receiver_state_bytes (rx_b);
+  void        *blob   = malloc (blob_n);
+  dp_async_dsss_receiver_get_state (rx_b, blob);
+  dp_async_dsss_receiver_destroy (rx_b);
+
+  /* The second half, in a fresh receiver built the same way. */
+  dp_async_dsss_receiver_state_t *rx_c = _ref_rx_make (code);
+  DP_REQUIRE (rx_c != NULL);
+  DP_REQUIRE (dp_async_dsss_receiver_configure_reference (rx_c, window)
+              == DP_OK);
+  DP_CHECK (dp_async_dsss_receiver_set_state (rx_c, blob) == DP_OK);
+  DP_CHECK (dp_async_dsss_receiver_get_polarity_known (rx_c) == 1);
+  DP_CHECK (dp_async_dsss_receiver_get_polarity (rx_c) == -1);
+  float _Complex *out_c = malloc (tot * sizeof *out_c);
+  const size_t    n_c   = _ref_feed (rx_c, x, split_pos, tot, out_c, tot);
+  DP_CHECK (n_b + n_c == n_a);
+  DP_CHECK (memcmp (out_c, out_a + n_split, n_c * sizeof *out_c) == 0);
+
+  dp_async_dsss_receiver_destroy (rx_c);
+  free (out_c);
+  free (out_b);
+  free (blob);
+  free (out_a);
+  free (x);
+  free (pay);
+  free (bits);
+  free (code);
+  return 0;
+}
+
+/* The bound the header states: a run of identical decisions at least span
+ * long is taken for a window. A payload of all ones has no window in it, and
+ * a receiver that holds a window takes it for one: its outputs are flipped
+ * from the detection on, so nearly every output after it reads +1, whichever
+ * way the carrier locked (all ones is bit 1, which reads -1 under 1 - 2b).
+ * A caller that configured no window is not flipped, and there the outputs
+ * keep their raw sign. The seed is one whose raw outputs read negative, so a
+ * flip is visible: unflipped they would read mostly negative. */
+static int
+_test_reference_run_of_ones_is_taken_for_a_window (void)
+{
+  const size_t sf = 1023, step = 1023 * 2, n_sym = 3000;
+  uint8_t     *code = malloc (sf);
+  dp_dsss_gold_1023 (code);
+  uint8_t *ones = malloc (n_sym);
+  memset (ones, 1, n_sym);
+
+  float _Complex *out = NULL;
+  size_t          pre = 0, tot = 0;
+  uint32_t        seed = 0x51ced00du;
+  double          sgn  = 1.0; /* the carrier sign the seed's outputs read by */
+  int             raw_neg = 0;
+  for (uint32_t sd = 0x51ced00du; sd < 0x51ced00du + 4u && !raw_neg; sd++)
+    for (int sp = 0; sp < 2 && !raw_neg; sp++)
+      {
+        seed = sd;
+        sgn  = sp ? -1.0 : 1.0;
+        free (out);
+        float _Complex *x
+            = _ref_signal (code, ones, n_sym, sgn, sd, &pre, &tot);
+        out                                = malloc (tot * sizeof *out);
+        dp_async_dsss_receiver_state_t *rx = _ref_rx_make (code);
+        DP_REQUIRE (rx != NULL);
+        const size_t n   = _ref_feed (rx, x, 0, tot, out, tot);
+        size_t       neg = 0;
+        for (size_t k = 0; k < n; k++)
+          neg += crealf (out[k]) < 0.0f;
+        raw_neg = n > 0 && neg * 10 >= n * 9; /* raw outputs mostly negative */
+        dp_async_dsss_receiver_destroy (rx);
+        free (x);
+      }
+  DP_REQUIRE (raw_neg);
+
+  for (int on = 0; on < 2; on++)
+    {
+      float _Complex *x
+          = _ref_signal (code, ones, n_sym, sgn, seed, &pre, &tot);
+      dp_async_dsss_receiver_state_t *rx = _ref_rx_make (code);
+      DP_REQUIRE (rx != NULL);
+      if (on)
+        DP_REQUIRE (dp_async_dsss_receiver_configure_reference (
+                        rx, DP_CCSDS_415_CODE_ONLY_SYM)
+                    == DP_OK);
+      free (out);
+      out          = malloc (tot * sizeof *out);
+      size_t n_all = 0, k_det = 0;
+      for (size_t pos = 0; pos < tot; pos += step)
+        {
+          const size_t take = pos + step <= tot ? step : tot - pos;
+          n_all
+              += _ref_feed (rx, x, pos, pos + take, out + n_all, tot - n_all);
+          if (!k_det && dp_async_dsss_receiver_get_polarity_known (rx))
+            k_det = n_all;
+        }
+      if (on)
+        {
+          size_t pos_after = 0;
+          DP_CHECK (k_det > 0 && k_det < n_all);
+          for (size_t k = k_det; k < n_all; k++)
+            pos_after += crealf (out[k]) > 0.0f;
+          DP_CHECK (n_all > k_det && pos_after * 10 >= (n_all - k_det) * 9);
+        }
+      else
+        {
+          DP_CHECK (dp_async_dsss_receiver_get_polarity_known (rx) == 0);
+          DP_CHECK (dp_async_dsss_receiver_get_polarity (rx) == 1);
+        }
+      dp_async_dsss_receiver_destroy (rx);
+      free (x);
+    }
+
+  free (out);
+  free (ones);
+  free (code);
+  return 0;
+}
+
+/* A second detection re-sets the sign with the flag held. The stream is a
+ * window, then 400 ones (a run the detector takes for a window, so it sets
+ * the polarity to the sign of the ones), then a true window of zeros that
+ * sets it back. polarity_known must stay 1 from the first detection to the
+ * end, and polarity must change sign while it does. */
+static int
+_test_reference_second_detection_resets_the_sign (void)
+{
+  const size_t sf = 1023, step = 1023 * 2, window = 275, n_ones = 400,
+               n_tail = 300, n_sym = 2 * window + n_ones + n_tail;
+  uint8_t     *code = malloc (sf);
+  dp_dsss_gold_1023 (code);
+  uint8_t *bits = malloc (n_sym);
+  uint32_t st   = 0x9e3779b9u;
+  for (size_t i = 0; i < n_sym; i++)
+    {
+      if (i < window || (i >= window + n_ones && i < 2 * window + n_ones))
+        bits[i] = 0;
+      else if (i < window + n_ones)
+        bits[i] = 1;
+      else
+        bits[i] = (uint8_t)(dp_xs32 (&st) & 1u);
+    }
+
+  int flip_held = 0;
+  for (uint32_t seed = 0x51ced00du; seed < 0x51ced00du + 4u && !flip_held;
+       seed++)
+    for (int s = 0; s < 2 && !flip_held; s++)
+      {
+        size_t          pre = 0, tot = 0;
+        float _Complex *x = _ref_signal (code, bits, n_sym, s ? -1.0 : 1.0,
+                                         seed, &pre, &tot);
+        dp_async_dsss_receiver_state_t *rx = _ref_rx_make (code);
+        DP_REQUIRE (rx != NULL);
+        DP_REQUIRE (dp_async_dsss_receiver_configure_reference (rx, window)
+                    == DP_OK);
+        float _Complex *out       = malloc (tot * sizeof *out);
+        size_t          n         = 0;
+        int             was_known = 0, lost_flag = 0;
+        int             last_pol = 0;
+        for (size_t pos = 0; pos < tot; pos += step)
+          {
+            const size_t take = pos + step <= tot ? step : tot - pos;
+            n += _ref_feed (rx, x, pos, pos + take, out + n, tot - n);
+            const int known = dp_async_dsss_receiver_get_polarity_known (rx);
+            const int pol   = dp_async_dsss_receiver_get_polarity (rx);
+            if (was_known && !known)
+              lost_flag = 1;
+            if (known && was_known && pol != last_pol)
+              flip_held = 1;
+            if (known)
+              {
+                was_known = 1;
+                last_pol  = pol;
+              }
+          }
+        DP_CHECK (!lost_flag);
+        dp_async_dsss_receiver_destroy (rx);
+        free (out);
+        free (x);
+      }
+  DP_REQUIRE (flip_held); /* some seed re-sets the sign with the flag held */
+
+  free (bits);
+  free (code);
+  return 0;
+}
+
+/* A low lock flag does not discard a resolved polarity. The window resolves
+ * on an inverted stream of constant data (all zeros, so every decision is
+ * the same bit), then a silent stretch drops the symbol lock. The polarity
+ * and its known flag must hold through the drop: the reference is not
+ * gated on the lock, by construction. Sabotage: clear ref_known whenever
+ * the lock reads low; the known flag then falls and the pin is red. */
+static int
+_test_reference_a_low_lock_keeps_the_polarity (void)
+{
+  const size_t sf = 1023, step = 1023 * 2, n_sym = 600, silence = 600000;
+  const size_t window = DP_CCSDS_415_CODE_ONLY_SYM;
+  uint8_t     *code   = malloc (sf);
+  dp_dsss_gold_1023 (code);
+  uint8_t        *bits = calloc (n_sym, 1);
+  size_t          pre = 0, tot = 0;
+  float _Complex *x
+      = _ref_signal (code, bits, n_sym, -1.0, 0x10c4u, &pre, &tot);
+  dp_async_dsss_receiver_state_t *rx = _ref_rx_make (code);
+  DP_REQUIRE (rx != NULL);
+  DP_REQUIRE (dp_async_dsss_receiver_configure_reference (rx, window)
+              == DP_OK);
+
+  const size_t    cap = tot + silence + step;
+  float _Complex *out = malloc (cap * sizeof *out);
+  /* Noise alone at the design C/N0: no carrier, so the locks fall. About
+     100 ms at this rate, past the measured worst dropout. */
+  float _Complex *z  = calloc (silence, sizeof *z);
+  const double    fs = dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_HI) * 2.0;
+  dp_dsss_add_awgn (z, silence, fs,
+                    dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB), 0x5c1u);
+  size_t n           = 0;
+  int    locked_seen = 0, dropped = 0;
+
+  /* The signal, chunk by chunk, until the window resolves; the lock must
+     have been up at some point, or the stretch below proves nothing. */
+  for (size_t pos = 0;
+       pos < tot && !dp_async_dsss_receiver_get_polarity_known (rx);
+       pos += step)
+    {
+      const size_t take = pos + step <= tot ? step : tot - pos;
+      n += dp_async_dsss_receiver_steps (rx, x + pos, take, out + n, cap - n);
+      locked_seen |= dp_async_dsss_receiver_get_locked (rx) != 0;
+    }
+  DP_REQUIRE (dp_async_dsss_receiver_get_polarity_known (rx) == 1);
+  DP_REQUIRE (dp_async_dsss_receiver_get_polarity (rx) == -1);
+  DP_REQUIRE (locked_seen);
+
+  /* The silent stretch: the symbol lock must fall, and the polarity hold. */
+  for (size_t pos = 0; pos < silence; pos += step)
+    {
+      const size_t take = pos + step <= silence ? step : silence - pos;
+      n += dp_async_dsss_receiver_steps (rx, z + pos, take, out + n, cap - n);
+      dropped |= dp_async_dsss_receiver_get_locked (rx) == 0;
+      DP_CHECK (dp_async_dsss_receiver_get_polarity_known (rx) == 1);
+      DP_CHECK (dp_async_dsss_receiver_get_polarity (rx) == -1);
+    }
+  DP_CHECK (dropped);
+
+  dp_async_dsss_receiver_destroy (rx);
+  free (out);
+  free (z);
+  free (x);
+  free (bits);
+  free (code);
+  return 0;
+}
+
 int
 main (void)
 {
   (void)_test_arg_validation ();
+  DP_CHECK (_test_reference_resolves_the_inverted_start () == 0);
+  DP_CHECK (_test_reference_readback () == 0);
+  DP_CHECK (_test_reference_pi_flip_survives_a_split () == 0);
+  DP_CHECK (_test_reference_run_of_ones_is_taken_for_a_window () == 0);
+  DP_CHECK (_test_reference_second_detection_resets_the_sign () == 0);
+  DP_CHECK (_test_reference_a_low_lock_keeps_the_polarity () == 0);
   DP_CHECK (_test_the_ccsds415_view_is_the_point () == 0);
   DP_CHECK (_test_seed_domain () == 0);
   DP_CHECK (_test_forged_residual_refused () == 0);
@@ -7592,6 +8711,7 @@ main (void)
   (void)_test_seed_on_searching_flavor ();
   (void)_test_lost_after_switch_off ();
   (void)_test_reacquire_after_switch_off ();
+  (void)_test_release_clock_ignores_constant_runs ();
   (void)_test_reacquire_is_symbol_lock_alone ();
   DP_CHECK (_test_coast_runs_on_the_integrator () == 0);
   DP_CHECK (_test_carrier_config_is_a_reject_key () == 0);
@@ -7605,6 +8725,8 @@ main (void)
   DP_CHECK (_test_sequential_refine_waits_out_the_fine_dwell () == 0);
   DP_CHECK (_test_refine_keeps_every_dump () == 0);
   DP_CHECK (_test_sequential_handover_on_a_ramp () == 0);
+  DP_CHECK (_test_sym_t_on_the_truth () == 0);
+  DP_CHECK (_test_sym_t_changes_nothing () == 0);
   (void)_test_reacquire_clock_restarts_on_lock ();
   (void)_test_configure_chain_raw_keeps_the_carrier ();
   (void)_test_configure_chain_raw_keeps_the_phase ();

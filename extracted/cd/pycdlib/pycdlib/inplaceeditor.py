@@ -15,19 +15,13 @@
 # Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
 
 """
-Focused in-place editing of an existing ISO.
+In-place editing of files on an existing ISO.
 
-This module hosts the implementation behind PyCdlib's older
-``modify_file_in_place`` method, together with a context-manager-shaped
-public API (:class:`InPlaceEditor`).
-
-The split exists because in-place editing is a fundamentally different
-concept from the mastering APIs on :class:`pycdlib.PyCdlib` (``add_*`` /
-``rm_*`` / ``write_fp``) and combining the two on the same PyCdlib
-object has historically produced silent disk corruption.  Keeping the
-in-place primitives on their own focused class makes the misuse
-impossible to express at the API level: the editor doesn't expose any
-of the mastering methods, so you can't accidentally interleave them.
+:class:`InPlaceEditor` changes an ISO file on disk directly, rather than
+mastering a new ISO the way the :class:`pycdlib.pycdlib.PyCdlib` methods do.
+The two styles of editing cannot safely be mixed on one object, so
+in-place editing lives on its own class with its own small set of
+operations.
 """
 
 import time
@@ -44,17 +38,49 @@ if TYPE_CHECKING:
     from typing import BinaryIO, Literal, Optional, Union  # noqa: F401
 
 
+def _find_record(iso, iso_path=None, rr_path=None, joliet_path=None,
+                 udf_path=None):
+    # type: (PyCdlib, Optional[str], Optional[str], Optional[str], Optional[str]) -> Union[dr.DirectoryRecord, udfmod.UDFFileEntry]
+    """
+    Look up the record for a file identified through exactly one of the
+    four path namespaces.  Operates on an open :class:`pycdlib.pycdlib.PyCdlib`
+    object's internal state; not a public API.
+    """
+    num_paths = sum(1 for path in (iso_path, rr_path, joliet_path, udf_path)
+                    if path is not None)
+    if num_paths != 1:
+        raise pycdlibexception.PyCdlibInvalidInput("Exactly one of 'iso_path', 'rr_path', 'joliet_path', or 'udf_path' must be passed")
+
+    if udf_path is not None:
+        if iso.udf_root is None:
+            raise pycdlibexception.PyCdlibInvalidInput('Cannot fetch a udf_path from a non-UDF ISO')
+        (ident_unused, udf_child) = iso._find_udf_record(utils.normpath(udf_path))  # pylint: disable=protected-access
+        return udf_child
+    if joliet_path is not None:
+        if iso.joliet_vd is None:
+            raise pycdlibexception.PyCdlibInvalidInput('Cannot fetch a joliet_path from a non-Joliet ISO')
+        return iso._find_joliet_record(iso._normalize_joliet_path(joliet_path))  # pylint: disable=protected-access
+    if rr_path is not None:
+        if not iso.rock_ridge:
+            raise pycdlibexception.PyCdlibInvalidInput('Cannot fetch a rr_path from a non-Rock Ridge ISO')
+        return iso._find_rr_record(utils.normpath(rr_path))  # pylint: disable=protected-access
+
+    # num_paths == 1 and the other three are None, so iso_path is set;
+    # mypy can't see that through the counting check above.
+    return iso._find_iso_record(utils.normpath(iso_path))  # type: ignore[arg-type]  # pylint: disable=protected-access
+
+
 def _do_modify_file_in_place(iso, fp, length, iso_path=None, rr_path=None,
                              joliet_path=None, udf_path=None):
     # type: (PyCdlib, BinaryIO, int, Optional[str], Optional[str], Optional[str], Optional[str]) -> None
     """
     Implementation of in-place modification of a file's bytes.  Operates
-    on an open :class:`pycdlib.PyCdlib` object's internal state; not a
+    on an open :class:`pycdlib.pycdlib.PyCdlib` object's internal state; not a
     public API.  Used by both :class:`InPlaceEditor` and the deprecated
-    :meth:`pycdlib.PyCdlib.modify_file_in_place` wrapper.
+    :meth:`pycdlib.pycdlib.PyCdlib.modify_file_in_place` wrapper.
 
     The constraints documented on the public-facing wrappers apply here:
-    the file must exist on the ISO, must not be a directory, and the new
+    the path must identify an existing file, not a directory, and the new
     content cannot occupy more extents than the old content.  Exactly one
     of iso_path, rr_path, joliet_path, or udf_path identifies the file;
     whichever view it is found through, every record linked to the
@@ -66,29 +92,7 @@ def _do_modify_file_in_place(iso, fp, length, iso_path=None, rr_path=None,
     if hasattr(iso._cdfp, 'mode') and not iso._cdfp.mode.startswith(('r+', 'w', 'a', 'rb+')):  # pylint: disable=protected-access
         raise pycdlibexception.PyCdlibInvalidInput('To modify a file in place, the original ISO must have been opened in a write mode (r+, w, or a)')
 
-    num_paths = sum(1 for path in (iso_path, rr_path, joliet_path, udf_path)
-                    if path is not None)
-    if num_paths != 1:
-        raise pycdlibexception.PyCdlibInvalidInput("Exactly one of 'iso_path', 'rr_path', 'joliet_path', or 'udf_path' must be passed")
-
-    child = None  # type: Optional[Union[dr.DirectoryRecord, udfmod.UDFFileEntry]]
-    if udf_path is not None:
-        if iso.udf_root is None:
-            raise pycdlibexception.PyCdlibInvalidInput('Cannot fetch a udf_path from a non-UDF ISO')
-        (ident_unused, child) = iso._find_udf_record(utils.normpath(udf_path))  # pylint: disable=protected-access
-    elif joliet_path is not None:
-        if iso.joliet_vd is None:
-            raise pycdlibexception.PyCdlibInvalidInput('Cannot fetch a joliet_path from a non-Joliet ISO')
-        child = iso._find_joliet_record(iso._normalize_joliet_path(joliet_path))  # pylint: disable=protected-access
-    elif rr_path is not None:
-        if not iso.rock_ridge:
-            raise pycdlibexception.PyCdlibInvalidInput('Cannot fetch a rr_path from a non-Rock Ridge ISO')
-        child = iso._find_rr_record(utils.normpath(rr_path))  # pylint: disable=protected-access
-    elif iso_path is not None:
-        child = iso._find_iso_record(utils.normpath(iso_path))  # pylint: disable=protected-access
-
-    if child is None:
-        raise pycdlibexception.PyCdlibInvalidInput('Could not find path to modify in place')
+    child = _find_record(iso, iso_path, rr_path, joliet_path, udf_path)
 
     old_num_extents = utils.ceiling_div(child.get_data_length(),
                                         iso.logical_block_size)
@@ -211,11 +215,12 @@ def _do_modify_file_in_place(iso, fp, length, iso_path=None, rr_path=None,
             raise pycdlibexception.PyCdlibInternalError('Invalid record type')
 
 
-def _do_rm_file(iso, iso_path):
-    # type: (PyCdlib, str) -> None
+def _do_rm_file(iso, iso_path=None, rr_path=None, joliet_path=None,
+                udf_path=None):
+    # type: (PyCdlib, Optional[str], Optional[str], Optional[str], Optional[str]) -> None
     """
     Implementation of in-place file removal.  Operates on an open
-    :class:`pycdlib.PyCdlib` object's internal state; not a public API.
+    :class:`pycdlib.pycdlib.PyCdlib` object's internal state; not a public API.
     Used by :meth:`InPlaceEditor.rm_file`.
 
     Removes the file's directory record(s) from every tree the file
@@ -225,7 +230,7 @@ def _do_rm_file(iso, iso_path):
     because the on-disk extent allocation doesn't change.
 
     Refuses on:
-     - UDF (out of scope for v1).
+     - UDF.
      - Directories.
      - Files referenced by El Torito (the boot catalog itself or any
        boot image entry).
@@ -239,7 +244,11 @@ def _do_rm_file(iso, iso_path):
     if iso.udf_root is not None:
         raise pycdlibexception.PyCdlibInvalidInput('InPlaceEditor.rm_file does not support UDF ISOs yet; use PyCdlib.rm_file + write_fp() to produce a new ISO instead')
 
-    child = iso._find_iso_record(utils.normpath(iso_path))  # pylint: disable=protected-access
+    child = _find_record(iso, iso_path, rr_path, joliet_path, udf_path)
+    # UDF ISOs were rejected above, so the lookup can only have gone
+    # through an ISO9660, Rock Ridge, or Joliet directory record.
+    if not isinstance(child, dr.DirectoryRecord):
+        raise pycdlibexception.PyCdlibInternalError('Unsupported record type for in-place rm_file')
 
     if not child.is_file():
         raise pycdlibexception.PyCdlibInvalidInput('Cannot remove a directory with rm_file')
@@ -248,22 +257,30 @@ def _do_rm_file(iso, iso_path):
         if any(id(child) == id(rec) for rec in iso.eltorito_boot_catalog.dirrecords):
             raise pycdlibexception.PyCdlibInvalidInput("Cannot remove a file that is the El Torito boot catalog; use PyCdlib.rm_eltorito + write_fp() to produce a new ISO instead")
         if child.inode is not None:
-            iso._check_inode_against_eltorito(child.inode)  # pylint: disable=protected-access
+            # The PyCdlib check's error message recommends rm_eltorito or
+            # rm_hard_link, neither of which exists on InPlaceEditor, so
+            # re-raise with advice that applies to in-place editing.
+            try:
+                iso._check_inode_against_eltorito(child.inode)  # pylint: disable=protected-access
+            except pycdlibexception.PyCdlibInvalidInput:
+                raise pycdlibexception.PyCdlibInvalidInput("Cannot remove a file that is an El Torito boot image; use PyCdlib.rm_eltorito + write_fp() to produce a new ISO instead") from None
 
-    # Collect each linked record's parent before removal -- after
-    # _rm_dr_link runs, the record is no longer in inode.linked_records
-    # so we'd lose track of which parents got affected.
+    # Collect each linked record and its parent before removal --
+    # _rm_dr_link removes the record from inode.linked_records as it
+    # goes, so we snapshot the list up front and track which parents
+    # are affected.
     affected_parents = []
     seen_parents = set()  # type: set
+    linked_records = []  # type: list
     if child.inode is not None:
         for record, _is_pvd in child.inode.linked_records:
-            if isinstance(record, dr.DirectoryRecord):
-                parent = record.parent
-                if id(parent) not in seen_parents:
-                    seen_parents.add(id(parent))
-                    affected_parents.append(parent)
-            else:
+            if not isinstance(record, dr.DirectoryRecord):
                 raise pycdlibexception.PyCdlibInternalError('Unsupported linked record type for in-place rm_file')
+            linked_records.append(record)
+            parent = record.parent
+            if id(parent) not in seen_parents:
+                seen_parents.add(id(parent))
+                affected_parents.append(parent)
 
     # Remove from the in-memory tree.  _rm_dr_link does the per-record
     # bookkeeping (removes from parent.children, removes from
@@ -275,12 +292,8 @@ def _do_rm_file(iso, iso_path):
             seen_parents.add(id(child.parent))
             affected_parents.append(child.parent)
     else:
-        while child.inode.linked_records:
-            rec = child.inode.linked_records[0][0]
-            if isinstance(rec, dr.DirectoryRecord):
-                iso._rm_dr_link(rec)  # pylint: disable=protected-access
-            else:
-                raise pycdlibexception.PyCdlibInternalError('Unsupported linked record type for in-place rm_file')
+        for rec in linked_records:
+            iso._rm_dr_link(rec)  # pylint: disable=protected-access
 
     # Commit the change to disk.  Rewrite each affected parent's
     # directory extent (the existing _rewrite_dir_record_extent
@@ -320,7 +333,7 @@ def _do_add_fp(iso, data_source, length, manage_fp, iso_path,
     # type: (PyCdlib, Union[BinaryIO, str], int, bool, str, Optional[str], Optional[str], Optional[int]) -> None
     """
     Implementation of in-place file addition.  Operates on an open
-    :class:`pycdlib.PyCdlib` object's internal state; not a public API.
+    :class:`pycdlib.pycdlib.PyCdlib` object's internal state; not a public API.
     Used by :meth:`InPlaceEditor.add_fp` and :meth:`InPlaceEditor.add_file`.
 
     The new file's data extent is allocated at the current end of the
@@ -330,7 +343,7 @@ def _do_add_fp(iso, data_source, length, manage_fp, iso_path,
     extent must have enough slack to hold one more record.
 
     Refuses on:
-     - UDF or El Torito ISOs (out of scope for v1).
+     - UDF or El Torito ISOs.
      - A target path whose parent's directory extent would need to
        grow to fit the new record (would require relocating the parent,
        cascading layout changes).
@@ -489,12 +502,12 @@ class InPlaceEditor:
         """
         Open `filename` for in-place editing.
 
-        Parameters:
-         filename - The local filesystem path to the ISO file to edit.
-         mode - The mode to open the ISO file in.  Must permit writing;
+        Args:
+            filename: The local filesystem path to the ISO file to edit.
+            mode: The mode to open the ISO file in.  Must permit writing;
                 defaults to ``'rb+'``.
         Returns:
-         Nothing.
+            Nothing.
         """
         self._iso = PyCdlib()
         self._iso.open(filename, mode=mode)
@@ -515,13 +528,12 @@ class InPlaceEditor:
         Replace the bytes of an existing file on the ISO with new content.
 
         Constraints:
-         - The file must already exist on the ISO, and exactly one of
-           iso_path, rr_path, joliet_path, or udf_path must be given to
-           identify it.  The file is looked up through that one view;
+         - The path must identify an existing file, not a directory, and
+           exactly one of iso_path, rr_path, joliet_path, or udf_path must
+           be given to identify it.  The file is looked up through that one view;
            every other view of the same file (ISO9660, Rock Ridge,
            Joliet, UDF) is updated as well, since they all share the
            underlying data.
-         - The file must not be a directory.
          - The new content cannot occupy more extents than the old
            content.  Within that ceiling the new length is free: a
            file currently sized to N extents may be replaced with any
@@ -529,22 +541,23 @@ class InPlaceEditor:
            Shrinking past an extent boundary zeroes the orphaned
            extents inside the file's original on-disk allocation.
 
-        Parameters:
-         fp - A file-like object containing the new contents.
-         length - The length of the new contents.
-         iso_path - The ISO9660 absolute path identifying the file.
-         rr_path - The Rock Ridge absolute path identifying the file.
-         joliet_path - The Joliet absolute path identifying the file.
-         udf_path - The UDF absolute path identifying the file.
+        Args:
+            fp: A file-like object containing the new contents.
+            length: The length of the new contents.
+            iso_path: The ISO9660 absolute path identifying the file.
+            rr_path: The Rock Ridge absolute path identifying the file.
+            joliet_path: The Joliet absolute path identifying the file.
+            udf_path: The UDF absolute path identifying the file.
         Returns:
-         Nothing.
+            Nothing.
         """
         _do_modify_file_in_place(self._iso, fp, length, iso_path=iso_path,
                                  rr_path=rr_path, joliet_path=joliet_path,
                                  udf_path=udf_path)
 
-    def rm_file(self, iso_path):
-        # type: (str) -> None
+    def rm_file(self, iso_path=None, rr_path=None, joliet_path=None,
+                udf_path=None):
+        # type: (Optional[str], Optional[str], Optional[str], Optional[str]) -> None
         """
         Remove a file from the ISO in place.
 
@@ -555,19 +568,24 @@ class InPlaceEditor:
         on-disk size doesn't shrink.
 
         Constraints:
-         - The path must identify an existing file.
-         - The file must not be a directory.
-         - The file must not be referenced by El Torito (use
-           :meth:`pycdlib.PyCdlib.rm_eltorito` first).
+         - The path must identify an existing file, not a directory, and
+           exactly one of iso_path, rr_path, joliet_path, or udf_path must
+           be given to identify it.  The file is looked up through that
+           one view; every other view of the same file is removed as well.
+         - The file must not be the El Torito boot catalog or a boot image.
          - The ISO must not be a UDF ISO (UDF in-place rm is not
            supported yet).
 
-        Parameters:
-         iso_path - The ISO9660 absolute path identifying the file.
+        Args:
+            iso_path: The ISO9660 absolute path identifying the file.
+            rr_path: The Rock Ridge absolute path identifying the file.
+            joliet_path: The Joliet absolute path identifying the file.
+            udf_path: The UDF absolute path identifying the file.
         Returns:
-         Nothing.
+            Nothing.
         """
-        _do_rm_file(self._iso, iso_path)
+        _do_rm_file(self._iso, iso_path=iso_path, rr_path=rr_path,
+                    joliet_path=joliet_path, udf_path=udf_path)
 
     def add_fp(self, fp, length, iso_path, rr_name=None, joliet_path=None,
                file_mode=None):
@@ -582,31 +600,29 @@ class InPlaceEditor:
         existing extent on disk.
 
         Constraints:
-         - The ISO must not be a UDF or El Torito ISO (out of scope
-           for v1).
-         - On a Rock Ridge ISO, ``rr_name`` must be provided.  Rock
-           Ridge SUSP fields whose serialized length would require a
-           new Continuation Entry block are refused (this typically
-           means very long ``rr_name`` values; short names are fine).
+         - The ISO must not be a UDF or El Torito ISO.
+         - ``rr_name`` must be provided on a Rock Ridge ISO and omitted
+           otherwise.  It can be at most about 130 characters; longer
+           names cannot be added in place.
          - The target's parent directory must already exist on the ISO.
          - The parent's directory extent must have enough slack to
            hold one more record; if not, this raises and you must use
-           :meth:`pycdlib.PyCdlib.add_fp` + ``write_fp`` instead.
+           :meth:`pycdlib.pycdlib.PyCdlib.add_fp` + ``write_fp`` instead.
          - The caller is responsible for keeping ``fp`` open for the
            lifetime of this editor (until the with-block exits).
 
-        Parameters:
-         fp - A file-like object containing the new file's content.
-         length - The length of the new content.
-         iso_path - The ISO9660 absolute path identifying where to
-                    insert the file.
-         rr_name - Rock Ridge name; required on Rock Ridge ISOs and
-                   rejected on non-Rock-Ridge ISOs.
-         joliet_path - The Joliet absolute path; if provided, a Joliet
-                       directory record is also inserted.
-         file_mode - File-mode bits (Rock Ridge only).
+        Args:
+            fp: A file-like object containing the new file's content.
+            length: The length of the new content.
+            iso_path: The ISO9660 absolute path identifying where to
+                insert the file.
+            rr_name: Rock Ridge name; required on Rock Ridge ISOs and
+                rejected on non-Rock-Ridge ISOs.
+            joliet_path: The Joliet absolute path; if provided, a Joliet
+                directory record is also inserted.
+            file_mode: File-mode bits (Rock Ridge only).
         Returns:
-         Nothing.
+            Nothing.
         """
         _do_add_fp(self._iso, fp, length, False, iso_path,
                    rr_name=rr_name,
@@ -618,25 +634,23 @@ class InPlaceEditor:
         # type: (str, str, Optional[str], Optional[str], Optional[int]) -> None
         """
         Add a new file to the ISO in place, reading the content from
-        a file on the local filesystem.
+        a file on the local filesystem.  PyCdlib is responsible for
+        opening and closing ``filename``.
 
-        Same semantics and constraints as :meth:`add_fp` except that
-        pycdlib opens and closes ``filename`` itself, the same way
-        :meth:`pycdlib.PyCdlib.add_file` does relative to
-        :meth:`pycdlib.PyCdlib.add_fp`.
+        The constraints listed for :meth:`add_fp` apply here as well.
 
-        Parameters:
-         filename - The local filename whose content becomes the new
-                    file's content on the ISO.
-         iso_path - The ISO9660 absolute path identifying where to
-                    insert the file.
-         rr_name - Rock Ridge name; required on Rock Ridge ISOs and
-                   rejected on non-Rock-Ridge ISOs.
-         joliet_path - The Joliet absolute path; if provided, a Joliet
-                       directory record is also inserted.
-         file_mode - File-mode bits (Rock Ridge only).
+        Args:
+            filename: The local filename whose content becomes the new
+                file's content on the ISO.
+            iso_path: The ISO9660 absolute path identifying where to
+                insert the file.
+            rr_name: Rock Ridge name; required on Rock Ridge ISOs and
+                rejected on non-Rock-Ridge ISOs.
+            joliet_path: The Joliet absolute path; if provided, a Joliet
+                directory record is also inserted.
+            file_mode: File-mode bits (Rock Ridge only).
         Returns:
-         Nothing.
+            Nothing.
         """
         import os  # pylint: disable=import-outside-toplevel
         _do_add_fp(self._iso, filename, os.stat(filename).st_size, True,

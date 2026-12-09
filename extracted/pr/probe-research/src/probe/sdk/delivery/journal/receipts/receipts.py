@@ -14,6 +14,7 @@ from probe.foundation.os_backend import os_backend as oscompat
 from probe.foundation.durable.durable import file_lock, fsync_directory, now_iso, write_text_atomic
 from probe.sdk import errors
 from probe.sdk.artifact.hashing import fingerprint
+from probe.sdk.delivery.journal.contract import has_plain_names
 from probe.sdk.secret_gate import check_upload
 
 
@@ -53,6 +54,15 @@ class ReceiptsMixin:
         if not isinstance(data, dict) or data.get("schema") != DELIVERY_SCHEMA:
             raise ValueError(f"invalid delivery record: {path.name}")
         return data
+
+    def _read_intent(self, path: Path) -> dict | None:
+        """An intent record (`_read_record`), or None when it is gone or names a queue file or blob that is not one
+        plain name: its op would be joined to `ops/`, `failed/` or `discarded/` and written outside the queue (a
+        corrupted journal, a pod's spill, review of #6879 N1). Read as absent, as a torn record is."""
+        intent = self._read_record(path)
+        if intent is None or not has_plain_names(intent.get("op")) or not intent["op"].get("queue_filename"):
+            return None
+        return intent
 
     def receipt(self, correlation: str) -> dict | None:
         if not self.receipt_enabled:
@@ -121,7 +131,7 @@ class ReceiptsMixin:
         receipt = self.receipt(correlation)
         if receipt is not None:
             return receipt
-        intent = self._read_record(self.intents_dir / f"{self._correlation_key(correlation)}.json")
+        intent = self._read_intent(self.intents_dir / f"{self._correlation_key(correlation)}.json")
         if intent is None:
             return {"state": "unknown", "correlation": correlation}
         op = intent["op"]
@@ -163,7 +173,7 @@ class ReceiptsMixin:
         digest = self._request_digest(request)
         done = self.receipt(correlation)
         key = self._correlation_key(correlation)
-        intent = self._read_record(self.intents_dir / f"{key}.json")
+        intent = self._read_intent(self.intents_dir / f"{key}.json")
         previous = done or intent
         if previous is None:
             return None
@@ -193,6 +203,8 @@ class ReceiptsMixin:
         # This request was admitted before the crash. Restoring its small queue record must not
         # compete for admission with new snapshots: its existing bytes may be what draining needs
         # to release under disk pressure.
+        if not has_plain_names(op) or not op.get("queue_filename"):
+            raise ValueError("an intent's op names a queue file outside its queue")
         with file_lock(self.append_lock):
             path = self.ops_dir / op["queue_filename"]
             write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
@@ -325,7 +337,7 @@ class ReceiptsMixin:
             generation = None
         recovered = 0
         for path in sorted(self.intents_dir.glob("*.json")):
-            intent = self._read_record(path)
+            intent = self._read_intent(path)
             if intent is None:
                 continue
             correlation = intent["correlation"]

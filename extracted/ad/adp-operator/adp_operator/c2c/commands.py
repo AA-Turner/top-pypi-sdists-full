@@ -3,6 +3,8 @@ from __future__ import annotations
 
 
 import logging
+import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -40,6 +42,7 @@ class C2CCommands:
         self.transport = transport
         self.session_id = session_id or uuid.uuid4().hex
         self._operators: set[str] = set()
+        self._operator_routes: dict[str, list[str]] = {}
         self._closed = False
 
     def can_reach(self, operator_name: str) -> bool:
@@ -306,6 +309,7 @@ class C2CCommands:
                     self._single(operator_name, {
                         "type": "close_session",
                         "operator_name": operator_name,
+                        **self._target(self._operator_routes.get(operator_name)),
                     }, "close_session_ack")
                 except Exception as exc:
                     error = error or exc
@@ -314,6 +318,68 @@ class C2CCommands:
             self.transport.close()
         if error is not None:
             raise error
+
+    def close_best_effort(self, budget: float = 2.0) -> None:
+        """Release the execution scope now; attempt session cleanup in the background."""
+        if self._closed:
+            return
+        self._closed = True
+        operators = tuple(self._operators)
+        routes = dict(self._operator_routes)
+        transport = self.transport
+        session_id = self.session_id
+        if not operators:
+            transport.close()
+            return
+
+        def cleanup() -> None:
+            deadline = time.monotonic() + budget
+            def close_operator(operator_name: str, route: list[str]) -> None:
+                try:
+                    message = {
+                        "type": "close_session",
+                        "operator_name": operator_name,
+                        "route": route,
+                        "_cleanup_deadline": deadline,
+                        "request_id": uuid.uuid4().hex,
+                    }
+                    for response in transport.request(
+                        operator_name, message, session_id,
+                        {"close_session_ack"},
+                    ):
+                        if response.get("type") == "close_session_ack":
+                            break
+                except Exception as error:
+                    logging.debug(
+                        "[会话] 尽力清理失败: operator=%s session_id=%s error=%s",
+                        operator_name, session_id, error,
+                    )
+
+            try:
+                workers = [
+                    threading.Thread(
+                        target=close_operator,
+                        args=(operator_name, routes[operator_name]),
+                        name="c2c-close-session",
+                        daemon=True,
+                    )
+                    for operator_name in operators if operator_name in routes
+                ]
+                for worker in workers:
+                    worker.start()
+                for worker in workers:
+                    worker.join(max(0.0, deadline - time.monotonic()))
+            finally:
+                transport.close()
+
+        try:
+            threading.Thread(
+                target=cleanup,
+                name="c2c-session-cleanup",
+                daemon=True,
+            ).start()
+        except RuntimeError:
+            transport.close()
 
     def _single(self, operator_name: str, message: dict, response_type: str) -> dict:
         response = None
@@ -336,6 +402,8 @@ class C2CCommands:
         self._operators.add(
             route[-1] if route is not None else operator_name
         )
+        if route is not None:
+            self._operator_routes[route[-1]] = list(route)
         yield from self.transport.request(
             operator_name,
             {

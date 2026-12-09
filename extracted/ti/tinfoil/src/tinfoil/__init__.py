@@ -1,175 +1,294 @@
-from typing import Optional
-from openai import OpenAI, AsyncOpenAI, NOT_GIVEN, NotGiven
-from openai.resources.chat import Chat as OpenAIChat, AsyncChat as OpenAIAsyncChat
-from openai.resources.embeddings import Embeddings as OpenAIEmbeddings, AsyncEmbeddings as OpenAIAsyncEmbeddings
-from openai.resources.audio import Audio as OpenAIAudio, AsyncAudio as OpenAIAsyncAudio
-from openai.resources.decisions import Decisions as OpenAIDecisions, AsyncDecisions as OpenAIAsyncDecisions
-import httpx
+"""Attested HTTP and OpenAI clients for Tinfoil's enclaves.
 
-from .client import (
-    DEFAULT_TRANSPORT_MODE,
-    SecureClient,
-    TransportMode,
-    VerificationDocument,
-    get_router_address,
-)
+The HTTP clients are the core of the package. ``OpenAIClient`` and
+``AsyncOpenAIClient`` build ``openai`` clients on top of them, and ``Client``
+is the drop-in one over the router; they and the re-exported ``openai`` errors
+need the optional ``openai`` dependency, ``pip install 'tinfoil[openai]'``.
 
-class TinfoilAI:
-    chat: OpenAIChat
-    embeddings: OpenAIEmbeddings
-    audio: OpenAIAudio
-    decisions: OpenAIDecisions
-    api_key: str
-    enclave: str
+The enclave and router clients verify before the constructor returns;
+gateway clients verify each model's replica on its first request. The
+asynchronous clients are built with ``await Cls.create(...)``, which is
+where they verify, since their constructor raises. Every request is bound
+to the keys of the current verification. The enclave clients take a trust
+argument, ``Trust``, which names who vouches for the enclave's config. The
+verifier that appraises the attestation documents is the ``verifier``
+subpackage, which defines the ``Policy`` that every client takes. The
+client modules load on first use, so that importing the ``verifier``
+subpackage alone stays light.
+"""
 
-    def __init__(
-        self,
-        enclave: str = "",
-        repo: str = "tinfoilsh/confidential-model-router",
-        api_key: str = "tinfoil",
-        measurement: Optional[dict] = None,
-        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
-        transport: TransportMode = DEFAULT_TRANSPORT_MODE,
-        base_url: Optional[str] = None,
-        attestation_bundle_url: str = "",
-        user_cache_secret: Optional[str] = None,
-    ):
-        if measurement is not None:
-            repo = ""
+import importlib
+from typing import TYPE_CHECKING
 
-        # Ensure at least one verification method is provided
-        if measurement is None and (repo == "" or repo is None):
-            raise ValueError("Must provide either 'measurement' or 'repo' parameter for verification.")
+from tinfoil._sdkinfo import sdk_version
 
-        # If enclave is empty, fetch a random one from the routers API. When
-        # attesting from a bundle, the enclave host comes from the verified
-        # bundle, so no router lookup is needed.
-        if (enclave == "" or enclave is None) and not attestation_bundle_url:
-            enclave = get_router_address()
+if TYPE_CHECKING:
+    from openai import (
+        APIConnectionError,
+        APIError,
+        APIResponseValidationError,
+        APIStatusError,
+        APITimeoutError,
+        AuthenticationError,
+        BadRequestError,
+        ConflictError,
+        InternalServerError,
+        NotFoundError,
+        OpenAIError,
+        PermissionDeniedError,
+        RateLimitError,
+        UnprocessableEntityError,
+    )
 
-        self.api_key = api_key
-        self._secure_client = SecureClient(enclave, repo, measurement, transport=transport, base_url=base_url, attestation_bundle_url=attestation_bundle_url, user_cache_secret=user_cache_secret)
-        secure_http = self._secure_client.make_secure_http_client()
-        # Building the secure transport verifies attestation, so the enclave host
-        # is now known even when it came from a bundle.
-        self.enclave = self._secure_client.enclave
-        self.client = OpenAI(
-            base_url=base_url or f"https://{self.enclave}/v1/",
-            api_key=api_key,
-            timeout=timeout,
-            http_client=secure_http,
-        )
-        self.chat = self.client.chat
-        self.embeddings = self.client.embeddings
-        self.audio = self.client.audio
-        self.decisions = self.client.decisions
+    from tinfoil._clients import (
+        AsyncAttestedHTTPClient,
+        AsyncEnclaveHTTPClient,
+        AsyncGatewayHTTPClient,
+        AsyncRouterHTTPClient,
+        AttestedHTTPClient,
+        EnclaveHTTPClient,
+        GatewayHTTPClient,
+        RouterHTTPClient,
+    )
+    from tinfoil._errors import AttestationError, ConfigurationError, NetworkError, TinfoilError, tinfoil_error
+    from tinfoil._fetchers import (
+        AsyncAttestationFetcher,
+        AsyncRouterAttestationFetcher,
+        AttestationFetcher,
+        AttestationRelay,
+        RouterAttestationFetcher,
+        RouterAttestationRelay,
+    )
+    from tinfoil._gateway import (
+        DEFAULT_GATEWAY_URL,
+        Catalog,
+        CatalogEntry,
+        ModelPin,
+        ReplicaVerification,
+        fetch_catalog,
+        fetch_catalog_async,
+    )
+    from tinfoil._openai import (
+        AsyncClient,
+        AsyncOpenAIClient,
+        AsyncOpenAICopyOptions,
+        AsyncOpenAIOptions,
+        Client,
+        OpenAIClient,
+        OpenAICopyOptions,
+        OpenAIOptions,
+        create_async_client,
+        create_client,
+    )
+    from tinfoil._trust import AuthorizedBy, EitherPin, EmbeddedConfig, ProjectPin, RepoPin, SignedBy, Trust
+    from tinfoil._types import (
+        DEFAULT_HTTP_TIMEOUT,
+        EHBP,
+        TLS,
+        OnVerificationAttempt,
+        TimeoutTypes,
+        Transport,
+        VerificationAttempt,
+        VerificationCheck,
+    )
 
-    def get_verification_document(self) -> Optional[VerificationDocument]:
-        """Returns the detailed verification document with per-step status"""
-        return self._secure_client.get_verification_document()
+_OPENAI_EXTRA = "install it with `pip install 'tinfoil[openai]'`"
+"""How to install the optional ``openai`` dependency, which the OpenAI clients and the re-exported ``openai`` errors
+need."""
 
-class AsyncTinfoilAI:
-    """
-    Exactly like TinfoilAI, but fully async using AsyncOpenAI and httpx.AsyncClient.
-    """
-    chat: OpenAIAsyncChat
-    embeddings: OpenAIAsyncEmbeddings
-    audio: OpenAIAsyncAudio
-    decisions: OpenAIAsyncDecisions
-    api_key: str
-    enclave: str
+__version__ = sdk_version()
+"""The version of this package, as installed."""
 
-    def __init__(
-        self,
-        enclave: str = "",
-        repo: str = "tinfoilsh/confidential-model-router",
-        api_key: str = "tinfoil",
-        measurement: Optional[dict] = None,
-        timeout: float | httpx.Timeout | None | NotGiven = NOT_GIVEN,
-        transport: TransportMode = DEFAULT_TRANSPORT_MODE,
-        base_url: Optional[str] = None,
-        attestation_bundle_url: str = "",
-        user_cache_secret: Optional[str] = None,
-    ):
-        if measurement is not None:
-            repo = ""
+__all__ = [
+    "DEFAULT_GATEWAY_URL",
+    "DEFAULT_HTTP_TIMEOUT",
+    "EHBP",
+    "TLS",
+    "APIConnectionError",
+    "APIError",
+    "APIResponseValidationError",
+    "APIStatusError",
+    "APITimeoutError",
+    "AsyncAttestationFetcher",
+    "AsyncAttestedHTTPClient",
+    "AsyncClient",
+    "AsyncEnclaveHTTPClient",
+    "AsyncGatewayHTTPClient",
+    "AsyncOpenAIClient",
+    "AsyncOpenAICopyOptions",
+    "AsyncOpenAIOptions",
+    "AsyncRouterAttestationFetcher",
+    "AsyncRouterHTTPClient",
+    "AttestationError",
+    "AttestationFetcher",
+    "AttestationRelay",
+    "AttestedHTTPClient",
+    "AuthenticationError",
+    "AuthorizedBy",
+    "BadRequestError",
+    "Catalog",
+    "CatalogEntry",
+    "Client",
+    "ConfigurationError",
+    "ConflictError",
+    "EitherPin",
+    "EmbeddedConfig",
+    "EnclaveHTTPClient",
+    "GatewayHTTPClient",
+    "InternalServerError",
+    "ModelPin",
+    "NetworkError",
+    "NotFoundError",
+    "OnVerificationAttempt",
+    "OpenAIClient",
+    "OpenAICopyOptions",
+    "OpenAIError",
+    "OpenAIOptions",
+    "PermissionDeniedError",
+    "ProjectPin",
+    "RateLimitError",
+    "ReplicaVerification",
+    "RepoPin",
+    "RouterAttestationFetcher",
+    "RouterAttestationRelay",
+    "RouterHTTPClient",
+    "SignedBy",
+    "TimeoutTypes",
+    "TinfoilError",
+    "Transport",
+    "Trust",
+    "UnprocessableEntityError",
+    "VerificationAttempt",
+    "VerificationCheck",
+    "__version__",
+    "create_async_client",
+    "create_client",
+    "fetch_catalog",
+    "fetch_catalog_async",
+    "tinfoil_error",
+]
 
-        # Ensure at least one verification method is provided
-        if measurement is None and (repo == "" or repo is None):
-            raise ValueError("Must provide either 'measurement' or 'repo' parameter for verification.")
+_MODULE_OF: dict[str, str] = {
+    name: module
+    for module, names in (
+        (
+            "openai",
+            (
+                "APIConnectionError",
+                "APIError",
+                "APIResponseValidationError",
+                "APIStatusError",
+                "APITimeoutError",
+                "AuthenticationError",
+                "BadRequestError",
+                "ConflictError",
+                "InternalServerError",
+                "NotFoundError",
+                "OpenAIError",
+                "PermissionDeniedError",
+                "RateLimitError",
+                "UnprocessableEntityError",
+            ),
+        ),
+        (
+            "tinfoil._clients",
+            (
+                "AsyncAttestedHTTPClient",
+                "AsyncEnclaveHTTPClient",
+                "AsyncGatewayHTTPClient",
+                "AsyncRouterHTTPClient",
+                "AttestedHTTPClient",
+                "EnclaveHTTPClient",
+                "GatewayHTTPClient",
+                "RouterHTTPClient",
+            ),
+        ),
+        (
+            "tinfoil._errors",
+            ("AttestationError", "ConfigurationError", "NetworkError", "TinfoilError", "tinfoil_error"),
+        ),
+        (
+            "tinfoil._fetchers",
+            (
+                "AsyncAttestationFetcher",
+                "AsyncRouterAttestationFetcher",
+                "AttestationFetcher",
+                "AttestationRelay",
+                "RouterAttestationFetcher",
+                "RouterAttestationRelay",
+            ),
+        ),
+        (
+            "tinfoil._gateway",
+            (
+                "DEFAULT_GATEWAY_URL",
+                "Catalog",
+                "CatalogEntry",
+                "ModelPin",
+                "ReplicaVerification",
+                "fetch_catalog",
+                "fetch_catalog_async",
+            ),
+        ),
+        (
+            "tinfoil._openai",
+            (
+                "AsyncClient",
+                "AsyncOpenAIClient",
+                "AsyncOpenAICopyOptions",
+                "AsyncOpenAIOptions",
+                "Client",
+                "OpenAIClient",
+                "OpenAICopyOptions",
+                "OpenAIOptions",
+                "create_async_client",
+                "create_client",
+            ),
+        ),
+        (
+            "tinfoil._types",
+            (
+                "DEFAULT_HTTP_TIMEOUT",
+                "EHBP",
+                "TLS",
+                "OnVerificationAttempt",
+                "TimeoutTypes",
+                "Transport",
+                "VerificationAttempt",
+                "VerificationCheck",
+            ),
+        ),
+        (
+            "tinfoil._trust",
+            ("AuthorizedBy", "EitherPin", "EmbeddedConfig", "ProjectPin", "RepoPin", "SignedBy", "Trust"),
+        ),
+    )
+    for name in names
+}
+"""The module that defines each exported name, for the import on first use."""
 
-        # If enclave is empty, fetch a random one from the routers API. When
-        # attesting from a bundle, the enclave host comes from the verified
-        # bundle, so no router lookup is needed.
-        if (enclave == "" or enclave is None) and not attestation_bundle_url:
-            enclave = get_router_address()
+# The type checker sees the imports above and resolves every name from them, so it keeps reporting a name that
+# the package does not export; these two hooks exist for the interpreter alone.
+if not TYPE_CHECKING:
 
-        self.api_key = api_key
-        # verifier client remains sync; only used to fetch the expected public key
-        self._secure_client = SecureClient(enclave, repo, measurement, transport=transport, base_url=base_url, attestation_bundle_url=attestation_bundle_url, user_cache_secret=user_cache_secret)
-        async_http = self._secure_client.make_secure_async_http_client()
-        # Building the secure transport verifies attestation, so the enclave host
-        # is now known even when it came from a bundle.
-        self.enclave = self._secure_client.enclave
-        self.client = AsyncOpenAI(
-            base_url=base_url or f"https://{self.enclave}/v1/",
-            api_key=api_key,
-            timeout=timeout,
-            http_client=async_http,
-        )
-        self.chat = self.client.chat
-        self.embeddings = self.client.embeddings
-        self.audio = self.client.audio
-        self.decisions = self.client.decisions
+    def __getattr__(name: str) -> object:
+        """Imports the module that defines ``name`` and binds the attribute here, so that later accesses are plain
+        attribute reads."""
+        try:
+            module = _MODULE_OF[name]
+        except KeyError:
+            raise AttributeError(f"module 'tinfoil' has no attribute {name!r}") from None
+        try:
+            loaded = importlib.import_module(module)
+        except ModuleNotFoundError as err:
+            if err.name != "openai":
+                raise
+            raise ModuleNotFoundError(
+                f"tinfoil.{name} requires the openai package: {_OPENAI_EXTRA}", name="openai"
+            ) from err
+        value = getattr(loaded, name)
+        globals()[name] = value
+        return value
 
-    def get_verification_document(self) -> Optional[VerificationDocument]:
-        """Returns the detailed verification document with per-step status"""
-        return self._secure_client.get_verification_document()
-
-class _HTTPSecureClient:
-    """Low-level HTTP client with enclave-pinned TLS."""
-    def __init__(self, enclave: str, tf_client: SecureClient):
-        self._tf_client = tf_client
-        self._http_client = tf_client.make_secure_http_client()
-        # Building the transport verifies attestation; for a bundle the enclave
-        # host is only known afterwards.
-        self.enclave = tf_client.enclave or enclave
-
-    def get(self, url: str, headers: Optional[dict] = None, params: Optional[dict] = None, timeout: Optional[int] = None) -> httpx.Response:
-        self._tf_client.assert_request_allowed(url)
-        return self._http_client.get(url, headers=headers, params=params, timeout=timeout)
-
-    def post(
-        self,
-        url: str,
-        headers: Optional[dict] = None,
-        data: Optional[dict] = None,
-        json: Optional[dict] = None,
-        timeout: Optional[int] = None,
-    ) -> httpx.Response:
-        self._tf_client.assert_request_allowed(url)
-        return self._http_client.post(url, headers=headers, data=data, json=json, timeout=timeout)
-
-    def get_verification_document(self) -> Optional[VerificationDocument]:
-        """Returns the detailed verification document with per-step status"""
-        return self._tf_client.get_verification_document()
-
-
-def NewSecureClient(enclave: str = "", repo: str = "tinfoilsh/confidential-model-router", measurement: Optional[dict] = None, transport: TransportMode = DEFAULT_TRANSPORT_MODE, base_url: Optional[str] = None, attestation_bundle_url: str = "", user_cache_secret: Optional[str] = None):
-    """Create a secure HTTP client for direct GET/POST through the Tinfoil enclave."""
-    if measurement is not None:
-        repo = ""
-
-    # Ensure at least one verification method is provided
-    if measurement is None and (repo == "" or repo is None):
-        raise ValueError("Must provide either 'measurement' or 'repo' parameter for verification.")
-
-    # If enclave is empty, fetch a random one from the routers API. When
-    # attesting from a bundle, the enclave host comes from the verified bundle.
-    if (enclave == "" or enclave is None) and not attestation_bundle_url:
-        enclave = get_router_address()
-
-    tf_client = SecureClient(enclave, repo, measurement, transport=transport, base_url=base_url, attestation_bundle_url=attestation_bundle_url, user_cache_secret=user_cache_secret)
-    return _HTTPSecureClient(tf_client.enclave, tf_client)
-
-__all__ = ["TinfoilAI", "AsyncTinfoilAI", "NewSecureClient", "SecureClient", "VerificationDocument", "TransportMode"]
+    def __dir__() -> list[str]:
+        return sorted(set(__all__) | set(globals()))

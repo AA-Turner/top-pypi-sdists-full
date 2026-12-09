@@ -16,12 +16,12 @@ import numpy as np
 import pytest
 
 from numpy_groupies.driver import aliasing
+from numpy_groupies.reference import aggregate_ref, reference_names
 from numpy_groupies.registry import (
     aliasing_py,
     funcs_collecting,
     function_names,
 )
-from numpy_groupies.tests.reference import aggregate_ref, reference_names
 
 
 def impl_name(impl):
@@ -34,6 +34,36 @@ def impl_name(impl):
     if isinstance(impl, _BackendProxy):
         return impl._name
     return impl.__name__.rsplit(".", 1)[-1].removeprefix("npg_")
+
+
+def compose_import_blocker(*packages: str) -> str:
+    """The source of a ``sitecustomize.py`` that makes the packages unimportable.
+
+    A test that asks what the package does without one of its optional
+    packages starts a process of its own with this module on its path: the
+    package was imported long ago in the process of the tests.
+    """
+    return (
+        "import sys\n\n\n"
+        "class _BlockImports:\n"
+        f"    blocked = {packages!r}\n\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name.split('.')[0] in self.blocked:\n"
+        "            raise ImportError(f'{name} is blocked for this test')\n"
+        "        return None\n\n\n"
+        "sys.meta_path.insert(0, _BlockImports())\n"
+    )
+
+
+def write_protect(*arrays):
+    """Write protect the arrays a fixture shares between tests, and hand them back.
+
+    A test that writes into one of them fails at that place rather than in
+    whatever test reads the data next.
+    """
+    for array in arrays:
+        array.setflags(write=False)
+    return arrays
 
 
 def random_group_idx(rng, size, n_groups):
@@ -74,7 +104,7 @@ def is_supported(impl, func):
     # every backend holds a dispatch table: a table of the aliases of the
     # functions it knows and the implementation of its own behind every one
     # of them - and one that has none knows no function at all
-    table = getattr(impl, "_dispatch", None)
+    table = getattr(impl, "dispatch", None)
     if table is None:
         return True
     resolved = table.get(func)
@@ -113,9 +143,9 @@ class _BackendProxy:
         self.aggregate = _wrap_notimplemented_skip(module.aggregate, f"aggregate_{self._name}")
 
     @property
-    def _dispatch(self):
+    def dispatch(self):
         """The dispatch table of the backend under test."""
-        return self._module._dispatch
+        return self._module.dispatch
 
     def __getattr__(self, name):
         if name.startswith("_"):
@@ -169,7 +199,7 @@ def assert_matches_the_group_loop(impl, func, block, values, rtol=10**-10, atol=
     """Compare the result of a backend against the group loop.
 
     The yardstick of the suite: a backend is measured against the group loop
-    of :mod:`.reference`, never against itself.  The values are the ones of
+    of :mod:`numpy_groupies.reference`, never against itself.  The values are the ones of
     the block - the plain ones, the ones with nans in them or the complex
     ones.
     """

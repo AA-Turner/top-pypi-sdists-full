@@ -104,9 +104,12 @@ def sync_detailed(
     Vault and never returned. Zinn®'s own accounts are refused. Refusal:
     `CAMPAIGNS_WHATSAPP_CONNECT_FAILED` (400, or 503 when signup is not set up or Meta did not answer;
     `details[].code` is one of `not_configured`, `ids_invalid`, `not_in_good_standing` (the account is
-    suspended or closed), `house_account`, `code_invalid`, `waba_not_shared`, `phone_not_on_waba`,
-    `subscribe_failed`, `register_failed`, `vendor_unavailable`). Audited
-    (`email_marketing.whatsapp.connect`).
+    suspended or closed), `house_account`, `code_invalid`, `token_invalid`, `waba_not_shared`,
+    `phone_not_on_waba`, `subscribe_failed`, `register_failed`, `vendor_unavailable`). Audited
+    (`email_marketing.whatsapp.connect`). Instead of `code`, the customer may paste a Meta System User
+    `access_token` (no app secret needed): it is checked against their phone number first, and one Meta
+    rejects is refused as `token_invalid` with `details[].failure_class = credential_problem` (their
+    credential to fix, not our outage).
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -150,9 +153,12 @@ def sync(
     Vault and never returned. Zinn®'s own accounts are refused. Refusal:
     `CAMPAIGNS_WHATSAPP_CONNECT_FAILED` (400, or 503 when signup is not set up or Meta did not answer;
     `details[].code` is one of `not_configured`, `ids_invalid`, `not_in_good_standing` (the account is
-    suspended or closed), `house_account`, `code_invalid`, `waba_not_shared`, `phone_not_on_waba`,
-    `subscribe_failed`, `register_failed`, `vendor_unavailable`). Audited
-    (`email_marketing.whatsapp.connect`).
+    suspended or closed), `house_account`, `code_invalid`, `token_invalid`, `waba_not_shared`,
+    `phone_not_on_waba`, `subscribe_failed`, `register_failed`, `vendor_unavailable`). Audited
+    (`email_marketing.whatsapp.connect`). Instead of `code`, the customer may paste a Meta System User
+    `access_token` (no app secret needed): it is checked against their phone number first, and one Meta
+    rejects is refused as `token_invalid` with `details[].failure_class = credential_problem` (their
+    credential to fix, not our outage).
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -191,9 +197,12 @@ async def asyncio_detailed(
     Vault and never returned. Zinn®'s own accounts are refused. Refusal:
     `CAMPAIGNS_WHATSAPP_CONNECT_FAILED` (400, or 503 when signup is not set up or Meta did not answer;
     `details[].code` is one of `not_configured`, `ids_invalid`, `not_in_good_standing` (the account is
-    suspended or closed), `house_account`, `code_invalid`, `waba_not_shared`, `phone_not_on_waba`,
-    `subscribe_failed`, `register_failed`, `vendor_unavailable`). Audited
-    (`email_marketing.whatsapp.connect`).
+    suspended or closed), `house_account`, `code_invalid`, `token_invalid`, `waba_not_shared`,
+    `phone_not_on_waba`, `subscribe_failed`, `register_failed`, `vendor_unavailable`). Audited
+    (`email_marketing.whatsapp.connect`). Instead of `code`, the customer may paste a Meta System User
+    `access_token` (no app secret needed): it is checked against their phone number first, and one Meta
+    rejects is refused as `token_invalid` with `details[].failure_class = credential_problem` (their
+    credential to fix, not our outage).
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -235,9 +244,12 @@ async def asyncio(
     Vault and never returned. Zinn®'s own accounts are refused. Refusal:
     `CAMPAIGNS_WHATSAPP_CONNECT_FAILED` (400, or 503 when signup is not set up or Meta did not answer;
     `details[].code` is one of `not_configured`, `ids_invalid`, `not_in_good_standing` (the account is
-    suspended or closed), `house_account`, `code_invalid`, `waba_not_shared`, `phone_not_on_waba`,
-    `subscribe_failed`, `register_failed`, `vendor_unavailable`). Audited
-    (`email_marketing.whatsapp.connect`).
+    suspended or closed), `house_account`, `code_invalid`, `token_invalid`, `waba_not_shared`,
+    `phone_not_on_waba`, `subscribe_failed`, `register_failed`, `vendor_unavailable`). Audited
+    (`email_marketing.whatsapp.connect`). Instead of `code`, the customer may paste a Meta System User
+    `access_token` (no app secret needed): it is checked against their phone number first, and one Meta
+    rejects is refused as `token_invalid` with `details[].failure_class = credential_problem` (their
+    credential to fix, not our outage).
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

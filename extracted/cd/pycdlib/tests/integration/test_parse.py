@@ -1990,6 +1990,88 @@ def test_parse_dirrecord_too_short(tmpdir):
         iso.open(str(outfile))
     assert(str(excinfo.value) == 'Invalid directory record')
 
+def test_parse_dirrecord_past_end_of_directory(tmpdir):
+    # First set things up, and generate the ISO with genisoimage.
+    indir = tmpdir.mkdir('pastend')
+    outfile = str(indir)+'.iso'
+    with open(os.path.join(str(indir), 'foo'), 'wb') as outfp:
+        outfp.write(b'foo')
+    subprocess.call(['genisoimage', '-v', '-v', '-iso-level', '1', '-no-pad',
+                     '-o', str(outfile), str(indir)])
+
+    # Shrink the root directory's data length (in the PVD root directory
+    # record) to 100 bytes.  The FOO.;1 record starts at offset 68 and is 40
+    # bytes long, so it now runs past the end of the directory data.
+    with open(str(outfile), 'r+b') as fp:
+        fp.seek(16*2048 + 156 + 10)
+        fp.write(b'\x64\x00\x00\x00\x00\x00\x00\x64')
+
+    iso = pycdlib.PyCdlib()
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidISO) as excinfo:
+        iso.open(str(outfile))
+    assert(str(excinfo.value) == 'Invalid directory record')
+
+def test_parse_ptr_past_end_of_path_table(tmpdir):
+    # First set things up, and generate the ISO with genisoimage.
+    indir = tmpdir.mkdir('ptrpastend')
+    outfile = str(indir)+'.iso'
+    subprocess.call(['genisoimage', '-v', '-iso-level', '1', '-no-pad',
+                     '-o', str(outfile), str(indir)])
+
+    # Set the directory identifier length of the (only) big-endian path
+    # table record to 0xF4, which makes the record longer than the table.
+    with open(str(outfile), 'r+b') as fp:
+        fp.seek(21*2048)
+        fp.write(b'\xF4')
+
+    iso = pycdlib.PyCdlib()
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidISO) as excinfo:
+        iso.open(str(outfile))
+    assert(str(excinfo.value) == 'Path table record extends past the end of the path table')
+
+def test_parse_dir_extent_not_in_path_table(tmpdir):
+    # First set things up, and generate the ISO with genisoimage.
+    indir = tmpdir.mkdir('direxent')
+    outfile = str(indir)+'.iso'
+    indir.mkdir('dir1')
+    subprocess.call(['genisoimage', '-v', '-iso-level', '1', '-no-pad',
+                     '-o', str(outfile), str(indir)])
+
+    # Point the DIR1 directory record (at offset 68 in the root directory,
+    # extent 23) at extent 9999, which no path table record refers to.
+    with open(str(outfile), 'r+b') as fp:
+        fp.seek(23*2048 + 68 + 2)
+        fp.write(b'\x0f\x27\x00\x00\x00\x00\x27\x0f')
+
+    iso = pycdlib.PyCdlib()
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidISO) as excinfo:
+        iso.open(str(outfile))
+    assert(str(excinfo.value) == 'Directory record extent 9999 is not in the path table')
+
+@pytest.mark.parametrize('bad', [b'x', b'\x00'])
+def test_parse_version_not_a_number(tmpdir, bad):
+    # First set things up, and generate the ISO with genisoimage.
+    indir = tmpdir.mkdir('badversion')
+    outfile = str(indir)+'.iso'
+    with open(os.path.join(str(indir), 'foo'), 'wb') as outfp:
+        outfp.write(b'foo')
+    subprocess.call(['genisoimage', '-v', '-v', '-iso-level', '1', '-no-pad',
+                     '-o', str(outfile), str(indir)])
+
+    # Replace the '1' in the FOO.;1 file identifier (offset 68 in the root
+    # directory, identifier at +33) with something that is not a digit.  A
+    # non-conforming version is tolerated as an interchange level 3 name.
+    with open(str(outfile), 'r+b') as fp:
+        fp.seek(23*2048 + 68 + 33 + 5)
+        fp.write(bad)
+
+    iso = pycdlib.PyCdlib()
+    iso.open(str(outfile))
+    names = [c.file_identifier() for c in iso.list_children(iso_path='/')]
+    assert(b'FOO.;' + bad in names)
+    assert(iso.interchange_level == 3)
+    iso.close()
+
 def test_parse_eltorito_hide_boot(tmpdir):
     # First set things up, and generate the ISO with genisoimage.
     indir = tmpdir.mkdir('eltoritohideboot')
@@ -2319,7 +2401,10 @@ def test_parse_ptr_le_and_be_disagree(tmpdir):
     # Now that we've made a valid ISO, we open it up and perturb the first
     # byte of the Big Endian PTR.  This should make open_fp() fail.
     with open(str(outfile), 'r+b') as fp:
-        fp.seek(21*2048)
+        # Perturb the extended attribute length byte rather than the
+        # directory identifier length, which a bounds check now catches
+        # before the records are compared.
+        fp.seek(21*2048 + 1)
         fp.write(b'\xF4')
 
     iso = pycdlib.PyCdlib()
@@ -2338,7 +2423,10 @@ def test_parse_joliet_ptr_le_and_be_disagree(tmpdir):
     # Now that we've made a valid ISO, we open it up and perturb the first
     # byte of the Joliet Big Endian PTR.  This should make open_fp() fail.
     with open(str(outfile), 'r+b') as fp:
-        fp.seek(24*2048)
+        # Perturb the extended attribute length byte rather than the
+        # directory identifier length, which a bounds check now catches
+        # before the records are compared.
+        fp.seek(24*2048 + 1)
         fp.write(b'\xF4')
 
     iso = pycdlib.PyCdlib()
@@ -3074,17 +3162,6 @@ def test_parse_unicode_name_two_byte(tmpdir):
 
     do_a_test(tmpdir, outfile, check_unicode_name_two_byte)
 
-def test_parse_unicode_name_two_byte(tmpdir):
-    indir = tmpdir.mkdir('unicode')
-    outfile = str(indir)+'.iso'
-    with open(os.path.join(str(indir), 'fᴔo'), 'wb') as outfp:
-        outfp.write(b'foo\n')
-
-    subprocess.call(['genisoimage', '-v', '-v', '-iso-level', '1', '-no-pad',
-                     '-o', str(outfile), str(indir)])
-
-    do_a_test(tmpdir, outfile, check_unicode_name_two_byte)
-
 def test_parse_unicode_name_two_byte_isolevel4(tmpdir):
     indir = tmpdir.mkdir('unicodeisolevel4')
     outfile = str(indir)+'.iso'
@@ -3171,6 +3248,105 @@ def test_parse_udf_open_invalid_file_set_terminator(caplog, tmpdir):
         fp.write(b'\x00'*512)
 
     do_a_test(tmpdir, outfile, check_udf_onefile)
+
+@pytest.mark.parametrize('extra', [0, 8])
+def test_parse_udf_truncated_before_second_anchor(tmpdir, extra):
+    # First set things up, and generate the ISO with genisoimage.
+    indir = tmpdir.mkdir('udftruncatedanchor')
+    outfile = str(indir)+'.iso'
+    with open(os.path.join(str(indir), 'foo'), 'wb') as outfp:
+        outfp.write(b'foo\n')
+    subprocess.call(['genisoimage', '-v', '-v', '-iso-level', '1', '-no-pad',
+                     '-udf', '-o', str(outfile), str(indir)])
+
+    # The second UDF Anchor lives in the last block of the image (block 268).
+    # Truncate the image so that reading that block returns fewer bytes than
+    # a UDF Descriptor Tag; this must be reported as an invalid ISO rather
+    # than escaping as a struct.error.
+    with open(str(outfile), 'r+b') as fp:
+        fp.truncate(268*2048 + extra)
+
+    iso = pycdlib.PyCdlib()
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidISO) as excinfo:
+        iso.open(str(outfile))
+    assert(str(excinfo.value) == 'Expected at least 2 UDF Anchors')
+
+def test_parse_udf_file_ident_impl_use_too_large(tmpdir):
+    # First set things up, and generate the ISO with genisoimage.
+    indir = tmpdir.mkdir('udffileidentimpluse')
+    outfile = str(indir)+'.iso'
+    with open(os.path.join(str(indir), 'foo'), 'wb') as outfp:
+        outfp.write(b'foo\n')
+    subprocess.call(['genisoimage', '-v', '-v', '-iso-level', '1', '-no-pad',
+                     '-udf', '-o', str(outfile), str(indir)])
+
+    # Find the first File Identifier Descriptor of the root directory.
+    iso = pycdlib.PyCdlib()
+    iso.open(str(outfile))
+    part_start = iso.udf_main_descs.partitions[0].part_start_location
+    fid_extent = part_start + iso.udf_root.alloc_descs[0].log_block_num
+    iso.close()
+
+    # Now claim far more Implementation Use bytes than the directory holds;
+    # this must be reported as an invalid ISO rather than escaping as an
+    # IndexError.  Fix up the Descriptor Tag CRC and checksum so that the
+    # descriptor is otherwise well-formed.
+    with open(str(outfile), 'r+b') as fp:
+        fp.seek(fid_extent*2048)
+        desc = bytearray(fp.read(2048))
+        desc[36:38] = b'\xff\xff'
+        (crc_len,) = struct.unpack_from('<H', desc, 10)
+        struct.pack_into('<H', desc, 8, pycdlib.udf.crc_ccitt(bytes(desc[16:16 + crc_len])))
+        desc[4] = pycdlib.udf._compute_csum(bytes(desc[:16]))
+        fp.seek(fid_extent*2048)
+        fp.write(desc)
+
+    iso = pycdlib.PyCdlib()
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidISO) as excinfo:
+        iso.open(str(outfile))
+    assert(str(excinfo.value) == 'Not enough bytes for UDF File Identifier Descriptor')
+
+def test_parse_udf_bea_without_tea(tmpdir):
+    # First set things up, and generate the ISO with genisoimage.
+    indir = tmpdir.mkdir('udfbeawithouttea')
+    outfile = str(indir)+'.iso'
+    with open(os.path.join(str(indir), 'foo'), 'wb') as outfp:
+        outfp.write(b'foo\n')
+    subprocess.call(['genisoimage', '-v', '-v', '-iso-level', '1', '-no-pad',
+                     '-udf', '-o', str(outfile), str(indir)])
+
+    # Replace the TEA01 descriptor (block 20) with a second Volume Descriptor
+    # Set Terminator, so the Volume Recognition Sequence has a BEA01 but no
+    # TEA01.
+    with open(str(outfile), 'r+b') as fp:
+        fp.seek(20*2048)
+        fp.write(b'\xffCD001\x01' + b'\x00'*2041)
+
+    iso = pycdlib.PyCdlib()
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidISO) as excinfo:
+        iso.open(str(outfile))
+    assert(str(excinfo.value) == 'UDF Beginning Extended Area Descriptor without a Terminating Extended Area Descriptor')
+
+def test_parse_udf_empty_root_file_entry(tmpdir):
+    # First set things up, and generate the ISO with genisoimage.
+    indir = tmpdir.mkdir('udfemptyrootfe')
+    outfile = str(indir)+'.iso'
+    with open(os.path.join(str(indir), 'foo'), 'wb') as outfp:
+        outfp.write(b'foo\n')
+    subprocess.call(['genisoimage', '-v', '-v', '-iso-level', '1', '-no-pad',
+                     '-udf', '-o', str(outfile), str(indir)])
+
+    # Zero out the root directory File Entry (block 259).  An all-zero File
+    # Entry is tolerated for regular files (seen on some Windows media), but
+    # the root directory must have one.
+    with open(str(outfile), 'r+b') as fp:
+        fp.seek(259*2048)
+        fp.write(b'\x00'*2048)
+
+    iso = pycdlib.PyCdlib()
+    with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidISO) as excinfo:
+        iso.open(str(outfile))
+    assert(str(excinfo.value) == 'Empty UDF File Entry for the root directory is not allowed')
 
 def test_parse_and_walk_rr_moved_iso_path(tmpdir):
     indir = tmpdir.mkdir('walkrrmovedisopath')

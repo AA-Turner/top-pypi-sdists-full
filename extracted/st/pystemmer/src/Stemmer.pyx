@@ -1,3 +1,4 @@
+# cython: freethreading_compatible = True
 # Stemmer.pyx: Copyright (c) 2006, Richard Boulton
 # Pyrex interface to the snowball "libstemmer_c" library.
 #
@@ -76,7 +77,7 @@ def version():
     individual stemming algorithm).
 
     """
-    return '3.1.0'
+    return '3.2.1'
 
 cdef class Stemmer:
     """An instance of a stemming algorithm.

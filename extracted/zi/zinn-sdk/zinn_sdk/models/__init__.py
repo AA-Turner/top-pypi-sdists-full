@@ -78,6 +78,7 @@ from .add_email_marketing_list_members_body import AddEmailMarketingListMembersB
 from .add_email_marketing_list_members_response_200 import AddEmailMarketingListMembersResponse200
 from .add_freelancer_portfolio_item_body import AddFreelancerPortfolioItemBody
 from .add_site_ftp_user_key_body import AddSiteFtpUserKeyBody
+from .add_site_never_translate_body import AddSiteNeverTranslateBody
 from .add_site_ssh_key_request import AddSiteSshKeyRequest
 from .adhoc_charge import AdhocCharge
 from .adhoc_charge_kind import AdhocChargeKind
@@ -1265,6 +1266,13 @@ from .agency_invoicing_gateway_status import AgencyInvoicingGatewayStatus
 from .agency_invoicing_gateway_status_gateways_item import AgencyInvoicingGatewayStatusGatewaysItem
 from .agency_invoicing_profile import AgencyInvoicingProfile
 from .agency_invoicing_profile_update import AgencyInvoicingProfileUpdate
+from .agency_recurring import AgencyRecurring
+from .agency_recurring_cadence import AgencyRecurringCadence
+from .agency_recurring_list import AgencyRecurringList
+from .agency_recurring_run import AgencyRecurringRun
+from .agency_recurring_run_outcome import AgencyRecurringRunOutcome
+from .agency_recurring_write import AgencyRecurringWrite
+from .agency_recurring_write_cadence import AgencyRecurringWriteCadence
 from .agency_seo_overview import AgencySeoOverview
 from .agency_seo_overview_summary import AgencySeoOverviewSummary
 from .agency_seo_overview_summary_credits import AgencySeoOverviewSummaryCredits
@@ -1620,6 +1628,8 @@ from .build_mode import BuildMode
 from .build_seo_desk_report_body import BuildSeoDeskReportBody
 from .build_seo_desk_report_response_202 import BuildSeoDeskReportResponse202
 from .build_seo_desk_report_response_202_status import BuildSeoDeskReportResponse202Status
+from .bulk_domain_search_request import BulkDomainSearchRequest
+from .bulk_domain_search_results import BulkDomainSearchResults
 from .bulk_error_code import BulkErrorCode
 from .bulk_installed_plugin import BulkInstalledPlugin
 from .bulk_installed_plugins import BulkInstalledPlugins
@@ -1868,11 +1878,17 @@ from .certificate_product_category import CertificateProductCategory
 from .certificate_product_prices_item import CertificateProductPricesItem
 from .change_site_plan_request import ChangeSitePlanRequest
 from .chat_agent import ChatAgent
+from .chat_agent_analytics import ChatAgentAnalytics
+from .chat_agent_analytics_day import ChatAgentAnalyticsDay
+from .chat_agent_analytics_totals import ChatAgentAnalyticsTotals
 from .chat_agent_answer import ChatAgentAnswer
 from .chat_agent_answer_citations_item import ChatAgentAnswerCitationsItem
 from .chat_agent_answer_refusal import ChatAgentAnswerRefusal
 from .chat_agent_ask import ChatAgentAsk
 from .chat_agent_launcher_position import ChatAgentLauncherPosition
+from .chat_agent_lead import ChatAgentLead
+from .chat_agent_lead_create import ChatAgentLeadCreate
+from .chat_agent_lead_list import ChatAgentLeadList
 from .chat_agent_reindex import ChatAgentReindex
 from .chat_agent_reindex_runs_item import ChatAgentReindexRunsItem
 from .chat_agent_source import ChatAgentSource
@@ -1885,6 +1901,8 @@ from .chat_agent_status import ChatAgentStatus
 from .chat_agent_update import ChatAgentUpdate
 from .chat_agent_update_launcher_position import ChatAgentUpdateLauncherPosition
 from .chat_agent_update_status import ChatAgentUpdateStatus
+from .chat_agents_overview import ChatAgentsOverview
+from .chat_agents_overview_sites_item import ChatAgentsOverviewSitesItem
 from .chat_ai_allowance import ChatAiAllowance
 from .chat_canned_reply import ChatCannedReply
 from .chat_canned_reply_create import ChatCannedReplyCreate
@@ -2007,6 +2025,10 @@ from .code_care_plan_tier import CodeCarePlanTier
 from .code_care_state import CodeCareState
 from .code_care_state_rate import CodeCareStateRate
 from .code_care_state_tier import CodeCareStateTier
+from .cold_lead_autopilot import ColdLeadAutopilot
+from .cold_lead_autopilot_currency import ColdLeadAutopilotCurrency
+from .cold_lead_autopilot_input import ColdLeadAutopilotInput
+from .cold_lead_autopilot_result import ColdLeadAutopilotResult
 from .complete_connector_backup_job_response_200 import CompleteConnectorBackupJobResponse200
 from .complete_site_database_import_body import CompleteSiteDatabaseImportBody
 from .complete_site_word_press_upload_body import CompleteSiteWordPressUploadBody
@@ -2200,6 +2222,7 @@ from .compute_server_renewal_price_interval import ComputeServerRenewalPriceInte
 from .compute_server_restore_test import ComputeServerRestoreTest
 from .compute_server_restore_test_result import ComputeServerRestoreTestResult
 from .compute_server_restore_test_result_outcome import ComputeServerRestoreTestResultOutcome
+from .compute_server_restore_test_run import ComputeServerRestoreTestRun
 from .compute_server_scheduled_task import ComputeServerScheduledTask
 from .compute_server_scheduled_task_create import ComputeServerScheduledTaskCreate
 from .compute_server_scheduled_tasks import ComputeServerScheduledTasks
@@ -2392,6 +2415,9 @@ from .content_target_facets import ContentTargetFacets
 from .content_target_facets_suitability import ContentTargetFacetsSuitability
 from .control_campaign_body import ControlCampaignBody
 from .control_campaign_body_action import ControlCampaignBodyAction
+from .convert_site_word_press_to_network_body import ConvertSiteWordPressToNetworkBody
+from .convert_site_word_press_to_network_response_201 import ConvertSiteWordPressToNetworkResponse201
+from .convert_site_word_press_to_network_response_201_data_item import ConvertSiteWordPressToNetworkResponse201DataItem
 from .converted_purse import ConvertedPurse
 from .coupon_quote import CouponQuote
 from .coupon_quote_item import CouponQuoteItem
@@ -2466,6 +2492,8 @@ from .create_campaign_suppression_body import CreateCampaignSuppressionBody
 from .create_campaign_suppression_body_reason import CreateCampaignSuppressionBodyReason
 from .create_campaign_suppression_response_201 import CreateCampaignSuppressionResponse201
 from .create_certificate_order_request import CreateCertificateOrderRequest
+from .create_client_portal_ads_approval_link_body import CreateClientPortalAdsApprovalLinkBody
+from .create_client_portal_ads_approval_link_response_201 import CreateClientPortalAdsApprovalLinkResponse201
 from .create_client_portal_link_body import CreateClientPortalLinkBody
 from .create_connected_server_body import CreateConnectedServerBody
 from .create_connected_server_body_mode import CreateConnectedServerBodyMode
@@ -2479,6 +2507,7 @@ from .create_email_marketing_list_body import CreateEmailMarketingListBody
 from .create_email_marketing_sms_sender_request_body import CreateEmailMarketingSmsSenderRequestBody
 from .create_email_marketing_whatsapp_template_body import CreateEmailMarketingWhatsappTemplateBody
 from .create_email_marketing_whatsapp_template_body_category import CreateEmailMarketingWhatsappTemplateBodyCategory
+from .create_guest_post_shortlist_body import CreateGuestPostShortlistBody
 from .create_marketplace_project_body import CreateMarketplaceProjectBody
 from .create_marketplace_project_body_category import CreateMarketplaceProjectBodyCategory
 from .create_media_offload_uploads_body import CreateMediaOffloadUploadsBody
@@ -2503,6 +2532,11 @@ from .create_site_portal_link_body import CreateSitePortalLinkBody
 from .create_site_subdomain_body import CreateSiteSubdomainBody
 from .create_site_subdomain_body_stack_type import CreateSiteSubdomainBodyStackType
 from .create_site_transfer import CreateSiteTransfer
+from .create_site_word_press_network_site_body import CreateSiteWordPressNetworkSiteBody
+from .create_site_word_press_network_site_response_201 import CreateSiteWordPressNetworkSiteResponse201
+from .create_site_word_press_network_site_response_201_data_item import (
+    CreateSiteWordPressNetworkSiteResponse201DataItem,
+)
 from .create_site_word_press_user_body import CreateSiteWordPressUserBody
 from .credential_field import CredentialField
 from .credits_offer import CreditsOffer
@@ -2892,6 +2926,10 @@ from .email_marketing_contact import EmailMarketingContact
 from .email_marketing_contact_attributes import EmailMarketingContactAttributes
 from .email_marketing_contact_page import EmailMarketingContactPage
 from .email_marketing_contact_status import EmailMarketingContactStatus
+from .email_marketing_dedicated_ip_list import EmailMarketingDedicatedIpList
+from .email_marketing_dedicated_ip_list_items_item import EmailMarketingDedicatedIpListItemsItem
+from .email_marketing_dedicated_ip_list_items_item_state import EmailMarketingDedicatedIpListItemsItemState
+from .email_marketing_dedicated_ip_list_items_item_waiting_for import EmailMarketingDedicatedIpListItemsItemWaitingFor
 from .email_marketing_deliverability_settings import EmailMarketingDeliverabilitySettings
 from .email_marketing_deliverability_settings_overridden_item import EmailMarketingDeliverabilitySettingsOverriddenItem
 from .email_marketing_deliverability_write import EmailMarketingDeliverabilityWrite
@@ -2930,6 +2968,12 @@ from .email_marketing_import_row_attributes import EmailMarketingImportRowAttrib
 from .email_marketing_landing_page import EmailMarketingLandingPage
 from .email_marketing_landing_page_page import EmailMarketingLandingPagePage
 from .email_marketing_landing_page_write import EmailMarketingLandingPageWrite
+from .email_marketing_lead_account_connect import EmailMarketingLeadAccountConnect
+from .email_marketing_lead_account_import import EmailMarketingLeadAccountImport
+from .email_marketing_lead_account_lists import EmailMarketingLeadAccountLists
+from .email_marketing_lead_account_lists_lists_item import EmailMarketingLeadAccountListsListsItem
+from .email_marketing_lead_accounts_status import EmailMarketingLeadAccountsStatus
+from .email_marketing_lead_accounts_status_vendors_item import EmailMarketingLeadAccountsStatusVendorsItem
 from .email_marketing_lint import EmailMarketingLint
 from .email_marketing_lint_finding import EmailMarketingLintFinding
 from .email_marketing_lint_finding_code import EmailMarketingLintFindingCode
@@ -3074,6 +3118,7 @@ from .export_ads_analytics_table_table import ExportAdsAnalyticsTableTable
 from .export_domain_vetting_reports_sort import ExportDomainVettingReportsSort
 from .export_domain_vetting_reports_status import ExportDomainVettingReportsStatus
 from .export_domain_vetting_reports_verdict import ExportDomainVettingReportsVerdict
+from .export_guest_post_sites_sort import ExportGuestPostSitesSort
 from .export_sites_include import ExportSitesInclude
 from .external_backup_channel import ExternalBackupChannel
 from .external_backup_connection import ExternalBackupConnection
@@ -3291,6 +3336,15 @@ from .get_agency_seo_overview_status import GetAgencySeoOverviewStatus
 from .get_branding_by_panel_hostname_response_200 import GetBrandingByPanelHostnameResponse200
 from .get_branding_by_panel_hostname_response_200_palette import GetBrandingByPanelHostnameResponse200Palette
 from .get_catalog_connected_server_price_response_200 import GetCatalogConnectedServerPriceResponse200
+from .get_chat_widget_report_export import GetChatWidgetReportExport
+from .get_chat_widget_report_response_200 import GetChatWidgetReportResponse200
+from .get_chat_widget_report_response_200_days_item import GetChatWidgetReportResponse200DaysItem
+from .get_chat_widget_report_response_200_totals import GetChatWidgetReportResponse200Totals
+from .get_client_portal_response_200 import GetClientPortalResponse200
+from .get_client_portal_response_200_ads_approvals_item import GetClientPortalResponse200AdsApprovalsItem
+from .get_client_portal_response_200_invoices_item import GetClientPortalResponse200InvoicesItem
+from .get_client_portal_response_200_outstanding_by_currency import GetClientPortalResponse200OutstandingByCurrency
+from .get_client_portal_response_200_reports_item import GetClientPortalResponse200ReportsItem
 from .get_compute_server_add_on_response_200 import GetComputeServerAddOnResponse200
 from .get_compute_server_backup_tier_response_200 import GetComputeServerBackupTierResponse200
 from .get_compute_server_logs_source import GetComputeServerLogsSource
@@ -3311,6 +3365,7 @@ from .get_email_marketing_managed_delivery_price_response_200_currency import (
 from .get_email_marketing_managed_delivery_price_response_200_data_locations_item import (
     GetEmailMarketingManagedDeliveryPriceResponse200DataLocationsItem,
 )
+from .get_guest_post_ai_draft_price_response_200 import GetGuestPostAiDraftPriceResponse200
 from .get_lead_store_share_feed_project import GetLeadStoreShareFeedProject
 from .get_lead_store_share_feed_response_200 import GetLeadStoreShareFeedResponse200
 from .get_lead_store_share_feed_response_200_records_item import GetLeadStoreShareFeedResponse200RecordsItem
@@ -3437,6 +3492,14 @@ from .guest_payment import GuestPayment
 from .guest_payment_card_reuse import GuestPaymentCardReuse
 from .guest_payment_local_methods_item import GuestPaymentLocalMethodsItem
 from .guest_payment_step import GuestPaymentStep
+from .guest_post_link_report import GuestPostLinkReport
+from .guest_post_link_report_row import GuestPostLinkReportRow
+from .guest_post_link_report_summary import GuestPostLinkReportSummary
+from .guest_post_link_report_summary_by_link_status import GuestPostLinkReportSummaryByLinkStatus
+from .guest_post_link_report_summary_by_state import GuestPostLinkReportSummaryByState
+from .guest_post_link_report_summary_spend_item import GuestPostLinkReportSummarySpendItem
+from .guest_post_shortlist import GuestPostShortlist
+from .guest_post_shortlist_page import GuestPostShortlistPage
 from .guest_post_site import GuestPostSite
 from .guest_post_site_metrics import GuestPostSiteMetrics
 from .guest_post_site_niches_item import GuestPostSiteNichesItem
@@ -3489,6 +3552,7 @@ from .impersonation_status import ImpersonationStatus
 from .impersonation_status_kind import ImpersonationStatusKind
 from .import_connected_server_sites_body import ImportConnectedServerSitesBody
 from .import_connected_server_sites_response_201 import ImportConnectedServerSitesResponse201
+from .import_email_marketing_lead_account_list_response_202 import ImportEmailMarketingLeadAccountListResponse202
 from .inbound_email import InboundEmail
 from .inbound_email_held import InboundEmailHeld
 from .inbound_email_held_reason import InboundEmailHeldReason
@@ -3636,6 +3700,7 @@ from .leads_suppression_add_body import LeadsSuppressionAddBody
 from .leads_suppression_add_response_200 import LeadsSuppressionAddResponse200
 from .leads_suppression_counts import LeadsSuppressionCounts
 from .leads_taxonomy import LeadsTaxonomy
+from .leave_email_with_public_chat_agent_response_201 import LeaveEmailWithPublicChatAgentResponse201
 from .line_kind import LineKind
 from .line_trial import LineTrial
 from .line_trial_list import LineTrialList
@@ -3775,6 +3840,9 @@ from .list_catalog_addons_response_200 import ListCatalogAddonsResponse200
 from .list_catalog_applications_response_200 import ListCatalogApplicationsResponse200
 from .list_catalog_compute_add_ons_response_200 import ListCatalogComputeAddOnsResponse200
 from .list_catalog_compute_response_200 import ListCatalogComputeResponse200
+from .list_catalog_lead_prices_response_200 import ListCatalogLeadPricesResponse200
+from .list_catalog_lead_prices_response_200_data import ListCatalogLeadPricesResponse200Data
+from .list_catalog_lead_prices_response_200_data_currency import ListCatalogLeadPricesResponse200DataCurrency
 from .list_catalog_own_cloud_compute_response_200 import ListCatalogOwnCloudComputeResponse200
 from .list_catalog_plans_price_format import ListCatalogPlansPriceFormat
 from .list_cdn_targets_for_create_response_200 import ListCdnTargetsForCreateResponse200
@@ -3813,6 +3881,7 @@ from .list_email_marketing_whatsapp_templates_response_200 import ListEmailMarke
 from .list_external_sites_response_200 import ListExternalSitesResponse200
 from .list_external_sites_response_200_backup_pool_type_0 import ListExternalSitesResponse200BackupPoolType0
 from .list_fleet_applications_response_200 import ListFleetApplicationsResponse200
+from .list_guest_post_shortlists_response_200 import ListGuestPostShortlistsResponse200
 from .list_guest_post_sites_per_page import ListGuestPostSitesPerPage
 from .list_guest_post_sites_sort import ListGuestPostSitesSort
 from .list_holder_verifications_state import ListHolderVerificationsState
@@ -3889,6 +3958,7 @@ from .list_reseller_clients_status import ListResellerClientsStatus
 from .list_reseller_support_tickets_status import ListResellerSupportTicketsStatus
 from .list_seo_connections_status import ListSeoConnectionsStatus
 from .list_seo_sitemaps_response_200 import ListSeoSitemapsResponse200
+from .list_server_collaborators_response_200 import ListServerCollaboratorsResponse200
 from .list_site_apm_traces_response_200 import ListSiteApmTracesResponse200
 from .list_site_cdn_targets_response_200 import ListSiteCdnTargetsResponse200
 from .list_site_clones_response_200 import ListSiteClonesResponse200
@@ -3910,6 +3980,7 @@ from .list_site_mode_templates_response_200_templates_item import ListSiteModeTe
 from .list_site_mode_templates_response_200_templates_item_layout import (
     ListSiteModeTemplatesResponse200TemplatesItemLayout,
 )
+from .list_site_never_translate_response_200 import ListSiteNeverTranslateResponse200
 from .list_site_security_history_response_200 import ListSiteSecurityHistoryResponse200
 from .list_site_servers_response_200 import ListSiteServersResponse200
 from .list_site_slow_requests_response_200 import ListSiteSlowRequestsResponse200
@@ -4337,6 +4408,8 @@ from .marketplace_valuation_estimate_asset_class import MarketplaceValuationEsti
 from .marketplace_valuation_estimate_band import MarketplaceValuationEstimateBand
 from .marketplace_valuation_estimate_inputs_item import MarketplaceValuationEstimateInputsItem
 from .marketplace_valuation_estimate_inputs_item_basis import MarketplaceValuationEstimateInputsItemBasis
+from .marketplace_vendor_link_guarantee import MarketplaceVendorLinkGuarantee
+from .marketplace_vendor_link_guarantee_options_item import MarketplaceVendorLinkGuaranteeOptionsItem
 from .marketplace_vendor_profile import MarketplaceVendorProfile
 from .marketplace_vendor_registration import MarketplaceVendorRegistration
 from .marketplace_vendor_sale import MarketplaceVendorSale
@@ -4525,6 +4598,8 @@ from .o_auth_token_response_token_type import OAuthTokenResponseTokenType
 from .offer import Offer
 from .offer_limit_detail_type_0 import OfferLimitDetailType0
 from .offer_list import OfferList
+from .offer_price_from_type_0 import OfferPriceFromType0
+from .offer_price_from_type_0_interval import OfferPriceFromType0Interval
 from .offer_tone import OfferTone
 from .offsite_copy import OffsiteCopy
 from .offsite_copy_kind import OffsiteCopyKind
@@ -4568,6 +4643,7 @@ from .order_config_included_domain_intervals_item import OrderConfigIncludedDoma
 from .order_customer_action import OrderCustomerAction
 from .order_customer_action_kind import OrderCustomerActionKind
 from .order_guest_post_site_body import OrderGuestPostSiteBody
+from .order_guest_post_site_body_content import OrderGuestPostSiteBodyContent
 from .order_guest_post_site_response_201 import OrderGuestPostSiteResponse201
 from .order_line import OrderLine
 from .order_line_hold import OrderLineHold
@@ -4920,6 +4996,18 @@ from .post_identity_share_lookup_response_200 import PostIdentityShareLookupResp
 from .post_identity_share_lookup_response_200_level import PostIdentityShareLookupResponse200Level
 from .post_identity_share_lookup_response_200_method import PostIdentityShareLookupResponse200Method
 from .post_identity_share_lookup_response_200_status import PostIdentityShareLookupResponse200Status
+from .post_lead_store_share_domains_body import PostLeadStoreShareDomainsBody
+from .post_lead_store_share_domains_body_report_item import PostLeadStoreShareDomainsBodyReportItem
+from .post_lead_store_share_domains_project import PostLeadStoreShareDomainsProject
+from .post_lead_store_share_domains_response_200 import PostLeadStoreShareDomainsResponse200
+from .post_lead_store_share_domains_response_200_domains import PostLeadStoreShareDomainsResponse200Domains
+from .post_lead_store_share_domains_response_200_domains_additional_property import (
+    PostLeadStoreShareDomainsResponse200DomainsAdditionalProperty,
+)
+from .post_lead_store_share_domains_response_200_domains_additional_property_project import (
+    PostLeadStoreShareDomainsResponse200DomainsAdditionalPropertyProject,
+)
+from .post_lead_store_share_domains_response_200_reported import PostLeadStoreShareDomainsResponse200Reported
 from .post_lead_store_share_events_body import PostLeadStoreShareEventsBody
 from .post_lead_store_share_events_body_events_item import PostLeadStoreShareEventsBodyEventsItem
 from .post_lead_store_share_events_body_events_item_event import PostLeadStoreShareEventsBodyEventsItemEvent
@@ -4932,6 +5020,7 @@ from .post_lead_store_share_outbound_cancel_project import PostLeadStoreShareOut
 from .post_lead_store_share_outbound_cancel_response_200 import PostLeadStoreShareOutboundCancelResponse200
 from .post_lead_store_share_outbound_project import PostLeadStoreShareOutboundProject
 from .post_lead_store_share_outbound_response_200 import PostLeadStoreShareOutboundResponse200
+from .post_lead_store_share_outbound_response_200_held_reasons import PostLeadStoreShareOutboundResponse200HeldReasons
 from .post_lead_store_share_outbound_response_200_refused_item import PostLeadStoreShareOutboundResponse200RefusedItem
 from .post_lead_store_share_outbound_response_200_refused_item_reason import (
     PostLeadStoreShareOutboundResponse200RefusedItemReason,
@@ -5087,6 +5176,8 @@ from .public_chat_agent_config_launcher_position import PublicChatAgentConfigLau
 from .public_chat_agent_config_strings import PublicChatAgentConfigStrings
 from .public_chat_config import PublicChatConfig
 from .public_chat_config_position import PublicChatConfigPosition
+from .public_chat_config_prechat import PublicChatConfigPrechat
+from .public_chat_config_proactive import PublicChatConfigProactive
 from .public_chat_config_strings import PublicChatConfigStrings
 from .public_chat_desk import PublicChatDesk
 from .public_chat_desk_links_item import PublicChatDeskLinksItem
@@ -5179,6 +5270,7 @@ from .push_seo_work_log_response_200 import PushSeoWorkLogResponse200
 from .put_ads_crm_source_response_200 import PutAdsCrmSourceResponse200
 from .put_ads_crm_source_vendor import PutAdsCrmSourceVendor
 from .put_ads_video_body import PutAdsVideoBody
+from .put_site_backup_preferences_body import PutSiteBackupPreferencesBody
 from .put_site_file_content_body import PutSiteFileContentBody
 from .queue_ads_conversion_setup_body import QueueAdsConversionSetupBody
 from .queue_ads_conversion_setup_body_kind import QueueAdsConversionSetupBodyKind
@@ -5202,6 +5294,9 @@ from .quote_request_input_topic import QuoteRequestInputTopic
 from .quote_vps_configuration_interval import QuoteVpsConfigurationInterval
 from .quote_vps_configuration_response_200 import QuoteVpsConfigurationResponse200
 from .raise_marketplace_order_dispute_body import RaiseMarketplaceOrderDisputeBody
+from .rate_chat_conversation_body import RateChatConversationBody
+from .rate_chat_conversation_body_rating import RateChatConversationBodyRating
+from .rate_chat_conversation_response_200 import RateChatConversationResponse200
 from .read_batch_response_200 import ReadBatchResponse200
 from .read_batch_response_200_results_item import ReadBatchResponse200ResultsItem
 from .read_batch_response_200_results_item_headers import ReadBatchResponse200ResultsItemHeaders
@@ -5326,6 +5421,7 @@ from .rename_dns_record_type import RenameDnsRecordType
 from .rename_domain_accepted import RenameDomainAccepted
 from .rename_domain_accepted_status import RenameDomainAcceptedStatus
 from .rename_domain_request import RenameDomainRequest
+from .rename_guest_post_shortlist_body import RenameGuestPostShortlistBody
 from .render_site_mode_preview_response_200 import RenderSiteModePreviewResponse200
 from .renew_connected_server_line_response_200 import RenewConnectedServerLineResponse200
 from .renew_now_order import RenewNowOrder
@@ -5919,6 +6015,11 @@ from .serp_history_page import SerpHistoryPage
 from .serp_history_page_read_type_1 import SerpHistoryPageReadType1
 from .serp_history_page_read_type_1_snapshots_item import SerpHistoryPageReadType1SnapshotsItem
 from .serp_history_page_read_type_1_snapshots_item_results_item import SerpHistoryPageReadType1SnapshotsItemResultsItem
+from .server_collaborator import ServerCollaborator
+from .server_collaborator_create import ServerCollaboratorCreate
+from .server_collaborator_create_role import ServerCollaboratorCreateRole
+from .server_collaborator_role import ServerCollaboratorRole
+from .server_collaborator_status import ServerCollaboratorStatus
 from .session_offering import SessionOffering
 from .set_ads_amazon_campaign_budget_body import SetAdsAmazonCampaignBudgetBody
 from .set_ads_audience_crm_feed_response_200 import SetAdsAudienceCrmFeedResponse200
@@ -5959,6 +6060,7 @@ from .set_email_marketing_sender_webhook_response_200 import SetEmailMarketingSe
 from .set_email_marketing_sender_webhook_response_200_scheme import SetEmailMarketingSenderWebhookResponse200Scheme
 from .set_email_marketing_sms_sender_id_body import SetEmailMarketingSmsSenderIdBody
 from .set_marketplace_listing_deal_room_body import SetMarketplaceListingDealRoomBody
+from .set_marketplace_vendor_link_guarantee_body import SetMarketplaceVendorLinkGuaranteeBody
 from .set_outbound_mail_body import SetOutboundMailBody
 from .set_outbound_mail_body_config import SetOutboundMailBodyConfig
 from .set_outbound_mail_body_provider import SetOutboundMailBodyProvider
@@ -5979,6 +6081,7 @@ from .set_site_dns_publish_body import SetSiteDnsPublishBody
 from .set_site_dns_publish_body_publish_on import SetSiteDnsPublishBodyPublishOn
 from .set_site_hotlink_protection_body import SetSiteHotlinkProtectionBody
 from .set_site_mode_request import SetSiteModeRequest
+from .set_site_mode_request_layout_item import SetSiteModeRequestLayoutItem
 from .set_site_mode_request_mode import SetSiteModeRequestMode
 from .set_site_moodle_branch_pin_body import SetSiteMoodleBranchPinBody
 from .set_site_offsite_body import SetSiteOffsiteBody
@@ -6020,6 +6123,8 @@ from .set_visibility_watched_links_body import SetVisibilityWatchedLinksBody
 from .settle_ads_budget_decision_body import SettleAdsBudgetDecisionBody
 from .settle_ads_budget_decision_body_answer import SettleAdsBudgetDecisionBodyAnswer
 from .settle_ads_budget_decision_response_200 import SettleAdsBudgetDecisionResponse200
+from .setup_email_marketing_whatsapp_templates_body import SetupEmailMarketingWhatsappTemplatesBody
+from .setup_email_marketing_whatsapp_templates_response_202 import SetupEmailMarketingWhatsappTemplatesResponse202
 from .sftp_allowlist import SftpAllowlist
 from .share_public_proposal_file_body import SharePublicProposalFileBody
 from .shared_agency_board_activity import SharedAgencyBoardActivity
@@ -6129,6 +6234,8 @@ from .site_backup_file_restore import SiteBackupFileRestore
 from .site_backup_file_restore_request import SiteBackupFileRestoreRequest
 from .site_backup_file_restore_status import SiteBackupFileRestoreStatus
 from .site_backup_kind import SiteBackupKind
+from .site_backup_malware_verdict import SiteBackupMalwareVerdict
+from .site_backup_preferences import SiteBackupPreferences
 from .site_backup_restore_failure import SiteBackupRestoreFailure
 from .site_backup_restore_status import SiteBackupRestoreStatus
 from .site_backup_retention_tier import SiteBackupRetentionTier
@@ -6285,6 +6392,7 @@ from .site_content_state_state import SiteContentStateState
 from .site_create import SiteCreate
 from .site_create_application_licence_source import SiteCreateApplicationLicenceSource
 from .site_create_canonical_host import SiteCreateCanonicalHost
+from .site_create_schedule import SiteCreateSchedule
 from .site_custom_domain import SiteCustomDomain
 from .site_custom_domain_dns import SiteCustomDomainDns
 from .site_custom_domain_dns_mode import SiteCustomDomainDnsMode
@@ -6545,9 +6653,12 @@ from .site_migration_hold import SiteMigrationHold
 from .site_migration_list import SiteMigrationList
 from .site_migration_safety_backup_state import SiteMigrationSafetyBackupState
 from .site_migration_status import SiteMigrationStatus
+from .site_mode_default import SiteModeDefault
+from .site_mode_default_request import SiteModeDefaultRequest
 from .site_mode_draft_refusal import SiteModeDraftRefusal
 from .site_mode_draft_refusal_failure_type_0 import SiteModeDraftRefusalFailureType0
 from .site_mode_preview_request import SiteModePreviewRequest
+from .site_mode_preview_request_layout_item import SiteModePreviewRequestLayoutItem
 from .site_mode_preview_request_mode import SiteModePreviewRequestMode
 from .site_mode_signup import SiteModeSignup
 from .site_mode_signup_intake import SiteModeSignupIntake
@@ -6556,6 +6667,7 @@ from .site_mode_signup_intake_result_code import SiteModeSignupIntakeResultCode
 from .site_mode_signup_page import SiteModeSignupPage
 from .site_mode_signups_deleted import SiteModeSignupsDeleted
 from .site_mode_state import SiteModeState
+from .site_mode_state_layout_item import SiteModeStateLayoutItem
 from .site_mode_state_mode import SiteModeStateMode
 from .site_moodle_auto_update import SiteMoodleAutoUpdate
 from .site_moodle_upgrade import SiteMoodleUpgrade
@@ -6565,6 +6677,7 @@ from .site_mysql_database_created import SiteMysqlDatabaseCreated
 from .site_mysql_database_list import SiteMysqlDatabaseList
 from .site_mysql_database_slot import SiteMysqlDatabaseSlot
 from .site_mysql_database_slot_stopped import SiteMysqlDatabaseSlotStopped
+from .site_never_translate_term import SiteNeverTranslateTerm
 from .site_node_version import SiteNodeVersion
 from .site_node_version_update import SiteNodeVersionUpdate
 from .site_notification_channel import SiteNotificationChannel
@@ -6728,6 +6841,8 @@ from .site_request_cost import SiteRequestCost
 from .site_request_cost_kind import SiteRequestCostKind
 from .site_restore_request import SiteRestoreRequest
 from .site_restore_request_scope import SiteRestoreRequestScope
+from .site_review_item import SiteReviewItem
+from .site_review_list import SiteReviewList
 from .site_runtime_security import SiteRuntimeSecurity
 from .site_scheduled_task import SiteScheduledTask
 from .site_scheduled_task_kind import SiteScheduledTaskKind
@@ -6868,6 +6983,9 @@ from .site_word_press_capabilities import SiteWordPressCapabilities
 from .site_word_press_checksum import SiteWordPressChecksum
 from .site_word_press_cli_result import SiteWordPressCliResult
 from .site_word_press_config import SiteWordPressConfig
+from .site_word_press_core_update_job import SiteWordPressCoreUpdateJob
+from .site_word_press_core_update_job_restore_point_type_0 import SiteWordPressCoreUpdateJobRestorePointType0
+from .site_word_press_core_update_job_state import SiteWordPressCoreUpdateJobState
 from .site_word_press_cron_event import SiteWordPressCronEvent
 from .site_word_press_cron_event_list import SiteWordPressCronEventList
 from .site_word_press_cron_runner import SiteWordPressCronRunner
@@ -7007,6 +7125,14 @@ from .status_page_snapshot_monitors_item import StatusPageSnapshotMonitorsItem
 from .status_page_snapshot_monitors_item_days_item import StatusPageSnapshotMonitorsItemDaysItem
 from .status_page_snapshot_posts_item import StatusPageSnapshotPostsItem
 from .status_page_snapshot_posts_item_updates_item import StatusPageSnapshotPostsItemUpdatesItem
+from .status_page_subscribe_input import StatusPageSubscribeInput
+from .status_page_subscriber import StatusPageSubscriber
+from .status_page_subscriber_answer import StatusPageSubscriberAnswer
+from .status_page_subscriber_answer_page import StatusPageSubscriberAnswerPage
+from .status_page_subscriber_answer_status import StatusPageSubscriberAnswerStatus
+from .status_page_subscriber_list import StatusPageSubscriberList
+from .status_page_subscriber_status import StatusPageSubscriberStatus
+from .status_page_subscriber_token import StatusPageSubscriberToken
 from .status_page_theme import StatusPageTheme
 from .status_subscribe_request import StatusSubscribeRequest
 from .status_subscribe_request_kind import StatusSubscribeRequestKind
@@ -7476,6 +7602,7 @@ from .upload_marketplace_listing_data_room_document_response_201 import (
 )
 from .upload_marketplace_listing_image_body import UploadMarketplaceListingImageBody
 from .upload_partner_holder_document_body import UploadPartnerHolderDocumentBody
+from .upload_site_chat_agent_source_body import UploadSiteChatAgentSourceBody
 from .upload_ticket_attachment_body import UploadTicketAttachmentBody
 from .upsert_synced_listing_body import UpsertSyncedListingBody
 from .upsert_synced_listing_body_images_item import UpsertSyncedListingBodyImagesItem
@@ -7485,6 +7612,7 @@ from .upsert_synced_listing_body_site import UpsertSyncedListingBodySite
 from .upsert_synced_listing_body_status import UpsertSyncedListingBodyStatus
 from .upsert_synced_listing_project import UpsertSyncedListingProject
 from .uptime_allowance import UptimeAllowance
+from .uptime_escalation import UptimeEscalation
 from .uptime_history_point import UptimeHistoryPoint
 from .uptime_incident import UptimeIncident
 from .uptime_incident_reason import UptimeIncidentReason
@@ -7784,6 +7912,7 @@ __all__ = (
     "AddEmailMarketingListMembersResponse200",
     "AddFreelancerPortfolioItemBody",
     "AddSiteFtpUserKeyBody",
+    "AddSiteNeverTranslateBody",
     "AddSiteSshKeyRequest",
     "AdhocCharge",
     "AdhocChargeKind",
@@ -8945,6 +9074,13 @@ __all__ = (
     "AgencyInvoicingGatewayStatusGatewaysItem",
     "AgencyInvoicingProfile",
     "AgencyInvoicingProfileUpdate",
+    "AgencyRecurring",
+    "AgencyRecurringCadence",
+    "AgencyRecurringList",
+    "AgencyRecurringRun",
+    "AgencyRecurringRunOutcome",
+    "AgencyRecurringWrite",
+    "AgencyRecurringWriteCadence",
     "AgencySeoOverview",
     "AgencySeoOverviewSummary",
     "AgencySeoOverviewSummaryCredits",
@@ -9300,6 +9436,8 @@ __all__ = (
     "BuildSeoDeskReportBody",
     "BuildSeoDeskReportResponse202",
     "BuildSeoDeskReportResponse202Status",
+    "BulkDomainSearchRequest",
+    "BulkDomainSearchResults",
     "BulkErrorCode",
     "BulkInstalledPlugin",
     "BulkInstalledPlugins",
@@ -9548,11 +9686,17 @@ __all__ = (
     "CertificateProductPricesItem",
     "ChangeSitePlanRequest",
     "ChatAgent",
+    "ChatAgentAnalytics",
+    "ChatAgentAnalyticsDay",
+    "ChatAgentAnalyticsTotals",
     "ChatAgentAnswer",
     "ChatAgentAnswerCitationsItem",
     "ChatAgentAnswerRefusal",
     "ChatAgentAsk",
     "ChatAgentLauncherPosition",
+    "ChatAgentLead",
+    "ChatAgentLeadCreate",
+    "ChatAgentLeadList",
     "ChatAgentReindex",
     "ChatAgentReindexRunsItem",
     "ChatAgentSource",
@@ -9561,6 +9705,8 @@ __all__ = (
     "ChatAgentSourceKind",
     "ChatAgentSourceRun",
     "ChatAgentSourceState",
+    "ChatAgentsOverview",
+    "ChatAgentsOverviewSitesItem",
     "ChatAgentStatus",
     "ChatAgentUpdate",
     "ChatAgentUpdateLauncherPosition",
@@ -9687,6 +9833,10 @@ __all__ = (
     "CodeCareState",
     "CodeCareStateRate",
     "CodeCareStateTier",
+    "ColdLeadAutopilot",
+    "ColdLeadAutopilotCurrency",
+    "ColdLeadAutopilotInput",
+    "ColdLeadAutopilotResult",
     "CompleteConnectorBackupJobResponse200",
     "CompleteSiteDatabaseImportBody",
     "CompleteSiteWordPressUploadBody",
@@ -9876,6 +10026,7 @@ __all__ = (
     "ComputeServerRestoreTest",
     "ComputeServerRestoreTestResult",
     "ComputeServerRestoreTestResultOutcome",
+    "ComputeServerRestoreTestRun",
     "ComputeServerScheduledTask",
     "ComputeServerScheduledTaskCreate",
     "ComputeServerScheduledTasks",
@@ -10067,6 +10218,9 @@ __all__ = (
     "ControlCampaignBody",
     "ControlCampaignBodyAction",
     "ConvertedPurse",
+    "ConvertSiteWordPressToNetworkBody",
+    "ConvertSiteWordPressToNetworkResponse201",
+    "ConvertSiteWordPressToNetworkResponse201DataItem",
     "CouponQuote",
     "CouponQuoteItem",
     "CouponQuoteItemInterval",
@@ -10140,6 +10294,8 @@ __all__ = (
     "CreateCampaignSuppressionBodyReason",
     "CreateCampaignSuppressionResponse201",
     "CreateCertificateOrderRequest",
+    "CreateClientPortalAdsApprovalLinkBody",
+    "CreateClientPortalAdsApprovalLinkResponse201",
     "CreateClientPortalLinkBody",
     "CreateConnectedServerBody",
     "CreateConnectedServerBodyMode",
@@ -10153,6 +10309,7 @@ __all__ = (
     "CreateEmailMarketingSmsSenderRequestBody",
     "CreateEmailMarketingWhatsappTemplateBody",
     "CreateEmailMarketingWhatsappTemplateBodyCategory",
+    "CreateGuestPostShortlistBody",
     "CreateMarketplaceProjectBody",
     "CreateMarketplaceProjectBodyCategory",
     "CreateMediaOffloadUploadsBody",
@@ -10177,6 +10334,9 @@ __all__ = (
     "CreateSiteSubdomainBody",
     "CreateSiteSubdomainBodyStackType",
     "CreateSiteTransfer",
+    "CreateSiteWordPressNetworkSiteBody",
+    "CreateSiteWordPressNetworkSiteResponse201",
+    "CreateSiteWordPressNetworkSiteResponse201DataItem",
     "CreateSiteWordPressUserBody",
     "CredentialField",
     "CreditsOffer",
@@ -10560,6 +10720,10 @@ __all__ = (
     "EmailMarketingContactAttributes",
     "EmailMarketingContactPage",
     "EmailMarketingContactStatus",
+    "EmailMarketingDedicatedIpList",
+    "EmailMarketingDedicatedIpListItemsItem",
+    "EmailMarketingDedicatedIpListItemsItemState",
+    "EmailMarketingDedicatedIpListItemsItemWaitingFor",
     "EmailMarketingDeliverabilitySettings",
     "EmailMarketingDeliverabilitySettingsOverriddenItem",
     "EmailMarketingDeliverabilityWrite",
@@ -10598,6 +10762,12 @@ __all__ = (
     "EmailMarketingLandingPage",
     "EmailMarketingLandingPagePage",
     "EmailMarketingLandingPageWrite",
+    "EmailMarketingLeadAccountConnect",
+    "EmailMarketingLeadAccountImport",
+    "EmailMarketingLeadAccountLists",
+    "EmailMarketingLeadAccountListsListsItem",
+    "EmailMarketingLeadAccountsStatus",
+    "EmailMarketingLeadAccountsStatusVendorsItem",
     "EmailMarketingLint",
     "EmailMarketingLintFinding",
     "EmailMarketingLintFindingCode",
@@ -10734,6 +10904,7 @@ __all__ = (
     "ExportDomainVettingReportsSort",
     "ExportDomainVettingReportsStatus",
     "ExportDomainVettingReportsVerdict",
+    "ExportGuestPostSitesSort",
     "ExportSitesInclude",
     "ExternalBackupChannel",
     "ExternalBackupConnection",
@@ -10929,6 +11100,15 @@ __all__ = (
     "GetBrandingByPanelHostnameResponse200",
     "GetBrandingByPanelHostnameResponse200Palette",
     "GetCatalogConnectedServerPriceResponse200",
+    "GetChatWidgetReportExport",
+    "GetChatWidgetReportResponse200",
+    "GetChatWidgetReportResponse200DaysItem",
+    "GetChatWidgetReportResponse200Totals",
+    "GetClientPortalResponse200",
+    "GetClientPortalResponse200AdsApprovalsItem",
+    "GetClientPortalResponse200InvoicesItem",
+    "GetClientPortalResponse200OutstandingByCurrency",
+    "GetClientPortalResponse200ReportsItem",
     "GetComputeServerAddOnResponse200",
     "GetComputeServerBackupTierResponse200",
     "GetComputeServerLogsSource",
@@ -10945,6 +11125,7 @@ __all__ = (
     "GetEmailMarketingManagedDeliveryPriceResponse200",
     "GetEmailMarketingManagedDeliveryPriceResponse200Currency",
     "GetEmailMarketingManagedDeliveryPriceResponse200DataLocationsItem",
+    "GetGuestPostAiDraftPriceResponse200",
     "GetLeadStoreShareFeedProject",
     "GetLeadStoreShareFeedResponse200",
     "GetLeadStoreShareFeedResponse200RecordsItem",
@@ -11049,6 +11230,14 @@ __all__ = (
     "GuestPaymentCardReuse",
     "GuestPaymentLocalMethodsItem",
     "GuestPaymentStep",
+    "GuestPostLinkReport",
+    "GuestPostLinkReportRow",
+    "GuestPostLinkReportSummary",
+    "GuestPostLinkReportSummaryByLinkStatus",
+    "GuestPostLinkReportSummaryByState",
+    "GuestPostLinkReportSummarySpendItem",
+    "GuestPostShortlist",
+    "GuestPostShortlistPage",
     "GuestPostSite",
     "GuestPostSiteMetrics",
     "GuestPostSiteNichesItem",
@@ -11101,6 +11290,7 @@ __all__ = (
     "ImpersonationStatusKind",
     "ImportConnectedServerSitesBody",
     "ImportConnectedServerSitesResponse201",
+    "ImportEmailMarketingLeadAccountListResponse202",
     "InboundEmail",
     "InboundEmailHeld",
     "InboundEmailHeldReason",
@@ -11248,6 +11438,7 @@ __all__ = (
     "LeadsSuppressionAddResponse200",
     "LeadsSuppressionCounts",
     "LeadsTaxonomy",
+    "LeaveEmailWithPublicChatAgentResponse201",
     "LineKind",
     "LineTrial",
     "LineTrialList",
@@ -11385,6 +11576,9 @@ __all__ = (
     "ListCatalogApplicationsResponse200",
     "ListCatalogComputeAddOnsResponse200",
     "ListCatalogComputeResponse200",
+    "ListCatalogLeadPricesResponse200",
+    "ListCatalogLeadPricesResponse200Data",
+    "ListCatalogLeadPricesResponse200DataCurrency",
     "ListCatalogOwnCloudComputeResponse200",
     "ListCatalogPlansPriceFormat",
     "ListCdnTargetsForCreateResponse200",
@@ -11423,6 +11617,7 @@ __all__ = (
     "ListExternalSitesResponse200",
     "ListExternalSitesResponse200BackupPoolType0",
     "ListFleetApplicationsResponse200",
+    "ListGuestPostShortlistsResponse200",
     "ListGuestPostSitesPerPage",
     "ListGuestPostSitesSort",
     "ListHolderVerificationsState",
@@ -11491,6 +11686,7 @@ __all__ = (
     "ListResellerSupportTicketsStatus",
     "ListSeoConnectionsStatus",
     "ListSeoSitemapsResponse200",
+    "ListServerCollaboratorsResponse200",
     "ListSiteApmTracesResponse200",
     "ListSiteCdnTargetsResponse200",
     "ListSiteClonesResponse200",
@@ -11506,6 +11702,7 @@ __all__ = (
     "ListSiteModeTemplatesResponse200NichesItem",
     "ListSiteModeTemplatesResponse200TemplatesItem",
     "ListSiteModeTemplatesResponse200TemplatesItemLayout",
+    "ListSiteNeverTranslateResponse200",
     "ListSiteSecurityHistoryResponse200",
     "ListSiteServersResponse200",
     "ListSiteSlowRequestsResponse200",
@@ -11898,6 +12095,8 @@ __all__ = (
     "MarketplaceValuationEstimateBand",
     "MarketplaceValuationEstimateInputsItem",
     "MarketplaceValuationEstimateInputsItemBasis",
+    "MarketplaceVendorLinkGuarantee",
+    "MarketplaceVendorLinkGuaranteeOptionsItem",
     "MarketplaceVendorProfile",
     "MarketplaceVendorRegistration",
     "MarketplaceVendorSale",
@@ -12085,6 +12284,8 @@ __all__ = (
     "Offer",
     "OfferLimitDetailType0",
     "OfferList",
+    "OfferPriceFromType0",
+    "OfferPriceFromType0Interval",
     "OfferTone",
     "OffsiteCopy",
     "OffsiteCopyKind",
@@ -12126,6 +12327,7 @@ __all__ = (
     "OrderCustomerAction",
     "OrderCustomerActionKind",
     "OrderGuestPostSiteBody",
+    "OrderGuestPostSiteBodyContent",
     "OrderGuestPostSiteResponse201",
     "OrderLine",
     "OrderLineHold",
@@ -12470,6 +12672,14 @@ __all__ = (
     "PostIdentityShareLookupResponse200Level",
     "PostIdentityShareLookupResponse200Method",
     "PostIdentityShareLookupResponse200Status",
+    "PostLeadStoreShareDomainsBody",
+    "PostLeadStoreShareDomainsBodyReportItem",
+    "PostLeadStoreShareDomainsProject",
+    "PostLeadStoreShareDomainsResponse200",
+    "PostLeadStoreShareDomainsResponse200Domains",
+    "PostLeadStoreShareDomainsResponse200DomainsAdditionalProperty",
+    "PostLeadStoreShareDomainsResponse200DomainsAdditionalPropertyProject",
+    "PostLeadStoreShareDomainsResponse200Reported",
     "PostLeadStoreShareEventsBody",
     "PostLeadStoreShareEventsBodyEventsItem",
     "PostLeadStoreShareEventsBodyEventsItemEvent",
@@ -12482,6 +12692,7 @@ __all__ = (
     "PostLeadStoreShareOutboundCancelResponse200",
     "PostLeadStoreShareOutboundProject",
     "PostLeadStoreShareOutboundResponse200",
+    "PostLeadStoreShareOutboundResponse200HeldReasons",
     "PostLeadStoreShareOutboundResponse200RefusedItem",
     "PostLeadStoreShareOutboundResponse200RefusedItemReason",
     "PostLeadStoreShareVerdictsBody",
@@ -12623,6 +12834,8 @@ __all__ = (
     "PublicChatAgentConfigStrings",
     "PublicChatConfig",
     "PublicChatConfigPosition",
+    "PublicChatConfigPrechat",
+    "PublicChatConfigProactive",
     "PublicChatConfigStrings",
     "PublicChatDesk",
     "PublicChatDeskLinksItem",
@@ -12713,6 +12926,7 @@ __all__ = (
     "PutAdsCrmSourceResponse200",
     "PutAdsCrmSourceVendor",
     "PutAdsVideoBody",
+    "PutSiteBackupPreferencesBody",
     "PutSiteFileContentBody",
     "QueueAdsConversionSetupBody",
     "QueueAdsConversionSetupBodyKind",
@@ -12734,6 +12948,9 @@ __all__ = (
     "QuoteVpsConfigurationInterval",
     "QuoteVpsConfigurationResponse200",
     "RaiseMarketplaceOrderDisputeBody",
+    "RateChatConversationBody",
+    "RateChatConversationBodyRating",
+    "RateChatConversationResponse200",
     "ReadBatchResponse200",
     "ReadBatchResponse200ResultsItem",
     "ReadBatchResponse200ResultsItemHeaders",
@@ -12854,6 +13071,7 @@ __all__ = (
     "RenameDomainAccepted",
     "RenameDomainAcceptedStatus",
     "RenameDomainRequest",
+    "RenameGuestPostShortlistBody",
     "RenderSiteModePreviewResponse200",
     "RenewalChargedTo",
     "RenewalChargedToKind",
@@ -13429,6 +13647,11 @@ __all__ = (
     "SerpHistoryPageReadType1",
     "SerpHistoryPageReadType1SnapshotsItem",
     "SerpHistoryPageReadType1SnapshotsItemResultsItem",
+    "ServerCollaborator",
+    "ServerCollaboratorCreate",
+    "ServerCollaboratorCreateRole",
+    "ServerCollaboratorRole",
+    "ServerCollaboratorStatus",
     "SessionOffering",
     "SetAdsAmazonCampaignBudgetBody",
     "SetAdsAudienceCrmFeedResponse200",
@@ -13469,6 +13692,7 @@ __all__ = (
     "SetEmailMarketingSenderWebhookResponse200Scheme",
     "SetEmailMarketingSmsSenderIdBody",
     "SetMarketplaceListingDealRoomBody",
+    "SetMarketplaceVendorLinkGuaranteeBody",
     "SetOutboundMailBody",
     "SetOutboundMailBodyConfig",
     "SetOutboundMailBodyProvider",
@@ -13489,6 +13713,7 @@ __all__ = (
     "SetSiteDnsPublishBodyPublishOn",
     "SetSiteHotlinkProtectionBody",
     "SetSiteModeRequest",
+    "SetSiteModeRequestLayoutItem",
     "SetSiteModeRequestMode",
     "SetSiteMoodleBranchPinBody",
     "SetSiteOffsiteBody",
@@ -13521,6 +13746,8 @@ __all__ = (
     "SetTrialFitKeepBody",
     "SetTrialFitKeepResponse200",
     "SetTrialFitKeepResponse200Data",
+    "SetupEmailMarketingWhatsappTemplatesBody",
+    "SetupEmailMarketingWhatsappTemplatesResponse202",
     "SetVisibilityBrandTermsBody",
     "SetVisibilityKeywordsBody",
     "SetVisibilityMentionPhrasesBody",
@@ -13629,6 +13856,8 @@ __all__ = (
     "SiteBackupFileRestoreRequest",
     "SiteBackupFileRestoreStatus",
     "SiteBackupKind",
+    "SiteBackupMalwareVerdict",
+    "SiteBackupPreferences",
     "SiteBackupRestoreFailure",
     "SiteBackupRestoreStatus",
     "SiteBackupRetentionTier",
@@ -13785,6 +14014,7 @@ __all__ = (
     "SiteCreate",
     "SiteCreateApplicationLicenceSource",
     "SiteCreateCanonicalHost",
+    "SiteCreateSchedule",
     "SiteCustomDomain",
     "SiteCustomDomainDns",
     "SiteCustomDomainDnsMode",
@@ -14031,9 +14261,12 @@ __all__ = (
     "SiteMigrationList",
     "SiteMigrationSafetyBackupState",
     "SiteMigrationStatus",
+    "SiteModeDefault",
+    "SiteModeDefaultRequest",
     "SiteModeDraftRefusal",
     "SiteModeDraftRefusalFailureType0",
     "SiteModePreviewRequest",
+    "SiteModePreviewRequestLayoutItem",
     "SiteModePreviewRequestMode",
     "SiteModeSignup",
     "SiteModeSignupIntake",
@@ -14042,6 +14275,7 @@ __all__ = (
     "SiteModeSignupPage",
     "SiteModeSignupsDeleted",
     "SiteModeState",
+    "SiteModeStateLayoutItem",
     "SiteModeStateMode",
     "SiteMoodleAutoUpdate",
     "SiteMoodleUpgrade",
@@ -14051,6 +14285,7 @@ __all__ = (
     "SiteMysqlDatabaseList",
     "SiteMysqlDatabaseSlot",
     "SiteMysqlDatabaseSlotStopped",
+    "SiteNeverTranslateTerm",
     "SiteNodeVersion",
     "SiteNodeVersionUpdate",
     "SiteNotificationChannel",
@@ -14214,6 +14449,8 @@ __all__ = (
     "SiteRequestCostKind",
     "SiteRestoreRequest",
     "SiteRestoreRequestScope",
+    "SiteReviewItem",
+    "SiteReviewList",
     "SiteRuntimeSecurity",
     "SiteScheduledTask",
     "SiteScheduledTaskKind",
@@ -14354,6 +14591,9 @@ __all__ = (
     "SiteWordPressChecksum",
     "SiteWordPressCliResult",
     "SiteWordPressConfig",
+    "SiteWordPressCoreUpdateJob",
+    "SiteWordPressCoreUpdateJobRestorePointType0",
+    "SiteWordPressCoreUpdateJobState",
     "SiteWordPressCronEvent",
     "SiteWordPressCronEventList",
     "SiteWordPressCronRunner",
@@ -14491,6 +14731,14 @@ __all__ = (
     "StatusPageSnapshotMonitorsItemDaysItem",
     "StatusPageSnapshotPostsItem",
     "StatusPageSnapshotPostsItemUpdatesItem",
+    "StatusPageSubscribeInput",
+    "StatusPageSubscriber",
+    "StatusPageSubscriberAnswer",
+    "StatusPageSubscriberAnswerPage",
+    "StatusPageSubscriberAnswerStatus",
+    "StatusPageSubscriberList",
+    "StatusPageSubscriberStatus",
+    "StatusPageSubscriberToken",
     "StatusPageTheme",
     "StatusSubscribeRequest",
     "StatusSubscribeRequestKind",
@@ -14952,6 +15200,7 @@ __all__ = (
     "UploadMarketplaceListingDataRoomDocumentResponse201",
     "UploadMarketplaceListingImageBody",
     "UploadPartnerHolderDocumentBody",
+    "UploadSiteChatAgentSourceBody",
     "UploadTicketAttachmentBody",
     "UpsertSyncedListingBody",
     "UpsertSyncedListingBodyImagesItem",
@@ -14961,6 +15210,7 @@ __all__ = (
     "UpsertSyncedListingBodyStatus",
     "UpsertSyncedListingProject",
     "UptimeAllowance",
+    "UptimeEscalation",
     "UptimeHistoryPoint",
     "UptimeIncident",
     "UptimeIncidentReason",

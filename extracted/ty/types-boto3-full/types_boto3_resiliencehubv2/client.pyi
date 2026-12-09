@@ -39,6 +39,7 @@ from .paginator import (
     ListResourcesPaginator,
     ListServiceEventsPaginator,
     ListServiceFunctionsPaginator,
+    ListServiceScoreEventsPaginator,
     ListServicesPaginator,
     ListServiceTopologyEdgesPaginator,
     ListSystemEventsPaginator,
@@ -99,6 +100,9 @@ from .type_defs import (
     GetFailureModeFindingResponseTypeDef,
     GetPolicyRequestTypeDef,
     GetPolicyResponseTypeDef,
+    GetResilienceScoreRequestTypeDef,
+    GetResilienceScoreResponseTypeDef,
+    GetScoringConfigurationResponseTypeDef,
     GetServiceRequestTypeDef,
     GetServiceResponseTypeDef,
     GetSystemRequestTypeDef,
@@ -139,6 +143,8 @@ from .type_defs import (
     ListServiceEventsResponseTypeDef,
     ListServiceFunctionsRequestTypeDef,
     ListServiceFunctionsResponseTypeDef,
+    ListServiceScoreEventsRequestTypeDef,
+    ListServiceScoreEventsResponseTypeDef,
     ListServicesRequestTypeDef,
     ListServicesResponseTypeDef,
     ListServiceTopologyEdgesRequestTypeDef,
@@ -167,6 +173,8 @@ from .type_defs import (
     ListTestTemplatesResponseTypeDef,
     ListUserJourneysRequestTypeDef,
     ListUserJourneysResponseTypeDef,
+    PutScoringConfigurationRequestTypeDef,
+    PutScoringConfigurationResponseTypeDef,
     PutTestSourcesRequestTypeDef,
     StartDependencyInsightsRequestTypeDef,
     StartDependencyInsightsResponseTypeDef,
@@ -481,6 +489,25 @@ class ResilienceHubV2Client(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#get_policy)
         """
 
+    def get_resilience_score(
+        self, **kwargs: Unpack[GetResilienceScoreRequestTypeDef]
+    ) -> GetResilienceScoreResponseTypeDef:
+        """
+        Retrieves the resilience score of a service, or previews it under a proposed
+        scoring configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/get_resilience_score.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#get_resilience_score)
+        """
+
+    def get_scoring_configuration(self) -> GetScoringConfigurationResponseTypeDef:
+        """
+        Retrieves the active resilience scoring configuration for your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/get_scoring_configuration.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#get_scoring_configuration)
+        """
+
     def get_service(self, **kwargs: Unpack[GetServiceRequestTypeDef]) -> GetServiceResponseTypeDef:
         """
         Retrieves a service by ARN.
@@ -677,6 +704,16 @@ class ResilienceHubV2Client(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#list_service_functions)
         """
 
+    def list_service_score_events(
+        self, **kwargs: Unpack[ListServiceScoreEventsRequestTypeDef]
+    ) -> ListServiceScoreEventsResponseTypeDef:
+        """
+        Lists score events for a service.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/list_service_score_events.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#list_service_score_events)
+        """
+
     def list_service_topology_edges(
         self, **kwargs: Unpack[ListServiceTopologyEdgesRequestTypeDef]
     ) -> ListServiceTopologyEdgesResponseTypeDef:
@@ -814,6 +851,16 @@ class ResilienceHubV2Client(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/list_user_journeys.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#list_user_journeys)
+        """
+
+    def put_scoring_configuration(
+        self, **kwargs: Unpack[PutScoringConfigurationRequestTypeDef]
+    ) -> PutScoringConfigurationResponseTypeDef:
+        """
+        Sets the resilience scoring configuration for your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/put_scoring_configuration.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#put_scoring_configuration)
         """
 
     def put_test_sources(self, **kwargs: Unpack[PutTestSourcesRequestTypeDef]) -> dict[str, Any]:
@@ -1093,6 +1140,17 @@ class ResilienceHubV2Client(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_service_functions"]
     ) -> ListServiceFunctionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_service_score_events"]
+    ) -> ListServiceScoreEventsPaginator:
         """
         Create a paginator for an operation.
 

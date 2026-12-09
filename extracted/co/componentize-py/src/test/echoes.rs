@@ -3,6 +3,7 @@ use {
     anyhow::Result,
     once_cell::sync::Lazy,
     proptest::strategy::{Just, Strategy},
+    std::collections::HashMap,
     wasmtime::{
         Store,
         component::{HasSelf, InstancePre, Linker},
@@ -136,6 +137,13 @@ impl componentize_py::test::echoes::Host for Ctx {
         Ok(v)
     }
 
+    async fn echo_map_u32_string(
+        &mut self,
+        v: HashMap<u32, String>,
+    ) -> wasmtime::Result<HashMap<u32, String>> {
+        Ok(v)
+    }
+
     async fn echo_option_u8(&mut self, v: Option<u8>) -> wasmtime::Result<Option<u8>> {
         Ok(v)
     }
@@ -196,6 +204,7 @@ impl super::Host for Host {
 
     fn add_to_linker(linker: &mut Linker<Ctx>) -> Result<()> {
         wasmtime_wasi::p2::add_to_linker_async(&mut *linker)?;
+        wasmtime_wasi::p3::add_to_linker(&mut *linker)?;
         componentize_py::test::echoes::add_to_linker::<_, HasSelf<_>>(linker, |ctx| ctx)?;
         Ok(())
     }
@@ -208,9 +217,11 @@ impl super::Host for Host {
 const GUEST_CODE: &[(&str, &str)] = &[(
     "app.py",
     r#"
-from echoes_test import exports
-from echoes_test.imports import echoes
+from echoes_test.exports.componentize_py import test as exports
+from echoes_test.exports.componentize_py.test import echoes as echoes_exports
+from echoes_test.imports.componentize_py.test import echoes
 
+@echoes_exports.guest
 class Echoes(exports.Echoes):
     def echo_nothing(self):
         echoes.echo_nothing()
@@ -306,6 +317,9 @@ class Echoes(exports.Echoes):
 
     def echo_list_list_list_u8(self, v):
         return echoes.echo_list_list_list_u8(v)
+
+    def echo_map_u32_string(self, v):
+        return echoes.echo_map_u32_string(v)
 
     def echo_option_u8(self, v):
         return echoes.echo_option_u8(v)
@@ -738,6 +752,27 @@ fn list_f64s() -> Result<()> {
                 .into_iter()
                 .map(MyF64)
                 .collect())
+        },
+    )
+}
+
+#[test]
+fn map_u32_strings() -> Result<()> {
+    TESTER.all_eq(
+        &proptest::collection::hash_map(
+            proptest::num::u32::ANY,
+            &proptest::string::string_regex(".*")?,
+            0..MAX_SIZE,
+        ),
+        |v, instance, store, runtime| {
+            Ok(runtime.block_on(
+                instance
+                    .componentize_py_test_echoes()
+                    .call_echo_map_u32_string(
+                        store,
+                        v.iter().map(|(k, v)| (*k, v.as_str())).collect(),
+                    ),
+            )?)
         },
     )
 }

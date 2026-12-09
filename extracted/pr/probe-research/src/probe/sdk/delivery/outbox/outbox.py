@@ -11,6 +11,7 @@ from probe.foundation.compat.compat import StrEnum
 from ....foundation.os_backend import os_backend as oscompat
 from ....foundation.durable import durable
 from probe.sdk.delivery.outbox.drainers.detached import _own_credential_queue, maybe_spawn
+from probe.sdk.delivery.outbox.kept_key import list_kept_key_queues, use_kept_key
 from probe.sdk.delivery.outbox.lease import _asked_to_stop, _drop_caps, _lease_path, _stop_path, _write_caps
 from probe.sdk.delivery.outbox.linger import LingerEnd, _linger, _work_arrived
 from probe.sdk.delivery.journal.failures.dead_letters import cap_causes, count_cause
@@ -165,6 +166,13 @@ def run(directory: str | None = None) -> int:
 
     journal = Journal(directory)
     journal._ensure()
+    # A credential queue nothing live handed its key to: the key its writes were written under, kept beside them (D6.2).
+    with use_kept_key(journal):
+        return _run_journal(journal)
+
+
+def _run_journal(journal) -> int:
+    """`run` for ``journal``, with the key it sends with in this environment."""
     own = _own_credential_queue(journal)
     if own is not None:
         # The root's worker leaves credential queues to their own workers; this environment's
@@ -200,6 +208,8 @@ def _run_leased(journal) -> int:
     # coalesced one-step writes, waited out by `finish()` behind the drain lock (0.9 s with
     # it). Off in multi-tenant processes (redaction.py); this drains one OS user's outbox.
     redaction.enable_scrub_cache()
+    _retry_own_dead_letters(journal)
+    _ask_for_kept_key_drains(journal)
     # The clients every pass sends with, kept for this worker's life (I13): one TLS handshake
     # per credential, not one per pass.
     senders = SenderClients()
@@ -210,6 +220,37 @@ def _run_leased(journal) -> int:
         senders.close()
         # The last word: a waiter tells this clean exit from a worker that died.
         episode.tracker.publish(exiting=True)
+
+
+def _retry_own_dead_letters(journal) -> None:
+    """Put this queue's due dead letters back in line before the first pass (D5: `retry_dead_letters`, paced by its
+    `.auto-retry-at`), so a box no Probe service watches retries them too. The drainer owed for them here is this
+    one (`DRAIN_OWED`). Never raises: a failed look leaves them for the next."""
+    from ..journal.failures.auto_retries import DRAIN_OWED, retry_dead_letters
+
+    try:
+        retry_dead_letters(journal)
+        (journal.dir / DRAIN_OWED).unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001 -- retrying letters never stops delivery
+        pass
+
+
+def _ask_for_kept_key_drains(journal) -> None:
+    """A root's worker asks for a drain of each credential queue under it that keeps its key and whose key this
+    environment does not hold (D6.2): no process holding that key is left to ask, and a box with no Probe service
+    has no other look. `maybe_spawn` starts one only when it has work and a free lease."""
+    from ..ops.ops import CREDENTIAL_NAMESPACE
+    from .drainers.detached import _env_fingerprints
+
+    if journal.receipt_enabled or journal.dir.parent.name == CREDENTIAL_NAMESPACE:
+        return
+    try:
+        held = _env_fingerprints()
+        for folder in list_kept_key_queues(journal.dir):
+            if folder.name not in held:
+                maybe_spawn(str(folder))
+    except Exception:  # noqa: BLE001 -- best-effort, like every kick
+        pass
 
 
 def _run_episode(journal, episode: "_WorkerEpisode", drain) -> int:

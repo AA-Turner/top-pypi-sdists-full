@@ -8,7 +8,9 @@ members = [
     "crates/protos",
     "crates/macros",
     "crates/sdk",
+    "crates/aws-lambda-worker",
     "crates/workflow",
+    "crates/streams",
     "crates/sdk-core-c-bridge",
     "crates/changelog-release-notes",
 ]

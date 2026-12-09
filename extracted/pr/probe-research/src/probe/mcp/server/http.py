@@ -25,6 +25,7 @@ from probe.mcp.server.auth import (
     _upstream_rejects,
     identity_for_token,
     get_host_resource,
+    get_resource_auth_server,
 )
 from probe.mcp.server.pool import _client_headers_var, _env, _token_var
 from probe.mcp.server.server import create_server
@@ -187,7 +188,7 @@ def with_auth_and_health(inner: Any, *, mcp_path: str = "/mcp", token_rejected: 
             body = json.dumps(
                 {
                     "resource": resource,
-                    "authorization_servers": discovery["authorization_servers"],
+                    "authorization_servers": [get_resource_auth_server(discovery, resource)],
                     "scopes_supported": ["research:read"],
                     "bearer_methods_supported": ["header"],
                 }

@@ -32,6 +32,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
+from .. import _traces
 from . import api_client, commands, credentials, trace_render, verbs
 from .commands import feedback as feedback_commands
 
@@ -267,9 +268,11 @@ class Trace(Entity):
         age = commands.top._age(self.start_time)
         return f"<Trace {short} status={self.status_str} program={program!r} module={module!r} age={age}>"
 
-    def inspect(self) -> dict[str, Any]:
-        """Return the full trace record (with spans)."""
-        return self._client.get(f"/api/v1/traces/{self.id}")
+    def inspect(self, expand: bool = False) -> dict[str, Any]:
+        """Return the trace and every span, bodies as stored unless ``expand``
+        (what ``cmpnd.traces.show`` returns)."""
+        document = _traces.read_document(self._client, self.id)
+        return _traces.expand_document(document) if expand else document
 
     @classmethod
     def _render_table(cls, entities: list["Trace"]) -> str:

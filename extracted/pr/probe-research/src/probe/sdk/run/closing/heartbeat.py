@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ... import errors
 from ..launch import preempt as _preempt
+from .pod_spill import should_ask_spill_url
 
 if TYPE_CHECKING:  # Run only in annotations: importing it here would loop back into run.py
     from ..run import Run
@@ -288,6 +289,8 @@ def _lease_beat(
             body.update(handle._progress.snapshot())
             # What this script can be asked (agentic W&B W16); an older server ignores it.
             body["capabilities"] = handle._get_command_capabilities()
+            if should_ask_spill_url(handle):  # T9.24: a throwaway disk's spill URL, renewed well inside 7 days
+                body["is_outbox_throwaway"] = True
         delivery = _delivery_body(client, run_id)
         if delivery:
             body["delivery"] = delivery

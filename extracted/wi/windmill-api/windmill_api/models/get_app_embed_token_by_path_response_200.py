@@ -9,6 +9,9 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.get_app_embed_token_by_path_response_200_icon import GetAppEmbedTokenByPathResponse200Icon
+    from ..models.get_app_embed_token_by_path_response_200_trust_prompt import (
+        GetAppEmbedTokenByPathResponse200TrustPrompt,
+    )
 
 
 T = TypeVar("T", bound="GetAppEmbedTokenByPathResponse200")
@@ -36,8 +39,10 @@ class GetAppEmbedTokenByPathResponse200:
         sdk_scopes (Union[Unset, None, List[str]]): Sandboxed raw apps: scopes the app policy declares for the frontend
             SDK token. Null when the app is unsandboxed, however the policy reads. The viewer renders these in the
             permission prompt; token stays absent until the endpoint is re-called with sdk_consent=true.
-        viewer_email (Union[Unset, None, str]): The caller's own email, returned alongside sdk_scopes so the viewer can
-            key its stored "do not ask again" per person.
+        viewer_email (Union[Unset, None, str]): The caller's own email, returned alongside sdk_scopes and trust_prompt
+            so the viewer can key its stored answer per person.
+        trust_prompt (Union[Unset, None, GetAppEmbedTokenByPathResponse200TrustPrompt]): Set when the app runs with this
+            viewer's session and the viewer did not deploy its live version: 1.905.0 its code runs, or to open it isolated.
         icon (Union[Unset, GetAppEmbedTokenByPathResponse200Icon]): The icon an app's author picks: a Lucide icon on a
             color, or an uploaded image.
             An image carries `src` where the image itself is sent or read whole (create, update,
@@ -55,6 +60,7 @@ class GetAppEmbedTokenByPathResponse200:
     workspace_id: Union[Unset, None, str] = UNSET
     sdk_scopes: Union[Unset, None, List[str]] = UNSET
     viewer_email: Union[Unset, None, str] = UNSET
+    trust_prompt: Union[Unset, None, "GetAppEmbedTokenByPathResponse200TrustPrompt"] = UNSET
     icon: Union[Unset, "GetAppEmbedTokenByPathResponse200Icon"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -76,6 +82,10 @@ class GetAppEmbedTokenByPathResponse200:
                 sdk_scopes = self.sdk_scopes
 
         viewer_email = self.viewer_email
+        trust_prompt: Union[Unset, None, Dict[str, Any]] = UNSET
+        if not isinstance(self.trust_prompt, Unset):
+            trust_prompt = self.trust_prompt.to_dict() if self.trust_prompt else None
+
         icon: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.icon, Unset):
             icon = self.icon.to_dict()
@@ -100,6 +110,8 @@ class GetAppEmbedTokenByPathResponse200:
             field_dict["sdk_scopes"] = sdk_scopes
         if viewer_email is not UNSET:
             field_dict["viewer_email"] = viewer_email
+        if trust_prompt is not UNSET:
+            field_dict["trust_prompt"] = trust_prompt
         if icon is not UNSET:
             field_dict["icon"] = icon
 
@@ -108,6 +120,9 @@ class GetAppEmbedTokenByPathResponse200:
     @classmethod
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
         from ..models.get_app_embed_token_by_path_response_200_icon import GetAppEmbedTokenByPathResponse200Icon
+        from ..models.get_app_embed_token_by_path_response_200_trust_prompt import (
+            GetAppEmbedTokenByPathResponse200TrustPrompt,
+        )
 
         d = src_dict.copy()
         raw_app = d.pop("raw_app")
@@ -133,6 +148,15 @@ class GetAppEmbedTokenByPathResponse200:
 
         viewer_email = d.pop("viewer_email", UNSET)
 
+        _trust_prompt = d.pop("trust_prompt", UNSET)
+        trust_prompt: Union[Unset, None, GetAppEmbedTokenByPathResponse200TrustPrompt]
+        if _trust_prompt is None:
+            trust_prompt = None
+        elif isinstance(_trust_prompt, Unset):
+            trust_prompt = UNSET
+        else:
+            trust_prompt = GetAppEmbedTokenByPathResponse200TrustPrompt.from_dict(_trust_prompt)
+
         _icon = d.pop("icon", UNSET)
         icon: Union[Unset, GetAppEmbedTokenByPathResponse200Icon]
         if isinstance(_icon, Unset):
@@ -149,6 +173,7 @@ class GetAppEmbedTokenByPathResponse200:
             workspace_id=workspace_id,
             sdk_scopes=sdk_scopes,
             viewer_email=viewer_email,
+            trust_prompt=trust_prompt,
             icon=icon,
         )
 

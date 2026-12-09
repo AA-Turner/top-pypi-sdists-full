@@ -3,6 +3,7 @@ or workspace (twins: app/projects, app/projects/workspaces)."""
 
 from __future__ import annotations
 from typing import Any
+from urllib.parse import quote
 
 
 class HeadlinesMixin:
@@ -23,20 +24,25 @@ class HeadlinesMixin:
         return self.transport.get(f"/v1/projects/{project_id}/metric")
 
     def set_project_metric(
-        self, project_id: str, key: str, *, goal: str, reduce: str | None = None
-    ) -> dict:
+        self, project_id: str, key: str, *, goal: str, reduce: str | None = None, can_queue: bool = False
+    ) -> dict | None:
         """Declare the metric that ranks a project's work: ``key`` as runs log it
         (``test/acc``), ``goal`` ``max`` or ``min`` (never inferred), ``reduce``
         ``final`` (the server's default: a run's final value) or ``best`` (its
         series' extreme along ``goal``). Its experiments inherit
-        it. ``project_id`` is the project's uuid (writes take uuids)."""
+        it. ``project_id`` is the project's uuid (writes take uuids). ``can_queue``: a send Probe did not answer
+        is queued (`Client.write`) and None returned (outbox T9.13)."""
         body: dict[str, Any] = {"key": key, "goal": goal}
         if reduce is not None:
             body["reduce"] = reduce
+        if can_queue:
+            return self.write("PUT", f"/v1/projects/{project_id}/metric", body)
         return self.transport.put(f"/v1/projects/{project_id}/metric", body)
 
-    def clear_project_metric(self, project_id: str) -> dict:
-        """Clear a project's own metric, so it inherits its parent's again."""
+    def clear_project_metric(self, project_id: str, *, can_queue: bool = False) -> dict | None:
+        """Clear a project's own metric, so it inherits its parent's again (``can_queue`` as above)."""
+        if can_queue:
+            return self.write("DELETE", f"/v1/projects/{project_id}/metric", None)
         return self.transport.delete(f"/v1/projects/{project_id}/metric")
 
     def get_experiment_metric(self, experiment_id: str, *, project_id: str | None = None) -> dict:
@@ -56,20 +62,31 @@ class HeadlinesMixin:
         goal: str,
         reduce: str | None = None,
         project_id: str | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """Override one experiment's headline metric (the arguments of
         :meth:`set_project_metric`)."""
         body: dict[str, Any] = {"key": key, "goal": goal}
         if reduce is not None:
             body["reduce"] = reduce
+        if can_queue:
+            return self._on_experiment(
+                lambda p, e: self.write("PUT", f"/v1/projects/{p}/experiments/{e}/metric", body),
+                experiment_id, project_id, can_queue=True)
         return self._on_experiment(
             lambda p, e: self.transport.put(f"/v1/projects/{p}/experiments/{e}/metric", body),
             experiment_id,
             project_id,
         )
 
-    def clear_experiment_metric(self, experiment_id: str, *, project_id: str | None = None) -> dict:
-        """Clear an experiment's override, so it inherits its project's again."""
+    def clear_experiment_metric(
+        self, experiment_id: str, *, project_id: str | None = None, can_queue: bool = False
+    ) -> dict | None:
+        """Clear an experiment's override, so it inherits its project's again (``can_queue`` as above)."""
+        if can_queue:
+            return self._on_experiment(
+                lambda p, e: self.write("DELETE", f"/v1/projects/{p}/experiments/{e}/metric", None),
+                experiment_id, project_id, can_queue=True)
         return self._on_experiment(
             lambda p, e: self.transport.delete(f"/v1/projects/{p}/experiments/{e}/metric"),
             experiment_id,
@@ -83,20 +100,29 @@ class HeadlinesMixin:
         return self.transport.get(f"/v1/projects/{project_id}/best", params=params)
 
     def pick_project_best(
-        self, project_id: str, experiment_id: str, *, reason: str | None = None
-    ) -> dict:
+        self, project_id: str, experiment_id: str, *, reason: str | None = None, can_queue: bool = False
+    ) -> dict | None:
         """Pick an experiment of the project's tree as its best. ``reason`` (one
         or two sentences) is required from an agent, so from every token. Both
-        ids are uuids."""
+        ids are uuids. ``can_queue``: a send Probe did not answer is queued (`Client.write`) and None
+        returned (outbox T9.13)."""
         body: dict[str, Any] = {"experiment_id": str(experiment_id)}
         if reason is not None:
             body["reason"] = reason
+        if can_queue:
+            return self.write("POST", f"/v1/projects/{project_id}/best", body)
         return self.transport.post(f"/v1/projects/{project_id}/best", body)
 
-    def clear_project_best(self, project_id: str, *, reason: str | None = None) -> dict:
+    def clear_project_best(
+        self, project_id: str, *, reason: str | None = None, can_queue: bool = False
+    ) -> dict | None:
         """Clear a project's pick. History is never replayed: after a clear the
-        project has no pick until the next one."""
+        project has no pick until the next one. ``can_queue`` as :meth:`pick_project_best`."""
         params = {"reason": reason} if reason else None
+        if can_queue and reason:  # queued whole: the reason rides in the path's query, which no key covers
+            return self.write("DELETE", f"/v1/projects/{project_id}/best?reason={quote(reason)}", None)
+        if can_queue:
+            return self.write("DELETE", f"/v1/projects/{project_id}/best", None)
         return self.transport.request(
             "DELETE", f"/v1/projects/{project_id}/best", params=params, idempotent=True
         ).json()
@@ -107,18 +133,26 @@ class HeadlinesMixin:
         return self.transport.get(f"/v1/workspaces/{workspace_id}/best", params=params)
 
     def pick_workspace_best(
-        self, workspace_id: str, experiment_id: str, *, reason: str | None = None
-    ) -> dict:
+        self, workspace_id: str, experiment_id: str, *, reason: str | None = None, can_queue: bool = False
+    ) -> dict | None:
         """Pick an experiment of the workspace's projects as its best (the rules
-        of :meth:`pick_project_best`)."""
+        of :meth:`pick_project_best`, ``can_queue`` too)."""
         body: dict[str, Any] = {"experiment_id": str(experiment_id)}
         if reason is not None:
             body["reason"] = reason
+        if can_queue:
+            return self.write("POST", f"/v1/workspaces/{workspace_id}/best", body)
         return self.transport.post(f"/v1/workspaces/{workspace_id}/best", body)
 
-    def clear_workspace_best(self, workspace_id: str, *, reason: str | None = None) -> dict:
-        """Clear a workspace's pick."""
+    def clear_workspace_best(
+        self, workspace_id: str, *, reason: str | None = None, can_queue: bool = False
+    ) -> dict | None:
+        """Clear a workspace's pick (``can_queue`` as :meth:`pick_project_best`)."""
         params = {"reason": reason} if reason else None
+        if can_queue and reason:
+            return self.write("DELETE", f"/v1/workspaces/{workspace_id}/best?reason={quote(reason)}", None)
+        if can_queue:
+            return self.write("DELETE", f"/v1/workspaces/{workspace_id}/best", None)
         return self.transport.request(
             "DELETE", f"/v1/workspaces/{workspace_id}/best", params=params, idempotent=True
         ).json()

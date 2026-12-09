@@ -11,9 +11,8 @@ import numpy as np
 import pytest
 
 import numpy_groupies as npg
-from numpy_groupies.npg_numba import specials
+from numpy_groupies.reference import aggregate_ref, aggregate_ref_along_axis
 from numpy_groupies.tests.helpers import is_numba, is_purepy
-from numpy_groupies.tests.reference import aggregate_ref, aggregate_ref_along_axis
 
 
 def _rows(answer):
@@ -235,18 +234,6 @@ def test_function_answers_same_as_call(impl):
     np.testing.assert_array_equal(impl.topk(group_idx, a, k=2), impl.aggregate(group_idx, a, func="topk", k=2))
 
 
-def test_tick_kernel_answers_ticks():
-    """The bare kernel of the topk of the ticks works on the int64 ticks, and
-    it leaves the NaT of a group out."""
-
-    ticks = np.array([5, -9223372036854775808, 9, 3], dtype=np.int64)
-    group_idx = np.array([0, 0, 1, 1])
-    np.testing.assert_array_equal(
-        specials.tick_topk.plain.stub(group_idx, ticks, 2),
-        np.array([[5, 0], [9, 3]], dtype=np.int64),
-    )
-
-
 def test_temporal_input_can_be_asked_for_in_ticks(impl, skip_purepy):
     """The ticks of the temporal values are the int64 of the moments."""
     group_idx = np.array([0, 0, 1])
@@ -315,3 +302,26 @@ def test_group_index_of_more_than_one_dimension_is_refused(impl):
     a = np.array([[1.0, 2.0], [3.0, 4.0]])
     with pytest.raises(ValueError):
         impl.aggregate(group_idx, a, func="topk", k=1)
+
+
+@pytest.mark.parametrize("largest", [True, False])
+@pytest.mark.parametrize("dtype", [np.float64, np.int64, np.complex128, "M8[ns]"])
+def test_long_rows_match_reference(impl, rng, largest, dtype):
+    """Rows longer than the few values the insertion orders: the numba
+    backend orders them with the sort of its blocks."""
+    group_idx = rng.integers(0, 4, 400)
+    if np.dtype(dtype).kind == "M":
+        if is_purepy(impl):
+            pytest.skip("the pure python backend refuses temporal values")
+        a = rng.integers(0, 50, 400).view("M8[ns]")
+    else:
+        a = rng.integers(0, 50, 400).astype(dtype)
+    if np.dtype(dtype).kind == "c":
+        a = a + 1j * rng.integers(0, 3, 400)
+    if is_purepy(impl):
+        if np.dtype(dtype).kind == "c":
+            pytest.skip("python orders no complex values")
+        group_idx, a = group_idx.tolist(), a.tolist()
+    got = impl.aggregate(group_idx, a, func="topk", k=40, largest=largest)
+    want = aggregate_ref(np.asarray(group_idx), np.asarray(a), func="topk", k=40, largest=largest)
+    np.testing.assert_array_equal(np.asarray(got), want)

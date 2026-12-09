@@ -13,6 +13,11 @@ on. Failures split three ways by whether a later attempt could succeed:
 A local activity surfaces application failures bare, but timeouts and cancellation wrapped
 in ActivityError, so the caller has to unwrap before classifying.
 
+The strict upsert and delete (subscriptions) raise a `SEARCH_KEYS_NOT_PERSISTED`
+ApplicationError wherever the default ones log and drop, including a partially persisted upsert. It is
+non-retryable, except for exhausted transient failures inside an activity, which the
+activity's own retry policy may still recover.
+
 Both operations name the execution by its Temporal run id. The legacy execution token hash
 is no longer sent: it never applied to deletes, and a server predating the run-id path
 rejects the request, which the permanent-failure branch already degrades.
@@ -24,11 +29,9 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from datetime import date, timedelta
-from enum import Enum
+from datetime import timedelta
 from itertools import islice
-from typing import NoReturn, TypeAlias, TypeVar
-from uuid import UUID
+from typing import Any, NoReturn, TypeVar
 
 import httpx
 import temporalio.activity
@@ -41,6 +44,8 @@ from mistralai.workflows.core._logger import get_logger
 from mistralai.workflows.core._registration.null_value_compat import call_stripping_nulls_on_rejection
 from mistralai.workflows.core._registration.search_keys import (
     _RESERVED_KEY_PREFIX,
+    SearchKeyBuilder,
+    SearchKeyValue,
     _cap_value,
     _coerce_leaf,
     _repr_key,
@@ -64,11 +69,13 @@ logger = get_logger(__name__)
 
 UPSERT_SEARCH_KEYS_ACTIVITY_NAME = f"{INTERNAL_ACTIVITY_PREFIX}upsert_search_keys"
 DELETE_SEARCH_KEYS_ACTIVITY_NAME = f"{INTERNAL_ACTIVITY_PREFIX}delete_search_keys"
+UPSERT_SEARCH_KEYS_STRICT_ACTIVITY_NAME = f"{INTERNAL_ACTIVITY_PREFIX}upsert_search_keys_strict"
+DELETE_SEARCH_KEYS_STRICT_ACTIVITY_NAME = f"{INTERNAL_ACTIVITY_PREFIX}delete_search_keys_strict"
+
+SEARCH_KEYS_NOT_PERSISTED = "SearchKeysNotPersisted"
 
 # None-valued keys upsert where pre-WFL-2404 histories dispatched nothing; the patch keeps replay deterministic.
 _UPSERT_NONE_SEARCH_KEYS = "upsert-none-valued-search-keys"
-
-SearchKeyValue: TypeAlias = str | int | float | bool | Enum | UUID | date | None
 
 _Payload = TypeVar("_Payload", dict[str, str | None], list[str])
 
@@ -173,6 +180,10 @@ def _bug(exc: Exception, operation: str) -> temporalio.exceptions.ApplicationErr
     )
 
 
+def _not_persisted(message: str, non_retryable: bool = True) -> temporalio.exceptions.ApplicationError:
+    return temporalio.exceptions.ApplicationError(message, type=SEARCH_KEYS_NOT_PERSISTED, non_retryable=non_retryable)
+
+
 def _current_run_id() -> str | None:
     if temporalio.workflow.in_workflow():
         return temporalio.workflow.info().run_id
@@ -182,10 +193,12 @@ def _current_run_id() -> str | None:
 
 
 @asynccontextmanager
-async def _degrade_on_failure(operation: str, temporal_workflow_id: str) -> AsyncGenerator[None, None]:
+async def _degrade_on_failure(operation: str, temporal_workflow_id: str, strict: bool) -> AsyncGenerator[None, None]:
     try:
         yield
     except ResponseValidationError as exc:
+        if strict:
+            raise _not_persisted(f"{operation} response could not be parsed: {exc}") from exc
         logger.error(
             "Search key response could not be parsed; skipping",
             operation=operation,
@@ -195,6 +208,8 @@ async def _degrade_on_failure(operation: str, temporal_workflow_id: str) -> Asyn
     except SDKError as exc:
         if _is_retryable(exc):
             raise
+        if strict:
+            raise _not_persisted(f"{operation} rejected with status {exc.status_code}: {exc}") from exc
         logger.error(
             "Search key request rejected; skipping",
             operation=operation,
@@ -214,8 +229,10 @@ async def _upsert_search_keys_impl(
     temporal_workflow_id: str,
     temporal_run_id: str,
     search_key_metadata: dict[str, str | None],
+    strict: bool = False,
 ) -> None:
-    async with _degrade_on_failure("add_search_keys", temporal_workflow_id):
+    response = None
+    async with _degrade_on_failure("add_search_keys", temporal_workflow_id, strict):
         response = await call_stripping_nulls_on_rejection(
             lambda metadata: client.upsert_execution_metadata_async(
                 temporal_workflow_id=temporal_workflow_id,
@@ -225,13 +242,18 @@ async def _upsert_search_keys_impl(
             ),
             search_key_metadata,
         )
-        if response.metadata_status != "ok":
-            logger.warning(
-                "Search keys only partially persisted",
-                temporal_workflow_id=temporal_workflow_id,
-                dropped_keys=response.dropped_keys,
-                truncated_keys=response.truncated_keys,
-            )
+    if response is None or response.metadata_status == "ok":
+        return
+    if strict:
+        raise _not_persisted(
+            f"Search keys only partially persisted: dropped={response.dropped_keys} truncated={response.truncated_keys}"
+        )
+    logger.warning(
+        "Search keys only partially persisted",
+        temporal_workflow_id=temporal_workflow_id,
+        dropped_keys=response.dropped_keys,
+        truncated_keys=response.truncated_keys,
+    )
 
 
 async def _delete_search_keys_impl(
@@ -239,8 +261,9 @@ async def _delete_search_keys_impl(
     temporal_workflow_id: str,
     temporal_run_id: str,
     keys: list[str],
+    strict: bool = False,
 ) -> None:
-    async with _degrade_on_failure("delete_search_keys", temporal_workflow_id):
+    async with _degrade_on_failure("delete_search_keys", temporal_workflow_id, strict):
         await client.delete_execution_metadata_async(
             temporal_workflow_id=temporal_workflow_id,
             temporal_run_id=temporal_run_id,
@@ -266,44 +289,68 @@ _upsert_with_retries = _retry_transient(_upsert_search_keys_impl)
 _delete_with_retries = _retry_transient(_delete_search_keys_impl)
 
 
+async def _run_request_activity(
+    impl: Callable[[PrivateWorkerClient, str, str, _Payload, bool], Awaitable[None]],
+    temporal_workflow_id: str,
+    temporal_run_id: str,
+    payload: _Payload,
+    strict: bool,
+) -> None:
+    async with _search_key_client() as client:
+        try:
+            await impl(client, temporal_workflow_id, temporal_run_id, payload, strict)
+        except (SDKError, NoResponseError) as exc:
+            raise temporalio.exceptions.ApplicationError(
+                f"http_status={getattr(exc, 'status_code', None)} body={getattr(exc, 'body', None)}: {exc}",
+                type=type(exc).__name__,
+            ) from exc
+
+
 @activity(name=UPSERT_SEARCH_KEYS_ACTIVITY_NAME, _allow_reserved_name=True)
 async def _upsert_search_keys(
     temporal_workflow_id: str,
     temporal_run_id: str,
     search_key_metadata: dict[str, str | None],
 ) -> None:
-    async with _search_key_client() as client:
-        try:
-            await _upsert_search_keys_impl(client, temporal_workflow_id, temporal_run_id, search_key_metadata)
-        except (SDKError, NoResponseError) as exc:
-            raise temporalio.exceptions.ApplicationError(
-                f"http_status={getattr(exc, 'status_code', None)} body={getattr(exc, 'body', None)}: {exc}",
-                type=type(exc).__name__,
-            ) from exc
+    await _run_request_activity(
+        _upsert_search_keys_impl, temporal_workflow_id, temporal_run_id, search_key_metadata, strict=False
+    )
 
 
 @activity(name=DELETE_SEARCH_KEYS_ACTIVITY_NAME, _allow_reserved_name=True)
 async def _delete_search_keys(temporal_workflow_id: str, temporal_run_id: str, keys: list[str]) -> None:
-    async with _search_key_client() as client:
-        try:
-            await _delete_search_keys_impl(client, temporal_workflow_id, temporal_run_id, keys)
-        except (SDKError, NoResponseError) as exc:
-            raise temporalio.exceptions.ApplicationError(
-                f"http_status={getattr(exc, 'status_code', None)} body={getattr(exc, 'body', None)}: {exc}",
-                type=type(exc).__name__,
-            ) from exc
+    await _run_request_activity(_delete_search_keys_impl, temporal_workflow_id, temporal_run_id, keys, strict=False)
+
+
+@activity(name=UPSERT_SEARCH_KEYS_STRICT_ACTIVITY_NAME, _allow_reserved_name=True)
+async def _upsert_search_keys_strict(
+    temporal_workflow_id: str,
+    temporal_run_id: str,
+    search_key_metadata: dict[str, str | None],
+) -> None:
+    await _run_request_activity(
+        _upsert_search_keys_impl, temporal_workflow_id, temporal_run_id, search_key_metadata, strict=True
+    )
+
+
+@activity(name=DELETE_SEARCH_KEYS_STRICT_ACTIVITY_NAME, _allow_reserved_name=True)
+async def _delete_search_keys_strict(temporal_workflow_id: str, temporal_run_id: str, keys: list[str]) -> None:
+    await _run_request_activity(_delete_search_keys_impl, temporal_workflow_id, temporal_run_id, keys, strict=True)
 
 
 async def _dispatch(
     activity_fn: Callable[[str, str, _Payload], Awaitable[None]],
-    direct_fn: Callable[[PrivateWorkerClient, str, str, _Payload], Awaitable[None]],
+    direct_fn: Callable[[PrivateWorkerClient, str, str, _Payload, bool], Awaitable[None]],
     payload: _Payload,
     failure_message: str,
+    strict: bool = False,
 ) -> None:
-    """Run one search key request against the current execution, degrading on failure."""
+    """Run one search key request against the current execution, degrading on failure unless strict."""
     ctx = retrieve_context()
     run_id = _current_run_id()
     if ctx is None or run_id is None:
+        if strict:
+            raise _not_persisted(f"{failure_message}: no execution run id available")
         logger.warning(
             "No execution run id available; skipping search key request",
             failure_message=failure_message,
@@ -325,16 +372,21 @@ async def _dispatch(
             )
         else:
             async with _search_key_client() as client:
-                await direct_fn(client, ctx.execution_id, run_id, payload)
+                await direct_fn(client, ctx.execution_id, run_id, payload, strict)
     except (
         SDKError,
         NoResponseError,
         temporalio.exceptions.ActivityError,
         temporalio.exceptions.ApplicationError,
     ) as exc:
-        # Only exhausted-retry failures are dropped; bugs and cancellation must reach the caller.
+        # Bugs, cancellation and strict permanent failures reach the caller as they are.
         if _must_propagate(exc):
             raise
+        if strict:
+            detail = exc.cause if isinstance(exc, temporalio.exceptions.ActivityError) and exc.cause else exc
+            raise _not_persisted(
+                f"{failure_message}: {detail}", non_retryable=temporalio.workflow.in_workflow()
+            ) from exc
         logger.warning(failure_message, search_keys=sorted(payload), **extract_error_context(exc))
 
 
@@ -351,3 +403,64 @@ async def discard_search_keys(keys: Sequence[str], _allow_reserved: bool = False
     validated = _validate_keys(keys, allow_reserved=_allow_reserved)
     if validated:
         await _dispatch(_delete_search_keys, _delete_with_retries, validated, "Failed to delete search keys")
+
+
+async def ingest_search_keys_strict(search_keys: Mapping[str, SearchKeyValue]) -> None:
+    """Upsert search keys, raising a `SEARCH_KEYS_NOT_PERSISTED` error unless all are persisted."""
+    coerced = _validate_and_coerce(search_keys)
+    if coerced:
+        await _dispatch(
+            _upsert_search_keys_strict,
+            _upsert_with_retries,
+            coerced,
+            "Failed to upsert search keys",
+            strict=True,
+        )
+
+
+async def discard_search_keys_strict(keys: Sequence[str]) -> None:
+    """Delete search keys, raising a `SEARCH_KEYS_NOT_PERSISTED` error unless the delete succeeded."""
+    validated = _validate_keys(keys, allow_reserved=False)
+    if validated:
+        await _dispatch(
+            _delete_search_keys_strict,
+            _delete_with_retries,
+            validated,
+            "Failed to delete search keys",
+            strict=True,
+        )
+
+
+def _builder_name(builder: SearchKeyBuilder) -> str:
+    return getattr(builder, "__qualname__", None) or repr(builder)
+
+
+async def save_built_search_keys(
+    builders: Sequence[SearchKeyBuilder], entrypoint_input: Any, dot_path_keys: Sequence[str]
+) -> None:
+    """Strictly persist the keys built from the entrypoint input; a failing builder fails the execution."""
+    owners: dict[str, str] = dict.fromkeys(dot_path_keys, "a dot path")
+    built: dict[str, SearchKeyValue] = {}
+    for builder in builders:
+        name = _builder_name(builder)
+        try:
+            keys = dict(builder(entrypoint_input))
+        except Exception as exc:
+            raise temporalio.exceptions.ApplicationError(
+                f"Search key builder `{name}` failed: {exc}",
+                type=type(exc).__name__,
+                non_retryable=True,
+            ) from exc
+        collisions = [key for key in keys if key in owners]
+        if collisions:
+            _raise_collected(
+                [f"{_repr_key(key)} from builder `{name}` is already set by {owners[key]}." for key in collisions]
+            )
+        owners.update(dict.fromkeys(keys, f"builder `{name}`"))
+        built.update(keys)
+    if len(owners) > MAX_SEARCH_KEYS:
+        _raise_invalid(
+            f"search_keys may set at most {MAX_SEARCH_KEYS} keys, got {len(dot_path_keys)} from dot paths "
+            f"and {len(built)} from builders."
+        )
+    await ingest_search_keys_strict(built)

@@ -4,7 +4,7 @@ import sys
 from setuptools import setup
 
 
-version = '1.9.15'
+version = '1.9.16'
 
 
 def _read(name):
@@ -62,6 +62,7 @@ setup(
         'Programming Language :: Python :: 3.10',
         'Programming Language :: Python :: 3.11',
         'Programming Language :: Python :: 3.12',
+        'Programming Language :: Python :: 3.14',
         'Programming Language :: Python :: Implementation :: CPython',
         'Programming Language :: Python :: Implementation :: PyPy',
         'Topic :: Software Development :: Libraries :: Python Modules',

@@ -1,6 +1,6 @@
 [package]
 name = "pytest-impacted-rs"
-version = "0.47.2"
+version = "0.47.3"
 edition = "2021"
 description = "Rust-accelerated import parsing for pytest-impacted (ruff parser + rayon parallelism)"
 license = "MIT"

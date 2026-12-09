@@ -500,6 +500,7 @@ __all__ = (
     "SortTrackingServerByType",
     "SortTrialComponentsByType",
     "SortTrialsByType",
+    "SpaceFeatureType",
     "SpaceSortKeyType",
     "SpaceStatusType",
     "SplitTypeType",
@@ -2725,6 +2726,7 @@ SortQuotaByType = Literal["ClusterArn", "CreationTime", "Name", "Status"]
 SortTrackingServerByType = Literal["CreationTime", "Name", "Status"]
 SortTrialComponentsByType = Literal["CreationTime", "Name"]
 SortTrialsByType = Literal["CreationTime", "Name"]
+SpaceFeatureType = Literal["QuickStartTemplates", "RemoteAccess", "SharedSpaceCreation"]
 SpaceSortKeyType = Literal["CreationTime", "LastModifiedTime"]
 SpaceStatusType = Literal[
     "Delete_Failed", "Deleting", "Failed", "InService", "Pending", "Update_Failed", "Updating"
@@ -3627,6 +3629,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

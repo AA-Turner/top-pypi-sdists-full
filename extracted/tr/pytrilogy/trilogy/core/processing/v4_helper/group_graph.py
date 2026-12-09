@@ -80,6 +80,7 @@ from .extent_ownership import (
 )
 from .functional_dependency import (
     concept_attr_fd_determines,
+    joined_fd_closure,
     strict_fd_closure,
     strict_fd_determines,
     strict_fd_determines_all,
@@ -2548,9 +2549,11 @@ def _model_fd_preserves(
     if not fact.native_grain:
         return False
     if fact.derivation in GROUPING_DERIVATIONS:
-        if address in region_join_keys:
-            return False
-    elif address in concept_attrs and address not in region_join_keys:
+        # a grouped stream's NULL group is every row a join padded
+        return address not in region_join_keys and address in joined_fd_closure(
+            environment, fact.native_grain
+        )
+    if address in concept_attrs and address not in region_join_keys:
         return False
     return strict_fd_determines(environment, fact.native_grain, address)
 
@@ -2720,7 +2723,6 @@ def build_group_graph(
         attrs,
         keyspace,
         relation_only=demand.relation_only,
-        bucketless={d.region: d.kind for d in partition.domains if d.bucket is None},
     )
     trace_group_graph(
         "phases colored, concept sets written, contracts and extent owners set",

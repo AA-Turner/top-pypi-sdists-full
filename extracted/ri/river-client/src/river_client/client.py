@@ -575,7 +575,30 @@ def _chunked_wire_datum(sample: dict) -> dict:
                     f"uint8 ndarray; got {type(data)!r}"
                 )
             fmt = chunk.get("format", "png")
-            expected = int(chunk.get("expected_tokens", 0))
+            raw_expected = chunk.get("expected_tokens")
+            if (
+                isinstance(raw_expected, np.ndarray)
+                and raw_expected.dtype.kind in "iu"
+                and raw_expected.size == 1
+            ):
+                raw_expected = int(raw_expected.reshape(-1)[0])
+            if (
+                raw_expected is None
+                or isinstance(raw_expected, bool)
+                or not isinstance(raw_expected, (int, np.integer))
+            ):
+                raise ValueError(
+                    f"image chunk[{idx}] requires positive 'expected_tokens' "
+                    "(use renderer.image_chunk(...) or len(prompt_token_ids) - "
+                    "sum(text chunk lengths) from sample(return_prompt_token_ids=True)); "
+                    f"got {raw_expected!r}"
+                )
+            expected = int(raw_expected)
+            if expected <= 0:
+                raise ValueError(
+                    f"image chunk[{idx}] requires positive 'expected_tokens', "
+                    f"got {expected}"
+                )
             wire_chunks.append(
                 {
                     "type": "image",
@@ -1460,10 +1483,10 @@ def _normalize_prompt_token_ids(
     return per_prompt
 
 
-# Placeholder token strings per multimodal family (mirrors
-# Qwen image_pad, Kimi media_pad, GLM image, and DeepSeek V4.1 image;
-# duplicated here to keep client.py free of renderer imports).
-# ``_lower_model_input_chunks`` resolves them through the caller's
+# Placeholder token strings per multimodal family (mirrors Qwen image_pad,
+# Kimi media_pad, GLM image, DeepSeek V4.1 image, Nemotron <image>, and
+# Muse Spark <|patch|>; duplicated here to keep client.py free of renderer
+# imports). ``_lower_model_input_chunks`` resolves them through the caller's
 # tokenizer — a given vocabulary exposes exactly one of these.
 _IMAGE_PAD_TOKEN_CANDIDATES = (
     "<|image_pad|>",
@@ -1471,6 +1494,7 @@ _IMAGE_PAD_TOKEN_CANDIDATES = (
     "<|image|>",
     "<｜deepseek_image｜>",
     "<image>",
+    "<|patch|>",
 )
 
 
@@ -1931,6 +1955,55 @@ def _http_error(
             details=message,
         )
     return RiverError(message)
+
+
+def _http_exchange(
+    request: _UrlRequest, timeout: float
+) -> tuple[int | None, Any, bytes]:
+    """Send ``request``: its HTTP error code (None on success), the error's
+    headers, and the body."""
+    try:
+        with _urlopen(request, timeout=timeout) as response:
+            return None, None, response.read()
+    except HTTPError as error:
+        with error:
+            return error.code, error.headers, error.read()
+
+
+def _http_exchange_by(
+    request: _UrlRequest, timeout: float, deadline: float | None
+) -> tuple[int | None, Any, bytes]:
+    """``_http_exchange``, finished by ``deadline`` (a ``time.monotonic()``
+    value) when one is given.
+
+    A socket timeout bounds each blocking read, not the whole exchange, so the
+    exchange runs on a thread the caller stops waiting for at the deadline;
+    the thread ends at its socket timeout.
+    """
+    if deadline is None:
+        return _http_exchange(request, timeout)
+    outcome: concurrent.futures.Future = concurrent.futures.Future()
+
+    def run() -> None:
+        try:
+            outcome.set_result(_http_exchange(request, timeout))
+        except BaseException as error:
+            outcome.set_exception(error)
+
+    threading.Thread(target=run, name="river-rest", daemon=True).start()
+    remaining = max(0.0, deadline - time.monotonic())
+    # A socket timeout inside the exchange is also a TimeoutError: only an
+    # unfinished exchange means the deadline passed.
+    done, _ = concurrent.futures.wait([outcome], timeout=remaining)
+    if outcome not in done:
+        raise RiverTimeoutError(f"{request.full_url} timed out")
+    return outcome.result()
+
+
+def _scheduling_priority(value: int | None) -> int | None:
+    if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+        raise TypeError("scheduling_priority must be an int or None")
+    return value
 
 
 def _http_base_url(endpoint: str, port: int, use_ssl: bool) -> str:
@@ -3952,6 +4025,46 @@ class Session:
     @property
     def session_id(self) -> str:
         return self._session_id
+
+    def _set_scheduling_priority(self, priority: int, deadline: float) -> None:
+        """Run this new session at the scheduling priority tier ``priority``.
+
+        The server checks it against the cell's tiers and the owner's ceiling.
+        It refuses a tier it does not accept, and so does a server with session
+        tiers turned off (HTTP 412) or one that predates them (HTTP 404); the
+        error says why. ``deadline`` is a ``time.monotonic()`` value.
+        """
+        path = f"/api/v1/sessions/{self._session_id}/scheduling"
+        context = f"Setting session scheduling priority to {priority}"
+        try:
+            self._client._rest_request(
+                "PUT",
+                path,
+                body={"priority": priority, "expected_revision": 0},
+                context=context,
+                deadline=deadline,
+            )
+        except RiverError:
+            # A retry after a lost response is refused as a stale revision:
+            # the first attempt stored the change. It counts only if the cell
+            # applies it: an odd revision stands for the stored priority
+            # applied, an even one for the standard tier.
+            try:
+                current = self._client._rest_request(
+                    "GET", path, body=None, context=context, deadline=deadline
+                )
+            except RiverError:
+                current = {}
+            allowed = current.get("allowed")
+            applied = (
+                isinstance(allowed, dict)
+                and allowed.get("enabled") is True
+                and current.get("priority") == priority
+                and isinstance(current.get("revision"), int)
+                and current["revision"] % 2 == 1
+            )
+            if not applied:
+                raise
 
     def _build_heartbeat_error(
         self,
@@ -6003,6 +6116,7 @@ class SessionContext:
         timeout: float,
         *,
         capacity_hints: bool = False,
+        scheduling_priority: int | None = None,
         before_poll: Callable[[], None] | None = None,
         on_session_creation_attempted: Callable[[], None] | None = None,
         on_session_created: Callable[[], None] | None = None,
@@ -6010,6 +6124,7 @@ class SessionContext:
     ):
         self._client = client
         self._capacity_hints = capacity_hints
+        self._scheduling_priority = scheduling_priority
         self._tags = tags
         self._timeout = timeout
         self._before_poll = before_poll
@@ -6080,6 +6195,7 @@ class SessionContext:
         if self._enter_attempted:
             raise RuntimeError("River SessionContext cannot be entered more than once")
         self._enter_attempted = True
+        deadline = time.monotonic() + self._timeout
         self._session = self._client._create_session(
             self._tags,
             timeout=self._timeout,
@@ -6093,6 +6209,12 @@ class SessionContext:
             self._report_session_created()
             self._session.capacity_hints = self._capacity_hints
             self._session._start_heartbeat()
+            # Before any model exists: models and their requests take the
+            # session's priority when they are created.
+            if self._scheduling_priority is not None:
+                self._session._set_scheduling_priority(
+                    self._scheduling_priority, deadline
+                )
         except BaseException as error:
             self._close_session(error)
             raise
@@ -6120,6 +6242,7 @@ class Client:
         image_upload_concurrency: int = 4,
         compression: Literal["gzip"] | None = None,
         transport: TransportOptions | None = None,
+        scheduling_priority: int | None = None,
     ):
         """Create a River client.
 
@@ -6140,6 +6263,9 @@ class Client:
             transport: Limits on receiving sampling results, used by every
                 session, model and RL engine of this client. None keeps the
                 defaults; see ``TransportOptions``.
+            scheduling_priority: Priority tier every session of this client
+                starts at, unless ``session()`` names another. None keeps the
+                API key's priority.
         """
         if compression not in (None, "gzip"):
             raise ValueError('compression must be None or "gzip"')
@@ -6148,6 +6274,7 @@ class Client:
         if not isinstance(transport, TransportOptions):
             raise TypeError("transport must be a TransportOptions or None")
         self.transport = transport
+        self._scheduling_priority = _scheduling_priority(scheduling_priority)
         self._api_key = api_key
         self._endpoint = endpoint
         self._port = port
@@ -6524,6 +6651,7 @@ class Client:
         *,
         timeout: float = _DEFAULT_TIMEOUT_SECS,
         capacity_hints: bool = False,
+        scheduling_priority: int | None = None,
         before_poll: Callable[[], None] | None = None,
         on_session_creation_attempted: Callable[[], None] | None = None,
         on_session_created: Callable[[], None] | None = None,
@@ -6537,6 +6665,11 @@ class Client:
             capacity_hints: Print meaningful capacity changes to stderr when
                 enabled (default False). ``session.capacity_status`` is always
                 available for custom displays.
+            scheduling_priority: Priority tier the session starts at, before
+                any model is created, such as 150. None uses the client's
+                ``scheduling_priority``. The server refuses a tier above the
+                owner's ceiling, or any tier where session tiers are off, and
+                entering the session then raises.
             **tags: Optional tags for the session
 
         Returns:
@@ -6547,6 +6680,11 @@ class Client:
             tags,
             timeout,
             capacity_hints=capacity_hints,
+            scheduling_priority=(
+                self._scheduling_priority
+                if scheduling_priority is None
+                else _scheduling_priority(scheduling_priority)
+            ),
             before_poll=before_poll,
             on_session_creation_attempted=on_session_creation_attempted,
             on_session_created=on_session_created,
@@ -6836,7 +6974,7 @@ class Client:
     # Dedicated streaming deployments (gated; disabled by default)
     # ------------------------------------------------------------------
 
-    def _deployments_request(
+    def _rest_request(
         self,
         method: str,
         path: str,
@@ -6845,7 +6983,13 @@ class Client:
         context: str,
         idempotency_key: str | None = None,
         timeout: float | None = None,
+        deadline: float | None = None,
     ) -> dict[str, Any]:
+        """Send one REST call, retrying transient failures.
+
+        ``timeout`` bounds each attempt; ``deadline``, a ``time.monotonic()``
+        value, bounds the attempts and the waits between them together.
+        """
         read_timeout = timeout if timeout is not None else _STREAM_READ_TIMEOUT_SECS
         headers = {
             **self._http_authorization_headers(),
@@ -6870,28 +7014,42 @@ class Client:
         from http.client import HTTPException
         import random
 
+        def last_attempt(attempt: int, delay: float) -> bool:
+            return attempt == 8 or (
+                deadline is not None and time.monotonic() + delay >= deadline
+            )
+
         for attempt in range(9):
             delay = min(8.0, 0.5 * 2**attempt) * random.uniform(0.75, 1.0)
+            attempt_timeout = read_timeout
+            if deadline is not None:
+                attempt_timeout = min(read_timeout, deadline - time.monotonic())
+                if attempt_timeout <= 0:
+                    raise RiverTimeoutError(f"{context} timed out")
             try:
-                with _urlopen(request, timeout=read_timeout) as response:
-                    raw_body = response.read()
-                break
-            except HTTPError as error:
-                with error:
-                    raw_body = error.read()
-                if error.code not in {408, 429, 500, 502, 503, 504} or attempt == 8:
-                    raise _http_error(error.code, raw_body, context) from None
-                retry_after = error.headers.get("Retry-After")
-                if retry_after is not None:
-                    try:
-                        delay = min(60.0, max(0.0, float(retry_after)))
-                    except ValueError:
-                        pass
+                code, error_headers, raw_body = _http_exchange_by(
+                    request, attempt_timeout, deadline
+                )
+            except RiverTimeoutError:
+                raise RiverTimeoutError(f"{context} timed out") from None
             except (URLError, OSError, HTTPException) as error:
-                if attempt == 8:
+                if last_attempt(attempt, delay):
                     raise RiverConnectionError(
                         f"{context} failed", original_error=error
                     ) from error
+                time.sleep(delay)
+                continue
+            if code is None:
+                break
+            retry_after = error_headers.get("Retry-After") if error_headers else None
+            if retry_after is not None:
+                try:
+                    delay = min(60.0, max(0.0, float(retry_after)))
+                except ValueError:
+                    pass
+            retryable = code in {408, 429, 500, 502, 503, 504}
+            if not retryable or last_attempt(attempt, delay):
+                raise _http_error(code, raw_body, context) from None
             time.sleep(delay)
         try:
             raw = _json.loads(raw_body.decode("utf-8"))
@@ -6911,6 +7069,7 @@ class Client:
         unified_replicas: int | None = None,
         prefill_replicas: int | None = None,
         decode_replicas: int | None = None,
+        name: str | None = None,
         idempotency_key: str | None = None,
         wait: bool = False,
         wait_timeout: float = 1800.0,
@@ -6920,6 +7079,14 @@ class Client:
 
         Supply exactly one of ``checkpoint`` or ``base_model``. Base-model
         creation requires a server advertising ``base_model_creation``.
+
+        ``name`` is an optional label carried in the deployment's id and URL:
+        ``name="reviewer"`` gives an id such as ``dep-reviewer-a1b2c3``
+        instead of ``dep-6b6b20bd998f``. It is 1 to 8 characters: a lowercase
+        letter, then lowercase letters, digits or single hyphens, not ending
+        in a hyphen. It cannot be changed afterwards and need not be unique.
+        It appears in URLs, logs and metrics, so do not put a secret in it.
+        A server that does not advertise ``naming`` rejects the argument.
 
         This is a gated feature, disabled by default. Contact River to enable
         dedicated deployments for your team and the checkpoint's base model
@@ -6966,8 +7133,10 @@ class Client:
         body.update(
             _deployment_counts_body(unified_replicas, prefill_replicas, decode_replicas)
         )
+        if name is not None:
+            body["name"] = name
         key = idempotency_key or str(uuid.uuid4())
-        raw = self._deployments_request(
+        raw = self._rest_request(
             "POST",
             "/api/v1/deployments",
             body=body,
@@ -6988,7 +7157,7 @@ class Client:
         Dedicated deployments are gated and disabled by default. See
         ``create_deployment`` for access requirements.
         """
-        raw = self._deployments_request(
+        raw = self._rest_request(
             "GET",
             f"/api/v1/deployments/{deployment_id}",
             body=None,
@@ -7006,7 +7175,7 @@ class Client:
         ``create_deployment`` for access requirements.
         """
         query = "?include_deleted=true" if include_deleted else ""
-        raw = self._deployments_request(
+        raw = self._rest_request(
             "GET",
             f"/api/v1/deployments{query}",
             body=None,
@@ -7046,7 +7215,7 @@ class Client:
         )
         if not body:
             raise ValueError("supply at least one role count")
-        raw = self._deployments_request(
+        raw = self._rest_request(
             "POST",
             f"/api/v1/deployments/{deployment_id}/scale",
             body=body,
@@ -7071,7 +7240,7 @@ class Client:
         an existing deployment remains available after your team's access
         to create or increase capacity for its model is revoked.
         """
-        raw = self._deployments_request(
+        raw = self._rest_request(
             "DELETE",
             f"/api/v1/deployments/{deployment_id}",
             body=None,
@@ -7094,7 +7263,7 @@ class Client:
         Dedicated deployments are gated and disabled by default. See
         ``create_deployment`` for access requirements.
         """
-        return self._deployments_request(
+        return self._rest_request(
             "GET",
             f"/api/v1/deployments/{deployment_id}/usage",
             body=None,

@@ -115,7 +115,8 @@ def _signing_in_notes() -> list[str]:
 
 
 def _top_help() -> str:
-    return "\n".join([render_help((), cli_runnable, surface="cli"), *_signing_in_notes()])
+    return "\n".join([render_help((), cli_runnable, surface="cli"), *_signing_in_notes(),
+                      "", "Set PAPYRUS_PROVENANCE once per shell session. Run papyrus guide provenance for human and agent examples."])
 
 
 def _guide_text(topic: str | None, as_json: bool) -> tuple[Any, str]:
@@ -181,7 +182,7 @@ def _principal(verb: Verb, choice, arguments: dict[str, Any]):
     # --- PPY-7f1d9e: a wrapped command that is given its own --auth (system content export-published --auth guest) chooses its own lane ---
     own_lane = bool(verb.cli_function) and "--auth" in (arguments.get("argv") or ())
     # --- end PPY-7f1d9e ---
-    if verb.lane == OPERATOR_WRITE and not operator and not own_lane:
+    if verb.lane == OPERATOR_WRITE and not operator and not own_lane and not verb.runs_locally(arguments.get("argv")):
         raise _failure("forbidden", f"papyrus {verb.words} is an operator command. Run it with AWS credentials: papyrus --auth iam {verb.words} …", verb)
     subject = "operator" if operator else None
     if subject is None and choice is not None:
@@ -197,7 +198,13 @@ def _principal(verb: Verb, choice, arguments: dict[str, Any]):
 def _staff(client, verb: Verb):
     from .mcp_tools import StaffReads
 
-    staff = StaffReads(client)
+    # The signed-in lane is a person's own session: it decides References as that person, and takes the site's own one-publication declaration
+    # from the site file it publishes (never from a flag or this process's environment). The IAM lane is neither.
+    from . import env, user_auth_mode
+
+    signed_in = not user_auth_mode.iam_requested()
+    declared = signed_in and bool(getattr(client, "tenant_id", None)) and env.site_single_publication(getattr(client, "endpoint", None))
+    staff = StaffReads(client, single_publication=declared, decides_as_signed_in_person=signed_in)
     # --- PPY-9ee137, PPY-7f1d9e: whether the signed-in token puts the person in the site's admin group (guidelines are saved, and the system is read, by it) ---
     staff.site_admin = _signed_in_admin(client)
     # --- end PPY-9ee137, PPY-7f1d9e ---
@@ -274,6 +281,11 @@ def _run_verb(parsed: Run, args: list[str], tokens: list[str], *, enforce_root_g
         return 0
     # --- end PPY-50ce3b ---
     # --- operator and session groups (PPY-6326a5): login, logout, whoami, doctor and links run ahead of the root guard and any --site check, as they always did ---
+    from .story_provenance import cli_declaration, editing_as
+    try:
+        actor = cli_declaration()
+    except ValueError as error:
+        raise _failure("invalid_provenance", str(error), verb) from error
     if enforce_root_guard is not None and not verb.before_site_checks:
         enforce_root_guard(args)
     # --- end operator and session groups ---
@@ -283,11 +295,16 @@ def _run_verb(parsed: Run, args: list[str], tokens: list[str], *, enforce_root_g
     choice = None if (client is not None or verb.local or verb.before_site_checks) else _site_for(verb, parsed.site)
     # --- end PPY-7f1d9e ---
     principal = _principal(verb, choice, parsed.arguments)
+    if actor["actorKind"] == "agent":
+        from dataclasses import replace
+
+        principal = replace(principal, is_agent=True)
     if verb.cli_function:
-        return _call_function(verb, parsed.arguments["argv"])
+        with editing_as(actor):
+            return _call_function(verb, parsed.arguments["argv"])
     client = client or (None if verb.local else graphql_authoring.create_authoring_client()[0])   # a local verb runs with no site and no sign-in
     try:
-        with request_meter.run(f"cli:{verb.words}", units=request_meter.cli_units(tokens), emit="stderr"):
+        with editing_as(actor), request_meter.run(f"cli:{verb.words}", units=request_meter.cli_units(tokens), emit="stderr"):
             result = run_command(principal, verb, parsed.arguments, staff=_staff(client, verb))
     except ToolForbidden as error:
         raise _failure("forbidden", str(error), verb) from None

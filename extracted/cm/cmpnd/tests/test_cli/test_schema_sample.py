@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from typing import Any
 
 import pytest
 
@@ -142,10 +143,10 @@ class TestSchema:
 
 
 class TestSample:
-    def _resp(self):
+    def _resp(self, inputs: Any = None):
         return [
             {"program_name": "RAG", "program_id": PROGRAM_ID, "program_signature_hash": "ffffffffffffcfc7"},
-            {"examples": [{"inputs": '{"question": "hi"}', "trace_id": "t_1", "status": "ok"}]},
+            {"program_id": PROGRAM_ID, "trace_id": "t_1", "inputs": inputs or {"question": "hi"}},
         ]
 
     def test_json_envelope(self, mock_client, capsys):
@@ -154,8 +155,15 @@ class TestSample:
         out = json.loads(capsys.readouterr().out)
         assert out["input"] == {"question": "hi"}
         assert out["source_trace_id"] == "t_1"
-        assert mock_client.get.call_args_list[1].args[0] == f"/api/v1/signatures/{PROGRAM_ID}/examples"
-        assert mock_client.get.call_args_list[1].kwargs["params"]["status"] == "ok"
+        assert mock_client.get.call_args_list[1].args[0] == f"/api/v1/signatures/{PROGRAM_ID}/sample"
+
+    def test_an_input_past_64_kib_comes_back_whole(self, mock_client, capsys):
+        # The examples list cuts a value past 64 KiB to a preview; the sample
+        # route answers it whole, so `cmpnd run` gets every field.
+        large = {"question": "x" * (40 << 10), "context": "y" * (40 << 10)}
+        mock_client.get.side_effect = self._resp(large)
+        top.cmd_sample(mock_client, _args())
+        assert json.loads(capsys.readouterr().out) == large
 
     def test_a_deployment_without_a_program_id_is_refused_without_a_hash_read(self, mock_client):
         mock_client.get.return_value = {"program_name": "RAG", "program_signature_hash": "ffffffffffffcfc7"}
@@ -175,17 +183,9 @@ class TestSample:
     def test_empty_teaches_on_stderr_not_stdout(self, mock_client, capsys):
         mock_client.get.side_effect = [
             {"program_name": "RAG", "program_id": PROGRAM_ID},
-            {"examples": []},
+            {"program_id": PROGRAM_ID, "trace_id": None, "inputs": None},
         ]
         top.cmd_sample(mock_client, _args())
         cap = capsys.readouterr()
         assert cap.out.strip() == ""
         assert "no recorded inputs" in cap.err
-
-    def test_a_server_that_ignores_the_status_filter_cannot_suggest_a_failed_input(self, mock_client):
-        mock_client.get.side_effect = [
-            {"program_name": "RAG", "program_id": PROGRAM_ID},
-            {"examples": [{"inputs": {"questoin": "typo"}, "status": "error"}]},
-        ]
-        with pytest.raises(CliError, match="successful traces"):
-            top.cmd_sample(mock_client, _args())

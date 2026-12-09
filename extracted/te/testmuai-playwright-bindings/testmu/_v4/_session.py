@@ -28,6 +28,7 @@ from testmu._v4._capability import (
 )
 from testmu._v4._downloads_path import _resolve_downloads_dir
 from testmu._v4._helpers.lighthouse import install_on_goto as install_lighthouse_on_goto
+from testmu._v4._helpers.nav_url import install_on_goto as install_nav_url_on_goto
 from testmu._v4._vars import _variable_store
 from testmu._v4._reporter import reporter
 
@@ -203,6 +204,9 @@ async def _create_page():
             await _install_custom_header_route(context, page, headers)
         _apply_page_timeouts(page)
         _log.info("Page created")
+
+    # A goto URL with no scheme ("www.site.com") opens over https (TE-37052).
+    install_nav_url_on_goto()
 
     # Wire LT reporter with page reference
     rep = reporter()

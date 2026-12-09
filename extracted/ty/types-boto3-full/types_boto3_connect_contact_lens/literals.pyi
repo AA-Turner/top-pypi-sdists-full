@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_boto3_connect_contact_lens.literals import ExtractedInformationFailureCodeType
+    from types_boto3_connect_contact_lens.literals import AutomatedInteractionSummaryFailureCodeType
 
-    data: ExtractedInformationFailureCodeType = "FAILED_SAFETY_GUIDELINES"
+    data: AutomatedInteractionSummaryFailureCodeType = "CRIS_ONLY_FEATURE"
     ```
 """
 
@@ -22,8 +22,12 @@ else:
     from typing_extensions import Literal
 
 __all__ = (
+    "AutomatedInteractionSummaryFailureCodeType",
+    "AutomatedInteractionSummaryStatusType",
     "ConnectContactLensServiceName",
     "ExtractedInformationFailureCodeType",
+    "InputTypeType",
+    "InteractionStageType",
     "PostContactSummaryFailureCodeType",
     "PostContactSummaryStatusType",
     "RegionName",
@@ -33,6 +37,15 @@ __all__ = (
     "TagComparisonTypeType",
 )
 
+AutomatedInteractionSummaryFailureCodeType = Literal[
+    "CRIS_ONLY_FEATURE",
+    "FAILED_SAFETY_GUIDELINES",
+    "INSUFFICIENT_CONVERSATION_CONTENT",
+    "INTERNAL_ERROR",
+    "INVALID_ANALYSIS_CONFIGURATION",
+    "QUOTA_EXCEEDED",
+]
+AutomatedInteractionSummaryStatusType = Literal["COMPLETED", "FAILED"]
 ExtractedInformationFailureCodeType = Literal[
     "FAILED_SAFETY_GUIDELINES",
     "INSUFFICIENT_CONVERSATION_CONTENT",
@@ -40,7 +53,10 @@ ExtractedInformationFailureCodeType = Literal[
     "MAX_PACKAGE_FEATURE_ONLY",
     "QUOTA_EXCEEDED",
 ]
+InputTypeType = Literal["DTMF", "VOICE"]
+InteractionStageType = Literal["AFTER_CONTACT_WORK", "AGENT_INTERACTION", "AUTOMATED_INTERACTION"]
 PostContactSummaryFailureCodeType = Literal[
+    "CRIS_ONLY_FEATURE",
     "FAILED_SAFETY_GUIDELINES",
     "INSUFFICIENT_CONVERSATION_CONTENT",
     "INTERNAL_ERROR",
@@ -470,6 +486,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

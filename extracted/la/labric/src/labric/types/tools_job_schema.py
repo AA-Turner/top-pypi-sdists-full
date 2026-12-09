@@ -37,7 +37,7 @@ class ToolsJobSchema(UniversalBaseModel):
 
     category: typing.Optional[JobCategory] = pydantic.Field(default=None)
     """
-    Whether the job's runs only read data (read_only) or also write it (write). Null when the job has none.
+    Whether the job's runs only read data (read_only) or also write it (write or parser). A parser job reads file data, structures it, and writes it to the Labric platform. Its runs can write only parser tables. No other caller can write those tables. Null when the job has none.
     """
 
     trigger: typing.Optional[JobTriggerSchema] = None

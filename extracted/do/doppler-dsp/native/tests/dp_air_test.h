@@ -351,6 +351,29 @@ fail:
   return 0;
 }
 
+/* The segment a time falls in, by bisection: the largest j with t >= t[j]
+   (0 before the first knot), for a time before the last knot. It is exactly
+   the index the scan `j = 0; while (j + 1 < n && t >= t[j + 1]) j++` ends on
+   for knots in increasing order (test_dp_air.c holds the two equal, bit for
+   bit, over every knot and the times between). The scan was O(knots) per
+   call, once for every input and every output sample of a long scene: a 24 s
+   pass has 1,200 knots, and generating it took 65 s of a run that the
+   receiver finishes in 1 s. */
+static inline size_t
+dp_air_track_seg (const dp_air_track_t *k, double t)
+{
+  size_t lo = 0, hi = k->n - 1;
+  while (hi - lo > 1)
+    {
+      const size_t mid = lo + (hi - lo) / 2;
+      if (t >= k->t[mid])
+        lo = mid;
+      else
+        hi = mid;
+    }
+  return lo;
+}
+
 /* A track's carrier offset, Hz, at time t: linear between knots, held at the
    last knot past the end. */
 static inline double
@@ -358,9 +381,7 @@ dp_air_track_f (const dp_air_track_t *k, double t)
 {
   if (t >= k->t[k->n - 1])
     return k->f_hz[k->n - 1];
-  size_t j = 0;
-  while (j + 1 < k->n && t >= k->t[j + 1])
-    j++;
+  const size_t j = dp_air_track_seg (k, t);
   const double w = (t - k->t[j]) / (k->t[j + 1] - k->t[j]);
   return k->f_hz[j] + w * (k->f_hz[j + 1] - k->f_hz[j]);
 }
@@ -371,9 +392,7 @@ dp_air_track_lvl (const dp_air_track_t *k, double t)
 {
   if (t >= k->t[k->n - 1])
     return k->lvl_db[k->n - 1];
-  size_t j = 0;
-  while (j + 1 < k->n && t >= k->t[j + 1])
-    j++;
+  const size_t j = dp_air_track_seg (k, t);
   const double w = (t - k->t[j]) / (k->t[j + 1] - k->t[j]);
   return k->lvl_db[j] + w * (k->lvl_db[j + 1] - k->lvl_db[j]);
 }
@@ -660,6 +679,43 @@ dp_air_symbol_bit (const dp_air_t *a, int i, long n)
       p = ((size_t)n / f) * (f - c) + (q - c);
     }
   return p < e->n_bits ? (int)(e->bits[p] != 0) : -1;
+}
+
+/**
+ * Receive sample at which symbol `n` of emitter `i`'s air timeline is centred:
+ * the bisection of dp_air_truth()'s tx_chips against the symbol's centre chip,
+ * counted from the emitter's air start (skip_chips). Moved here from the
+ * insitu validator so one copy serves every harness; `hi` bounds the search.
+ */
+static inline double
+dp_air_symbol_centre (const dp_air_t *a, long n, double cps, uint64_t hi)
+{
+  const double target = a->skip_chips[0] + ((double)n + 0.5) * cps;
+  uint64_t     lo     = 0;
+  while (lo < hi)
+    {
+      const uint64_t mid = lo + (hi - lo) / 2u;
+      /* NaN before the emitter starts is before every symbol */
+      if (!(dp_air_truth (a, 0, mid).tx_chips >= target))
+        lo = mid + 1u;
+      else
+        hi = mid;
+    }
+  return (double)lo;
+}
+
+/**
+ * 1 when symbol `n` (counted from its frame's start, as dp_air_truth()'s
+ * symbol is) is a code-only symbol of emitter `i`, else 0. Reads the emitter's
+ * own frame layout, so the gap class is the scenario's, not the receiver's.
+ */
+static inline int
+dp_air_frame_class (const dp_air_t *a, int i, long n)
+{
+  const dp_air_emitter_t *e = &a->em[i];
+  if (!e->frame_sym || n < 0)
+    return 0;
+  return (size_t)n % e->frame_sym < e->code_only_sym;
 }
 
 #endif /* DP_AIR_TEST_H */

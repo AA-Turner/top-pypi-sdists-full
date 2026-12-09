@@ -271,6 +271,7 @@ class SeeqNames:
         administration = 'Administration'
         a_i_assistant_prefix = 'AI Assistant'
         condition_monitors = 'ConditionMonitors'
+        condition_tables = 'ConditionTables'
         connections = 'Connections'
         data_lab_resources_prefix = 'Data Lab Resources'
         impact_reports = 'Impact Reports'
@@ -345,6 +346,9 @@ class SeeqNames:
         
     
     class Database:
+        class ColumnNamePartials:
+            uom_column_suffix = '_uom'
+        
         class Utils:
             empty_guid = '00000000-0000-0000-0000-000000000000'
         
@@ -618,6 +622,7 @@ class SeeqNames:
         mention_email_notification = 'MentionEmailNotification'
         seeq_models = 'SeeqModelsJobs'
         custom_agent_schedule = 'CustomAgentSchedule'
+        condition_table = 'ConditionTableCompute'
     
     class Logging:
         class RemoteAgents:
@@ -936,6 +941,7 @@ class SeeqNames:
         context_labels = '/labels'
         context_opaque = '/opaque'
         context_numeric = '/numeric'
+        context_partitions = '/partitions'
         table_definitions = '/table-definitions'
         materialized_tables = '/materialized-tables'
         hierarchies = '/hierarchies'
@@ -1210,6 +1216,7 @@ class SeeqNames:
         context_comment = 'ContextComment'
         context_numeric = 'ContextNumeric'
         context_label = 'ContextLabel'
+        context_partition = 'ContextPartition'
         item = 'Item'
         item_with_owner = 'ItemWithOwner'
         # DEPRECATED, Deprecated. See SeeqNames.java for more info
@@ -1581,6 +1588,7 @@ class SeeqNames:
         cron_schedule = 'Cron Schedule'
         background = 'Background'
         condition_formula_now = 'Condition Formula Now'
+        condition_table_id = 'Condition Table ID'
         last_run_warnings = 'Last Run Warnings'
         last_run_errors = 'Last Run Errors'
         notebook_path = 'Notebook Path'
@@ -1610,6 +1618,7 @@ class SeeqNames:
         add_on_identifier = 'Add-on Identifier'
         add_on_components = 'Add-on Components'
         repository_name = 'Repository Name'
+        managed_by = 'Managed By'
         html_template = 'HTML Template'
         plain_text_template = 'Plain Text Template'
         category = 'Category'

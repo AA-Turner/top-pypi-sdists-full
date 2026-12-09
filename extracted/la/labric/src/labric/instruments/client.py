@@ -37,7 +37,10 @@ class InstrumentsClient:
 
         Returns the current status of the instrument's paired device and the periods
         it was online, offline, or in error, trimmed to the range and oldest first.
-        Gaps between the device's reports are returned as offline periods. An online
+        Gaps between the device's reports are returned as offline periods. If the
+        device first reported inside the range, the periods start at that report and
+        first_reported_at gives its time. Otherwise first_reported_at is null. If the
+        device did not report before end_time, the history has no periods. An online
         period with is_watching false means Sync was running but not watching a
         folder, so it uploaded no files. Null means Sync did not report it.
         current_status gives the status now and when it began, or is null if the
@@ -113,7 +116,10 @@ class AsyncInstrumentsClient:
 
         Returns the current status of the instrument's paired device and the periods
         it was online, offline, or in error, trimmed to the range and oldest first.
-        Gaps between the device's reports are returned as offline periods. An online
+        Gaps between the device's reports are returned as offline periods. If the
+        device first reported inside the range, the periods start at that report and
+        first_reported_at gives its time. Otherwise first_reported_at is null. If the
+        device did not report before end_time, the history has no periods. An online
         period with is_watching false means Sync was running but not watching a
         folder, so it uploaded no files. Null means Sync did not report it.
         current_status gives the status now and when it began, or is null if the

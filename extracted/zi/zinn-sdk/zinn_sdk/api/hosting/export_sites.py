@@ -155,7 +155,9 @@ def sync_detailed(
 
     The header row is English and is **not** localized: the consumer is a spreadsheet or a script, and a
     header that changed with the viewer's locale would make one customer's file unreadable by another's
-    tooling. Column order is part of the contract — new columns are appended, never inserted.
+    tooling. Column order is part of the contract — new columns are appended, never inserted. The fixed
+    columns end with `groups`, `login_url`, `server`, `php_version` and `da` (P3-144); no IP column, as
+    an origin IP is the footprint a footprint-free site hides.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -258,7 +260,9 @@ def sync(
 
     The header row is English and is **not** localized: the consumer is a spreadsheet or a script, and a
     header that changed with the viewer's locale would make one customer's file unreadable by another's
-    tooling. Column order is part of the contract — new columns are appended, never inserted.
+    tooling. Column order is part of the contract — new columns are appended, never inserted. The fixed
+    columns end with `groups`, `login_url`, `server`, `php_version` and `da` (P3-144); no IP column, as
+    an origin IP is the footprint a footprint-free site hides.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -356,7 +360,9 @@ async def asyncio_detailed(
 
     The header row is English and is **not** localized: the consumer is a spreadsheet or a script, and a
     header that changed with the viewer's locale would make one customer's file unreadable by another's
-    tooling. Column order is part of the contract — new columns are appended, never inserted.
+    tooling. Column order is part of the contract — new columns are appended, never inserted. The fixed
+    columns end with `groups`, `login_url`, `server`, `php_version` and `da` (P3-144); no IP column, as
+    an origin IP is the footprint a footprint-free site hides.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -457,7 +463,9 @@ async def asyncio(
 
     The header row is English and is **not** localized: the consumer is a spreadsheet or a script, and a
     header that changed with the viewer's locale would make one customer's file unreadable by another's
-    tooling. Column order is part of the contract — new columns are appended, never inserted.
+    tooling. Column order is part of the contract — new columns are appended, never inserted. The fixed
+    columns end with `groups`, `login_url`, `server`, `php_version` and `da` (P3-144); no IP column, as
+    an origin IP is the footprint a footprint-free site hides.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

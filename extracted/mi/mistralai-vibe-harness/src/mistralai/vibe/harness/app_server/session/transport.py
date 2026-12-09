@@ -348,7 +348,7 @@ type DurableSessionForkRejectedCode = Annotated[
     Field(json_schema_extra=EXPERIMENTAL),
 ]
 """Experimental: a minor release may change or remove them. The codes of
-`SessionForkRejectedCode` only a deployed agent's Session raises."""
+`SessionForkRejectedCode` only a Session on the Agents API raises."""
 type SessionForkRejectedCode = (
     Literal[
         "unknown_turn",
@@ -361,8 +361,8 @@ type SessionForkRejectedCode = (
 )
 """Why a Session refused to be forked, before creating anything.
 
-Some codes come only from a Session that runs in this process, others only from a deployed
-agent's Session.
+Some codes come only from a Session that runs in this process, others only from a Session on
+the Agents API.
 
 ``unknown_turn``: the source has no Turn with ``after_turn_id``. ``turn_not_ended``: the
 Turn named by ``after_turn_id`` has not ended. For a deployed agent's Session, a Turn that its
@@ -373,24 +373,26 @@ compaction ran during, or, if it ran between Turns, the last ended Turn, can sti
 ``not_in_model_context`` (in this process only): the source cannot place the Turn in its model
 context for a reason no other code names. ``keyed_instructions`` (in this process only): the
 source has keyed instructions, which a fork cannot carry with their keys.
-``source_build_unsupported`` (deployed agents only): the source's agent was deployed with a
+``source_build_unsupported`` (Agents API only): the source's agent was deployed with a
 ``mistralai-agents`` version too old to open a fork, or without a ``uv.lock`` that pins it; only
 Sessions started after the agent is redeployed or restarted on a newer version, with a
 ``uv.lock`` that pins it, can be forked.
-``history_unavailable`` (deployed agents only): the source has no subagent policy, and its
-agent restores history only for Sessions that serve subagents; no ``mistralai-agents`` version
-changes that.
-``encrypted_source`` (deployed agents only): the source's content is encrypted. A fork keeps
+``history_unavailable`` (Agents API only): the source has no subagent policy, and its fork would
+open without its history: its agent is a deployed agent whose ``mistralai-agents`` version is
+before 1.3.0rc1 or unknown, an agent without code, or a builtin agent that does not restore it.
+A Session with a subagent policy needs only the version that ``source_build_unsupported`` asks
+for.
+``encrypted_source`` (Agents API only): the source's content is encrypted. A fork keeps
 its source's encryption: a source without encrypted content forks into a Session without it,
 whatever key the client holds.
-``session_inputs_unavailable`` (deployed agents only): the source's agent declares session
+``session_inputs_unavailable`` (Agents API only): the source's agent declares session
 inputs, which are never stored, so a fork cannot be given them.
-``history_too_large`` (deployed agents only): the source's stored history, counted whole and not
+``history_too_large`` (Agents API only): the source's stored history, counted whole and not
 only through the cut, is over the size limit, in stored rows or bytes, that the operator of the
 Agents API sets. Under that limit a fork copies every row through the cut, and when that
 history is longer than the fork's model reads back, the model starts from its latest entries
 with a notice.
-The five codes of deployed agents are experimental: a minor release can change them.
+The five codes of the Agents API are experimental: a minor release can change them.
 Treat a code outside this set as a refusal that created nothing.
 """
 

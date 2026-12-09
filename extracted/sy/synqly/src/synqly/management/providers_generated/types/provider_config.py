@@ -1186,6 +1186,7 @@ class ProviderConfig_EmailsecurityExchangeOnline(UncheckedBaseModel):
     type: typing.Literal["emailsecurity_exchange_online"] = "emailsecurity_exchange_online"
     credential: ExchangeOnlineCredential
     tenant_id: str
+    url: typing.Optional[str] = None
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
@@ -2866,6 +2867,7 @@ class ProviderConfig_VulnerabilitiesAmazonInspector(UncheckedBaseModel):
     type: typing.Literal["vulnerabilities_amazon_inspector"] = "vulnerabilities_amazon_inspector"
     credential: AwsProviderCredential
     region: AwsRegion
+    url: typing.Optional[str] = None
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2

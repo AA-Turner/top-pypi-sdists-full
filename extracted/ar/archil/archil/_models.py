@@ -224,6 +224,11 @@ class DiskData:
 
 @dataclass(frozen=True)
 class ExecTiming:
+    """An exec's timings. The API measures them, except for a command still
+    running when the exec request's own wait runs out: the SDK then waits for
+    it to end, measures ``total_ms`` itself from sending the request to seeing
+    the exec end, and counts everything but ``execute_ms`` as ``queue_ms``."""
+
     total_ms: int
     queue_ms: int
     execute_ms: int
@@ -545,6 +550,7 @@ class Image:
     failure_reason: Optional[ImageFailureReason] = None
     vcpu_count: Optional[int] = None
     mem_size_mib: Optional[int] = None
+    build_log: Optional[str] = None
 
     @classmethod
     def from_json(cls, d: dict) -> "Image":
@@ -560,6 +566,7 @@ class Image:
             failure_reason=d.get("failure_reason"),
             vcpu_count=d.get("vcpu_count"),
             mem_size_mib=d.get("mem_size_mib"),
+            build_log=d.get("build_log"),
         )
 
 
@@ -1043,11 +1050,3 @@ def exec_vm_body(
             "network": network.to_json() if network is not None else None,
         }
     )
-
-
-def completed_exec(envelope: Any) -> Any:
-    """A REST exec's result as the SDK returns it: the completed one. The API's
-    ``202`` hand-off for a command still running after the request's wait is not
-    handled yet. packages/disk/src/exec-options.ts's completedExec is the
-    counterpart."""
-    return envelope["data"]

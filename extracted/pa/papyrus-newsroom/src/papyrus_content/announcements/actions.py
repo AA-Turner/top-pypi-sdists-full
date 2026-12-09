@@ -15,10 +15,11 @@ from ..actor_identity import (  # noqa: F401
 )
 from ..appsync_event import NoOperation, operation_name
 from . import opportunity_inbox, opportunity_runs, opportunity_search
-from .channel import native_image_upload_supported
+from . import thread
+from .channel import native_image_upload_supported, thread_supported
 from .opportunity_decisions import DecisionStore
 from .settings import AnnouncementSettings
-from .x_account import AnnouncementError, XAccounts
+from .x_account import AnnouncementError, XAccounts, has_media_permission
 
 READS = {"announcementsSettings", "announcementsXStatus", "announcementsXUsage", "announcementsXSpend"}
 CHANGES = {"announcementsSaveSettings", "announcementsPause", "announcementsXSaveApp", "announcementsXBegin",
@@ -166,8 +167,12 @@ def handle(operation: str, payload: dict[str, Any], groups: list[str], actor: st
                 if not native_image_upload_supported():
                     raise AnnouncementError("native_image_unsupported", "The installed Caducus release cannot attach required native cover images yet. No post was sent.")
                 granted = set((accounts.status() or {}).get("scopes") or ())
-                if "media.write" not in granted:
-                    raise AnnouncementError("media_scope_needed", "Reconnect the connected X account and grant media.write before requiring native cover images. No post was sent.")
+                if not has_media_permission(granted):
+                    raise AnnouncementError("media_scope_needed", "Reconnect the connected X account and grant it permission to upload media before requiring native cover images. No post was sent.")
+            threads = thread.setting_refusal({"articleThreads": proposed.get("articleThreads", current.get("articleThreads", False)), "mode": proposed.get("mode", current.get("mode"))},
+                                             (accounts.status() or {}).get("scopes") or (), thread_supported())
+            if threads:
+                raise AnnouncementError(*threads)
             if changes_search_settings(proposed, current):
                 if authorize_search_settings is None:
                     raise AnnouncementError("person_only", "Only an admin signed in to the newsroom can change X search settings.")

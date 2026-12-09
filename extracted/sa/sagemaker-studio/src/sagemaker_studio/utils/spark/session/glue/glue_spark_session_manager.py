@@ -88,6 +88,7 @@ class GlueSparkSessionManager(SparkSessionManager):
         self._spark_session = None
         self.glue_client = None
         self.sts_client = None
+        self._compute_region = None
         self.project = None
         # Effective Glue version of the session (e.g. "5.1", "6.0"), populated
         # once the session is created (see _start_glue_session). Exposed via
@@ -137,14 +138,6 @@ class GlueSparkSessionManager(SparkSessionManager):
 
             custom_session = _boto3.Session()
 
-        glue_kwargs = {"region_name": region, "config": self._client_retry_config()}
-        if glue_endpoint_url:
-            glue_kwargs["endpoint_url"] = glue_endpoint_url
-
-        self.glue_client = custom_session.client("glue", **glue_kwargs)
-        self.sts_client = boto3.client(
-            "sts", region_name=region, config=self._client_retry_config()
-        )
         if self.project is None:
             self.project = _ensure_project()
 
@@ -155,6 +148,19 @@ class GlueSparkSessionManager(SparkSessionManager):
                 connection = self.project.connection(self.connection_name)
             else:
                 connection = self.project.connection(type="SPARK_CONNECT")
+
+        compute_region = self._resolve_connection_region(connection, region)
+        self._compute_region = compute_region
+        logger.info(f"Using region={compute_region} for Glue clients")
+
+        glue_kwargs = {"region_name": compute_region, "config": self._client_retry_config()}
+        if glue_endpoint_url:
+            glue_kwargs["endpoint_url"] = glue_endpoint_url
+
+        self.glue_client = custom_session.client("glue", **glue_kwargs)
+        self.sts_client = boto3.client(
+            "sts", region_name=compute_region, config=self._client_retry_config()
+        )
 
         # Extract Glue session properties from connection props
         conn_data = getattr(connection, "_Connection__connection_data", {})
@@ -479,6 +485,7 @@ class GlueSparkSessionManager(SparkSessionManager):
                 service_configs=service_configs,
                 connection_configs=self._connection_spark_configs,
                 user_configs=self.spark_conf,
+                region=self._compute_region,
             )
 
             # --- DefaultArguments ---

@@ -178,17 +178,28 @@ class PinsMixin:
     # (`id:<uuid>` too). Pin rarely, never from a script: pins sit at the top of
     # the page for everyone.
 
-    def add_pin(self, scope: str, view: PinnedView) -> Pin:
+    def add_pin(self, scope: str, view: PinnedView, *, can_queue: bool = False) -> Pin | None:
         """``POST /v1/projects/{P}/pins``: pin ``view`` (a ``PaneView``, ``ChartView``,
         ``KeyMetricsView``, ``ParallelView`` or ``RunPinView``) of ``scope`` to its project. Pinning a view again
         returns its existing pin. ``ValidationError``: 422 ``pins_full`` at the cap (24),
         ``unknown_metric`` for a chart no run there draws; ``NotFoundError`` for a pane, project or
-        experiment that isn't there."""
+        experiment that isn't there. ``can_queue``: a pin Probe does not answer is queued (`Client.write`; pinning
+        twice answers the one pin) and None returned (outbox T9.14); so is one whose features read Probe did not
+        answer, and one named by ``id:<uuid>`` whose scope it did not look up: the drain places that one."""
         if not isinstance(view, PinnedView):
             raise TypeError("pin a PaneView, ChartView, KeyMetricsView, ParallelView or RunPinView")
-        self._require_pins()
-        found = self._resolve_pin_scope(scope)
+        self._require_pins(can_queue=can_queue)
+        found = self._resolve_pin_scope(scope, can_queue=can_queue)
         ref = view.build_ref(self, found)
+        if can_queue:
+            from ....delivery.sender.sender import as_command_writes
+
+            with as_command_writes():
+                if found.project_id == UNPLACED_PROJECT:  # the drain places it (`routes.get_unplaced_pin_scope`)
+                    answer = self.write("POST", f"/v1/projects/{UNPLACED_PROJECT}/pins?scope={found.anchor_id}", {"ref": ref})
+                else:
+                    answer = self.write("POST", f"/v1/projects/{found.project_id}/pins", {"ref": ref})
+            return None if answer is None else Pin.from_answer(answer)
         answer = self.transport.post(f"/v1/projects/{found.project_id}/pins", {"ref": ref}, idempotent=True)
         return Pin.from_answer(answer)
 
@@ -210,15 +221,25 @@ class PinsMixin:
         project_id = self._resolve_pin_scope(project).project_id
         self.transport.delete(f"/v1/projects/{project_id}/pins/{quote(bare, safe='')}")
 
-    def _require_pins(self) -> None:
-        """Ask the server first: a 404 on the pins route can't be told from an unknown project."""
-        if not self.supports_feature(PINS_FEATURE):
+    def _require_pins(self, *, can_queue: bool = False) -> None:
+        """Ask the server first: a 404 on the pins route can't be told from an unknown project. ``can_queue``: a
+        read Probe does not answer is skipped, as the pin is queued (a server without pins refuses it when sent)."""
+        from ....delivery.sender.resend_rule import is_queueable
+
+        try:
+            is_on = self.supports_feature(PINS_FEATURE)
+        except Exception as exc:
+            if can_queue and is_queueable(exc):
+                return
+            raise
+        if not is_on:
             raise CapabilityUnavailable(PINS_FEATURE, _PREDATES_PINS)
 
-    def _resolve_pin_scope(self, scope: str) -> PinScope:
+    def _resolve_pin_scope(self, scope: str, *, can_queue: bool = False) -> PinScope:
         """The project that holds a scope's pins and the anchor its views live on: one
         ``GET /v1/scopes``: by id for ``id:<uuid>`` or a bare uuid in its printed form (`_id_ref`;
-        a 32-hex slug stays a slug), else by slug (``slug:`` taken off, whatever follows)."""
+        a 32-hex slug stays a slug), else by slug (``slug:`` taken off, whatever follows). ``can_queue``: an id
+        Probe did not look up is unplaced (`UNPLACED_PROJECT`), its anchor's kind set when the drain places it."""
         name = str(scope).strip()
         is_id = _id_ref(name)
         bare = name.removeprefix("id:") if is_id else name.removeprefix("slug:")
@@ -231,6 +252,14 @@ class PinsMixin:
                 found = self.get_scope_by_slug(bare)
         except errors.NotFoundError:
             raise errors.NotFoundError(f"no project, experiment or run {name!r}") from None
+        except Exception as exc:
+            from ....delivery.sender.resend_rule import is_queueable
+
+            if not (can_queue and is_id and _is_uuid(bare) and is_queueable(exc)):
+                raise
+            # Hyphenated, as the drain matches it (`routes.get_unplaced_pin_scope`): `id:` takes any uuid spelling.
+            return PinScope(name=name, project_id=UNPLACED_PROJECT, anchor_kind=PinAnchorKind.PROJECT,
+                            anchor_id=str(UUID(bare)))
         try:
             anchor_kind = PinAnchorKind(found.get("kind"))
         except ValueError:
@@ -241,4 +270,5 @@ class PinsMixin:
                         anchor_id=str(found["id"]))
 
 
+from probe.sdk.routes import UNPLACED_PROJECT  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.ids import _id_ref, _is_uuid  # noqa: E402 -- pieces need each other; the front door loads this one first

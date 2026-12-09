@@ -7,8 +7,6 @@ from enum import Enum, auto
 from itertools import chain, product
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeAlias, TypeVar, overload
 
-from typing_extensions import Self
-
 from ._cols_merge import ColMergeInfo  # noqa: F401 (re-exported)
 from ._helpers import GoogleFontImports
 
@@ -35,11 +33,14 @@ from ._tbl_data_align import (
 from ._utils import OrderedSet
 
 if TYPE_CHECKING:
+    from typing_extensions import Self
+
     from ._cols_merge import ColMerges
     from ._helpers import UnitStr
     from ._locations import Loc
     from ._styles import CellStyle
     from ._text import BaseText
+    from ._theme import Theme
 
 T = TypeVar("T")
 
@@ -129,6 +130,10 @@ class GTData:
     _google_font_imports: GoogleFontImports = field(default_factory=GoogleFontImports)
     _data_colors: list = field(default_factory=list)  # list[DataColorInfo]
     _has_built: bool = False
+    _theme: Theme | None = None
+    _theme_mode: str = "auto"
+    _shared_css: bool = False
+    _shared_theme: Theme | None = None
 
     def _replace(self, **kwargs: Any) -> Self:
         new_obj = copy.copy(self)
@@ -155,7 +160,7 @@ class GTData:
         stub, boxhead = _prep_gt(data, rowname_col, groupname_col, auto_align)
 
         if id is not None:
-            options = Options(table_id=OptionsInfo(True, "table", "value", id))
+            options = Options()._set_option_value("table_id", id)
         else:
             options = Options()
 
@@ -291,6 +296,8 @@ class ColInfo:
     column_label: str | BaseText | None = None
     column_align: ColumnAlignment | None = None
     column_width: str | None = None
+    # The `writing-mode` of a label rotated by `cols_label_rotate()`
+    column_label_rotate: str | None = None
     # Position of the column within the stub (0 = outermost level); only set for columns given in
     # `rowname_col`, and kept when the column is hidden so that it can be restored as a stub column
     stub_level: int | None = None
@@ -501,6 +508,15 @@ class Boxhead(_Sequence[ColInfo]):
         set_cols = set(columns)
         out_cols: list[ColInfo] = [
             replace(x, column_align=align) if x.var in set_cols else x for x in self._d
+        ]
+
+        return self.__class__(out_cols)
+
+    # Set the direction of rotated column labels
+    def _set_column_label_rotate(self, columns: list[str], dir: str) -> Self:
+        set_cols = set(columns)
+        out_cols: list[ColInfo] = [
+            replace(x, column_label_rotate=dir) if x.var in set_cols else x for x in self._d
         ]
 
         return self.__class__(out_cols)
@@ -811,7 +827,11 @@ class Stub:
         stub_columns = boxhead._get_stub_columns()
 
         # Determine which stub components are potentially present as columns
-        stub_rownames_is_column = "row_id" in self._get_stub_components() or bool(stub_columns)
+        # (When every stub column has been hidden with `cols_hide()`, there is no stub)
+        all_stub_hidden = not stub_columns and any(col.stub_level is not None for col in boxhead)
+        stub_rownames_is_column = not all_stub_hidden and (
+            "row_id" in self._get_stub_components() or bool(stub_columns)
+        )
         stub_groupnames_is_column = self._stub_group_names_has_column(options=options)
 
         # Get the potential total number of columns in the table stub
@@ -1339,6 +1359,7 @@ class OptionsInfo:
     category: str
     type: str
     value: Any
+    is_set: bool = False
 
     def _validate_value(self, value: Any, option_name: str) -> Any:
         """Validate and coerce an option value based on its type.
@@ -1400,6 +1421,19 @@ class OptionsInfo:
             return value
         else:
             return value
+
+
+@dataclass(frozen=True)
+class _ThemeOptionsInfo(OptionsInfo):
+    """An option value that `resolve_options()` derived from a theme, rather than one the user set."""
+
+
+def is_user_set(info: OptionsInfo, default: OptionsInfo) -> bool:
+    """
+    Whether the user set an option: it is marked as set, or it has a value other than its default
+    that a theme didn't give it (as when code outside Great Tables replaced the value).
+    """
+    return info.is_set or (not isinstance(info, _ThemeOptionsInfo) and info.value != default.value)
 
 
 @dataclass(frozen=True)
@@ -1641,6 +1675,6 @@ class Options:
     def _set_option_value(self, option: str, value: Any):
         old_info = getattr(self, option)
         validated_value = old_info._validate_value(value, option_name=option)
-        new_info = replace(old_info, value=validated_value)
+        new_info = replace(old_info, value=validated_value, is_set=True)
 
         return replace(self, **{option: new_info})

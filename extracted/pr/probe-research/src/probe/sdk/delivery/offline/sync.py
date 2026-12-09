@@ -11,6 +11,7 @@ from ..journal.journal import Journal
 
 if TYPE_CHECKING:
     from ...client.client import Client
+    from ..outbox.drain.report import DrainReport
 
 
 def check_origin(directory: Path, client: Client, *, allow_mismatch: bool = False) -> list[str]:
@@ -83,11 +84,10 @@ def sync_dir(
     amend_all: bool = False,
     allow_mismatch: bool = False,
 ) -> dict:
-    """Deliver one offline run with ``client`` (the syncer's login). ``project``/
+    """Deliver one offline run with ``client`` (the syncer's login), passing again while a long op moves
+    (`_drain_while_moving`). ``project``/
     ``experiment``/``on_conflict`` re-file the run's create (:func:`amend`), only a REFUSED
     one unless ``amend_all`` (the caller named this run's folder)."""
-    from ..outbox.drain.drain import drain
-
     manifest = read_manifest(directory) or {}
     warnings_ = check_origin(directory, client, allow_mismatch=allow_mismatch)
     me = check_tenant(directory, client)
@@ -133,7 +133,7 @@ def sync_dir(
         _inputs.recover_offline(local_ref(str(manifest["creation_key"])), directory)
     dropped_lineage = _drop_untaken_lineage(journal, client)
     started = time.monotonic()
-    report = drain(journal, client_factory=lambda _context: client)
+    report = _drain_while_moving(journal, client)
     # A list queued after that check (a recovery elsewhere) was dropped at
     # delivery instead (`lineage_gate`): counted with the rest.
     for feature, count in _take_gated(directory).items():
@@ -180,6 +180,45 @@ def sync_dir(
         "seconds": round(time.monotonic() - started, 3),
         "clean": report.clean and state["state"] == "synced" and not dropped and not unmergeable,
     }
+
+
+#: The most drain passes one `probe sync` makes: each pass after the first needs a slice moved or a write delivered,
+#: so it ends well before this; the cap only makes "always ends" hold whatever a pass reports.
+MAX_SYNC_PASSES = 10_000
+
+
+def _drain_while_moving(journal: Journal, client: Client) -> "DrainReport":
+    """Drain passes while one made progress and writes remain: a hosted dataset's bytes or a multipart upload goes
+    one slice per pass (`OpInProgress`), and a write that waits for another (a use for its dataset's registration,
+    `awaited.READ_AFTER_KEY`) goes in the pass after that one lands, so one `probe sync` sends it all, not one step
+    per run of the command (review of #6884 R1-1, R23-2). A pass that moved no slice and delivered nothing ends it
+    (a lane the server holds, a verify's wait: passing again at once would only ask again), as does one that was told
+    to come back later (`retry_after`: a 429 or a verify's wait; review of #6884 round 4), an unreachable Probe or
+    `MAX_SYNC_PASSES`. The report is the last pass's, its delivered and dead-lettered counts summed over
+    every pass, its dead-letter records joined, and an earlier pass's errors kept when it dead-lettered a write (its
+    reason; R23-6), never a wait that a later pass ended."""
+    from ..outbox.drain.drain import drain
+
+    report = drain(journal, client_factory=lambda _context: client)
+    delivered, dead_lettered = report.delivered, report.dead_lettered
+    reasons: list[str] = []
+    records = list(report.dead_letter_records)
+    for _ in range(MAX_SYNC_PASSES - 1):
+        is_moving = report.in_progress > len(report.server_storing) or report.delivered > 0
+        if not (is_moving and report.remaining) or report.unreachable or report.retry_after is not None:
+            break
+        if report.dead_lettered:
+            reasons += report.errors
+        report = drain(journal, client_factory=lambda _context: client)
+        delivered += report.delivered
+        dead_lettered += report.dead_lettered
+        records += report.dead_letter_records
+    report.delivered, report.dead_lettered = delivered, dead_lettered
+    report.errors = list(dict.fromkeys([*reasons, *report.errors]))
+    report.dead_letter_records = records
+    return report
+
+
 from probe.sdk.delivery.offline.lineage import _LATE, _OBSERVATIONS_FEATURE, _drop_untaken_lineage, _take_gated  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.offline.offline import _context_name, local_ref  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.offline.queue import amend, describe, read_manifest, read_mapping  # noqa: E402 -- pieces need each other; the front door loads this one first

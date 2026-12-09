@@ -262,7 +262,11 @@ class TestCreateManagedEndpointSession:
         """Patch build_spark_configs to bypass _ensure_project and return merged configs directly."""
 
         def _fake_build(
-            account_id, service_configs=None, connection_configs=None, user_configs=None
+            account_id,
+            service_configs=None,
+            connection_configs=None,
+            user_configs=None,
+            region=None,
         ):
             configs = {}
             if service_configs:

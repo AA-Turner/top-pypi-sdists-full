@@ -46,6 +46,7 @@ _HOMES = {
     "enqueue": "probe.sdk.artifact.storage_handlers.multipart.queue",
     "pending": "probe.sdk.artifact.storage_handlers.multipart.queue",
     "_live_op_ids": "probe.sdk.artifact.storage_handlers.multipart.queue",
+    "list_letters_waiting_for_run": "probe.sdk.artifact.storage_handlers.multipart.queue",
     "still_uploading": "probe.sdk.artifact.storage_handlers.multipart.queue",
     # probe.sdk.artifact.storage_handlers.multipart.staging
     "_ORPHAN_GRACE_SECONDS": "probe.sdk.artifact.storage_handlers.multipart.staging",

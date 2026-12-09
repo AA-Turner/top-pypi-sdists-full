@@ -136,6 +136,10 @@ class ComputeServer:
             architecture (ComputeServerArchitecture | Unset): s1014 VPS-RANGES r15. The CPU family the machine was built on.
                 An `arm` machine takes only the add-ons proven on Arm (`AddOnOffer.arm_supported_images`).
             panel_message_refusal (ComputePanelMessageRefusal | None | Unset):
+            panel_setup_started_at (datetime.datetime | None | Unset): When the Zinn® panel set-up began, while
+                `panel_state` is `enrolling`; null otherwise. The server page shows how long it has run.
+            panel_setup_typical_minutes (int | Unset): How long a panel set-up usually takes, in minutes (measured: median
+                42 from the order; the box builds the web server and every PHP). The server page says it up front.
             panel_lsws_offered (bool | Unset): TESTSERVER r3: LiteSpeed Enterprise IS offered on this machine although its
                 Zinn® panel serves sites with OpenLiteSpeed — the panel is built (`panel_state: managed`) and the OpenLiteSpeed
                 -> LiteSpeed Enterprise switch is on for this organisation. False otherwise; the dashboard hides the LiteSpeed
@@ -209,6 +213,8 @@ class ComputeServer:
     terminated_at: datetime.datetime | None | Unset = UNSET
     architecture: ComputeServerArchitecture | Unset = UNSET
     panel_message_refusal: ComputePanelMessageRefusal | None | Unset = UNSET
+    panel_setup_started_at: datetime.datetime | None | Unset = UNSET
+    panel_setup_typical_minutes: int | Unset = UNSET
     panel_lsws_offered: bool | Unset = UNSET
     panel_lsws_price: ComputePanelLswsPrice | None | Unset = UNSET
     panel_sites_unseparated: bool | Unset = UNSET
@@ -338,6 +344,16 @@ class ComputeServer:
         else:
             panel_message_refusal = self.panel_message_refusal
 
+        panel_setup_started_at: None | str | Unset
+        if isinstance(self.panel_setup_started_at, Unset):
+            panel_setup_started_at = UNSET
+        elif isinstance(self.panel_setup_started_at, datetime.datetime):
+            panel_setup_started_at = self.panel_setup_started_at.isoformat()
+        else:
+            panel_setup_started_at = self.panel_setup_started_at
+
+        panel_setup_typical_minutes = self.panel_setup_typical_minutes
+
         panel_lsws_offered = self.panel_lsws_offered
 
         panel_lsws_price: dict[str, Any] | None | Unset
@@ -405,6 +421,10 @@ class ComputeServer:
             field_dict["architecture"] = architecture
         if panel_message_refusal is not UNSET:
             field_dict["panel_message_refusal"] = panel_message_refusal
+        if panel_setup_started_at is not UNSET:
+            field_dict["panel_setup_started_at"] = panel_setup_started_at
+        if panel_setup_typical_minutes is not UNSET:
+            field_dict["panel_setup_typical_minutes"] = panel_setup_typical_minutes
         if panel_lsws_offered is not UNSET:
             field_dict["panel_lsws_offered"] = panel_lsws_offered
         if panel_lsws_price is not UNSET:
@@ -657,6 +677,25 @@ class ComputeServer:
 
         panel_message_refusal = _parse_panel_message_refusal(d.pop("panel_message_refusal", UNSET))
 
+        def _parse_panel_setup_started_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                panel_setup_started_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return panel_setup_started_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        panel_setup_started_at = _parse_panel_setup_started_at(d.pop("panel_setup_started_at", UNSET))
+
+        panel_setup_typical_minutes = d.pop("panel_setup_typical_minutes", UNSET)
+
         panel_lsws_offered = d.pop("panel_lsws_offered", UNSET)
 
         def _parse_panel_lsws_price(data: object) -> ComputePanelLswsPrice | None | Unset:
@@ -719,6 +758,8 @@ class ComputeServer:
             terminated_at=terminated_at,
             architecture=architecture,
             panel_message_refusal=panel_message_refusal,
+            panel_setup_started_at=panel_setup_started_at,
+            panel_setup_typical_minutes=panel_setup_typical_minutes,
             panel_lsws_offered=panel_lsws_offered,
             panel_lsws_price=panel_lsws_price,
             panel_sites_unseparated=panel_sites_unseparated,

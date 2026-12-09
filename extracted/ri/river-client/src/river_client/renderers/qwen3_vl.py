@@ -97,8 +97,11 @@ def smart_resize(
             f"exceeds max_ratio={max_ratio} for ({height}, {width})"
         )
 
-    h_bar = max(factor, round(height / factor) * factor)
-    w_bar = max(factor, round(width / factor) * factor)
+    # No floor here: like HF's and SGLang's, a side under factor / 2 rounds to
+    # 0, which sends the image to the min-pixel branch below and expands both
+    # sides from the original size (15x2990 -> 32x3616, 113 tokens).
+    h_bar = round(height / factor) * factor
+    w_bar = round(width / factor) * factor
     if h_bar * w_bar > max_pixels:
         beta = math.sqrt(height * width / max_pixels)
         h_bar = max(factor, math.floor(height / beta / factor) * factor)

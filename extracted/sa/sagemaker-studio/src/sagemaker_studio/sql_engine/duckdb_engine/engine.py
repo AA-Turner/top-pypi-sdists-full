@@ -61,10 +61,12 @@ def _ensure_duckdb():
             if extension_directory and not local_kernel.is_local_kernel():
                 raise
             # Without a bundle DuckDB downloads the aws extension here, which fails offline;
-            # local queries still work.
+            # require it to load before locking the configuration.
             _log_ambient_s3_secret_failure()
-        if extension_directory:
-            extensions._lock_configuration(duckdb)
+        if not extension_directory:
+            duckdb.sql("LOAD aws;")
+            _disable_default_aws_credentials(duckdb)
+        extensions._lock_configuration(duckdb)
         # Cache only once set up: a failed setup must leave later calls retrying it, not running
         # on a half-set-up connection.
         _duckdb = duckdb
@@ -76,8 +78,8 @@ def _ensure_duckdb():
 #: Off, so the SDK's secrets are the only credentials DuckDB signs with and a signed-out read gets
 #: none rather than a cached identity. GLOBAL, so a cursor on the database sees it too.
 _DISABLE_DEFAULT_AWS_CREDENTIALS_STATEMENT = "SET GLOBAL aws_default_credentials = false;"
-#: Whether the fallback is off. The setting exists only once the ``aws`` extension is loaded (without
-#: a bundle, possibly long after set-up), so the switch is tried after every chain-secret attempt
+#: Whether the fallback is off. The setting exists only once the ``aws`` extension is loaded, so
+#: the switch is tried after every chain-secret attempt and after the required load at set-up
 #: until it takes; once set it holds.
 _default_aws_credentials_disabled = False
 

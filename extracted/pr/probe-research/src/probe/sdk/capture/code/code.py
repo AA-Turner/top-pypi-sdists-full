@@ -210,7 +210,6 @@ def _include_entries(
     include: list[str],
     already: set[str],
     *,
-    reference_over_bytes: int,
     gate: _ContentGate,
     skipped: list[dict[str, Any]],
     own: _owndirs.Within | None = None,
@@ -300,9 +299,7 @@ def _include_entries(
                 if reason is not None:
                     skipped.append({"path": rel, "reason": reason})
                     continue
-                found.append(
-                    gate.entry(full, rel, reference_over_bytes=reference_over_bytes, included=True)
-                )
+                found.append(gate.entry(full, rel, included=True))
     return found
 
 

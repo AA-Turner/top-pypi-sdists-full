@@ -450,6 +450,33 @@ def test_a_host_that_lost_its_copies_gets_them_back(remote_chat, host_tmp) -> No
     assert (folder / "a.txt").read_bytes() == b"original"
 
 
+def test_a_large_attachment_goes_to_the_host_in_pieces(
+    remote_chat, host_tmp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # One message per piece, so the host's connection carries other requests
+    # between them — not one line holding the whole file (#403).
+    from lovia.workspace.remote import host
+
+    monkeypatch.setattr(host, "_PUT_PIECE", 1000)
+    sent: list[tuple[str, int]] = []
+    write = host._Connection._write
+
+    def spy(self, message):
+        if message.get("method") == "attachments_put":
+            params = message["params"]["$dict"]
+            sent.append((params["temp"] is None, params["last"]))
+        write(self, message)
+
+    monkeypatch.setattr(host._Connection, "_write", spy)
+    c, sid, _there = remote_chat
+    blob = b"".join(b"%d,%d\n" % (i, i * i) for i in range(250))[:2500]
+    assert _send_upload(c, sid, "a.csv", blob).status_code == 200
+    assert sent == [(True, False), (False, False), (False, True)]
+    folder = _host_copies(host_tmp, sid)
+    assert (folder / "a.csv").read_bytes() == blob
+    assert [p.name for p in folder.iterdir()] == ["a.csv"]
+
+
 async def test_an_original_unreadable_here_is_not_the_hosts_fault(
     places, host_tmp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1002,6 +1029,7 @@ async def test_lovia_web_keeps_this_machines_project_out_of_a_remote_chat(
     from lovia.plugins import Skills
     from lovia.web.builder import (
         GENERIC_INSTRUCTIONS,
+        REMOTE_SKILL_RULES,
         project_agent,
         remote_agent,
     )
@@ -1024,14 +1052,28 @@ async def test_lovia_web_keeps_this_machines_project_out_of_a_remote_chat(
     remote = remote_agent(served, config)
     assert await remote.render_system_prompt(nowhere) == GENERIC_INSTRUCTIONS
     assert not any(isinstance(p, Skills) for p in remote.plugins)
-    # The global skill directories are this server's own: they still load.
+    # The global skill directories are this server's own: they still load,
+    # saying that their files are out of the host's tools' reach.
     shared = tmp_path / "shared-skills"
-    shared.mkdir()
+    (shared / "pdf").mkdir(parents=True)
+    (shared / "pdf" / "SKILL.md").write_text(
+        "---\nname: pdf\ndescription: read pdfs\n---\nrun scripts/x.py",
+        encoding="utf-8",
+    )
     everywhere = WebConfig.model_validate({"skills": {"dirs": [str(shared)]}})
     (skills,) = [
         p for p in remote_agent(served, everywhere).plugins if isinstance(p, Skills)
     ]
-    assert skills is not None
+    index = await skills.catalog.instructions()
+    assert "`pdf` — read pdfs" in index
+    assert index.endswith(REMOTE_SKILL_RULES)
+    assert "`/name` does not match" in index  # the default rules stay
+    (local,) = [
+        p
+        for p in project_agent(served, launch, everywhere).plugins
+        if isinstance(p, Skills)
+    ]
+    assert "not reachable" not in await local.catalog.instructions()
     # The custom instructions still apply everywhere.
     custom = WebConfig.model_validate(
         {"skills": {"dirs": []}, "assistant": {"instructions": "be terse"}}

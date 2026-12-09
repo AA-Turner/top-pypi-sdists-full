@@ -103,12 +103,16 @@ class _ContentBlockBase(SessionModel):
 
     def __eq__(self, other: object) -> bool:
         # The origin is where the block came from, not its value: a block of a Hook's view
-        # equals the same block built by hand.
+        # equals the same block built by hand. Fields only, as pydantic compares: a saved
+        # block's unknown fields, kept for its next save, are not its value either.
         if not isinstance(other, _ContentBlockBase):
             return NotImplemented
         return (
             type(self) is type(other)
-            and self.__dict__ == other.__dict__
+            and all(
+                self.__dict__.get(name) == other.__dict__.get(name)
+                for name in type(self).model_fields
+            )
             and self.__pydantic_extra__ == other.__pydantic_extra__
             and self._dropped_meta == other._dropped_meta
         )
@@ -289,7 +293,7 @@ class UnknownContentBlock(SessionModel):
     @model_validator(mode="before")
     @classmethod
     def wrap_wire_block(cls, value: object) -> object:
-        return read_unknown_variant(value)
+        return read_unknown_variant(value, _CONTENT_BLOCK_TYPES)
 
     @model_serializer(mode="wrap")
     def write_wire_block(

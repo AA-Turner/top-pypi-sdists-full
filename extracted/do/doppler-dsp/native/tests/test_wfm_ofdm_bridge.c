@@ -4,6 +4,7 @@
  * source renders the PPDUs `wlan` builds from the same octets
  * (docs/design/wlan.md, section 5).
  */
+#include "doppler/cellular/cellular_core.h"
 #include "doppler/dp_hash64.h"
 #include "doppler/wfm/wfm_compose.h"
 #include "doppler/wfm/wfm_defaults.h"
@@ -248,10 +249,23 @@ test_each_name_is_its_value (void)
       DP_CHECK (strcmp (OFDM_CONSTELLATION_NAMES[k], c[k]) == 0);
       DP_CHECK (dp_wlan_n_bpsc (k) == b[k]);
     }
-  /* the table offers only what wlan builds, and auto */
+  /* the table offers what wlan builds, auto, and qam256 after it, which
+     is cellular's alone */
   DP_CHECK (sizeof OFDM_CONSTELLATION_NAMES / sizeof *OFDM_CONSTELLATION_NAMES
-            == 5);
+            == N_OFDM_CONSTELLATIONS);
+  DP_CHECK (N_OFDM_CONSTELLATIONS == 6);
+  DP_CHECK (strcmp (OFDM_CONSTELLATION_NAMES[OFDM_CONSTELLATION_AUTO], "auto")
+            == 0);
+  DP_CHECK (strcmp (OFDM_CONSTELLATION_NAMES[5], "qam256") == 0);
   DP_CHECK (dp_wlan_n_bpsc (4) == 0 && dp_wlan_n_bpsc (-1) == 0);
+  DP_CHECK (dp_wlan_n_bpsc (5) == 0);
+  /* the standard: auto first (0, a zeroed source's 802.11 path), then
+     dp_cellular's standards plus one */
+  DP_CHECK (sizeof OFDM_STANDARD_NAMES / sizeof *OFDM_STANDARD_NAMES
+            == N_OFDM_STANDARDS);
+  DP_CHECK (strcmp (OFDM_STANDARD_NAMES[0], "auto") == 0);
+  DP_CHECK (strcmp (OFDM_STANDARD_NAMES[CELLULAR_LTE + 1], "lte") == 0);
+  DP_CHECK (strcmp (OFDM_STANDARD_NAMES[CELLULAR_NR + 1], "nr") == 0);
   return 0;
 }
 
@@ -427,6 +441,14 @@ r_qam256 (wfm_source_t *s)
   s->constellation = 5;
   s->code_rate     = WLAN_CODE_3_4;
 }
+/* qam256 alone, with no code rate: its own sentence, not "one rate" */
+static void
+r_qam256_alone (wfm_source_t *s)
+{
+  s->wlan          = 0;
+  s->constellation = 5;
+  s->code_rate     = WLAN_CODE_AUTO;
+}
 static void
 r_rate4 (wfm_source_t *s)
 {
@@ -522,6 +544,8 @@ test_each_refusal_names_its_field (void)
     { "sps on a finished waveform", r_sps, "ofdm renders finished samples" },
     { "pulse on a finished waveform", r_pulse, "ofdm renders finished" },
     { "an index past 64-QAM", r_qam256, "constellation is one of" },
+    { "qam256 with no code rate", r_qam256_alone,
+      "(qam256 is lte's and nr's)" },
     { "a code_rate index past 5/6", r_rate4, "code_rate is one of" },
     { "a pair with no SIGNAL RATE", r_norow, "no SIGNAL RATE bits" },
     { "a PSDU of 4096 octets", r_psdubig, "PSDU is 1 to 4095" },
@@ -1813,6 +1837,536 @@ test_every_write_keeps_the_rate_buildable (void)
   return 0;
 }
 
+/* ---- lte and nr: a radio frame of dp_cellular's carrier ------------------
+
+   The source is the Downlink's frame per data frame, so every pin below is
+   held against dp_cellular_create()'s own object, never a restated rule. */
+
+#define CELL_FS 1.92e6 /* 1.4 MHz LTE: 6 RB, n_fft 128 */
+
+/* A 1.4 MHz LTE source, clean, with `frames` radio frames of PN15 data at
+   the Downlink `d` names. */
+static uint8_t *cell_bits;
+static wfm_source_t
+cell_source (const dp_cellular_state_t *d, size_t frames)
+{
+  wfm_source_t s    = WFM_SOURCE_DEFAULTS;
+  s.type            = WFM_SYNTH_FRAMES;
+  s.snr             = 100.0;
+  s.standard        = d->standard + 1;
+  s.bandwidth       = d->standard == CELLULAR_LTE ? 1.4e6 : 5e6;
+  s.cell_id         = (int)d->cell_id;
+  s.control_symbols = (int)d->control_symbols;
+  s.constellation
+      = d->constellation == CELLULAR_QAM256 ? 5 : d->constellation + 1;
+  s.window = d->window;
+  s.data   = (wfm_seq_t){ .kind     = WFM_SEQ_PN,
+                          .len      = frames * d->data_bits,
+                          .reg_bits = 15u };
+  return s;
+}
+
+/* The generator plays the Downlink's frames back to back, and the synth
+   adds each frame's window tail onto the next: the samples are
+   dp_cellular_frame_tail's, summed at the seam, bit for bit. */
+static int
+test_cell_renders_the_downlinks_frames (void)
+{
+  dp_cellular_state_t *d = dp_cellular_create (
+      CELLULAR_LTE, 6u, 7u, CELLULAR_QAM256, 0u, 3u, 4u, NULL);
+  DP_REQUIRE (d && d->fs == CELL_FS);
+  const size_t L = d->frame_len, W = d->window, B = d->data_bits;
+  wfm_source_t s = cell_source (d, 2u);
+  cell_bits      = malloc (2u * B);
+  DP_REQUIRE (cell_bits
+              && dp_wfm_seq_bits (&s.data, cell_bits, 2u * B) == 2u * B);
+  cf *r0 = malloc ((L + W) * sizeof *r0), *r1 = malloc ((L + W) * sizeof *r1);
+  DP_REQUIRE (r0 && r1);
+  DP_REQUIRE (dp_cellular_frame_tail (d, cell_bits, B, r0, L + W, NULL)
+              == (int64_t)(L + W));
+  DP_REQUIRE (dp_cellular_frame_tail (d, cell_bits + B, B, r1, L + W, NULL)
+              == (int64_t)(L + W));
+  cf *x = render (&s, CELL_FS, 2u * L);
+  DP_REQUIRE (x);
+  DP_CHECK (memcmp (x, r0, L * sizeof *x) == 0);
+  int seam = 1;
+  for (size_t k = 0; k < W; k++)
+    seam &= x[L + k] == r1[k] + r0[L + k];
+  DP_CHECK (seam);
+  DP_CHECK (memcmp (x + L + W, r1 + W, (L - W) * sizeof *x) == 0);
+  /* controls: the seam is not the next frame alone (the tail is there), and
+     the two frames differ (each is its own bits) */
+  DP_CHECK (x[L] != r1[0]);
+  DP_CHECK (memcmp (r0, r1, L * sizeof *r0) != 0);
+  free (x);
+  free (r0);
+  free (r1);
+  free (cell_bits);
+  dp_cellular_destroy (d);
+  return 0;
+}
+
+/* Unset, fs is n_fft's default times 15 kHz, the constellation reads
+   64-QAM, the window none, the code rate and MAC as given (auto), and the
+   data is one radio frame of PN15, at data_len data_bits. */
+static int
+test_cell_defaults_resolve (void)
+{
+  static const struct
+  {
+    int    std;
+    double bw, fs;
+  } t[] = {
+    { 1, 1.4e6, 1.92e6 }, { 1, 0.0, 30.72e6 },  { 1, 20e6, 30.72e6 },
+    { 2, 5e6, 7.68e6 },   { 2, 20e6, 30.72e6 }, { 2, 50e6, 61.44e6 },
+  };
+  for (size_t k = 0; k < sizeof t / sizeof *t; k++)
+    {
+      wfm_source_t s = WFM_SOURCE_DEFAULTS;
+      s.type         = WFM_SYNTH_FRAMES;
+      s.standard     = t[k].std;
+      s.bandwidth    = t[k].bw;
+      DP_CHECK (dp_wfm_source_fs (&s, WFM_SEGMENT_FS_DEFAULT) == t[k].fs);
+      DP_CHECK (dp_wfm_source_fs (&s, WFM_SYNTH_FS_DEFAULT) == t[k].fs);
+      /* a given fs is the fs */
+      DP_CHECK (dp_wfm_source_fs (&s, 2.0 * t[k].fs) == 2.0 * t[k].fs);
+    }
+  wfm_source_t s = WFM_SOURCE_DEFAULTS;
+  s.type         = WFM_SYNTH_FRAMES;
+  s.snr          = 100.0;
+  s.standard     = CELLULAR_LTE + 1;
+  s.bandwidth    = 1.4e6;
+  DP_CHECK (dp_wfm_source_constellation (&s, 0.0) == 3);
+  DP_CHECK (dp_wfm_source_code_rate (&s, 0.0) == WLAN_CODE_AUTO);
+  DP_CHECK (dp_wfm_source_mac (&s, 0.0) == WLAN_MAC_AUTO);
+  DP_CHECK (dp_wfm_source_window (&s, CELL_FS) == 0u);
+  /* the control region reads, and the defaults hold, LTE's 2; NR's is 1 */
+  DP_CHECK (dp_wfm_source_control_symbols (&s, 0.0) == 2);
+  wfm_source_t nr = s;
+  nr.standard     = CELLULAR_NR + 1;
+  DP_CHECK (dp_wfm_source_control_symbols (&nr, 0.0) == 1);
+  dp_cellular_state_t *d = dp_cellular_create (
+      CELLULAR_LTE, 6u, 0u, CELLULAR_QAM64, 0u, 0u, 0u, NULL);
+  DP_REQUIRE (d);
+  wfm_source_t out;
+  double       fs = 0.0;
+  DP_CHECK (dp_wfm_source_ofdm_defaults (&s, 1.0, &out, &fs) == NULL);
+  DP_CHECK (fs == CELL_FS);
+  DP_CHECK (out.data_len == d->data_bits);
+  /* one PN15 period and its fill, each within a Field's bound: the frame
+     (above a period here) is the sequence continued */
+  DP_CHECK (d->data_bits > 32767u);
+  DP_CHECK (out.data.kind == WFM_SEQ_PN && out.data.len == 32767u
+            && out.data.reg_bits == 15u);
+  DP_CHECK (out.fill.kind == WFM_SEQ_PN && out.fill.len == 32767u
+            && out.fill.reg_bits == 15u);
+  DP_CHECK (out.constellation == 3);
+  DP_CHECK (out.control_symbols == 2);
+  /* the zero-config source renders the Downlink's frame of the PN15
+     m-sequence, data_bits long */
+  const wfm_seq_t pn
+      = { .kind = WFM_SEQ_PN, .len = d->data_bits, .reg_bits = 15u };
+  uint8_t *bits = malloc (d->data_bits);
+  cf      *ref  = malloc (d->frame_len * sizeof *ref);
+  DP_REQUIRE (bits && ref
+              && dp_wfm_seq_bits (&pn, bits, d->data_bits) == d->data_bits);
+  DP_REQUIRE (
+      dp_cellular_frame (d, bits, d->data_bits, ref, d->frame_len, NULL)
+      == (int64_t)d->frame_len);
+  cf *x = render (&s, 1.0, d->frame_len);
+  DP_REQUIRE (x);
+  DP_CHECK (memcmp (x, ref, d->frame_len * sizeof *x) == 0);
+  /* control: a source at another cell is another frame */
+  s.cell_id = 1;
+  cf *y     = render (&s, 1.0, d->frame_len);
+  DP_REQUIRE (y);
+  DP_CHECK (memcmp (y, ref, d->frame_len * sizeof *y) != 0);
+  free (x);
+  free (y);
+  free (bits);
+  free (ref);
+  dp_cellular_destroy (d);
+  return 0;
+}
+
+static wfm_source_t
+cell_base (void)
+{
+  wfm_source_t s = WFM_SOURCE_DEFAULTS;
+  s.type         = WFM_SYNTH_FRAMES;
+  s.snr          = 100.0;
+  s.standard     = CELLULAR_LTE + 1;
+  s.bandwidth    = 1.4e6;
+  return s;
+}
+static void
+c_wlan (wfm_source_t *s)
+{
+  s->wlan = 36;
+}
+static void
+c_rate (wfm_source_t *s)
+{
+  s->code_rate = WLAN_CODE_3_4;
+}
+static void
+c_scr (wfm_source_t *s)
+{
+  s->scrambler_init = 5;
+}
+static void
+c_mac (wfm_source_t *s)
+{
+  s->mac = WLAN_MAC_FCS;
+}
+static void
+c_hdr (wfm_source_t *s)
+{
+  set_hdr (s, 8u * 24u);
+}
+static void
+c_gap (wfm_source_t *s)
+{
+  s->gap = 10u;
+}
+static void
+c_bpsk (wfm_source_t *s)
+{
+  s->constellation = 0;
+}
+static void
+c_c7 (wfm_source_t *s)
+{
+  s->constellation = 7;
+}
+static void
+c_bw (wfm_source_t *s)
+{
+  s->bandwidth = 2e6;
+}
+static void
+c_bwneg (wfm_source_t *s)
+{
+  s->bandwidth = -1.4e6;
+}
+static void
+c_nr3 (wfm_source_t *s)
+{
+  s->standard  = CELLULAR_NR + 1;
+  s->bandwidth = 3e6;
+}
+static void
+c_cell (wfm_source_t *s)
+{
+  s->cell_id = 504;
+}
+static void
+c_cellneg (wfm_source_t *s)
+{
+  s->cell_id = -1;
+}
+static void
+c_nrcell (wfm_source_t *s)
+{
+  s->standard  = CELLULAR_NR + 1;
+  s->bandwidth = 5e6;
+  s->cell_id   = 1008;
+}
+static void
+c_ctrl (wfm_source_t *s)
+{
+  s->control_symbols = 5;
+}
+/* TS 36.211 V19.3.0 Table 6.7-1: at 10 resource blocks or fewer (1.4 MHz
+   is 6) the control region is 2 to 4 symbols, so 1 is refused; at 3 MHz
+   (15) it is 1 to 3, so 4 is. */
+static void
+c_ctrl1 (wfm_source_t *s)
+{
+  s->control_symbols = 1;
+}
+static void
+c_ctrl4_3mhz (wfm_source_t *s)
+{
+  s->bandwidth       = 3e6;
+  s->control_symbols = 4;
+}
+static void
+c_len (wfm_source_t *s)
+{
+  s->data_len = 8u;
+}
+static void
+c_std (wfm_source_t *s)
+{
+  s->standard = 3;
+}
+static void
+c_win (wfm_source_t *s)
+{
+  s->window = 10u;
+}
+static void
+c_esno (wfm_source_t *s)
+{
+  s->snr_mode = 3;
+}
+static void
+c_sps (wfm_source_t *s)
+{
+  s->sps = 2;
+}
+static void
+c_auto_cell (wfm_source_t *s)
+{
+  s->standard = 0;
+  s->cell_id  = 1;
+}
+static void
+c_auto_ctrl (wfm_source_t *s)
+{
+  s->standard        = 0;
+  s->control_symbols = 2;
+}
+/* A tone at its own defaults: the 20 MHz a tone's bandwidth is unset at,
+   so the tone branch refuses the cellular field and nothing else. */
+static void
+c_tone (wfm_source_t *s)
+{
+  s->type      = WFM_SYNTH_TONE;
+  s->bandwidth = 20e6;
+}
+static void
+c_tone_cell (wfm_source_t *s)
+{
+  c_tone (s);
+  s->standard = 0;
+  s->cell_id  = 1;
+}
+static void
+c_tone_ctrl (wfm_source_t *s)
+{
+  c_tone (s);
+  s->standard        = 0;
+  s->control_symbols = 2;
+}
+static void
+c_ctrlneg (wfm_source_t *s)
+{
+  s->control_symbols = -1;
+}
+
+/* Each 802.11 field and each out-of-range value is refused beside lte or
+   nr in its own words, and the edge beside it is accepted. */
+static int
+test_cell_each_refusal_names_its_field (void)
+{
+  static const refusal_t t[] = {
+    { "wlan", c_wlan, "wlan is an 802.11 data rate" },
+    { "code_rate", c_rate, "are 802.11's" },
+    { "scrambler_init", c_scr, "are 802.11's" },
+    { "mac", c_mac, "are 802.11's" },
+    { "mac_header", c_hdr, "are 802.11's" },
+    { "gap", c_gap, "are 802.11's" },
+    { "bpsk", c_bpsk, "(bpsk is 802.11's)" },
+    { "a constellation with no name", c_c7, "qam64 or qam256 for lte" },
+    { "a bandwidth lte's table lacks", c_bw, "for lte (TS 36.101" },
+    { "a negative bandwidth", c_bwneg, "not negative" },
+    { "nr at 3 MHz", c_nr3, "cannot hold the SS/PBCH block" },
+    { "cell_id 504 at lte", c_cell, "cell_id is 0 to 503 for lte" },
+    { "a negative cell_id", c_cellneg, "cell_id is 0 to 503 for lte" },
+    { "cell_id 1008 at nr", c_nrcell, "cell_id is 0 to 1007 for nr" },
+    { "control_symbols 5", c_ctrl, "control_symbols is 1 to 3" },
+    { "control_symbols 1 at 6 rb", c_ctrl1,
+      "2 to 4 for lte at 10 resource blocks or fewer" },
+    { "control_symbols 4 at 15 rb", c_ctrl4_3mhz,
+      "control_symbols is 1 to 3" },
+    { "a data_len not data_bits", c_len, "one radio frame of data_bits" },
+    { "a standard with no name", c_std, "standard is auto, lte or nr" },
+    { "a window past the prefix", c_win, "no longer than the shorter" },
+    { "esno", c_esno, "snr_mode ebno and esno" },
+    { "sps", c_sps, "ofdm renders finished samples" },
+    { "cell_id at 802.11", c_auto_cell, "are an lte or nr carrier's" },
+    { "control_symbols at 802.11", c_auto_ctrl, "are an lte or nr" },
+    { "standard on a tone", c_tone, "are fields of an ofdm source" },
+    { "cell_id on a tone", c_tone_cell, "are fields of an ofdm source" },
+    { "control_symbols on a tone", c_tone_ctrl,
+      "are fields of an ofdm source" },
+    { "a negative control_symbols", c_ctrlneg, "control_symbols is 1 to 3" },
+  };
+  make_data ();
+  for (size_t k = 0; k < sizeof t / sizeof *t; k++)
+    {
+      wfm_source_t s = cell_base ();
+      t[k].edit (&s);
+      if (t[k].edit == c_tone || t[k].edit == c_tone_cell
+          || t[k].edit == c_tone_ctrl)
+        s.data = (wfm_seq_t){ 0 };
+      const char *why = dp_wfm_source_to_synth_error (&s, CELL_FS);
+      if (!why || !strstr (why, t[k].phrase))
+        DP_TEST_ERR ("%s: got \"%s\"", t[k].name, why ? why : "(accepted)");
+      DP_CHECK (why && strstr (why, t[k].phrase));
+      DP_CHECK (dp_wfm_source_to_synth (&s, CELL_FS) == NULL);
+    }
+  /* the fs rules: not a whole n_fft, then a whole one that is not a
+     multiple of 128 */
+  wfm_source_t s   = cell_base ();
+  const char  *why = dp_wfm_source_to_synth_error (&s, 2e6);
+  DP_CHECK (why && strstr (why, "fs is n_fft * 15 kHz"));
+  why = dp_wfm_source_to_synth_error (&s, 130 * 15e3);
+  DP_CHECK (why && strstr (why, "n_fft is a multiple of 128"));
+  /* the edges, each accepted: the base itself, lte at 3 MHz, cell 503 and
+     1007, data_len data_bits, the longest window (9 at n_fft 128),
+     control 2 and 4 at 1.4 MHz and 1 and 3 at 3 MHz (Table 6.7-1),
+     qam256, and a 256-point transform at 1.4 MHz */
+  DP_CHECK (dp_wfm_source_to_synth_error (&s, CELL_FS) == NULL);
+  DP_CHECK (dp_wfm_source_to_synth_error (&s, 256 * 15e3) == NULL);
+  s.bandwidth = 3e6;
+  DP_CHECK (dp_wfm_source_to_synth_error (&s, 1.0) == NULL);
+  s.control_symbols = 1;
+  DP_CHECK (dp_wfm_source_to_synth_error (&s, 1.0) == NULL);
+  s.control_symbols = 3;
+  DP_CHECK (dp_wfm_source_to_synth_error (&s, 1.0) == NULL);
+  s                 = cell_base ();
+  s.cell_id         = 503;
+  s.window          = 9u;
+  s.constellation   = 5;
+  s.control_symbols = 2;
+  DP_CHECK (dp_wfm_source_to_synth_error (&s, CELL_FS) == NULL);
+  s.control_symbols      = 4;
+  dp_cellular_state_t *d = dp_cellular_create (
+      CELLULAR_LTE, 6u, 503u, CELLULAR_QAM256, 0u, 4u, 9u, NULL);
+  DP_REQUIRE (d);
+  s.data_len = d->data_bits;
+  DP_CHECK (dp_wfm_source_to_synth_error (&s, CELL_FS) == NULL);
+  dp_cellular_destroy (d);
+  s           = cell_base ();
+  s.standard  = CELLULAR_NR + 1;
+  s.bandwidth = 5e6;
+  s.cell_id   = 1007;
+  DP_CHECK (dp_wfm_source_to_synth_error (&s, 1.0) == NULL);
+  return 0;
+}
+
+/* A resume anywhere in a radio frame continues byte for byte, the window's
+   tail included: just past a seam, where the synth has added it, and just
+   before one, where it holds it for the next frame. */
+static int
+test_cell_a_resume_across_the_seam_continues (void)
+{
+  dp_cellular_state_t *d = dp_cellular_create (
+      CELLULAR_LTE, 6u, 7u, CELLULAR_QAM16, 0u, 0u, 4u, NULL);
+  DP_REQUIRE (d);
+  const wfm_source_t s = cell_source (d, 3u);
+  const size_t       L = d->frame_len;
+  dp_cellular_destroy (d);
+  int rc = check_resume (&s, CELL_FS, L, L + 1u);
+  rc |= check_resume (&s, CELL_FS, L, L + 3u);
+  rc |= check_resume (&s, CELL_FS, L, 2u * L - 1u);
+  return rc;
+}
+
+/* cell_id decides a frame's samples at an equal bit count and length, so
+   the renderer's configuration refuses a blob from another cell: the one
+   key no synth key holds. */
+static int
+test_cell_the_cell_is_a_key (void)
+{
+  dp_cellular_state_t *d = dp_cellular_create (
+      CELLULAR_LTE, 6u, 7u, CELLULAR_QAM16, 0u, 0u, 4u, NULL);
+  DP_REQUIRE (d);
+  wfm_source_t s = cell_source (d, 2u);
+  dp_cellular_destroy (d);
+  wfm_source_t o          = s;
+  o.cell_id               = 8;
+  dp_wfm_synth_state_t *a = dp_wfm_source_to_synth (&s, CELL_FS);
+  dp_wfm_synth_state_t *b = dp_wfm_source_to_synth (&o, CELL_FS);
+  dp_wfm_synth_state_t *c = dp_wfm_source_to_synth (&s, CELL_FS);
+  DP_REQUIRE (a && b && c);
+  cf x[100];
+  dp_wfm_synth_steps (a, x, 100u);
+  const size_t nb = dp_wfm_synth_state_bytes (a);
+  DP_REQUIRE (nb && dp_wfm_synth_state_bytes (b) == nb);
+  uint8_t *blob = malloc (nb);
+  DP_REQUIRE (blob);
+  dp_wfm_synth_get_state (a, blob);
+  DP_CHECK (dp_wfm_synth_set_state (c, blob) == DP_OK); /* the control */
+  DP_CHECK (dp_wfm_synth_set_state (b, blob) == DP_ERR_INVALID);
+  free (blob);
+  dp_wfm_synth_destroy (a);
+  dp_wfm_synth_destroy (b);
+  dp_wfm_synth_destroy (c);
+  return 0;
+}
+
+/* The least a C caller gives: a zeroed source with a type and a standard.
+   code_rate 0 and mac 0 are 1/2 and none, which an lte or nr carrier has no
+   use for, so they read as not given, as on every other type. constellation
+   0 is bpsk, which an lte or nr carrier cannot carry, so that one is refused
+   by its own sentence; given auto, the source builds. */
+static int
+test_cell_a_zeroed_source_needs_only_its_constellation (void)
+{
+  wfm_source_t s;
+  memset (&s, 0, sizeof s);
+  s.type          = WFM_SYNTH_FRAMES;
+  s.standard      = CELLULAR_LTE + 1;
+  s.bandwidth     = 1.4e6;
+  const char *why = dp_wfm_source_to_synth_error (&s, 1.0);
+  /* the sentence names constellation as the field to give */
+  static const char want[] = "constellation is qpsk, qam16, qam64 or qam256 "
+                             "for lte and nr (bpsk is 802.11's)";
+  if (!why || strcmp (why, want) != 0)
+    DP_TEST_ERR ("zeroed: got \"%s\"", why ? why : "(accepted)");
+  DP_CHECK (why && strcmp (why, want) == 0);
+  s.constellation = WLAN_CONSTELLATION_AUTO;
+  why             = dp_wfm_source_to_synth_error (&s, 1.0);
+  if (why)
+    DP_TEST_ERR ("zeroed, constellation auto: got \"%s\"", why);
+  DP_CHECK (why == NULL);
+  dp_wfm_synth_state_t *g = dp_wfm_source_to_synth (&s, 1.0);
+  DP_CHECK (g != NULL);
+  dp_wfm_synth_destroy (g);
+  /* control: a code rate other than 0 is still 802.11's, and refused */
+  s.code_rate = WLAN_CODE_3_4;
+  why         = dp_wfm_source_to_synth_error (&s, 1.0);
+  DP_CHECK (why && strstr (why, "are 802.11's"));
+  return 0;
+}
+
+/* A live ofdm source given a constellation has its code rate fixed beside
+   it (the pair stays whole); moved to lte or nr, that half is 802.11's and
+   returns to auto, so the source builds. The constellation stays. */
+static int
+test_cell_a_standard_set_after_a_constellation_builds (void)
+{
+  wfm_source_t s = WFM_SOURCE_DEFAULTS;
+  s.type         = WFM_SYNTH_FRAMES;
+  s.snr          = 100.0;
+  s.bandwidth    = 1.4e6;
+  DP_REQUIRE (dp_wfm_source_set_constellation (&s, 2) == NULL); /* qam16 */
+  /* control: the setter fixed the code rate, which lte refuses */
+  DP_CHECK (s.code_rate != WLAN_CODE_AUTO);
+  wfm_source_t direct = s;
+  direct.standard     = CELLULAR_LTE + 1;
+  const char *why     = dp_wfm_source_to_synth_error (&direct, 1.0);
+  DP_CHECK (why && strstr (why, "are 802.11's"));
+  DP_CHECK (dp_wfm_source_set_standard (&s, CELLULAR_LTE + 1) == NULL);
+  DP_CHECK (s.standard == CELLULAR_LTE + 1);
+  DP_CHECK (s.code_rate == WLAN_CODE_AUTO);
+  DP_CHECK (s.constellation == 2);
+  why = dp_wfm_source_to_synth_error (&s, 1.0);
+  if (why)
+    DP_TEST_ERR ("set_standard lte: got \"%s\"", why);
+  DP_CHECK (why == NULL);
+  /* back to 802.11: qam16 with code rate auto is half a pair, refused with
+     the struct untouched */
+  why = dp_wfm_source_set_standard (&s, 0);
+  DP_CHECK (why != NULL);
+  DP_CHECK (s.standard == CELLULAR_LTE + 1);
+  return 0;
+}
+
 int
 main (void)
 {
@@ -1844,6 +2398,13 @@ main (void)
   rc |= test_no_bandwidth_makes_a_default_fs_legal ();
   rc |= test_the_read_back_fs_is_the_rate_rendered_at ();
   rc |= test_a_live_pair_stays_whole ();
+  rc |= test_cell_renders_the_downlinks_frames ();
+  rc |= test_cell_defaults_resolve ();
+  rc |= test_cell_each_refusal_names_its_field ();
+  rc |= test_cell_a_resume_across_the_seam_continues ();
+  rc |= test_cell_a_zeroed_source_needs_only_its_constellation ();
+  rc |= test_cell_a_standard_set_after_a_constellation_builds ();
+  rc |= test_cell_the_cell_is_a_key ();
   if (rc)
     return 1;
   DP_TEST_END ("wfm_ofdm_bridge");

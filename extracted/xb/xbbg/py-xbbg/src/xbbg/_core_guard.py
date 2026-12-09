@@ -9,8 +9,9 @@ while ``git pull`` updates the Python sources, and its ``_version.py`` is as old
 that extension, so in a source checkout the extension's build commit is compared with
 the checkout's ``HEAD`` instead.
 
-The finder also prepares the Bloomberg SDK library just before the extension loads,
-so ``import xbbg`` itself never touches the SDK.
+The finder also loads the Bloomberg runtime right after the extension imports (the extension
+itself links no Bloomberg code, so it always imports), so ``import xbbg`` itself never touches
+the SDK and a missing runtime surfaces as one ``ImportError`` with the search help.
 """
 
 from __future__ import annotations
@@ -18,13 +19,22 @@ from __future__ import annotations
 from importlib.machinery import ExtensionFileLoader, PathFinder
 from pathlib import Path
 import sys
+import threading
 from typing import TYPE_CHECKING
 import warnings
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from importlib.machinery import ModuleSpec
     from types import ModuleType
+
+# Set while ``import_without_runtime`` executes the extension on this thread.
+_deferral = threading.local()
+# Holds an executed, verified extension loaded without a Bloomberg runtime so it is
+# never published to ``sys.modules`` or ``xbbg._core`` until a runtime actually loads.
+_private_core_lock = threading.RLock()
+_private_core: ModuleType | None = None
+_private_core_path: str | None = None
 
 CORE_MODULE = "xbbg._core"
 _PACKAGE_DIR = Path(__file__).resolve().parent
@@ -49,14 +59,20 @@ def is_native_import_error(error: ImportError) -> bool:
     )
 
 
-def install(distribution_version: str | None) -> None:
+def install(distribution_version: str | None, *, load_runtime: Callable[[ModuleType], None]) -> None:
     """Verify ``xbbg._core`` on every import path, including ``from xbbg._core import ...``.
 
     Args:
         distribution_version: Version written into ``xbbg/_version.py`` at build time, or ``None`` without one.
+        load_runtime: Loads the Bloomberg runtime into the process once the extension has loaded
+            (``xbbg._sdk.load_runtime``); passed in so this module never imports ``_sdk``.
     """
+    global _private_core, _private_core_path
+    with _private_core_lock:
+        _private_core = None
+        _private_core_path = None
     sys.meta_path[:] = [finder for finder in sys.meta_path if not getattr(finder, "xbbg_core_guard", False)]
-    sys.meta_path.insert(0, _CoreFinder(distribution_version))
+    sys.meta_path.insert(0, _CoreFinder(distribution_version, load_runtime))
 
 
 def verify_core(core: ModuleType, *, distribution_version: str | None, package_dir: Path = _PACKAGE_DIR) -> None:
@@ -142,8 +158,9 @@ class _CoreFinder:
 
     xbbg_core_guard = True
 
-    def __init__(self, distribution_version: str | None) -> None:
+    def __init__(self, distribution_version: str | None, load_runtime: Callable[[ModuleType], None]) -> None:
         self._distribution_version = distribution_version
+        self._load_runtime = load_runtime
 
     def find_spec(
         self, fullname: str, path: Sequence[str] | None, target: ModuleType | None = None
@@ -152,20 +169,108 @@ class _CoreFinder:
             return None
         spec = PathFinder.find_spec(fullname, path, target)
         if spec is not None and isinstance(spec.loader, ExtensionFileLoader):
-            from . import _sdk
-
-            _sdk._prepare_sdk_for_core_import()
-            spec.loader = _VerifiedCoreLoader(fullname, spec.loader.path, self._distribution_version)
+            spec.loader = _VerifiedCoreLoader(
+                fullname, spec.loader.path, self._distribution_version, self._load_runtime
+            )
         return spec
 
 
 class _VerifiedCoreLoader(ExtensionFileLoader):
-    """Extension loader that rejects a binary built for another xbbg before it is used."""
+    """Extension loader that rejects a binary built for another xbbg and then loads the runtime.
 
-    def __init__(self, name: str, path: str, distribution_version: str | None) -> None:
+    The extension links no Bloomberg code, so it always imports; the runtime is loaded into the
+    process right after, with the one search order of ``xbbg-sdk`` (see ``xbbg._sdk``).
+    """
+
+    def __init__(
+        self, name: str, path: str, distribution_version: str | None, load_runtime: Callable[[ModuleType], None]
+    ) -> None:
         super().__init__(name, path)
         self._distribution_version = distribution_version
+        self._load_runtime = load_runtime
+
+    def create_module(self, spec: ModuleSpec) -> ModuleType:
+        with _private_core_lock:
+            if _private_core is not None and _private_core_path == self.path:
+                return _private_core
+        return super().create_module(spec)
 
     def exec_module(self, module: ModuleType) -> None:
-        super().exec_module(module)
-        verify_core(module, distribution_version=self._distribution_version)
+        global _private_core, _private_core_path
+        with _private_core_lock:
+            already_initialized = module is _private_core and _private_core_path == self.path
+            if not already_initialized:
+                super().exec_module(module)
+                verify_core(module, distribution_version=self._distribution_version)
+                if getattr(module, "__file__", None) == self.path and _private_core is None:
+                    _private_core = module
+                    _private_core_path = self.path
+        if getattr(_deferral, "active", False):
+            return
+        self._load_runtime(module)
+        with _private_core_lock:
+            if module is _private_core:
+                _private_core = None
+                _private_core_path = None
+
+
+def peek_core() -> ModuleType | None:
+    """Return an already-loaded ``xbbg._core`` (published or private) without importing it."""
+    existing = sys.modules.get(CORE_MODULE)
+    if existing is not None and not getattr(getattr(existing, "__spec__", None), "_initializing", False):
+        return existing
+    with _private_core_lock:
+        return _private_core
+
+
+def import_without_runtime() -> ModuleType:
+    """Load the verified ``xbbg._core`` without loading the Bloomberg runtime or publishing it.
+
+    ``get_sdk_info``, ``set_sdk_path``, ``provision_sdk``, ``installed_sdks``,
+    ``default_sdk_cache_dir`` and ``xbbg.sdk`` read SDK helpers from the extension when no
+    runtime is loaded yet. Loading the extension privately keeps ``sys.modules['xbbg._core']``
+    and ``xbbg._core`` unpublished until a runtime actually loads, so another thread importing
+    ``xbbg._core`` never observes a runtime-less extension.
+    """
+    existing = sys.modules.get(CORE_MODULE)
+    if existing is not None and not getattr(getattr(existing, "__spec__", None), "_initializing", False):
+        return existing
+
+    import importlib.util
+
+    global _private_core, _private_core_path
+    with _private_core_lock:
+        existing = sys.modules.get(CORE_MODULE)
+        if existing is not None and not getattr(getattr(existing, "__spec__", None), "_initializing", False):
+            return existing
+        if _private_core is not None:
+            return _private_core
+        spec = importlib.util.find_spec(CORE_MODULE)
+        if spec is None or spec.loader is None:
+            raise ModuleNotFoundError(f"No module named {CORE_MODULE!r}", name=CORE_MODULE)
+        module = importlib.util.module_from_spec(spec)
+        previous = getattr(_deferral, "active", False)
+        _deferral.active = True
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            _deferral.active = previous
+        _private_core = module
+        _private_core_path = getattr(spec.loader, "path", None)
+        return module
+
+
+def forget_core(core: ModuleType) -> None:
+    """Drop an imported ``xbbg._core`` that has no runtime, so the next import loads it again.
+
+    A normal import that fails leaves nothing behind; one made by :func:`import_without_runtime`
+    does, and a later ``import xbbg._core`` would take it from the cache without the search help.
+    """
+    if sys.modules.get(CORE_MODULE) is core:
+        del sys.modules[CORE_MODULE]
+    package = sys.modules.get(CORE_MODULE.rpartition(".")[0])
+    if package is not None:
+        if vars(package).get("_core") is core:
+            del vars(package)["_core"]
+        if vars(package).get("_core_module") is core:
+            vars(package)["_core_module"] = None

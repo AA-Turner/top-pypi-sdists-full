@@ -45,7 +45,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Annotated, NoReturn
+from typing import Annotated, NoReturn, assert_never
 
 import mistralai.workflows as workflows
 import temporalio.activity
@@ -77,6 +77,14 @@ from ...completion.execution import (
     RestartableCompletionDeltaPublisher,
     execute_observed_completion,
 )
+from ...completion.history_metrics import (
+    record_append_wait,
+    record_fallback,
+    record_input_message_bytes,
+    record_plan,
+    record_read_download_bytes,
+    record_read_duration,
+)
 from ...completion.models import (
     CompletionExecutionFailed,
     CompletionExecutionResult,
@@ -101,7 +109,6 @@ from ...completion.state import (
     CompletionHistoryRef,
     CompletionHistoryRequest,
 )
-from ...content_encryption import open_from_codec, seal_for_codec
 from ...genai import GenAISpanParent
 from ...http_pool import HttpTransportPool
 from ...logging import bound_log_ids, get_logger
@@ -120,6 +127,9 @@ from ...session.events.completion import build_completion_delta_batch, restart_c
 from ...session.events.model_retries import build_model_retry_batch
 from ...session.events.state import (
     CompletionEventState,
+    CompletionHistoryEntry,
+    CompletionMessageEntry,
+    CompletionReasoningEntry,
     CompletionToolCallEntry,
     SessionEventBatch,
 )
@@ -132,17 +142,11 @@ from .completion_history import (
     completion_history_mode,
     completion_history_store,
 )
-from .completion_history_metrics import (
-    record_append_wait,
-    record_fallback,
-    record_input_message_bytes,
-    record_plan,
-    record_read_download_bytes,
-    record_read_duration,
-)
 from .content_encryption import (
     activity_payloads_sealed,
+    open_compact_from_codec,
     scheduled_argument_bytes,
+    seal_compact_for_codec,
     sealable_activity,
 )
 from .session_events import (
@@ -192,8 +196,8 @@ _HISTORY_APPEND_WAIT_TIMEOUT_SECONDS = 5.0
 _CORE_MESSAGE_ADAPTER: TypeAdapter[core_protocol.Message] = TypeAdapter(core_protocol.Message)
 _LLM_RATE_LIMIT_DEFAULT_KEY = "__AGENTS_COMPLETION_RATE_LIMIT_KEY"
 logger = get_logger(__name__)
-# The tool call entries an attempt showed, in its heartbeat details after the stall count.
-_SHOWN_TOOL_CALLS = TypeAdapter(list[WorkflowStartedHistoryTask])
+# The entries an attempt showed in its heartbeat details, after the stall count.
+_SHOWN_ENTRIES = TypeAdapter(list[WorkflowStartedHistoryTask])
 # The sinks installed by `add_workflow_activity_sink`, in installation order and distinct
 # by identity.
 _activity_sinks: tuple[ObservabilitySink, ...] = ()
@@ -207,6 +211,11 @@ class WorkflowCompletionActivityRequest(RuntimeModel):
     http_headers: dict[str, str] | None = None
     event_target: WorkflowCompletionEventTarget | None = None
     observation_context: ObservationContext | None = None
+    # Omitted when unset so workers that predate the field still accept the request.
+    session_id: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
     # Omitted when unset so workers that predate the field still accept the request.
     first_output_timeout_seconds: float | None = Field(
         default=None,
@@ -337,7 +346,7 @@ class _PublishCompletionDeltas(RestartableCompletionDeltaPublisher, ModelCallRet
     def __init__(
         self,
         target: WorkflowCompletionEventTarget | None,
-        shown_tool_calls: Sequence[WorkflowStartedHistoryTask] = (),
+        shown: Sequence[WorkflowStartedHistoryTask] = (),
         *,
         live: bool,
         prior_attempts: int = 0,
@@ -345,10 +354,10 @@ class _PublishCompletionDeltas(RestartableCompletionDeltaPublisher, ModelCallRet
         self._live = live
         self._offered_live = False
         self._reserved = target.completion_events if target is not None else None
-        # The tool call entries an earlier attempt showed; this attempt hands them back.
-        self._carried = list(shown_tool_calls) if self._reserved is not None else []
+        # The entries an earlier attempt showed; this attempt hands them back.
+        self._carried = list(shown) if self._reserved is not None else []
         self._completion_events = (
-            with_shown_tool_calls(self._reserved, self._carried)
+            with_shown_entries(self._reserved, self._carried)
             if self._reserved is not None
             else None
         )
@@ -374,27 +383,22 @@ class _PublishCompletionDeltas(RestartableCompletionDeltaPublisher, ModelCallRet
         return self._publisher.started_history_tasks() if self._publisher is not None else []
 
     def showed_text_output(self) -> bool:
-        """Whether clients saw output that a retry could not continue.
+        """Whether this attempt showed clients output that a retry could not continue.
 
         That is every entry but a tool call's: a tool call entry shows only the call's name,
-        and a retry completes it when it makes that call and closes it when it does not.
+        and a retry completes it when it makes that call and closes it when it does not. An
+        entry an earlier attempt showed does not count: a retry carries it as this one does.
         """
+        carried = {task.entry.id for task in self._carried}
         return any(
             not isinstance(task.entry, harness_session.ToolCallHistoryEntry)
+            and task.entry.id not in carried
             for task in self.started_history_tasks
         )
 
     def offered_live(self) -> bool:
         """Whether this attempt gave clients any live update: they may hold it."""
         return self._offered_live
-
-    def shown_tool_calls(self) -> list[WorkflowStartedHistoryTask]:
-        """The tool call entries clients saw, which a later attempt of the call hands back."""
-        return [
-            task
-            for task in self.started_history_tasks
-            if isinstance(task.entry, harness_session.ToolCallHistoryEntry)
-        ]
 
     def restart(self) -> None:
         failed = self._completion_events
@@ -649,7 +653,7 @@ async def _model_completion(
     def effective_attempt() -> int:
         return activity_request.prior_attempts + _activity_attempt()
 
-    prior_tool_calls = _prior_shown_tool_calls()
+    prior_shown = _prior_shown_entries()
     # A silent attempt hands the call over silent: the text an earlier attempt showed is still
     # shown.
     live = _live_in_this_attempt() and not (
@@ -673,7 +677,7 @@ async def _model_completion(
                 _raise_history_unavailable(
                     f"Completion history mode is {history_mode.value}",
                     live=live,
-                    prior_tool_calls=prior_tool_calls,
+                    prior_shown=prior_shown,
                     prior_stalls=prior_stalls,
                     prior_attempts=effective_attempt() - 1,
                 )
@@ -682,14 +686,14 @@ async def _model_completion(
                 _raise_history_unavailable(
                     "Completion history store is not installed",
                     live=live,
-                    prior_tool_calls=prior_tool_calls,
+                    prior_shown=prior_shown,
                     prior_stalls=prior_stalls,
                     prior_attempts=effective_attempt() - 1,
                 )
             read_started_at = time.monotonic()
             read_recorded = False
             try:
-                async with _heartbeat_during_history_io(prior_stalls, lambda: prior_tool_calls):
+                async with _heartbeat_during_history_io(prior_stalls, lambda: prior_shown):
                     async with asyncio.timeout(_HISTORY_READ_TIMEOUT_SECONDS):
                         read_result = await store.read(history.base.ref, session_id=session_id)
                 read_duration = time.monotonic() - read_started_at
@@ -737,7 +741,7 @@ async def _model_completion(
                 _raise_history_unavailable(
                     f"Completion history read failed ({error_type})",
                     live=live,
-                    prior_tool_calls=prior_tool_calls,
+                    prior_shown=prior_shown,
                     prior_stalls=prior_stalls,
                     prior_attempts=effective_attempt() - 1,
                 )
@@ -768,13 +772,13 @@ async def _model_completion(
     append_task: asyncio.Task[CompletionHistoryRef] | None = None
     completed_result: WorkflowCompletionActivityResult | None = None
 
-    def shown_tool_calls() -> list[WorkflowStartedHistoryTask]:
+    def shown_entries() -> list[WorkflowStartedHistoryTask]:
         if delta_publisher is None:
-            return prior_tool_calls
-        return delta_publisher.shown_tool_calls() or prior_tool_calls
+            return prior_shown
+        return delta_publisher.started_history_tasks or prior_shown
 
     heartbeat_task = (
-        asyncio.create_task(_heartbeat_while_progressing(progress, prior_stalls, shown_tool_calls))
+        asyncio.create_task(_heartbeat_while_progressing(progress, prior_stalls, shown_entries))
         if temporalio.activity.in_activity()
         else None
     )
@@ -784,11 +788,11 @@ async def _model_completion(
     # Model operations start below, after a concrete provider exists.
     _emit(sink, started)
     try:
-        # Created first, so an attempt that fails in any later step still hands back the tool
-        # call entries an earlier attempt showed.
+        # Created first, so an attempt that fails in any later step still hands back the entries
+        # an earlier attempt showed.
         delta_publisher = _PublishCompletionDeltas(
             activity_request.event_target,
-            prior_tool_calls,
+            prior_shown,
             live=live,
             prior_attempts=activity_request.prior_attempts,
         )
@@ -862,6 +866,13 @@ async def _model_completion(
             genai_parent=activity_request.genai_parent,
             policy=activity_request.completion_policy,
             retry_reporter=delta_publisher,
+            # Authorization must use the explicit Session id, never optional telemetry.
+            session_id=activity_request.session_id
+            or (
+                activity_request.event_target.session_id
+                if activity_request.event_target is not None
+                else None
+            ),
         )
         # A temporary failure that Temporal retries by running the call again.
         retried_failure = (
@@ -902,8 +913,8 @@ async def _model_completion(
             await delta_publisher.aclose(send_unsent=True)
         _emit(sink, progress.finished(outcome))
         if retried_failure is not None:
-            # The next attempt reads the tool call entries shown from the last heartbeat.
-            _heartbeat(prior_stalls, shown_tool_calls(), hands_over=hands_over())
+            # The next attempt reads the entries shown from the last heartbeat.
+            _heartbeat(prior_stalls, shown_entries(), hands_over=hands_over())
             raise _TemporaryCompletionError(retried_failure.message)
         completed_result = WorkflowCompletionActivityResult(
             outcome=outcome,
@@ -925,9 +936,9 @@ async def _model_completion(
     except Exception as error:
         _emit(sink, progress.raised())
         if isinstance(error, StreamStalledError):
-            # The next attempt reads the count, and the tool call entries shown, from the last
+            # The next attempt reads the count, and the entries shown, from the last
             # heartbeat's details.
-            _heartbeat(prior_stalls + 1, shown_tool_calls(), hands_over=hands_over())
+            _heartbeat(prior_stalls + 1, shown_entries(), hands_over=hands_over())
             raise
         budget_spent = (
             temporalio.activity.in_activity()
@@ -955,7 +966,7 @@ async def _model_completion(
             raise ApplicationError(
                 str(error), type=type(error).__name__, non_retryable=True
             ) from error
-        _heartbeat(prior_stalls, shown_tool_calls(), hands_over=hands_over())
+        _heartbeat(prior_stalls, shown_entries(), hands_over=hands_over())
         raise
     finally:
         # First: a periodic heartbeat sent later would replace the details handed to the next
@@ -984,7 +995,7 @@ async def _model_completion(
                 record_append_wait(0.0, outcome="ok")
             else:
                 wait_started_at = time.monotonic()
-                async with _heartbeat_during_history_io(prior_stalls, shown_tool_calls):
+                async with _heartbeat_during_history_io(prior_stalls, shown_entries):
                     async with asyncio.timeout(
                         _HISTORY_APPEND_WAIT_TIMEOUT_SECONDS
                     ) as wait_timeout:
@@ -1032,19 +1043,19 @@ async def _model_completion(
 async def _heartbeat_while_progressing(
     progress: _StreamProgress,
     stalls: int,
-    shown_tool_calls: Callable[[], list[WorkflowStartedHistoryTask]],
+    shown: Callable[[], list[WorkflowStartedHistoryTask]],
 ) -> None:
     # A heartbeat on a timer alone would keep a stuck call alive until StartToClose.
     while True:
         if progress.is_recent:
-            _heartbeat(stalls, shown_tool_calls())
+            _heartbeat(stalls, shown())
         await asyncio.sleep(_HEARTBEAT_INTERVAL_SECONDS)
 
 
 @contextlib.asynccontextmanager
 async def _heartbeat_during_history_io(
     stalls: int,
-    shown_tool_calls: Callable[[], list[WorkflowStartedHistoryTask]],
+    shown: Callable[[], list[WorkflowStartedHistoryTask]],
 ) -> AsyncIterator[None]:
     """Heartbeat on a timer while bounded completion history store I/O runs."""
 
@@ -1054,7 +1065,7 @@ async def _heartbeat_during_history_io(
 
     async def beat() -> None:
         while True:
-            _heartbeat(stalls, shown_tool_calls())
+            _heartbeat(stalls, shown())
             await asyncio.sleep(_HEARTBEAT_INTERVAL_SECONDS)
 
     beating = asyncio.create_task(beat())
@@ -1068,31 +1079,31 @@ async def _heartbeat_during_history_io(
 
 def _heartbeat(
     stalls: int,
-    shown_tool_calls: Sequence[WorkflowStartedHistoryTask] = (),
+    shown: Sequence[WorkflowStartedHistoryTask] = (),
     *,
     hands_over: bool = False,
 ) -> None:
-    """Record the stalls so far and the tool call entries clients saw, for the next attempt.
+    """Record the stalls so far and the entries clients saw, for the next attempt.
 
     `hands_over` marks a live attempt that ends for Temporal to run the call again having given
-    clients no live update. So the next attempt may show the call live, unless it carries tool
-    calls an earlier attempt showed, which keep it silent. A silent attempt never sets it: what
-    an earlier attempt showed may still be on screen.
+    clients no live update. So the next attempt may show the call live, unless it carries
+    entries an earlier attempt showed, which keep it silent. A silent attempt never sets it:
+    what an earlier attempt showed may still be on screen.
     """
     if not temporalio.activity.in_activity():
         return
-    if not shown_tool_calls and not hands_over:
+    if not shown and not hands_over:
         workflows.activity_heartbeat(stalls)
         return
-    shown: JsonValue = _SHOWN_TOOL_CALLS.dump_python(list(shown_tool_calls), mode="json")
+    shown_details: JsonValue = _SHOWN_ENTRIES.dump_python(list(shown), mode="json")
     if activity_payloads_sealed():
-        # An encrypted Session's tool calls hold model output: Temporal keeps heartbeat details.
-        shown = seal_for_codec(shown).model_dump()
+        # Model output, which Temporal keeps; compressed, as it holds all the text streamed so far.
+        shown_details = seal_compact_for_codec(shown_details).model_dump()
     if hands_over:
         # The attempt, so only the next one reads it: details stay until an attempt heartbeats.
-        workflows.activity_heartbeat(stalls, shown, _activity_attempt())
+        workflows.activity_heartbeat(stalls, shown_details, _activity_attempt())
         return
-    workflows.activity_heartbeat(stalls, shown)
+    workflows.activity_heartbeat(stalls, shown_details)
 
 
 def _prior_stalls() -> int:
@@ -1119,8 +1130,8 @@ def _live_in_this_attempt() -> bool:
     return len(details) > 2 and details[2] == _activity_attempt() - 1
 
 
-def _prior_shown_tool_calls() -> list[WorkflowStartedHistoryTask]:
-    """The tool call entries an earlier attempt of this call showed, from its last heartbeat."""
+def _prior_shown_entries() -> list[WorkflowStartedHistoryTask]:
+    """The entries an earlier attempt of this call showed, from its last heartbeat."""
     if not temporalio.activity.in_activity():
         return []
     details = temporalio.activity.info().heartbeat_details
@@ -1129,43 +1140,114 @@ def _prior_shown_tool_calls() -> list[WorkflowStartedHistoryTask]:
     shown = details[1]
     try:
         if activity_payloads_sealed():
-            shown = open_from_codec(EncryptedValue.model_validate(shown))
-        return _SHOWN_TOOL_CALLS.validate_python(shown)
-    except ValidationError:
+            shown = open_compact_from_codec(EncryptedValue.model_validate(shown))
+        return _SHOWN_ENTRIES.validate_python(shown)
+    except ValidationError as error:
         # Heartbeat details from another build. The Workflow never learns of those entries, so
         # they stay open until the Session API server closes them when the turn ends.
+        logger.warning(
+            "Harness model call cannot read the entries an earlier attempt showed",
+            error_type=type(error).__name__,
+        )
         return []
 
 
-def with_shown_tool_calls(
+def with_shown_entries(
     reserved: CompletionEventState, shown: Sequence[WorkflowStartedHistoryTask]
 ) -> CompletionEventState:
-    """The state an attempt starts from: `reserved`, with the tool calls an earlier attempt showed.
+    """The state an attempt starts from: `reserved`, with the entries an earlier attempt showed.
 
-    They become `abandoned_entries`, which the commit completes in place when the call makes
-    them again and closes empty otherwise, as after a retry inside the call.
+    They become `abandoned_entries`, which the commit completes in place, at the index and date
+    clients first saw, when the call makes them again, and closes empty otherwise, as after a
+    retry inside the call.
     """
     if not shown:
         return reserved.model_copy(deep=True)
     return restart_completion_events(
         reserved,
-        reserved.model_copy(
-            update={
-                "entries": [
-                    CompletionToolCallEntry(
-                        entry_id=task.entry.id,
-                        entry_index=task.entry.index,
-                        call_id=task.entry.tool_call_id,
-                        name=task.entry.name,
-                        tool_kind=task.entry.tool_kind,
-                    )
-                    for task in shown
-                    if isinstance(task.entry, harness_session.ToolCallHistoryEntry)
-                ]
-            }
-        ),
+        reserved.model_copy(update={"entries": [_completion_entry(task.entry) for task in shown]}),
         {task.entry.id for task in shown},
     )
+
+
+def without_carried_text(completion: CompletionEventState) -> CompletionEventState:
+    """`completion` without the text of its carried entries, for a model call to start from.
+
+    The Workflow keeps that text and puts it back on the result (`with_carried_text`), so it
+    does not count toward the model call's input limit.
+    """
+    return completion.model_copy(
+        update={
+            "abandoned_entries": [_without_text(entry) for entry in completion.abandoned_entries]
+        }
+    )
+
+
+def with_carried_text(
+    completion: CompletionEventState, kept: CompletionEventState
+) -> CompletionEventState:
+    """`completion`, a model call's result, with the carried entries the Workflow kept in `kept`.
+
+    The call hands them back unchanged but for their text. An entry the call showed itself, then
+    parked for a retry in the call, stays as it is.
+    """
+    kept_by_id = {entry.entry_id: entry for entry in kept.abandoned_entries}
+    return completion.model_copy(
+        update={
+            "abandoned_entries": [
+                kept_by_id.get(entry.entry_id, entry) for entry in completion.abandoned_entries
+            ]
+        }
+    )
+
+
+def _without_text(entry: CompletionHistoryEntry) -> CompletionHistoryEntry:
+    match entry:
+        case CompletionReasoningEntry():
+            return entry.model_copy(update={"summary": [], "text": ""})
+        case CompletionMessageEntry():
+            return entry.model_copy(update={"text": ""})
+        case CompletionToolCallEntry():
+            return entry
+        case _:
+            assert_never(entry)
+
+
+def _completion_entry(entry: harness_session.HistoryEntry) -> CompletionHistoryEntry:
+    """The completion entry a model call shows as `entry`, with the text clients saw as of the
+    last heartbeat.
+
+    A discard closes a carried entry with it, as after a retry inside the call.
+    """
+    if isinstance(entry, harness_session.ToolCallHistoryEntry):
+        return CompletionToolCallEntry(
+            entry_id=entry.id,
+            entry_index=entry.index,
+            created_at=entry.created_at,
+            call_id=entry.tool_call_id,
+            name=entry.name,
+            tool_kind=entry.tool_kind,
+        )
+    if isinstance(entry, harness_session.ReasoningHistoryEntry):
+        return CompletionReasoningEntry(
+            entry_id=entry.id,
+            entry_index=entry.index,
+            created_at=entry.created_at,
+            summary=list(entry.summary),
+            text=entry.text,
+        )
+    if isinstance(entry, harness_session.MessageHistoryEntry) and entry.role == "assistant":
+        return CompletionMessageEntry(
+            entry_id=entry.id,
+            entry_index=entry.index,
+            created_at=entry.created_at,
+            text="".join(
+                block.text
+                for block in entry.content
+                if isinstance(block, harness_session.TextContentBlock)
+            ),
+        )
+    raise RuntimeError(f"Harness cannot carry entry {entry.id!r}, which a model call never shows")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1173,7 +1255,7 @@ class HistoryUnavailableFallback:
     """State carried across a full-list resend after a mid-retry completion history read failure."""
 
     live: bool = True
-    shown_tool_calls: tuple[WorkflowStartedHistoryTask, ...] = ()
+    shown_entries: tuple[WorkflowStartedHistoryTask, ...] = ()
     prior_stalls: int = 0
     prior_attempts: int = 0
 
@@ -1182,20 +1264,18 @@ def _raise_history_unavailable(
     message: str,
     *,
     live: bool,
-    prior_tool_calls: Sequence[WorkflowStartedHistoryTask],
+    prior_shown: Sequence[WorkflowStartedHistoryTask],
     prior_stalls: int = 0,
     prior_attempts: int = 0,
 ) -> NoReturn:
     if temporalio.activity.in_activity():
-        if not live or prior_tool_calls or prior_stalls > 0 or prior_attempts > 0:
-            # Carry the prior attempt's live state, shown tool calls, and consumed retry counters
+        if not live or prior_shown or prior_stalls > 0 or prior_attempts > 0:
+            # Carry the prior attempt's live state, shown entries, and consumed retry counters
             # across the full-list fallback so the new activity stays silent, never orphans shown
-            # entries, and preserves the stall and attempt budgets.
+            # entries nor moves or redates them, and preserves the stall and attempt budgets.
             details: dict[str, JsonValue] = {
                 "live": live,
-                "shown_tool_calls": _SHOWN_TOOL_CALLS.dump_python(
-                    list(prior_tool_calls), mode="json"
-                ),
+                "shown_entries": _SHOWN_ENTRIES.dump_python(list(prior_shown), mode="json"),
                 "prior_stalls": prior_stalls,
                 "prior_attempts": prior_attempts,
             }
@@ -1216,7 +1296,7 @@ def _raise_history_unavailable(
 def decode_history_unavailable_fallback(
     error: BaseException,
 ) -> HistoryUnavailableFallback:
-    """Read live, tool-call, and retry-budget state attached by `_raise_history_unavailable`."""
+    """Read live, shown-entry, and retry-budget state attached by `_raise_history_unavailable`."""
     app_error = (
         error
         if isinstance(error, ApplicationError)
@@ -1230,10 +1310,16 @@ def decode_history_unavailable_fallback(
     if not isinstance(payload, dict):
         return HistoryUnavailableFallback()
     live = payload.get("live") is not False
-    raw_shown = payload.get("shown_tool_calls")
+    raw_shown = payload.get("shown_entries")
     try:
-        shown = tuple(_SHOWN_TOOL_CALLS.validate_python(raw_shown)) if raw_shown is not None else ()
-    except ValidationError:
+        shown = tuple(_SHOWN_ENTRIES.validate_python(raw_shown)) if raw_shown is not None else ()
+    except ValidationError as error:
+        # Details from another build. Those entries stay open until the Session API server closes
+        # them when the turn ends.
+        logger.warning(
+            "Harness model call cannot read the entries a failed attempt showed",
+            error_type=type(error).__name__,
+        )
         shown = ()
     raw_stalls = payload.get("prior_stalls")
     prior_stalls = (
@@ -1249,7 +1335,7 @@ def decode_history_unavailable_fallback(
     )
     return HistoryUnavailableFallback(
         live=live,
-        shown_tool_calls=shown,
+        shown_entries=shown,
         prior_stalls=prior_stalls,
         prior_attempts=prior_attempts,
     )

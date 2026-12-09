@@ -6,14 +6,16 @@ use sqlbuild_orchestration::platform::models::{
     LocationHealth, LocationHealthReport, LocationWorkClient, LocationWorkPoll,
     WarehouseSyncFailure, WarehouseSyncProgress,
 };
-use sqlbuild_orchestration::warehouse_metadata::models::WarehouseHistoryKind;
+use sqlbuild_orchestration::warehouse_metadata::models::{
+    WarehouseHistoryKind, WarehouseHistoryPage,
+};
 use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::argv::models::Stream;
 use crate::native_commands::_helpers::command::terminal::write_output;
 use crate::native_commands::_helpers::location::execution::{
-    location_warning, stop_location_runtime,
+    freeze_history_page, location_warning, stop_location_runtime,
 };
 use crate::native_commands::_helpers::location::health::sink_check;
 use crate::native_commands::constants::{
@@ -46,6 +48,21 @@ pub(crate) fn scan_line(state: &LocationMetadataSync, scans: usize) -> String {
     )
 }
 
+/// One page's read in the location's log, e.g. `Warehouse history page: fingerprints, 2,000 rows, 1,840 KB in 3.2 s`.
+pub(crate) fn page_line(
+    state: &LocationMetadataSync,
+    (rows, bytes): (u64, u64),
+    elapsed: std::time::Duration,
+) -> String {
+    format!(
+        "Warehouse history page: {}, {}, {} KB in {:.1} s\n",
+        state.kind().as_str().replace('_', " "),
+        rows_text(rows),
+        format_thousands(i128::from(bytes.div_ceil(1000))),
+        elapsed.as_secs_f64()
+    )
+}
+
 /// Where a sync has got to; a clean report of the last table's last page completes it.
 pub(crate) fn sync_progress(state: &LocationMetadataSync, clean: bool) -> WarehouseSyncProgress {
     let kinds = (state.locations.len() * WarehouseHistoryKind::ALL.len()) as u64;
@@ -73,13 +90,13 @@ pub(crate) fn rows_text(rows: u64) -> String {
     )
 }
 
-/// When the next safety sync is due once this report's page completes the sync; `None` without a timed one.
+/// When the next safety sync is due once this report's clean page completes the sync; `None` without a timed one.
 pub(crate) fn completed_sync_next_at(
     state: &LocationMetadataSync,
-    failure: Option<WarehouseSyncFailure>,
+    clean: bool,
     now: DateTime<Utc>,
 ) -> Option<DateTime<Utc>> {
-    let completes = sync_progress(state, failure.is_none()).completed;
+    let completes = sync_progress(state, clean).completed;
     completes.then(|| safety_sync_at(state, now)).flatten()
 }
 
@@ -109,10 +126,11 @@ pub(crate) fn metadata_health_of(
     now: DateTime<Utc>,
 ) -> LocationHealth {
     let halted: bool = read.is_some_and(|(_, halts)| halts);
+    let clean: bool = failure.is_none() && read.is_none();
     let next_sync_at = if halted {
         safety_sync_at(state, now)
     } else {
-        completed_sync_next_at(state, failure, now)
+        completed_sync_next_at(state, clean, now)
     };
     let read_failure = read.and_then(|(read, _)| read.cause());
     let waits: u64 = state
@@ -139,7 +157,7 @@ pub(crate) fn metadata_health_of(
             .map(|(read, _)| read.reason().chars().take(METADATA_ERROR_CHARS).collect()),
         progress: Some(WarehouseSyncProgress {
             halted,
-            ..sync_progress(state, failure.is_none())
+            ..sync_progress(state, clean)
         }),
         next_sync_at,
         mirrored_records: state.progress.scan_mirrored,
@@ -225,6 +243,74 @@ pub(crate) fn read_failure_line(state: &LocationMetadataSync, failure: &ReadFail
         page_limit(state),
         failure.reason(),
     )
+}
+
+/// Freeze `page` for delivery and name the relations it left out; a page too large to send names them once it is read again smaller.
+pub(crate) fn freeze_reporting_left_out(
+    state: LocationMetadataSync,
+    page: WarehouseHistoryPage,
+    poll: &LocationWorkPoll,
+) -> Result<LocationMetadataSync, ControlError> {
+    let (skipped, work): (Vec<String>, Vec<String>) =
+        (page.skipped_relations.clone(), page.work_relations.clone());
+    let state: LocationMetadataSync = freeze_history_page(state, page, poll)?;
+    if state.pending.is_some() {
+        report_skipped_relations(&state, &skipped);
+        report_work_relations(&state, &work);
+    }
+    Ok(state)
+}
+
+/// Name the build work relations a catalog page left out, each listed beside the relation it is named after.
+fn report_work_relations(state: &LocationMetadataSync, names: &[String]) {
+    warn_relations(state, names, "catalog work relation left out", |listed| {
+        (
+            format!("{listed}: named like a build's work relation beside its model"),
+            format!(
+                "Warehouse catalog left out {listed}: named like SQLBuild's own work relation for \
+                 a relation listed beside it. Rename it if it is a project relation.\n"
+            ),
+        )
+    });
+}
+
+/// Name the catalog relations a page skipped as unreadable; the sync goes on and reads them again next time.
+fn report_skipped_relations(state: &LocationMetadataSync, names: &[String]) {
+    warn_relations(state, names, "catalog relation skipped", |listed| {
+        (
+            format!("{listed}: no readable columns; read again at the next sync"),
+            format!(
+                "Warehouse catalog skipped {listed}: no readable columns (a view whose query \
+                 fails, a relation dropped while the sync read it, or no privilege on a table it \
+                 reads). Its last catalog entry stays until the next sync reads it again.\n"
+            ),
+        )
+    });
+}
+
+/// One warning and one stderr line naming `names` in the sync's namespace; nothing when empty.
+fn warn_relations(
+    state: &LocationMetadataSync,
+    names: &[String],
+    event: &str,
+    texts: impl FnOnce(&str) -> (String, String),
+) {
+    if names.is_empty() {
+        return;
+    }
+    let location = state.location();
+    let namespace = match &location.database {
+        Some(database) => format!("{database}.{}", location.schema),
+        None => location.schema.clone(),
+    };
+    let listed: String = names
+        .iter()
+        .map(|name| format!("{namespace}.{name}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let (detail, line) = texts(&listed);
+    location_warning(event, detail);
+    drop(write_output(&[(Stream::Stderr, &line)]));
 }
 
 /// Log that the sync recovered, once it `completed` after a failing streak.

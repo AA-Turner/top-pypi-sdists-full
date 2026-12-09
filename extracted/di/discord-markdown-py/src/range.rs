@@ -119,16 +119,21 @@ impl Collect {
 			return;
 		}
 
-		self.leaves += 1;
 		match element {
 			Element::Text(text) => {
 				if let (Some(first), Some(last)) = (text.chars().next(), text.chars().last()) {
 					self.chars(Neighbor::Char(first), Neighbor::Char(last));
 				}
 			}
-			Element::Empty => self.chars(Neighbor::LINE_END, Neighbor::LINE_END),
+			// A blank line is never wrapped (see `placement`), so it does not count: a range
+			// holding nothing else, like the one `**\n\n**` would make, wraps nothing at all.
+			Element::Empty => {
+				self.chars(Neighbor::LINE_END, Neighbor::LINE_END);
+				return;
+			}
 			_ => self.chars(Neighbor::Atom, Neighbor::Atom),
 		}
+		self.leaves += 1;
 	}
 }
 
@@ -917,6 +922,36 @@ mod test {
 			spanned_vec![
 				paragraph!(italic!("foo_bar")),
 				list!(-[list_item!(paragraph!(italic!("x")))])
+			]
+		);
+	}
+
+	/// A blank line is never wrapped, so a pair of runs with only blank lines between them would
+	/// make a range that wraps nothing; they stay text.
+	#[test]
+	fn a_modifier_cannot_hold_only_a_blank_line() {
+		assert_eq!(
+			parsed("**\n\n**"),
+			spanned_vec![paragraph!("**"), Block::Empty, paragraph!("**")]
+		);
+		assert_eq!(
+			parsed("||\n\n||"),
+			spanned_vec![paragraph!("||"), Block::Empty, paragraph!("||")]
+		);
+	}
+
+	/// A run followed by whitespace closes rather than opening, even when something later could
+	/// close it: what it opened would begin with that whitespace.
+	#[test]
+	fn a_run_before_whitespace_closes() {
+		assert_eq!(
+			parsed("**a\n\nb *c.***\n\n# ***d***"),
+			spanned_vec![
+				paragraph!(bold!("a")),
+				Block::Empty,
+				paragraph!(bold!(text!("b "), italic!("c."))),
+				Block::Empty,
+				heading!(1, [bold!(italic!("d"))])
 			]
 		);
 	}

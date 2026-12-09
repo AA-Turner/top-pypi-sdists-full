@@ -180,14 +180,15 @@ class HttpTransportPool:
         pool_class: PoolClass = "completion",
         tls: HttpTlsConfig | None = None,
         base_url: str = "",
-        timeout: httpx.Timeout | None = None,
+        timeout: Any = None,
         follow_redirects: bool = False,
         headers: Mapping[str, str] | None = None,
-        transform_request: Callable[[httpx.Request], httpx.Request] | None = None,
+        transform_request: Callable[[Any], Any] | None = None,
+        http_module: ModuleType = httpx,
     ) -> AsyncIterator[ScopedAsyncClient]:
         effective_tls = self._effective_tls(tls)
         entry, owned = await self._core.acquire(
-            http_module=httpx,
+            http_module=http_module,
             pool_class=pool_class,
             ssl_key=ssl_cache_key(
                 use_system_trust_store=effective_tls.use_system_trust_store,
@@ -202,7 +203,7 @@ class HttpTransportPool:
                 proxy_settings, ttl_seconds=self._policy.system_proxies_ttl_seconds
             ),
             build_transport=lambda proxies, verify, limits: _build_transport(
-                http_module=httpx,
+                http_module=http_module,
                 proxies=proxies,
                 verify=verify,
                 limits=limits,
@@ -215,7 +216,7 @@ class HttpTransportPool:
         try:
             scoped = ScopedAsyncClient(
                 entry.client,
-                http_module=httpx,
+                http_module=http_module,
                 base_url=base_url,
                 timeout=timeout,
                 follow_redirects=follow_redirects,

@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: airbyte-cdk
-Version: 7.49.0
+Version: 7.50.5
 Summary: A framework for writing Airbyte Connectors.
 Home-page: https://airbyte.com
 License: MIT
@@ -35,8 +35,10 @@ Requires-Dist: certifi (>=2026.10.23)
 Requires-Dist: click (>=8.1.8,<9.0.0)
 Requires-Dist: cohere (>=4.21,<6.0.0) ; extra == "vector-db-based"
 Requires-Dist: cryptography (>=44.0.0,!=45.0.0,!=45.0.1)
+Requires-Dist: datadog (>=0.52,<0.53) ; extra == "manifest-server"
 Requires-Dist: dateparser (>=1.2.2,<2.0.0)
 Requires-Dist: ddtrace (>=3,<4) ; extra == "manifest-server"
+Requires-Dist: dnspython (>=2.7.0,<3.0.0)
 Requires-Dist: dpath (>=2.1.6,<3.0.0)
 Requires-Dist: dunamai (>=1.22.0,<2.0.0)
 Requires-Dist: fastapi (>=0.116.1) ; extra == "manifest-server"
@@ -46,7 +48,7 @@ Requires-Dist: google-cloud-secret-manager (>=2.17.0,<3.0.0)
 Requires-Dist: ijson (>=3.3.0,<4.0.0)
 Requires-Dist: isodate (>=0.6.1,<0.7.0)
 Requires-Dist: jsonref (>=1,<2)
-Requires-Dist: jsonschema (>=4.17.3,<5.0)
+Requires-Dist: jsonschema (>=4.18.0,<5.0)
 Requires-Dist: langchain_community (>=0.4,<0.5) ; extra == "vector-db-based"
 Requires-Dist: langchain_core (>=1.2.5,<2.0.0) ; extra == "vector-db-based"
 Requires-Dist: langchain_text_splitters (>=1.0.0,<2.0.0) ; extra == "vector-db-based"

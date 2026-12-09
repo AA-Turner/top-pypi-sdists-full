@@ -1,13 +1,13 @@
 from functools import reduce
 from io import StringIO
 from pathlib import Path
-from typing import Tuple, cast
-from polylith_cli.polylith.reporting import theme
+from typing import cast
 from rich.console import Console
 from rich.table import Table
+from polylith_cli.polylith.reporting import theme
 replacements = {'✔': 'X', '👈': '<-', '👉': '->'}
 
-def replace_char(data: str, pair: Tuple[str, str]) -> str:
+def replace_char(data: str, pair: tuple[str, str]) -> str:
     return str.replace(data, *pair)
 
 def adjust(data: str) -> str:

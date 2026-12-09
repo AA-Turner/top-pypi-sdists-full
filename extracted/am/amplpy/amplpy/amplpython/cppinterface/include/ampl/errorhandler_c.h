@@ -97,6 +97,7 @@ typedef struct AMPL_ErrorInfo AMPL_ERRORINFO;
         AMPL_ERRORINFO *call = (x);                                  \
         if (call) {                                                  \
             fprintf(stderr, "%s\n", AMPL_ErrorInfoGetMessage(call)); \
+            AMPL_ErrorInfoFree(&call);                               \
         }                                                            \
     }                                                                \
     while(0)

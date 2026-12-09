@@ -53,6 +53,7 @@ _CHOSEN: dict[str, str] = {}
 def reset() -> None:
     """Forget what past sessions settled on. Called at session start."""
     _CHOSEN.clear()
+    _HELD_SIZES.clear()
 
 
 def _session_id(driver) -> str:
@@ -170,3 +171,39 @@ def window_size(driver, platform=None) -> tuple[int, int]:
 
     raise RuntimeError(
         "no route to this device's screen size — tried " + "; ".join(failures))
+
+
+
+#: Window size per (session id, page-source root rotation), read from the device.
+_HELD_SIZES: dict[tuple[str, str], tuple[int, int]] = {}
+
+
+def _rotation_of(page_source):
+    """The root's `rotation` attribute of a page source, or None when it has none."""
+    if not page_source:
+        return None
+    try:
+        return ET.fromstring(page_source).get("rotation")
+    except ET.ParseError:
+        return None
+
+
+def window_size_for(driver, page_source, platform=None) -> tuple[int, int]:
+    """The window size for the screen `page_source` describes.
+
+    The size always comes from the driver (`window_size`). It is held per session and
+    per the root's `rotation`, so a caller that already read a page source pays one
+    device read per rotation rather than one per call. The root's own width and height
+    are never used: they are the app's usable area, which can be smaller than the
+    window. A source with no rotation, or a session with no id, is read every time.
+    """
+    rotation = _rotation_of(page_source)
+    session = _session_id(driver)
+    if rotation is None or not session:
+        return window_size(driver, platform)
+    key = (session, rotation)
+    held = _HELD_SIZES.get(key)
+    if held is None:
+        held = window_size(driver, platform)
+        _HELD_SIZES[key] = held
+    return held

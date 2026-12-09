@@ -50,22 +50,17 @@ def completion_credentials(
     """Choose who a request to `config`'s route acts as.
 
     Identity headers or an `Authorization` header from the Host already name the caller, and
-    another vendor bills the key it issued: those keep their credential. Otherwise a run on
-    behalf of a user acts as that user, which outranks any key the worker holds, unless the
-    route is an endpoint that must not receive the user's JWT. With no key set, the worker's
-    own credential goes only where `MISTRAL_API_KEY` may, or to the Workflows API's origin.
+    another vendor bills the key it issued: those keep their credential and get no other, not
+    the user's and not the worker's. Otherwise a run on behalf of a user acts as that user,
+    which outranks any key the worker holds, unless the route is an endpoint that must not
+    receive the user's JWT. With no key set, the worker's own credential goes only where
+    `MISTRAL_API_KEY` may, or to the Workflows API's origin.
     """
 
     request_headers = dict(http_headers or {})
-    if not isinstance(config, MistralCompletionConfig):
+    if not isinstance(config, MistralCompletionConfig) or _host_names_the_caller(request_headers):
         return CompletionCredentials(request_headers)
-    if any(name.lower() == "authorization" for name in request_headers):
-        return CompletionCredentials(request_headers)
-    if (
-        not _host_names_the_caller(request_headers)
-        and runs_on_behalf_of_a_user()
-        and accepts_identity_token(config.base_url)
-    ):
+    if runs_on_behalf_of_a_user() and accepts_identity_token(config.base_url):
         return CompletionCredentials(request_headers, authorization=session_user_authorization)
     if first_set_env_value(*mistral_api_key_env_vars(config)) is not None:
         return CompletionCredentials(request_headers)

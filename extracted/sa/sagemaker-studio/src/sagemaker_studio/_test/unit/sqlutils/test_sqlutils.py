@@ -2895,7 +2895,9 @@ class TestEnsureDuckdb(unittest.TestCase):
                     "sagemaker_studio.sql_engine.duckdb_engine.engine.local_kernel"
                 ) as lk, patch(
                     "sagemaker_studio.sql_engine.duckdb_engine.extensions._duckdb_bundle_directory",
-                    return_value=None,
+                    return_value="/bundle",
+                ), patch.object(
+                    duckdb_extensions, "_apply_baseline"
                 ), patch.object(
                     duckdb_engine, "_sync_ambient_s3_secret"
                 ):  # its S3 secret would download the aws extension, and builds have no network
@@ -2907,15 +2909,65 @@ class TestEnsureDuckdb(unittest.TestCase):
             finally:
                 real_duckdb.set_default_connection(saved)
 
-    def test_no_bundle_runs_todays_behavior(self):
+    def test_no_bundle_locks_configuration_after_secret_setup(self):
         duckdb = self._make_duckdb_mock()
         result = self._run_ensure(duckdb, None)
         self.assertIs(result, duckdb)
         joined = " ".join(duckdb._calls)
         self.assertNotIn("extension_directories", joined)
-        self.assertNotIn("lock_configuration", joined)
+        self.assertIn("SET lock_configuration = true;", duckdb._calls)
+        self.assertLess(
+            duckdb._calls.index(duckdb_engine._AMBIENT_S3_SECRET_STATEMENT),
+            duckdb._calls.index("SET lock_configuration = true;"),
+        )
         self.assertNotIn("autoinstall_known_extensions", joined)
         self.assertIn("SET python_scan_all_frames = true;", duckdb._calls)
+
+    def test_configuration_lock_refuses_sensitive_settings(self):
+        import duckdb as real_duckdb
+
+        with real_duckdb.connect(":memory:") as duck:
+            duckdb_extensions._lock_configuration(duck)
+            self.assertEqual(
+                duck.sql("SELECT current_setting('lock_configuration')").fetchall(), [(True,)]
+            )
+            for statement in (
+                "SET http_proxy='http://127.0.0.1:9'",
+                "SET http_proxy_username='test'",
+                "SET autoinstall_known_extensions=false",
+                "SET allowed_configs=['http_proxy']",
+                "SET lock_configuration=false",
+            ):
+                with self.assertRaisesRegex(Exception, "locked"):
+                    duck.sql(statement)
+            allowlist_supported = bool(
+                duck.sql(
+                    "SELECT name FROM duckdb_settings() WHERE name = 'allowed_configs'"
+                ).fetchall()
+            )
+            if allowlist_supported:
+                duck.sql("SET threads=2")
+                self.assertEqual(duck.sql("SELECT current_setting('threads')").fetchall(), [(2,)])
+            else:
+                with self.assertRaisesRegex(Exception, "locked"):
+                    duck.sql("SET threads=2")
+            duck.sql("SET search_path='main'")
+            self.assertEqual(duck.sql("SELECT 42").fetchall(), [(42,)])
+
+    def test_engine_without_optional_allowlist_is_still_locked(self):
+        duck = Mock()
+        duck.sql.return_value.fetchall.return_value = []
+        duckdb_extensions._lock_configuration(duck)
+        duck.execute.assert_not_called()
+        duck.sql.assert_any_call("SET lock_configuration = true;")
+
+    def test_allowlist_configuration_error_refuses_setup(self):
+        duck = Mock()
+        duck.sql.return_value.fetchall.return_value = [("allowed_configs",)]
+        duck.execute.side_effect = RuntimeError("cannot configure settings")
+        with self.assertRaisesRegex(RuntimeError, "cannot configure settings"):
+            duckdb_extensions._lock_configuration(duck)
+        self.assertNotIn(call("SET lock_configuration = true;"), duck.sql.call_args_list)
 
     def test_local_kernel_takes_the_bundle_path_like_smus(self):
         duckdb = self._make_duckdb_mock()
@@ -2960,6 +3012,7 @@ class TestEnsureDuckdb(unittest.TestCase):
                 "SET python_scan_all_frames = true;",
                 "CREATE SECRET (TYPE s3, PROVIDER credential_chain, REFRESH auto);",
                 "SET GLOBAL aws_default_credentials = false;",
+                "SELECT name FROM duckdb_settings() WHERE name = 'allowed_configs'",
                 "SET allowed_configs = ?",
                 "SET lock_configuration = true;",
             ],
@@ -3027,7 +3080,7 @@ class TestEnsureDuckdb(unittest.TestCase):
         self.assertLess(calls.index("LOAD aws;"), off)
         self.assertLess(off, calls.index("SET lock_configuration = true;"))
         self.assertNotIn("aws_default_credentials", duckdb_extensions._DUCKDB_USER_CONFIGS)
-        # Without a bundle too: the secret's CREATE autoloads the extension, and there is no lock.
+        # Without a bundle too: the secret's CREATE autoloads the extension before the lock.
         duckdb_engine._duckdb = None  # a new engine, as the test's setUp gives
         duckdb = self._make_duckdb_mock()
         self._run_ensure(duckdb, None)
@@ -3048,18 +3101,16 @@ class TestEnsureDuckdb(unittest.TestCase):
         self.assertFalse(any("WARNING" in line or "ERROR" in line for line in logs.output))
         self.assertFalse(duckdb_engine._default_aws_credentials_disabled)
 
-    def test_the_fallback_is_switched_off_once_the_extension_loads_even_when_setup_could_not(self):
-        # No bundle and offline at setup: the chain secret's CREATE cannot download the aws
-        # extension, so the setting does not exist yet and the fallback stays on. The first attempt
-        # that loads the extension (a sign-in's attach_local_catalogs() resetting the ambient secret)
-        # switches it off, and once off it is not set again.
+    def test_unavailable_aws_extension_refuses_startup_until_it_can_be_locked_safely(self):
         calls = []
         offline = {"on": True}
         duckdb = Mock()
 
         def _sql(stmt):
             calls.append(stmt)
-            if offline["on"] and ("CREATE SECRET" in stmt or "aws_default_credentials" in stmt):
+            if offline["on"] and (
+                "CREATE SECRET" in stmt or "aws_default_credentials" in stmt or stmt == "LOAD aws;"
+            ):
                 raise RuntimeError(f"offline: {stmt}")
             return Mock()
 
@@ -3068,21 +3119,21 @@ class TestEnsureDuckdb(unittest.TestCase):
         switch = "SET GLOBAL aws_default_credentials = false;"
         with patch("sagemaker_studio.sql_engine.duckdb_engine.engine.local_kernel") as lk:
             lk.is_local_kernel.return_value = True
-            self.assertIs(self._run_ensure(duckdb, None), duckdb)
-        self.assertEqual(calls.count(switch), 1)  # tried right after the failed CREATE, refused
+            with self.assertRaisesRegex(RuntimeError, "offline: LOAD aws"):
+                self._run_ensure(duckdb, None)
+        self.assertIsNone(duckdb_engine._duckdb)
+        self.assertNotIn("SET lock_configuration = true;", calls)
         self.assertFalse(duckdb_engine._default_aws_credentials_disabled)
-        offline["on"] = (
-            False  # the user signs in: attach_local_catalogs() resets the ambient secret
-        )
-        duckdb_engine._reset_ambient_s3_secret(duckdb)
+        offline["on"] = False
+        self.assertIs(self._run_ensure(duckdb, None), duckdb)
         self.assertTrue(duckdb_engine._ambient_s3_secret)
         self.assertTrue(duckdb_engine._default_aws_credentials_disabled)
         self.assertEqual(calls.count(switch), 2)
-        self.assertEqual(
-            calls[-2:],
-            ["CREATE SECRET (TYPE s3, PROVIDER credential_chain, REFRESH auto);", switch],
+        self.assertLess(
+            calls.index(switch, calls.index(switch) + 1),
+            calls.index("SET lock_configuration = true;"),
         )
-        duckdb_engine._reset_ambient_s3_secret(duckdb)  # off already: not set again
+        duckdb_engine._reset_ambient_s3_secret(duckdb)
         self.assertEqual(calls.count(switch), 2)
 
     def test_bundle_present_uv_project_unset_falls_back(self):
@@ -3107,6 +3158,7 @@ class TestEnsureDuckdb(unittest.TestCase):
             result = self._run_ensure(duckdb, None)
         self.assertIs(result, duckdb)
         self.assertIs(duckdb_engine._duckdb, duckdb)  # still cached
+        self.assertIn("SET lock_configuration = true;", duckdb._calls)
 
     def test_bundle_present_create_secret_failure_raises(self):
         duckdb = self._make_duckdb_mock(fail_on="CREATE SECRET")

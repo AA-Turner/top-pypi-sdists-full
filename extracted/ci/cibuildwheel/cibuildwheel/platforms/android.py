@@ -52,7 +52,6 @@ from cibuildwheel.architecture import Architecture, arch_synonym
 from cibuildwheel.audit import run_audit
 from cibuildwheel.frontend import (
     get_build_frontend_extra_flags,
-    parse_config_settings,
     prepare_config_settings,
 )
 from cibuildwheel.logger import log
@@ -223,6 +222,10 @@ def setup_target_python(config: PythonConfiguration, build_path: Path) -> Path:
     python_dir = build_path / "python"
     python_dir.mkdir()
     shutil.unpack_archive(python_tgz, python_dir)
+
+    # Use a mirror to avoid Maven Central enforcing rate limits against GitHub Actions
+    call("patch", "-p1", "-i", RESOURCES_ANDROID / "maven_mirror.patch", cwd=python_dir)
+
     return python_dir
 
 
@@ -303,12 +306,10 @@ def setup_env(
 
     requires_for_build = pb.get_requires_for_build(
         "wheel",
-        parse_config_settings(
-            prepare_config_settings(
-                build_options.config_settings,
-                project=Path.cwd(),
-                package=build_options.package_dir,
-            )
+        prepare_config_settings(
+            build_options.config_settings,
+            project=Path.cwd(),
+            package=build_options.package_dir,
         ),
     )
     if requires_for_build:
@@ -615,6 +616,7 @@ def build_wheel(state: BuildState) -> Path:
             call(
                 uv_path,
                 "build",
+                f"--python={state.build_path / 'venv' / 'bin' / 'python'}",
                 state.options.package_dir,
                 "--wheel",
                 "--no-build-isolation",

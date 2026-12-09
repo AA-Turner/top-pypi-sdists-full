@@ -173,3 +173,12 @@ class WebClient(SovereignBaseClient):
             etag=resp.headers.get("etag", ""),
             last_modified=resp.headers.get("last-modified", ""),
         )
+
+def _detail(resp: httpx.Response) -> str:
+    """The gateway's error message: its JSON `detail`, else the body. (Restored: 298c172 dropped it, so every
+    gateway error became NameError and crawls failed with no reason given.)"""
+    try:
+        body = resp.json()
+    except ValueError:
+        return resp.text
+    return str(body.get("detail", body)) if isinstance(body, dict) else str(body)

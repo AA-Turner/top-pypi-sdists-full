@@ -27,6 +27,7 @@ from ..delivery.outbox.drainer import export_interval_from_env, pick_drainer
 
 from ...foundation.request_identity.surface import Surface
 from ..delivery.transport.transport import Transport
+from ..delivery.transport.headers import Attribution
 from ..delivery.delivery import Delivery, _env_async_writes, _usable_journal
 
 
@@ -119,6 +120,11 @@ class CoreMixin:
         #: Default `write` ``raise_permanent``. The CLI sets it (lineage plan L14): a refusal raises
         #: and exits 1 instead of printing `null`; a failure that may still succeed is queued. Off for the SDK.
         self.raise_permanent = raise_permanent
+        #: A command's client: a lookup of a slug whose create is pending here raises, never sends that create first
+        #: as training code does (`awaited.refuse_held_slug`, review of #6849 R5-8). Every client but an SDK one
+        #: (the CLI's, `probe exec`'s, the daemon's in-host reads, the local MCP server's, R7-2) and an import's
+        #: (a backfill: a command, its job retries); only training code's own `Client()` sends it (R6-3).
+        self.should_refuse_held_slugs = surface != Surface.SDK.value or attribution == Attribution.BACKFILL
         #: Called per write whose request failed and fell back to the outbox (``queued``) or was
         #: lost with it: `{"method", "path", "error", "queued"}`. `write()` returns None either way
         #: (as a 204 does), so without this the CLI would print `null` as success. Nothing is
@@ -345,6 +351,10 @@ class CoreMixin:
                         context=self.journal.context,
                         attribution=self.journal.attribution,
                     )
+                    # Its key stays on disk while a write of it waits, for a drainer nothing live hands it (D6.2).
+                    from ..delivery.outbox.kept_key import keep_key_while_queued
+
+                    keep_key_while_queued(self.journal, self.settings)
         return stamp
 
     def _ensure_async_drainer(self, *, async_writes, auto_drain, transport):

@@ -432,7 +432,7 @@ class UnknownHistoryEntry(HistoryEntryBase):
     @model_validator(mode="before")
     @classmethod
     def wrap_wire_entry(cls, value: object) -> object:
-        return read_unknown_variant(value)
+        return read_unknown_variant(value, _HISTORY_ENTRY_TYPES)
 
     @model_serializer(mode="wrap")
     def write_wire_entry(

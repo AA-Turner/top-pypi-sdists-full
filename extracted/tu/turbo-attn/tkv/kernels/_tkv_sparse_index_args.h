@@ -59,15 +59,32 @@ struct TqIndexPlanArgs {
 // survivors than it saves by scoring in parallel.
 constexpr int kIndexMaxChunks = 32;
 constexpr int kIndexMinChunkPerK = 8;
+// Words one token's persistent selection keeps past the scores before its
+// per-CTA counts: the radix levels' histograms (11 + 11 + 10 bits).
+constexpr int kIndexPersistHistWords = (1 << 11) + (1 << 11) + (1 << 10);
+constexpr int kIndexMaxPersist = 1024;
+// Bins of the persistent selection's first radix level (TqIndexScoreArgs::l0_off).
+constexpr int kIndexL0Bins = 1 << 11;
+// Bytes of one int8 key slot (TqIndexScoreArgs::key_fmt 2): 128 codes, then
+// four float32 scales, one per 32 channels.
+constexpr int kIndexS8Slot = 128 + 4 * 4;
 
 struct TqIndexScoreArgs {
     // Index queries (T, H, D), last dim contiguous; dtype 0 fp32, 1 bf16, 2 fp16.
     const void* q;
     int64_t q_s0;
     int64_t q_s1;
-    // One key per page (P, D) bf16, last dim contiguous.
+    // One key per page, key_s0 elements apart. key_fmt 0: bf16 (P, D), last
+    // dim contiguous. key_fmt 1: packed FP4 slots (P, bytes): D / 2 bytes of
+    // E2M1 codes (even channel in the low nibble), then D / key_group UE8M0
+    // scale bytes, the layout DeepSeek V4 and V4.1 index keys are stored in.
+    // key_fmt 2: int8 slots (P, bytes) of D = 128 codes, then D / 32 fp32
+    // scales, each key rotated at its position and through the normalised
+    // Hadamard when stored (sparse_index_key_store), so no key RoPE is given.
     const void* keys;
     int64_t key_s0;
+    int key_fmt;
+    int key_group;
     const int* block_table;   // (R, W)
     int64_t bt_s0;
     const float* head_weights;  // nullable (T, H)
@@ -78,6 +95,12 @@ struct TqIndexScoreArgs {
     const void* key_sin;
     int64_t kr_s0;
     int64_t kr_s1;
+    // Key RoPE computed instead (nullable, exclusive with the tables): the
+    // (rot / 2,) fp32 inverse frequencies, column w at position
+    // w * key_pos_stride, as cos(torch.outer(t, inv_freq)) in the RoPE
+    // tables' dtype (rope_is_bf16, from the query tables).
+    const float* key_freq;
+    int key_pos_stride;
     // Query RoPE: row (q_pos ? q_pos[t] : t) of a (., rot) table. Null: as given.
     const void* q_cos;
     const void* q_sin;
@@ -104,6 +127,10 @@ struct TqIndexScoreArgs {
     unsigned int* cand;
     int cand_cap;
     int n_chunks;             // streamed: chunks per group (grid.y); 0: materialised
+    // Materialised and > 0: a cooperative launch of `persist` CTAs per group
+    // (grid.y), each owning a contiguous run of the group's tiles; the
+    // selection's histograms and per-CTA counts follow the (T, sc_s0) scores.
+    int persist;
     // A selection to re-emit instead of scoring (nullable, (T, k) int64).
     const int64_t* ids_in;
     int64_t ids_in_s0;
@@ -114,6 +141,19 @@ struct TqIndexScoreArgs {
     int* indices;             // CSR page ids
     int* bt_out;              // (T, k + 1) padded per-token page table
     int64_t bt_out_s0;
+    // Column map (nullable, (T, M) int32): column w of token t is block-table
+    // column col_map[t][w / map_block] * map_block + w % map_block, so a token
+    // scores only the blocks it was handed (group 1). Emitted ids are mapped.
+    const int* col_map;
+    int64_t cm_s0;
+    int map_block;
+    // Columns per selected unit (a power of two dividing a key tile): a unit
+    // scores as its best live column, the unit holding the token's last live
+    // column always ranks first, and ids_out names units. 1: units are columns.
+    int unit;
+    // The bf16 boundaries DeepSeek V4's indexer was trained with: each head's
+    // dot, its weighted ReLU and the head sum round to bf16.
+    int round_bf16;
     float scale;
     int q_dtype;
     int rope_is_bf16;
@@ -129,4 +169,38 @@ struct TqIndexScoreArgs {
     // Keys, their RoPE tables and every stride are 16-byte aligned and the
     // rotation's halves split on whole 8-element runs: keys stage in runs.
     int vec8;
+    // Bytes of one key-tile slot when a persistent CTA rings its key tiles
+    // through cp.async (bf16 keys staged in runs, or int8 slots), and the
+    // slots in the ring: 2 for bf16 keys; int8 keys keep ring_n - 1 tiles in
+    // flight and score into an accumulator area past the slots. 0: one slot,
+    // staged synchronously.
+    int ring;
+    int ring_n;
+    // Byte offset past the key tile(s) of a one-token group's level-0
+    // histogram, summed while scoring (persistent path); 0: none.
+    int l0_off;
+};
+
+// Pooled index keys stored as int8 slots (TqIndexScoreArgs::key_fmt 2): row
+// r of `rows` (bf16 (n, 128)) is rotated at its page's start position, through
+// the normalised Hadamard and rounded per 32 channels into slot pages[r].
+struct TqIndexKeyStoreArgs {
+    const void* rows;
+    int64_t rows_s0;
+    const int* pages;         // (n,) destination slots; one outside the store is skipped
+    // Key RoPE, one of: a computed angle, positions[r] * inv_freq (rot / 2,),
+    // its cosine and sine rounded to bf16 when rope_is_bf16; or per-row
+    // tables cos / sin (n, rot), bf16 when rope_is_bf16, rope_s0 apart. Neither:
+    // no rotation.
+    const int* positions;
+    const float* inv_freq;
+    const void* cos;
+    const void* sin;
+    int64_t rope_s0;
+    int rope_is_bf16;
+    int rot;
+    int n;
+    int num_pages;
+    unsigned char* out;
+    int64_t out_s0;
 };

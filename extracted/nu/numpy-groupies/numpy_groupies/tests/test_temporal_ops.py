@@ -25,7 +25,7 @@ pytestmark = pytest.mark.usefixtures("skip_purepy")
 def test_every_function_has_temporal_operation(impl):
     """The temporal operation of every function of the package is in the
     dispatch of the backend, beside the numeric one."""
-    dispatch = impl._dispatch
+    dispatch = impl.dispatch
     for name in function_names():
         temporal_op = dispatch[name].temporal_op
         assert temporal_op is not None, name
@@ -36,7 +36,7 @@ def test_temporal_operations_are_not_aliases(impl):
     """The temporal operations are no aliases of the public functions - they
     are the other half of the operation of a function, and they are reached
     by their name."""
-    dispatch = impl._dispatch
+    dispatch = impl.dispatch
     if dispatch is None:
         pytest.skip("the pure python backend knows no temporal types")
     for name in function_names():
@@ -81,7 +81,7 @@ def test_operations_on_ticks_are_operations_of_backend():
     """The operations on the int64 ticks of the temporal values are built by
     the same factory as every other operation of the numba backend - they
     take the same arguments and run their compiled kernel the same way."""
-    tick_ops = npg_numba.ops._tick_ops
+    tick_ops = npg_numba.dispatching._tick_ops
     for name in ("mean", "median", "quantile", "percentile"):
         assert name in tick_ops, name
     # the tick mean of the backend is the compiled kernel of the ticks, and

@@ -1,5 +1,6 @@
 import itertools
 import os
+import re
 import time
 
 import ase.io
@@ -8,7 +9,12 @@ import numpy as np
 import pytest
 
 import vesin
-from _utils import TEST_SYSTEMS
+from _utils import (
+    TEST_CUTOFFS,
+    TEST_SYSTEMS,
+    canonical_half_pair,
+    periodic_face_distances,
+)
 from vesin import NeighborList
 
 
@@ -45,11 +51,10 @@ def ase_neighbors(system, cutoff):
     return sort_neighbors(*ase.neighborlist.neighbor_list("ijSDd", atoms, cutoff))
 
 
-def vesin_neighbors(system, cutoff, sorted):
+def vesin_neighbors(system, cutoff):
     calculator = NeighborList(
         cutoff=cutoff,
         full_list=True,
-        sorted=sorted,
         algorithm="cell_list",
     )
 
@@ -64,10 +69,53 @@ def vesin_neighbors(system, cutoff, sorted):
 
 
 @pytest.mark.parametrize("system", TEST_SYSTEMS, ids=[s.name for s in TEST_SYSTEMS])
-@pytest.mark.parametrize("cutoff", [3.0, 5.0, 7.0, 10.0])
-@pytest.mark.parametrize("sorted", [True, False])
+@pytest.mark.parametrize("cutoff", TEST_CUTOFFS)
+def test_systems_avoid_the_cutoff(system, cutoff):
+    """
+    No pair in a test system may sit exactly on one of the cutoffs we sweep, so we can
+    compare different implementations that might differ only by a couple of ULP.
+    """
+    points = np.asarray(system.points, dtype=np.float64)
+    box = np.asarray(system.box, dtype=np.float64)
+
+    # enough images to cover everything the cutoff can reach along each
+    # periodic direction, with one to spare
+    face_distances = periodic_face_distances(system)
+    periodic = [dim for dim, value in enumerate(system.periodic) if value]
+
+    reach = [0, 0, 0]
+    for index, dim in enumerate(periodic):
+        reach[dim] = int(np.ceil(cutoff / face_distances[index])) + 1
+
+    shifts = np.array(
+        [
+            [x, y, z]
+            for x in range(-reach[0], reach[0] + 1)
+            for y in range(-reach[1], reach[1] + 1)
+            for z in range(-reach[2], reach[2] + 1)
+        ]
+    )
+    offsets = shifts @ box
+
+    closest = np.inf
+    for i in range(len(points)):
+        vectors = (points - points[i])[:, None, :] + offsets[None, :, :]
+        distances = np.linalg.norm(vectors, axis=2)
+        # drop the atom paired with itself at the zero shift
+        distances = distances[distances > 0.0]
+        if len(distances) > 0:
+            closest = min(closest, float(np.min(np.abs(distances - cutoff))))
+
+    assert closest > 1e-9, (
+        f"{system.name} has a pair {closest:.3e} A from the cutoff of {cutoff}, "
+        f"which is too close for the backends to agree on"
+    )
+
+
+@pytest.mark.parametrize("system", TEST_SYSTEMS, ids=[s.name for s in TEST_SYSTEMS])
+@pytest.mark.parametrize("cutoff", TEST_CUTOFFS)
 @pytest.mark.parametrize("transform", ["none", "rotate", "rotate_and_translate"])
-def test_against_ase(system, cutoff, sorted, transform):
+def test_against_ase(system, cutoff, transform):
     if transform == "none":
         pass
     elif transform == "rotate":
@@ -80,9 +128,7 @@ def test_against_ase(system, cutoff, sorted, transform):
     expected_i, expected_j, expected_S, expected_D, expected_d = ase_neighbors(
         system, cutoff
     )
-    actual_i, actual_j, actual_S, actual_D, actual_d = vesin_neighbors(
-        system, cutoff, sorted=sorted
-    )
+    actual_i, actual_j, actual_S, actual_D, actual_d = vesin_neighbors(system, cutoff)
 
     message = (
         f"Neighbors do not match between ASE and vesin for {system.name}, "
@@ -113,7 +159,7 @@ def test_slab_slow():
 def test_pairs_output():
     atoms = ase.io.read(f"{CURRENT_DIR}/data/diamond.xyz")
 
-    calculator = NeighborList(cutoff=2.0, full_list=True, sorted=False)
+    calculator = NeighborList(cutoff=2.0, full_list=True)
     i, j, P = calculator.compute(
         points=atoms.positions, box=atoms.cell[:], periodic=True, quantities="ijP"
     )
@@ -157,16 +203,14 @@ def test_sorting():
     (unsorted_i,) = calculator.compute(
         points=atoms.positions, box=atoms.cell[:], periodic=True, quantities="i"
     )
-    assert not np.all(np.sort(unsorted_i) == unsorted_i)
+    # on CPU, the output is always sorted, even if sorted=False is passed
+    assert np.all(unsorted_i == np.sort(unsorted_i))
 
     calculator = NeighborList(cutoff=2.0, full_list=True, sorted=True)
     (sorted_i,) = calculator.compute(
         points=atoms.positions, box=atoms.cell[:], periodic=True, quantities="i"
     )
     assert np.all(sorted_i == np.sort(sorted_i))
-
-    # check that unsorted is not already sorted by chance
-    assert not np.all(sorted_i == unsorted_i)
 
     # https://github.com/Luthaf/vesin/issues/34
     atoms = ase.io.read(f"{CURRENT_DIR}/data/Cd2I4O12.xyz")
@@ -175,6 +219,33 @@ def test_sorting():
         points=atoms.positions, box=atoms.cell[:], periodic=True, quantities="i"
     )
     assert np.all(sorted_i == np.sort(sorted_i))
+
+
+@pytest.mark.parametrize("periodic", [True, False])
+def test_unit_independent(periodic):
+    # the same system expressed with a very small unit of length should give
+    # the same neighbors
+    atoms = ase.io.read(f"{CURRENT_DIR}/data/Cd2I4O12.xyz")
+    cutoff = 5.0
+    scale = 1e-9
+
+    calculator = NeighborList(cutoff=cutoff, full_list=True, sorted=True)
+    i, j, S, d = calculator.compute(
+        points=atoms.positions, box=atoms.cell[:], periodic=periodic, quantities="ijSd"
+    )
+
+    calculator = NeighborList(cutoff=cutoff * scale, full_list=True, sorted=True)
+    i_scaled, j_scaled, S_scaled, d_scaled = calculator.compute(
+        points=atoms.positions * scale,
+        box=atoms.cell[:] * scale,
+        periodic=periodic,
+        quantities="ijSd",
+    )
+
+    assert np.array_equal(i, i_scaled)
+    assert np.array_equal(j, j_scaled)
+    assert np.array_equal(S, S_scaled)
+    assert np.allclose(d * scale, d_scaled)
 
 
 def test_errors():
@@ -188,11 +259,6 @@ def test_errors():
         nl.compute(points, box, periodic=True, quantities="ij")
 
     box = np.eye(3, 3)
-    message = "cutoff is too small"
-    with pytest.raises(RuntimeError, match=message):
-        nl = NeighborList(cutoff=1e-12, full_list=True)
-        nl.compute(points, box, periodic=True, quantities="ij")
-
     message = "cutoff must be a finite, positive number"
     with pytest.raises(RuntimeError, match=message):
         nl = NeighborList(cutoff=0.0, full_list=True)
@@ -307,8 +373,8 @@ def test_dtype(dtype):
     calculator = NeighborList(cutoff=4, full_list=True)
     i, j, s, D, d = calculator.compute(points, box, True, "ijSDd")
 
-    assert i.dtype == np.uint64
-    assert j.dtype == np.uint64
+    assert i.dtype == np.int64
+    assert j.dtype == np.int64
     assert s.dtype == np.int32
     assert D.dtype == dtype
     assert d.dtype == dtype
@@ -336,8 +402,8 @@ def test_integer_input_float_outputs():
     calculator = NeighborList(cutoff=2, full_list=True)
     i, j, D, d = calculator.compute(points, box, False, "ijDd")
 
-    assert i.dtype == np.uint64
-    assert j.dtype == np.uint64
+    assert i.dtype == np.int64
+    assert j.dtype == np.int64
     assert D.dtype == np.float64
     assert d.dtype == np.float64
     assert np.allclose(d, [1.0, 1.0])
@@ -400,7 +466,7 @@ def test_all_negative_coordinates():
     assert set(zip(translated_i, translated_j, strict=True)) == (expected_pairs)
 
 
-def compare_nl_results(expected, actual):
+def compare_nl_results(expected, actual, full_list=False):
     i, j, S = expected
     expected = set(
         zip(
@@ -420,6 +486,11 @@ def compare_nl_results(expected, actual):
             strict=True,
         )
     )
+
+    if not full_list:
+        # Half-list pair ordering is not guaranteed to be stable
+        expected = {canonical_half_pair(*pair) for pair in expected}
+        actual = {canonical_half_pair(*pair) for pair in actual}
 
     if expected != actual:
         missing = expected - actual
@@ -443,7 +514,7 @@ def test_verlet_matches_direct(cutoff, full_list):
     nl = NeighborList(cutoff=cutoff, full_list=full_list, skin=1.5)
     verlet = nl.compute(points=points, box=box, periodic=True, quantities="ijS")
 
-    compare_nl_results(direct, verlet)
+    compare_nl_results(direct, verlet, full_list=full_list)
 
 
 def test_verlet_pair_gets_inside_cutoff():
@@ -579,3 +650,263 @@ def test_verlet_trajectory_changing_box_mixed_pbc():
         verlet = nl.compute(points, box, periodic=periodic, quantities="ijS")
 
         compare_nl_results(direct, verlet)
+
+
+def test_pad_neighbors():
+    points = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0],
+            [0.0, 0.0, 2.0],
+            [-6.0, 0.0, 0.0],
+            [-6.0, -2.0, 0.0],
+            [-6.0, 0.0, -2.0],
+        ]
+    )
+    box = np.diag([54.0, 54.0, 54.0])
+
+    calculator = NeighborList(cutoff=2.1, full_list=True, padded_to=3)
+    i, j, S, D, d = calculator.compute(points, box, True, "ijSDd")
+
+    assert len(i) == 18
+    assert len(j) == 18
+    assert np.all(np.bincount(i, minlength=6) == 3)
+
+    padding = j == -1
+    assert np.sum(padding) == 10
+    assert np.all(S[padding] == 0)
+    assert np.all(D[padding] == 0.0)
+    assert np.all(d[padding] == 0.0)
+
+
+def test_pad_neighbors_errors():
+    message = "`padded_to != None` requires `full_list = true`"
+    with pytest.raises(ValueError, match=message):
+        _ = NeighborList(cutoff=2.0, full_list=False, padded_to=1)
+
+    message = "`padded_to` must be positive or None, got -1"
+    with pytest.raises(ValueError, match=message):
+        NeighborList(cutoff=1.0, full_list=True, padded_to=-1)
+
+    points = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+        ]
+    )
+    box = np.eye(3)
+
+    nl = NeighborList(cutoff=1.5, full_list=True, padded_to=1)
+    message = "point 0 has more neighbors than the requested `padded_to` (1)"
+    with pytest.raises(RuntimeError, match=re.escape(message)):
+        nl.compute(points, box, periodic=False)
+
+    # the same calculator can still be used after an error
+    i, j = nl.compute(points[:1], box, periodic=False)
+    np.testing.assert_array_equal(i, [0])
+    np.testing.assert_array_equal(j, [-1])
+
+
+@pytest.mark.parametrize("full_list", [True, False])
+def test_fixed_n_pairs(full_list):
+    points = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0],
+            [0.0, 0.0, 2.0],
+            [-6.0, 0.0, 0.0],
+            [-6.0, -2.0, 0.0],
+            [-6.0, 0.0, -2.0],
+        ]
+    )
+    box = np.diag([54.0, 54.0, 54.0])
+
+    calculator = NeighborList(
+        cutoff=2.1, full_list=full_list, sorted=True, fixed_n_pairs=20
+    )
+    i, j, S, D, d = calculator.compute(points, box, True, "ijSDd")
+
+    assert i.shape == (20,)
+    assert j.shape == (20,)
+    assert S.shape == (20, 3)
+    assert D.shape == (20, 3)
+    assert d.shape == (20,)
+
+    # the actual pairs come first, followed by padding
+    n_pairs = 8 if full_list else 4
+    padding = j == -1
+    assert not np.any(padding[:n_pairs])
+    assert np.all(padding[n_pairs:])
+
+    assert np.all(i[padding] == -1)
+    assert np.all(S[padding] == 0)
+    assert np.all(D[padding] == 0.0)
+    assert np.all(d[padding] == 0.0)
+
+    # actual pairs should match the calculation without padding
+    reference = NeighborList(cutoff=2.1, full_list=full_list, sorted=True)
+    ref_i, ref_j, ref_S, ref_D, ref_d = reference.compute(points, box, True, "ijSDd")
+
+    np.testing.assert_array_equal(i[:n_pairs], ref_i)
+    np.testing.assert_array_equal(j[:n_pairs], ref_j)
+    np.testing.assert_array_equal(S[:n_pairs], ref_S)
+    np.testing.assert_array_equal(D[:n_pairs], ref_D)
+    np.testing.assert_array_equal(d[:n_pairs], ref_d)
+
+    # exactly enough room for all pairs
+    calculator = NeighborList(
+        cutoff=2.1, full_list=full_list, sorted=True, fixed_n_pairs=n_pairs
+    )
+    i, j = calculator.compute(points, box, True, "ij")
+    np.testing.assert_array_equal(i, ref_i)
+    np.testing.assert_array_equal(j, ref_j)
+
+    # no points at all, only padding
+    i, j, S = calculator.compute(np.zeros((0, 3)), box, True, "ijS")
+    np.testing.assert_array_equal(i, -np.ones(n_pairs))
+    np.testing.assert_array_equal(j, -np.ones(n_pairs))
+    np.testing.assert_array_equal(S, np.zeros((n_pairs, 3)))
+
+
+def test_fixed_n_pairs_errors():
+    message = "`fixed_n_pairs` must be positive or None, got 0"
+    with pytest.raises(ValueError, match=message):
+        NeighborList(cutoff=1.0, full_list=True, fixed_n_pairs=0)
+
+    message = "`padded_to` and `fixed_n_pairs` can not be used together"
+    with pytest.raises(ValueError, match=message):
+        NeighborList(cutoff=1.0, full_list=True, padded_to=3, fixed_n_pairs=10)
+
+    points = np.array([[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
+    box = np.eye(3)
+
+    nl = NeighborList(cutoff=1.5, full_list=True, fixed_n_pairs=4)
+    message = (
+        "the pre-allocated output arrays can hold 4 pairs, "
+        "but this calculation needs 6 pairs"
+    )
+    with pytest.raises(RuntimeError, match=message):
+        nl.compute(points, box, periodic=False)
+
+    # the same calculator can still be used after an error
+    i, j = nl.compute(points[:1], box, periodic=False)
+    np.testing.assert_array_equal(i, [-1, -1, -1, -1])
+    np.testing.assert_array_equal(j, [-1, -1, -1, -1])
+
+
+def test_n_pairs():
+    # each point has 2 neighbors, for 6 pairs in total
+    points = np.array([[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
+    box = np.eye(3)
+
+    def check_n_pairs(n, expected):
+        assert isinstance(n, np.ndarray)
+        assert n.shape == ()
+        assert n.dtype == np.int64
+        assert n == expected
+
+    # without padding
+    nl = NeighborList(cutoff=1.5, full_list=True)
+    i, n = nl.compute(points, box, False, "in")
+    assert i.shape == (6,)
+    check_n_pairs(n, 6)
+
+    # with enough room for all pairs
+    nl = NeighborList(cutoff=1.5, full_list=True, fixed_n_pairs=10)
+    i, n = nl.compute(points, box, False, "in")
+    assert i.shape == (10,)
+    check_n_pairs(n, 6)
+
+    nl = NeighborList(cutoff=1.5, full_list=True, padded_to=4)
+    i, n = nl.compute(points, box, False, "in")
+    assert i.shape == (12,)
+    check_n_pairs(n, 12)
+
+    # without enough room, the calculation does not fail and only returns padding
+    nl = NeighborList(cutoff=1.5, full_list=True, fixed_n_pairs=4)
+    P, S, D, d, n = nl.compute(points, box, False, "PSDdn")
+    check_n_pairs(n, 6)
+    np.testing.assert_array_equal(P, -np.ones((4, 2)))
+    np.testing.assert_array_equal(S, np.zeros((4, 3)))
+    np.testing.assert_array_equal(D, np.zeros((4, 3)))
+    np.testing.assert_array_equal(d, np.zeros(4))
+
+    # it still fails if the number of pairs is not requested
+    message = (
+        "the pre-allocated output arrays can hold 4 pairs, "
+        "but this calculation needs 6 pairs"
+    )
+    with pytest.raises(RuntimeError, match=message):
+        nl.compute(points, box, False, "P")
+
+    nl = NeighborList(cutoff=1.5, full_list=True, padded_to=1)
+    P, n = nl.compute(points, box, False, "Pn")
+    check_n_pairs(n, 6)
+    np.testing.assert_array_equal(P, -np.ones((3, 2)))
+
+    # using `n` to get a large enough `padded_to`
+    nl = NeighborList(cutoff=1.5, full_list=True, padded_to=int(n) // len(points))
+    j, n = nl.compute(points, box, False, "jn")
+    check_n_pairs(n, 6)
+    assert np.all(j >= 0)
+
+
+def test_padded_outputs_are_independent():
+    # with padding, vesin writes directly in arrays allocated for each call
+    points = np.array([[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
+    box = np.eye(3)
+    nl = NeighborList(cutoff=1.5, full_list=True, sorted=True, padded_to=4)
+
+    P_1, d_1 = nl.compute(points, box, False, "Pd", copy=False)
+    expected = d_1.copy()
+
+    P_2, d_2 = nl.compute(1.05 * points, box, False, "Pd", copy=False)
+    assert not np.shares_memory(P_1, P_2)
+    assert not np.shares_memory(d_1, d_2)
+
+    np.testing.assert_array_equal(d_1, expected)
+    np.testing.assert_allclose(d_2, 1.05 * expected)
+
+    # no points means no pairs
+    P, d = nl.compute(np.zeros((0, 3)), box, False, "Pd")
+    assert P.shape == (0, 2)
+    assert d.shape == (0,)
+
+
+@pytest.mark.parametrize("system", TEST_SYSTEMS, ids=[s.name for s in TEST_SYSTEMS])
+@pytest.mark.parametrize("skin", [0.0, 0.5])
+def test_padded_matches_unpadded(system, skin):
+    cutoff = 5.0
+    kwargs = {"points": system.points, "box": system.box, "periodic": system.periodic}
+
+    unpadded = NeighborList(cutoff=cutoff, full_list=True, skin=skin)
+    i, j, S, D, d = unpadded.compute(**kwargs, quantities="ijSDd")
+    counts = np.bincount(i, minlength=len(system.points))
+
+    if len(counts) == 0:
+        padded_to = 3
+    else:
+        padded_to = int(counts.max()) + 3
+
+    padded = NeighborList(cutoff=cutoff, full_list=True, skin=skin, padded_to=padded_to)
+    # run twice to also go through the cached Verlet candidates
+    for _ in range(2):
+        pi, pj, pS, pD, pd = padded.compute(**kwargs, quantities="ijSDd")
+
+        assert len(pi) == len(system.points) * padded_to
+        assert np.all(pi == np.repeat(np.arange(len(system.points)), padded_to))
+
+        padding = pj == -1
+        assert np.all(
+            np.bincount(pi[padding], minlength=len(counts)) == padded_to - counts
+        )
+        assert np.all(pS[padding] == 0)
+        assert np.all(pD[padding] == 0.0)
+        assert np.all(pd[padding] == 0.0)
+
+        real = ~padding
+        expected = sort_neighbors(i, j, S, D, d)
+        actual = sort_neighbors(pi[real], pj[real], pS[real], pD[real], pd[real])
+        for e, a in zip(expected, actual, strict=True):
+            np.testing.assert_array_equal(e, a)

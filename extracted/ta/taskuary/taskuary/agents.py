@@ -674,7 +674,23 @@ CLI_TESTS = 'cli_tests'
 def cli_tests(store) -> dict:
     try: out = json.loads(store.get_setting(CLI_TESTS) or '{}')
     except (TypeError, ValueError): out = {}
-    return out if isinstance(out, dict) else {}
+    out = out if isinstance(out, dict) else {}
+    for k in [k for k, v in out.items() if v is False]: recheck(store, k)
+    return out
+
+# A FAILED MARK IS ASKED AGAIN, BEHIND IT (2026-12-08: a CLI signed out one afternoon was marked failed; signed in again, it was still benched the
+# next morning - his routine ran on another AI - because the mark cleared only when it answered work, and no work was sent to a CLI marked
+# failed). Every read of the marks asks a failed CLI its own sign-in status (clisetup.signed_in: no model call), at most once per RECHECK s, off
+# the caller's thread; a yes clears the mark for every road at once
+RECHECK, _rechecked = 120.0, {}
+def recheck(store, key: str):
+    if time.monotonic() - _rechecked.get(key, -RECHECK) < RECHECK: return
+    _rechecked[key] = time.monotonic()
+    def ask():
+        from . import clisetup
+        if clisetup.signed_in(key) and cli_tests(store).get(key) is False:
+            record_cli_test(store, key, True); logger.info(f'{key} is signed in again - its failed test is cleared')
+    threading.Thread(target=ask, daemon=True, name=f'cli-recheck-{key}').start()
 
 def record_cli_test(store, key: str, ok: bool):
     if key: store.set_setting(CLI_TESTS, json.dumps({**cli_tests(store), str(key): bool(ok)}), 'system')
@@ -1205,8 +1221,7 @@ def brain_command(store, cfg: dict = None, want: str = None) -> dict:
     still be able to start an agent at all."""
     from . import config
     from .cli_connections import COMMAND_FIELDS, with_defaults
-    settings = store.get_settings()
-    key = str(want or '').strip() or str(settings.get('default_brain') or '').strip()
+    key = str(want or '').strip() or str(store.get_setting('default_brain') or '').strip()
     if not key: return {}
     cfg = config.load() if cfg is None else cfg
     conn = (cfg.get('cli_connections') or {}).get(key)
@@ -1537,12 +1552,21 @@ def acp_launch(profile: dict) -> dict:
 
 
 def _ours_off(args: list) -> list:
-    "claude's argv without the --mcp-config file of ours (agenttools.claude_config): over ACP our server is session/new's (agenttools.acp_servers)."
+    """claude's argv without our server in its --mcp-config file (agenttools.claude_config): over ACP that is session/new's (agenttools.acp_servers)
+    - the vendor servers relayed beside it stay, in a file of their own."""
     from . import config
+    from .agenttools import SERVER
     mine = str(config.home() / 'agent-tools')
     out, it = [], iter(list(args or []))
     for a in it:
-        if a == '--mcp-config' and str(nxt := next(it, '')).startswith(mine): continue
+        if a == '--mcp-config' and str(nxt := next(it, '')).startswith(mine):
+            try: rest = {k: v for k, v in json.loads(Path(nxt).read_text(encoding='utf-8'))['mcpServers'].items() if k != SERVER}
+            except (OSError, ValueError, KeyError, TypeError, AttributeError): rest = {}
+            if rest:
+                f = Path(nxt).with_name(Path(nxt).name.replace('.mcp.json', '.via.mcp.json')); body = json.dumps({'mcpServers': rest}, indent=1)
+                if not f.exists() or f.read_text(encoding='utf-8') != body: f.write_text(body, encoding='utf-8')
+                out += [a, str(f)]
+            continue
         out += [a] if a != '--mcp-config' else [a, nxt]
     return out
 
@@ -1577,11 +1601,11 @@ class Gone(RuntimeError):
     "The CLI no longer has the conversation the turn resumed: nothing ran, and the caller carries the task over to a fresh one (general.Session)."
     def __init__(self, resume=''): super().__init__(GONE_LINE); self.resume = resume or ''
 
-def said_afresh(store, task_id) -> None:
+def said_afresh(store, task_id, line: str = GONE_LINE) -> None:
     "The one plain line every road says when its conversation was gone and a fresh one carries the task on - Taskuary's note, never the CLI's error."
     if not (store and task_id): return
     from . import general, sessionrecord
-    try: store.add_comment(task_id, sessionrecord.NOTE_ACTOR, general.ASSISTANT_TYPE, GONE_LINE)
+    try: store.add_comment(task_id, sessionrecord.NOTE_ACTOR, general.ASSISTANT_TYPE, line)
     except Exception as e: logger.debug(f'task {task_id}: the fresh start was not said - {e}')
 
 # A CONNECTOR STARTED AHEAD (the speed round, 2026-11-20: every new task's agent waited ~1 s for claude's adapter to start and initialise,

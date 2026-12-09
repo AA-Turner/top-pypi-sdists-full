@@ -121,6 +121,12 @@ from bitfab.organization_members import (
     OrganizationMember,
     OrganizationMembersClient,
 )
+from bitfab.properties import (
+    PropertiesClient,
+    PropertyKind,
+    SavePropertyParams,
+    TraceProperty,
+)
 from bitfab.replay import (
     BITFAB_PROGRESS_PREFIX,
     AdaptContext,
@@ -180,6 +186,7 @@ from bitfab.sandbox_stores import (
     ScenarioSandboxStore,
 )
 from bitfab.selective_replay import ReplayNodeIdentity, SelectiveReplayOptions
+from bitfab.service_calls import ServiceCallHeldBackError
 from bitfab.spans import (
     ListedSpan,
     SpanListField,
@@ -203,6 +210,7 @@ from bitfab.traces import (
     AssertionRewriteStatus,
     AssertionVerdictEvidence,
     OutputTarget,
+    PropertyValueInput,
     ReadTraceAssertion,
     SaveAssertion,
     SavedTraceAssertion,
@@ -226,6 +234,8 @@ from bitfab.traces import (
     TraceAssertionSource,
     TraceAssertionsResult,
     TraceAssertionsUpdate,
+    TracePropertyValue,
+    TracePropertyValuesUpdate,
     TracesClient,
     TraceSearchEntry,
     TraceSearchResult,
@@ -371,6 +381,9 @@ __all__ = [
     "OrganizationMember",
     "OrganizationMembersClient",
     "OutputTarget",
+    "PropertiesClient",
+    "PropertyKind",
+    "PropertyValueInput",
     "ReadTraceAssertion",
     "RecordedSpan",
     "RemoveDatasetGradersResult",
@@ -399,6 +412,7 @@ __all__ = [
     "SandboxStoresClient",
     "SaveAssertion",
     "SaveDatasetResult",
+    "SavePropertyParams",
     "SaveScenarioData",
     "SavedTraceAssertion",
     "Scenario",
@@ -418,6 +432,7 @@ __all__ = [
     "ScenarioSource",
     "ScenarioTrigger",
     "SelectiveReplayOptions",
+    "ServiceCallHeldBackError",
     "SkippedScenario",
     "SpanListField",
     "SpanListResult",
@@ -433,6 +448,9 @@ __all__ = [
     "TraceAssertionsResult",
     "TraceAssertionsUpdate",
     "TraceLabels",
+    "TraceProperty",
+    "TracePropertyValue",
+    "TracePropertyValuesUpdate",
     "TraceSearchEntry",
     "TraceSearchResult",
     "TraceTarget",

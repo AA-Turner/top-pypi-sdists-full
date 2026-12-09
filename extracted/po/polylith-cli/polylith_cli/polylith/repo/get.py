@@ -18,7 +18,7 @@ def get_authors(path: Path) -> str:
     return authors.as_string() if authors else ''
 
 def get_python_version(path: Path) -> str:
-    data: dict = get_pyproject_data(path)
+    data = get_pyproject_data(path).unwrap()
     if is_pep_621_ready(data):
         return data['project'].get('requires-python', '')
     return data['tool']['poetry']['dependencies']['python']

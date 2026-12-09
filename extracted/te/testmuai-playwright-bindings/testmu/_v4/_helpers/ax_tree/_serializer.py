@@ -34,7 +34,7 @@ bracketed note line instead of content. A frame whose OWNER could
 not be resolved to a real content frame id at all
 (``status == "unresolved"``) renders ``[frame ?]`` on the iframe's own line
 and ``[frame ? unresolved — not captured]`` beneath it — never a guessed
-frame number. Refs and the 500KB doc cap are shared globally across the
+frame number. Refs (and the optional doc cap) are shared globally across the
 whole merge — one continuous ``e<N>`` space. Passing no
 ``frame_children`` (or an empty list) reproduces today's single-tree
 output byte-for-byte — the default keeps existing callers and plain
@@ -44,12 +44,14 @@ output byte-for-byte — the default keeps existing callers and plain
 
 Earlier revisions additionally capped each individual frame's own content
 at a fixed ``FRAME_LINE_BUDGET`` line count, past which a truncation note
-replaced the rest of that frame's tree. Removed: this document is never
-sent to the model directly (the grep/digest tools operate over capped
-windows into it), so truncating the *document* protected nothing the
-model reads while making caller-side state (grep diagnostics, digest
-inputs) silently incomplete. The global ``AX_DOC_MAX_CHARS`` cap below is
-unchanged and remains the only size guard on this module's output.
+replaced the rest of that frame's tree. Removed: the grep/digest tools
+operate over capped windows into the document, so truncating it protected
+nothing the model reads while making caller-side state (grep diagnostics,
+digest inputs) silently incomplete. For the same reason the global
+``AX_DOC_MAX_CHARS`` cap is now opt-in (``max_chars``): the walk stops in
+document order, so a cap drops whatever comes last in the DOM, typically
+an open modal appended to the end of ``<body>``. Only callers that put
+the whole document into an LLM prompt (AH2 autoheal) pass it.
 
 ## Deterministic frame numbering
 
@@ -119,7 +121,7 @@ def _covered(node: "AxNode") -> bool:
     return bool(getattr(node, "covered", False))
 
 
-AX_DOC_MAX_CHARS = 500_000
+AX_DOC_MAX_CHARS = 1_000_000
 TEXT_TRUNCATE_CHARS = 200
 
 _TRUNCATION_MARKER = "…[document truncated]"
@@ -227,6 +229,8 @@ def _render_line(
 def serialize_ax_tree(
     root: "AxNode",
     frame_children: list["FrameCapture"] | None = None,
+    *,
+    max_chars: int | None = None,
 ) -> tuple[str, dict[str, dict]]:
     """Serialize an accessibility tree into a greppable text doc + ref table.
 
@@ -238,6 +242,11 @@ def serialize_ax_tree(
             owned by ``root``'s tree. ``None`` or ``[]``
             reproduces today's single-tree output exactly — no frame
             markers, and every ref_table entry's ``frame_id`` is ``""``.
+        max_chars: Size cap on the doc. ``None`` (default) renders the
+            whole tree: a doc that is only grepped must not lose what comes
+            last in the DOM (an open modal appended to the end of
+            ``<body>``). Pass ``AX_DOC_MAX_CHARS`` when the doc goes into an
+            LLM prompt whole (the AH2 autoheal request).
 
     Returns:
         (doc, ref_table)
@@ -279,10 +288,10 @@ def serialize_ax_tree(
           order starting at e1, shared globally across every merged frame
           (one continuous ref space). Refs are per-step only (see
           module docstring).
-        - The doc is hard-capped at AX_DOC_MAX_CHARS (shared globally, the
-          ONLY size guard on this output — this doc is state, not a
-          prompt); once the cap would be exceeded the whole walk stops and
-          the doc ends with a truncation marker line. Nodes past the cap
+        - With ``max_chars`` set, the doc is capped at that many chars
+          (shared globally, the ONLY size guard on this output); once the
+          cap would be exceeded the whole walk stops and the doc ends with
+          a truncation marker line. Without it nothing is cut. Nodes past the cap
           get no ref and no ref_table entry. A frame's own content is no
           longer separately truncated (the per-frame line budget was
           removed — see module docstring).
@@ -303,8 +312,7 @@ def serialize_ax_tree(
         """Append honoring the global char cap; False means the cap was
         just hit and the caller must stop (state['truncated'] is set)."""
         added_len = len(line) + (1 if lines else 0)  # +1 for the joining newline
-        char_budget = AX_DOC_MAX_CHARS - len(_TRUNCATION_MARKER) - 1
-        if state["length"] + added_len > char_budget:
+        if max_chars is not None and state["length"] + added_len > max_chars - len(_TRUNCATION_MARKER) - 1:
             state["truncated"] = True
             return False
         lines.append(line)

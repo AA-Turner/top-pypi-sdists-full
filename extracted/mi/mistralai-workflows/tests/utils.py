@@ -4,11 +4,12 @@ import asyncio
 from collections.abc import Collection, Sequence
 from typing import TYPE_CHECKING, Any, Type
 
+from pydantic_core import to_json
 from temporalio.testing import WorkflowEnvironment
 
 from mistralai.workflows.core.activity import get_all_temporal_activities
 from mistralai.workflows.core.worker_client import get_worker_client
-from mistralai.workflows.models import WorkflowContext
+from mistralai.workflows.models import PayloadWithContext, WorkflowContext
 from mistralai.workflows.protocol.v1.events import (
     CustomTaskStarted,
     CustomTaskStartedAttributes,
@@ -36,7 +37,17 @@ __all__ = [
     "wait_for_pending_inputs",
     "create_capturing_mock_event_publisher",
     "emitted",
+    "initial_arg",
 ]
+
+
+def initial_arg(payload: Any = None) -> PayloadWithContext:
+    """The argument a workflow is started with: `payload` (or none) and a context, as the API sends it."""
+    return PayloadWithContext(
+        payload=b"null" if payload is None else to_json(payload),
+        empty=payload is None,
+        context=WorkflowContext(namespace="test-ns", execution_id="placeholder", execution_token=None),
+    )
 
 
 def emitted(events: Sequence[Any], categories: Collection[WorkflowEventCategory]) -> list[Any]:

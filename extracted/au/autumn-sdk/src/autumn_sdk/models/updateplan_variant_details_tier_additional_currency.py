@@ -842,6 +842,8 @@ class UpdatePlanVariantUpsertLicensePriceTypedDict(TypedDict):
     r"""Units per price increment. Usage is rounded UP when billed (e.g. billing_units=100 means 101 rounds to 200)."""
     max_purchase: NotRequired[Nullable[float]]
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
+    group_by: NotRequired[Nullable[str]]
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
 
 class UpdatePlanVariantUpsertLicensePrice(BaseModel):
@@ -876,6 +878,9 @@ class UpdatePlanVariantUpsertLicensePrice(BaseModel):
     max_purchase: OptionalNullable[float] = UNSET
     r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
 
+    group_by: OptionalNullable[str] = UNSET
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -887,9 +892,10 @@ class UpdatePlanVariantUpsertLicensePrice(BaseModel):
                 "interval_count",
                 "billing_units",
                 "max_purchase",
+                "group_by",
             ]
         )
-        nullable_fields = set(["max_purchase"])
+        nullable_fields = set(["max_purchase", "group_by"])
         serialized = handler(self)
         m = {}
 
@@ -2608,6 +2614,8 @@ class UpdatePlanItemPriceResponseTypedDict(TypedDict):
     r"""Number of intervals per billing cycle. Defaults to 1."""
     processors: NotRequired[UpdatePlanItemProcessorsTypedDict]
     r"""Payment processors this item price is connected to. Omitted when unset."""
+    group_by: NotRequired[str]
+    r"""The event property this price's usage lines are split by on invoices. Omitted when the lines are not split."""
 
 
 class UpdatePlanItemPriceResponse(BaseModel):
@@ -2643,6 +2651,9 @@ class UpdatePlanItemPriceResponse(BaseModel):
     processors: Optional[UpdatePlanItemProcessors] = None
     r"""Payment processors this item price is connected to. Omitted when unset."""
 
+    group_by: Optional[str] = None
+    r"""The event property this price's usage lines are split by on invoices. Omitted when the lines are not split."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -2653,6 +2664,7 @@ class UpdatePlanItemPriceResponse(BaseModel):
                 "tier_behavior",
                 "interval_count",
                 "processors",
+                "group_by",
             ]
         )
         nullable_fields = set(["max_purchase"])

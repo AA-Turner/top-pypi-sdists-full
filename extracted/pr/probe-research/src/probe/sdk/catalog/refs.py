@@ -133,6 +133,31 @@ def is_moving_ref(ref: Any) -> bool:
     return False
 
 
+def is_moving_dataset_ref(ref: Any) -> bool:
+    """A moving `dataset:` ref (no version, or `@latest`): the server reads it as of the write's `event_at`, so a
+    use queued while Probe was down still names what was latest when it was made (outbox T9.22)."""
+    raw = ref_of(ref) or ""
+    return raw.partition(":")[0].strip().lower() == "dataset" and is_moving_ref(raw)
+
+
+def can_queue_ref(ref: Any) -> bool:
+    """Whether a write naming ``ref`` may wait in the outbox: a fixed ref, or a moving dataset ref sent with its
+    `event_at`. A moving checkpoint, source or eval ref is resolved when it arrives, so it never queues (D17)."""
+    return not is_moving_ref(ref) or is_moving_dataset_ref(ref)
+
+
+def set_event_at(body: dict, refs: Any = None) -> dict:
+    """``body`` with `event_at` (now, UTC, this machine's clock) when ``refs`` is None (a registration: the server
+    keeps it as the version's `made_at`) or any of ``refs`` is a moving dataset ref (the server reads it as of then,
+    whenever the write arrives). Both sides of `@latest` as of a time are then this machine's clock, so a clock behind
+    the server's cancels out (review of #6884 F1); one ahead is off by its lead (R1-4). Set once, before the live send, so a queued copy is the same body."""
+    if refs is None or any(is_moving_dataset_ref(ref) for ref in refs):
+        from datetime import datetime, timezone
+
+        body["event_at"] = datetime.now(timezone.utc).isoformat()
+    return body
+
+
 def moving_ref_refusal(ref: str) -> str:
     """Why the CLI will not record `ref`, and the command listing fixed refs to use."""
     kind, _, body = ref.partition(":")

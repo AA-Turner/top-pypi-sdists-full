@@ -45,8 +45,10 @@ from .definitions import (
     SandboxHookPort,
     SandboxHostPort,
     SandboxPartialResultsReader,
+    SandboxProcessReset,
     SandboxProvisioningIdentity,
     SandboxProvisioningStepStage,
+    SandboxUnnamedSignalExit,
     UnprovisionedSandbox,
 )
 from .drivers.bashkit import build_bashkit_tool_handlers
@@ -71,6 +73,7 @@ from .provisioning import (
     SandboxProvisioningStage,
     is_setup_script_failure,
 )
+from .recovery import ProcessReset
 
 # How long close and continue-as-new wait for in-flight provisioning before cancelling it.
 PROVISIONING_SETTLE_GRACE_SECONDS = 30.0
@@ -1060,7 +1063,16 @@ class SandboxResource:
             reads_partial_results=isinstance(self._driver, SandboxPartialResultsReader),
             command_environment=self.command_environment,
             calls=self._execution,
+            process_reset=self._process_reset(),
+            unnamed_signal_exits=isinstance(self._driver, SandboxUnnamedSignalExit),
         ).handlers
+
+    def _process_reset(self) -> ProcessReset:
+        if not isinstance(self._driver, SandboxProcessReset):
+            return "none"
+        # Only the owner: a borrower's reset would stop the commands its owner, and the other
+        # borrowers, run again after their own reset.
+        return "this_session" if self._replace_on_loss else "owning_session"
 
     async def execute(self, request: SandboxExecuteRequest) -> SandboxExecuteResult:
         await self.ensure_ready()

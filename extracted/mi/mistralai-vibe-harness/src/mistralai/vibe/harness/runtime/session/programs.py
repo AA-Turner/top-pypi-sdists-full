@@ -1,4 +1,4 @@
-"""Program execution limits: the Host sets them; an agent may set its own time budget."""
+"""Program execution limits and nested tool call id parsing."""
 
 from dataclasses import dataclass, replace
 from typing import Self
@@ -34,3 +34,34 @@ class ProgramExecutionPolicy:
 
 
 DEFAULT_PROGRAM_EXECUTION_POLICY = ProgramExecutionPolicy()
+
+
+@dataclass(frozen=True, slots=True)
+class ProgrammaticToolCallId:
+    """Components of a Core nested ``run_typescript`` tool call id.
+
+    Matches Core's ``typescript_execution_id`` plus ``:tool:<operation>``:
+    ``typescript:<message_count>:<parent_call_id>:<round>:tool:<operation>``.
+    """
+
+    message_count: int
+    parent_call_id: str
+    round: int
+    operation: int
+
+
+def parse_programmatic_tool_call_id(call_id: str) -> ProgrammaticToolCallId | None:
+    """Parse a nested ``run_typescript`` tool call id, or return ``None`` for other ids."""
+    execution, separator, operation = call_id.rpartition(":tool:")
+    if not separator or not operation.isdecimal() or not execution.startswith("typescript:"):
+        return None
+    count, separator, parent_round = execution.removeprefix("typescript:").partition(":")
+    parent, separator, round_id = parent_round.rpartition(":")
+    if not (count.isdecimal() and separator and parent and round_id.isdecimal()):
+        return None
+    return ProgrammaticToolCallId(
+        message_count=int(count),
+        parent_call_id=parent,
+        round=int(round_id),
+        operation=int(operation),
+    )

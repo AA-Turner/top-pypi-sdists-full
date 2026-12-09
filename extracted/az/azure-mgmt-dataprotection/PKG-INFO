@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: azure-mgmt-dataprotection
-Version: 2.2.0
+Version: 2.3.0
 Summary: Microsoft Azure Dataprotection Management Client Library for Python
 Author-email: Microsoft Corporation <azpysdkhelp@microsoft.com>
 License-Expression: MIT
@@ -15,6 +15,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
@@ -87,6 +88,30 @@ If you encounter any bugs or have suggestions, please file an issue in the
 section of the project. 
 
 # Release History
+
+## 2.3.0 (2026-11-25)
+
+### Features Added
+
+  - Model `AzureBackupDiscreteRecoveryPoint` added property `immutability_properties`
+  - Model `ImmutabilitySettings` added property `configuration`
+  - Added enum `BackupSolutionType`
+  - Added model `ImmutabilityConfiguration`
+  - Added enum `ImmutabilityType`
+  - Added model `PostgreSqlFlexibleServerBackupDatasourceParameters`
+  - Added model `RecoveryPointImmutabilityProperties`
+
+## 2.3.0b1 (2026-09-29)
+
+### Features Added
+
+  - Model `AzureBackupDiscreteRecoveryPoint` added property `immutability_properties`
+  - Model `ImmutabilitySettings` added property `configuration`
+  - Added enum `BackupSolutionType`
+  - Added model `ImmutabilityConfiguration`
+  - Added enum `ImmutabilityType`
+  - Added model `PostgreSqlFlexibleServerBackupDatasourceParameters`
+  - Added model `RecoveryPointImmutabilityProperties`
 
 ## 2.2.0 (2026-09-04)
 

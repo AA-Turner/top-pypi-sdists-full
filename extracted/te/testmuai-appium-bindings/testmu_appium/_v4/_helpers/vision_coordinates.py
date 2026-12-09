@@ -88,6 +88,25 @@ def _window(driver) -> tuple[int, int]:
     return window(driver)
 
 
+def _fetch_coordinates(url: str, body: dict):
+    """One answer from the endpoint. A 500 is asked once more.
+
+    ``request_with_retry`` already repeats transient statuses (502/503/504 and
+    the like); a 500 is outside that shared policy, so it is repeated here for
+    this endpoint only.
+    """
+    def post():
+        return request_with_retry(
+            "POST", url, headers=headers(), auth=auth(), json_data=body,
+        )
+
+    response = post()
+    if response.status_code == 500:
+        _log.info("    [vision_coordinates] %s returned 500, sending again", _ENDPOINT)
+        response = post()
+    return response
+
+
 def get_vision_coordinates(driver, description: str, action_type: str = "click"):
     """Where the element this description names is, right now.
 
@@ -118,7 +137,7 @@ def get_vision_coordinates(driver, description: str, action_type: str = "click")
     perception = capture_perception(
         driver, include_screenshot=True, require_screenshot=True
     )
-    width, height = _window(driver)
+    width, height = perception.window if all(perception.window) else _window(driver)
     _log.info("    [vision_coordinates] query=%r", description[:60])
 
     host = _config.resolved("ai_api_host", _config._resolve_ai_api_host)
@@ -134,9 +153,7 @@ def get_vision_coordinates(driver, description: str, action_type: str = "click")
     # extracts when the key is absent — sending the verb name would 422.
     if action_type in ("click", "scroll"):
         body["action_type"] = action_type
-    response = request_with_retry(
-        "POST", url, headers=headers(), auth=auth(), json_data=body,
-    )
+    response = _fetch_coordinates(url, body)
     if response.status_code != 200:
         raise RuntimeError(
             f"get_vision_coordinates: {_ENDPOINT} returned {response.status_code}: "

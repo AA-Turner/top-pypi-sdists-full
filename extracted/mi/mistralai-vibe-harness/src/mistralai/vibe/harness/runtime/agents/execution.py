@@ -27,22 +27,31 @@ class AgentRuntimeBinding:
     resolve_sandbox: Callable[[], Awaitable[RootSandboxReference | None]] | None = None
     # This Session's own lineage, which the requests for its children extend.
     lineage: ChildLineage = field(default_factory=ChildLineage)
+    # An encrypted Session: its logs name no agent, since a child's name is text the model chose.
+    seals_content: bool = False
 
 
 class AgentActionExecutor:
-    def __init__(self, delegate: ActionExecutor, children: ChildSessionController) -> None:
+    def __init__(
+        self, delegate: ActionExecutor, children: ChildSessionController | None = None
+    ) -> None:
         self._delegate = delegate
+        self._children = children
+
+    def bind_children(self, children: ChildSessionController) -> None:
+        if self._children is not None:
+            raise RuntimeError("AgentActionExecutor children are already bound")
         self._children = children
 
     async def execute(
         self, pending: PendingAction, live_output: ActionLiveOutputPublisher
     ) -> ActionExecutionResult:
-        if _is_agent_action(pending):
+        if self._children is not None and _is_agent_action(pending):
             return await self._children.execute(pending)
         return await self._delegate.execute(pending, live_output)
 
     async def abandon(self, pending: PendingAction) -> ActionAbandonmentResult | None:
-        if _is_agent_action(pending):
+        if self._children is not None and _is_agent_action(pending):
             return await self._children.abandon(pending)
         return await self._delegate.abandon(pending)
 

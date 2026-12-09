@@ -67,6 +67,10 @@ _ALLOWED_D1_BYTES = bytes(range(65, 91)) + bytes(range(48, 58)) + b'_'
 # with one descriptor per sector.
 _LOGICAL_SECTOR_SIZE = 2048
 _VOLUME_DESCRIPTOR_SET_START_SECTOR = 16
+# ECMA-167 Part 3 8.4.2.1 records UDF anchors at extents 256, N-256 and N,
+# where N is the last extent of the volume.  The middle and last anchors
+# therefore always have exactly this many extents between them.
+_UDF_MIDDLE_ANCHOR_GAP = 255
 
 
 def _check_d1_characters(name):
@@ -74,10 +78,10 @@ def _check_d1_characters(name):
     """
     A function to check that a name only uses d1 characters as defined by ISO9660.
 
-    Parameters:
-     name - The name to check.
+    Args:
+        name: The name to check.
     Returns:
-     Nothing.
+        Nothing.
     """
     if name.translate(None, _ALLOWED_D1_BYTES):
         raise pycdlibexception.PyCdlibInvalidInput('ISO9660 filenames must consist of characters A-Z, 0-9, and _')
@@ -89,10 +93,10 @@ def _split_iso9660_filename(fullname):
     A function to split an ISO 9660 filename into its constituent parts.  This
     is the name, the extension, and the version number.
 
-    Parameters:
-     fullname - The name to split.
+    Args:
+        fullname: The name to split.
     Returns:
-     A tuple containing the name, extension, and version.
+        A tuple containing the name, extension, and version.
     """
     # Peel off `;version` (if any) from the right, then `.extension` (if any)
     # from the remainder.  rpartition does one right-to-left scan and avoids
@@ -114,11 +118,11 @@ def _check_iso9660_filename(fullname, interchange_level):
     A function to check that a file identifier conforms to the ISO9660 rules
     for a particular interchange level.
 
-    Parameters:
-     fullname - The name to check.
-     interchange_level - The interchange level to check against.
+    Args:
+        fullname: The name to check.
+        interchange_level: The interchange level to check against.
     Returns:
-     Nothing.
+        Nothing.
     """
 
     # Ensure the filename is valid according to Ecma-119 7.5.
@@ -172,11 +176,11 @@ def _check_iso9660_directory(fullname, interchange_level):
     A function to check that an directory identifier conforms to the ISO9660
     rules for a particular interchange level.
 
-    Parameters:
-     fullname - The name to check.
-     interchange_level - The interchange level to check against.
+    Args:
+        fullname: The name to check.
+        interchange_level: The interchange level to check against.
     Returns:
-     Nothing.
+        Nothing.
     """
 
     # Ensure the directory name is valid according to Ecma-119 7.6.
@@ -216,16 +220,19 @@ def _interchange_level_from_filename(fullname):
     In theory, there are 3 levels, but in practice we only deal with level 1
     and level 3.
 
-    Parameters:
-     fullname - The name to use to determine the interchange level.
+    Args:
+        fullname: The name to use to determine the interchange level.
     Returns:
-     The interchange level determined from this filename.
+        The interchange level determined from this filename.
     """
     (name, extension, version) = _split_iso9660_filename(fullname)
 
     interchange_level = 1
 
-    if version != b'' and (int(version) < 1 or int(version) > 32767):
+    # Ecma-119 7.5.1 says the version is one to five digits.  A malformed
+    # ISO can put anything after the semicolon; treat that as a
+    # non-conforming (interchange level 3) name.
+    if version != b'' and (not version.isdigit() or int(version) < 1 or int(version) > 32767):
         interchange_level = 3
 
     if b';' in name or b';' in extension:
@@ -250,10 +257,10 @@ def _interchange_level_from_directory(name):
     In theory, there are 3 levels, but in practice we only deal with level 1
     and level 3.
 
-    Parameters:
-     name - The name to use to determine the interchange level.
+    Args:
+        name: The name to use to determine the interchange level.
     Returns:
-     The interchange level determined from this filename.
+        The interchange level determined from this filename.
     """
     interchange_level = 1
     if len(name) > 8:
@@ -265,6 +272,53 @@ def _interchange_level_from_directory(name):
         interchange_level = 3
 
     return interchange_level
+
+
+def _pick_inodes_to_fill(inodes, capacity, logical_block_size):
+    # type: (List[inode.Inode], int, int) -> List[inode.Inode]
+    """
+    Choose a subset of Inodes whose data, laid out back to back, comes as
+    close as possible to filling `capacity` extents without exceeding it.
+    This is a subset-sum over the Inodes' extent counts, which is cheap
+    because the capacity is tiny.
+
+    Args:
+        inodes: The candidate Inodes, in layout order.
+        capacity: The number of extents to fill.
+        logical_block_size: The logical block size of the ISO.
+    Returns:
+        The chosen Inodes, in their original relative order.
+    """
+    # best[s] is the index of the last inode used to reach a total of
+    # exactly s extents, or -1 if s is not reachable; prev[s] is the total
+    # before that inode was added.  Only the first way of reaching each
+    # total is kept, which is all we need to reconstruct one subset.
+    best = [-1] * (capacity + 1)
+    prev = [0] * (capacity + 1)
+    reachable = [False] * (capacity + 1)
+    reachable[0] = True
+    for index, ino in enumerate(inodes):
+        blocks = utils.ceiling_div(ino.get_data_length(), logical_block_size)
+        if blocks == 0 or blocks > capacity:
+            continue
+        for total in range(capacity, blocks - 1, -1):
+            if not reachable[total] and reachable[total - blocks]:
+                reachable[total] = True
+                best[total] = index
+                prev[total] = total - blocks
+        if reachable[capacity]:
+            break
+
+    total = capacity
+    while total > 0 and not reachable[total]:
+        total -= 1
+
+    chosen = set()
+    while total > 0:
+        chosen.add(best[total])
+        total = prev[total]
+
+    return [ino for index, ino in enumerate(inodes) if index in chosen]
 
 
 def _reassign_vd_dirrecord_extents(vd, current_extent, blocks_per_sector):
@@ -279,15 +333,15 @@ def _reassign_vd_dirrecord_extents(vd, current_extent, blocks_per_sector):
     Sector boundary, so directories are aligned up when a block is smaller
     than a sector; the padding blocks this adds are returned to the caller.
 
-    Parameters:
-     vd - The volume descriptor on which to operate.
-     current_extent - The current extent before assigning extents to the
-                      volume descriptor directory records.
-     blocks_per_sector - The number of Logical Blocks in a Logical Sector.
+    Args:
+        vd: The volume descriptor on which to operate.
+        current_extent: The current extent before assigning extents to the
+            volume descriptor directory records.
+        blocks_per_sector: The number of Logical Blocks in a Logical Sector.
     Returns:
-     A tuple of the current extent after assigning extents to the volume
-     descriptor directory records, the list of file inodes found, and the
-     number of padding blocks inserted for directory alignment.
+        A tuple of the current extent after assigning extents to the volume
+        descriptor directory records, the list of file inodes found, and the
+        number of padding blocks inserted for directory alignment.
     """
     log_block_size = vd.logical_block_size()
     padding = 0
@@ -418,10 +472,10 @@ def _check_path_depth(iso_path):
     An internal method to take a fully-qualified iso path and check whether
     it meets the path depth requirements of ISO9660/Ecma-119.
 
-    Parameters:
-     iso_path - The path to check.
+    Args:
+        iso_path: The path to check.
     Returns:
-     Nothing.
+        Nothing.
     """
     if len(utils.split_path(iso_path)) > 7:
         # Ecma-119 Section 6.8.2.1 says that the number of levels in the
@@ -436,14 +490,14 @@ def _yield_children(rec, rr):
     An internal function to gather and yield all of the children of a Directory
     Record.
 
-    Parameters:
-     rec - The Directory Record to get all of the children from (must be a
-           directory).
-     rr - Whether to follow Rock Ridge relocation entries or not.
+    Args:
+        rec: The Directory Record to get all of the children from (must be a
+            directory).
+        rr: Whether to follow Rock Ridge relocation entries or not.
     Yields:
-     Children of this Directory Record.
+        Children of this Directory Record.
     Returns:
-     Nothing.
+        Nothing.
     """
     if not rec.is_dir():
         raise pycdlibexception.PyCdlibInvalidInput('Record is not a directory!')
@@ -496,12 +550,12 @@ def _find_dr_record_by_name(vd, path, encoding):
     object corresponding to that entry.  If the entry could not be found,
     a pycdlibexception.PyCdlibInvalidInput exception is raised.
 
-    Parameters:
-     vd - The Volume Descriptor to look in for the Directory Record.
-     path - The ISO or Joliet entry to find the Directory Record for.
-     encoding - The string encoding used for the path.
+    Args:
+        vd: The Volume Descriptor to look in for the Directory Record.
+        path: The ISO or Joliet entry to find the Directory Record for.
+        encoding: The string encoding used for the path.
     Returns:
-     The directory record entry representing the entry on the ISO.
+        The directory record entry representing the entry on the ISO.
     """
     root_dir_record = vd.root_directory_record()
 
@@ -571,7 +625,8 @@ class PyCdlib:
                  'udf_reserve_descs', 'udf_logical_volume_integrity',
                  'udf_boots', 'udf_logical_volume_integrity_terminator',
                  'udf_root', 'udf_file_set', 'udf_file_set_terminator',
-                 'logical_block_size', '_dir_alignment_blocks')
+                 'logical_block_size', '_dir_alignment_blocks',
+                 '_udf_middle_anchor_blocks', '_joliet_long')
 
     def _initialize(self):
         # type: () -> None
@@ -579,10 +634,8 @@ class PyCdlib:
         An internal method to re-initialize the object.  Called from
         both __init__ and close.
 
-        Parameters:
-         None.
         Returns:
-         Nothing.
+            Nothing.
         """
         self._cdfp = io.BytesIO()  # type: IO[Any]
         self.svds = []  # type: List[headervd.PrimaryOrSupplementaryVD]
@@ -626,6 +679,7 @@ class PyCdlib:
         self.logical_block_size = 2048
         # Padding blocks the last reshuffle added for directory alignment.
         self._dir_alignment_blocks = 0
+        self._udf_middle_anchor_blocks = 0
         self.interchange_level = 1  # type: int
 
     def _parse_volume_descriptors(self):
@@ -633,10 +687,8 @@ class PyCdlib:
         """
         An internal method to parse the volume descriptors on an ISO.
 
-        Parameters:
-         None.
         Returns:
-         Nothing.
+            Nothing.
         """
         # Ecma-119 6.2.1: the System Area is Logical Sectors 0 to 15, so the
         # Volume Descriptor Set starts at sector 16.  Each descriptor is one
@@ -739,15 +791,21 @@ class PyCdlib:
         if not self.vdsts:
             raise pycdlibexception.PyCdlibInvalidISO('Valid ISO9660 filesystems must have at least one Volume Descriptor Set Terminator')
 
+        # ECMA-167 2/9.1: a Volume Recognition Sequence that starts with a
+        # Beginning Extended Area Descriptor must end with a Terminating
+        # Extended Area Descriptor.  Later code relies on this.
+        if self.udf_beas and not self.udf_teas:
+            raise pycdlibexception.PyCdlibInvalidISO('UDF Beginning Extended Area Descriptor without a Terminating Extended Area Descriptor')
+
     def _seek_to_extent(self, extent):
         # type: (int) -> None
         """
         An internal method to seek to a particular extent on the input ISO.
 
-        Parameters:
-         extent - The extent to seek to.
+        Args:
+            extent: The extent to seek to.
         Returns:
-         Nothing.
+            Nothing.
         """
         self._cdfp.seek(extent * self.logical_block_size)
 
@@ -760,10 +818,10 @@ class PyCdlib:
         corresponding to that entry.  If the entry could not be found, a
         pycdlibexception.PyCdlibInvalidInput is raised.
 
-        Parameters:
-         iso_path - The ISO9660 path to lookup.
+        Args:
+            iso_path: The ISO9660 path to lookup.
         Returns:
-         The directory record entry representing the entry on the ISO.
+            The directory record entry representing the entry on the ISO.
         """
         return _find_dr_record_by_name(self.pvd, iso_path, 'utf-8')
 
@@ -776,10 +834,10 @@ class PyCdlib:
         object corresponding to that entry.  If the entry could not be found, a
         pycdlibexception.PyCdlibInvalidInput is raised.
 
-        Parameters:
-         rr_path - The Rock Ridge path to lookup.
+        Args:
+            rr_path: The Rock Ridge path to lookup.
         Returns:
-         The directory record entry representing the entry on the ISO.
+            The directory record entry representing the entry on the ISO.
         """
         root_dir_record = self.pvd.root_directory_record()
 
@@ -857,10 +915,10 @@ class PyCdlib:
         corresponding to that entry.  If the entry could not be found, a
         pycdlibexception.PyCdlibInvalidInput is raised.
 
-        Parameters:
-         joliet_path - The Joliet path to lookup.
+        Args:
+            joliet_path: The Joliet path to lookup.
         Returns:
-         The directory record entry representing the entry on the ISO.
+            The directory record entry representing the entry on the ISO.
         """
         if self.joliet_vd is None:
             raise pycdlibexception.PyCdlibInternalError('Joliet path requested on non-Joliet ISO')
@@ -875,10 +933,10 @@ class PyCdlib:
         corresponding to that entry.  If the entry could not be found, a
         pycdlibexception.PyCdlibInvalidInput is raised.
 
-        Parameters:
-         udf_path - The UDF path to lookup.
+        Args:
+            udf_path: The UDF path to lookup.
         Returns:
-         The UDF File Entry representing the entry on the ISO.
+            The UDF File Entry representing the entry on the ISO.
         """
         # If the path is just the slash, return the root directory.
         if udf_path == b'/':
@@ -911,11 +969,11 @@ class PyCdlib:
         ISO path.  If the parent is found, return a tuple containing the
         basename of the path and the parent directory record object.
 
-        Parameters:
-         iso_path - The absolute ISO path to the entry on the ISO.
+        Args:
+            iso_path: The absolute ISO path to the entry on the ISO.
         Returns:
-         A tuple containing just the name of the entry and a Directory Record
-         object representing the parent of the entry.
+            A tuple containing just the name of the entry and a Directory Record
+            object representing the parent of the entry.
         """
 
         splitpath = utils.split_path(iso_path)
@@ -932,21 +990,24 @@ class PyCdlib:
         Joliet path.  If the parent is found, return a tuple containing the
         basename of the path and the parent directory record object.
 
-        Parameters:
-         joliet_path - The absolute Joliet path to the entry on the ISO.
+        Args:
+            joliet_path: The absolute Joliet path to the entry on the ISO.
         Returns:
-         A tuple containing just the name of the entry and a Directory Record
-         object representing the parent of the entry.
+            A tuple containing just the name of the entry and a Directory Record
+            object representing the parent of the entry.
         """
 
         splitpath = utils.split_path(joliet_path)
-        name = splitpath.pop()
+        name = splitpath.pop().decode('utf-8').encode('utf-16_be')
 
-        if len(name) > 64:
-            raise pycdlibexception.PyCdlibInvalidInput('Joliet names can be a maximum of 64 characters')
+        # Joliet limits names to a number of 16-bit (UCS-2) characters, so
+        # measure the UTF-16 encoding rather than the UTF-8 input.
+        max_length = utils.joliet_max_name_length(self._joliet_long)
+        if len(name) // 2 > max_length:
+            raise pycdlibexception.PyCdlibInvalidInput('Joliet names can be a maximum of %d characters' % (max_length))
         parent = self._find_joliet_record(b'/' + b'/'.join(splitpath))
 
-        return (name.decode('utf-8').encode('utf-16_be'), parent)
+        return (name, parent)
 
     def _new_udf_file_entry(self, parent, creation_time):
         # type: (Optional[udfmod.UDFFileEntry], Optional[float]) -> udfmod.UDFFileEntry
@@ -961,13 +1022,13 @@ class PyCdlib:
             keeping pure-FE and pure-EFE ISOs round-trip-clean when adding
             entries to an opened ISO.
 
-        Parameters:
-         parent - The parent UDF File Entry the new entry will live under,
-                  or None for the root.
-         creation_time - The user-supplied creation time, or None.
+        Args:
+            parent: The parent UDF File Entry the new entry will live under,
+                or None for the root.
+            creation_time: The user-supplied creation time, or None.
         Returns:
-         A UDFFileEntry instance (or UDFExtendedFileEntry, which is-a
-         UDFFileEntry) ready to have .new() called on it.
+            A UDFFileEntry instance (or UDFExtendedFileEntry, which is-a
+            UDFFileEntry) ready to have .new() called on it.
         """
         if creation_time is not None:
             return udfmod.UDFExtendedFileEntry()
@@ -982,11 +1043,11 @@ class PyCdlib:
         UDF path.  If the parent is found, return a tuple containing the
         basename of the path and the parent UDF File Entry object.
 
-        Parameters:
-         udf_path - The absolute UDF path to the entry on the ISO.
+        Args:
+            udf_path: The absolute UDF path to the entry on the ISO.
         Returns:
-         A tuple containing just the name of the entry and a UDF File Entry
-         object representing the parent of the entry.
+            A tuple containing just the name of the entry and a UDF File Entry
+            object representing the parent of the entry.
         """
         splitpath = utils.split_path(udf_path)
         name = splitpath.pop()
@@ -1000,10 +1061,10 @@ class PyCdlib:
         An internal method to set the Rock Ridge version of the ISO given the
         Rock Ridge version of the previous entry.
 
-        Parameters:
-         rr - The version of rr from the last directory record.
+        Args:
+            rr: The version of rr from the last directory record.
         Returns:
-         Nothing.
+            Nothing.
         """
         # We don't allow mixed Rock Ridge versions on the ISO, so apply some
         # checking.  If the current overall Rock Ridge version on the ISO is
@@ -1030,10 +1091,8 @@ class PyCdlib:
         way to do it.  If that fails, we fall back to seeking and reading until
         we get empty data, which signals the end of the ISO.
 
-        Parameters:
-         None.
         Returns:
-         The size of the ISO in bytes.
+            The size of the ISO in bytes.
         """
         old = self._cdfp.tell()
         try:
@@ -1086,12 +1145,12 @@ class PyCdlib:
         itself; callers are responsible for dealing with the short data that
         comes back, since that means the ISO is corrupt.
 
-        Parameters:
-         length - The length that the ISO metadata claims the structure is.
-         iso_file_length - The total length of the ISO, as returned by
-                           _get_iso_size().
+        Args:
+            length: The length that the ISO metadata claims the structure is.
+            iso_file_length: The total length of the ISO, as returned by
+                _get_iso_size().
         Returns:
-         The data read, which may be shorter than length if the ISO is corrupt.
+            The data read, which may be shorter than length if the ISO is corrupt.
         """
         remaining = max(0, iso_file_length - self._cdfp.tell())
         return self._cdfp.read(min(length, remaining))
@@ -1107,12 +1166,12 @@ class PyCdlib:
         have been so that an ISO whose CE records form a cycle cannot spin us
         forever.
 
-        Parameters:
-         new_record - The directory record whose CE chain to follow.
-         iso_file_length - The size of the ISO, used to clamp reads.
+        Args:
+            new_record: The directory record whose CE chain to follow.
+            iso_file_length: The size of the ISO, used to clamp reads.
         Returns:
-         The Rock Ridge version string carried by the continuation data, or
-         the empty string if the record has no CE record.
+            The Rock Ridge version string carried by the continuation data, or
+            the empty string if the record has no CE record.
         """
         if new_record.rock_ridge is None or new_record.rock_ridge.dr_entries.ce_record is None:
             return ''
@@ -1162,13 +1221,13 @@ class PyCdlib:
         extent, skipping the zero-length padding that fills out the tail of each
         logical block.
 
-        Parameters:
-         vd - The volume descriptor being walked.
-         dir_record - The directory record whose extent to read.
-         iso_file_length - The size of the ISO, used to clamp the read.
+        Args:
+            vd: The volume descriptor being walked.
+            dir_record: The directory record whose extent to read.
+            iso_file_length: The size of the ISO, used to clamp the read.
         Yields:
-         Tuples of (directory record, Rock Ridge version string) for each
-         record parsed from the directory extent.
+            Tuples of (directory record, Rock Ridge version string) for each
+            record parsed from the directory extent.
         """
         self._seek_to_extent(dir_record.extent_location())
         length = dir_record.get_data_length()
@@ -1203,6 +1262,12 @@ class PyCdlib:
                 offset = offset + pad_check
                 continue
 
+            # A record that runs past the end of the directory data cannot
+            # be parsed; DirectoryRecord.parse() checks that what remains
+            # covers at least the fixed-size header.
+            if offset + lenbyte > len(data):
+                raise pycdlibexception.PyCdlibInvalidISO('Invalid directory record')
+
             new_record = dr.DirectoryRecord()
             rr = new_record.parse(vd, data[offset:offset + lenbyte],
                                   dir_record, self.xa)
@@ -1216,20 +1281,21 @@ class PyCdlib:
         """
         An internal method to link a non-directory record to the Inode
         describing its on-disk data, creating the Inode if necessary.
-        Zero-length files and symlinks are deliberately linked to a
-        length-0, location-0 Inode that is never written out, so that
-        everything can be linked through an Inode.
+        Zero-length files and symlinks each get their own length-0,
+        location-0 Inode that is never written out; they are never shared
+        with any other record, since there is no data extent to tie them
+        together.
 
-        Parameters:
-         new_record - The file directory record to link.
-         is_symlink - Whether the record is a symlink.
-         data_length - The data length declared by the record.
-         extent_to_inode - A dictionary mapping extents to Inodes.
-         vd - The volume descriptor being walked.
-         iso_file_length - The size of the ISO.
-         lastbyte - The largest byte offset used so far.
+        Args:
+            new_record: The file directory record to link.
+            is_symlink: Whether the record is a symlink.
+            data_length: The data length declared by the record.
+            extent_to_inode: A dictionary mapping extents to Inodes.
+            vd: The volume descriptor being walked.
+            iso_file_length: The size of the ISO.
+            lastbyte: The largest byte offset used so far.
         Returns:
-         The updated largest byte offset used.
+            The updated largest byte offset used.
         """
         # Some ISOs use random extent locations for zero-length files.  Thus it
         # is not valid for us to link zero-length files to other files, as the
@@ -1247,14 +1313,19 @@ class PyCdlib:
         if self.eltorito_boot_catalog is not None and extent_to_use == self.eltorito_boot_catalog.extent_location():
             self.eltorito_boot_catalog.add_dirrecord(new_record)
         else:
-            # For real files create an inode that points to the on-disk location
-            if extent_to_use in extent_to_inode:
+            # For real files create an inode that points to the on-disk
+            # location.  Zero-length files and symlinks have no data extent
+            # to correlate on, so each gets a private Inode rather than
+            # sharing one keyed on extent 0; otherwise removing one of them
+            # would remove every zero-length file and symlink on the ISO.
+            if len_to_use > 0 and extent_to_use in extent_to_inode:
                 ino = extent_to_inode[extent_to_use]
             else:
                 ino = inode.Inode()
                 ino.parse(extent_to_use, len_to_use, self._cdfp,
                           self.logical_block_size)
-                extent_to_inode[extent_to_use] = ino
+                if len_to_use > 0:
+                    extent_to_inode[extent_to_use] = ino
                 self.inodes.append(ino)
 
             ino.linked_records.append((new_record, vd == self.pvd))
@@ -1285,13 +1356,13 @@ class PyCdlib:
         starting with the root.  For each child in the directory record,
         create a new dr.DirectoryRecord object and append it to the parent.
 
-        Parameters:
-         vd - The volume descriptor to walk.
-         extent_to_ptr - A dictionary mapping extents to PTRs.
-         extent_to_inode - A dictionary mapping extents to Inodes.
-         path_table_records - The list of path table records.
+        Args:
+            vd: The volume descriptor to walk.
+            extent_to_ptr: A dictionary mapping extents to PTRs.
+            extent_to_inode: A dictionary mapping extents to Inodes.
+            path_table_records: The list of path table records.
         Returns:
-         The interchange level that this ISO conforms to.
+            The interchange level that this ISO conforms to.
         """
         iso_file_length = self._get_iso_size()
 
@@ -1364,24 +1435,15 @@ class PyCdlib:
                         parent_links.append(new_record)
                 if new_record.parent is None:
                     raise pycdlibexception.PyCdlibInternalError('Trying to track child with no parent')
-                try_long_entry = False
-                try:
+                # A file with the same name as the record before it is the
+                # next extent of a multi-extent file.  Any other duplicate
+                # name makes track_child() raise PyCdlibInvalidInput.
+                if not new_record.is_dir() and last_record is not None and last_record.file_identifier() == new_record.file_identifier():
+                    new_record.parent.track_continuation(new_record,
+                                                         self.logical_block_size)
+                else:
                     new_record.parent.track_child(new_record,
                                                   self.logical_block_size)
-                except pycdlibexception.PyCdlibInvalidInput:
-                    # dir_record.track_child() may throw a PyCdlibInvalidInput
-                    # if it was given a duplicate child.  However, we allow
-                    # duplicate children if and only if this record is a file
-                    # and the last file has the same name; this represents a
-                    # very large file.
-                    if new_record.is_dir() or last_record is None or last_record.file_identifier() != new_record.file_identifier():
-                        raise
-
-                    try_long_entry = True
-
-                if try_long_entry:
-                    new_record.parent.track_child(new_record,
-                                                  self.logical_block_size, True)
 
                 # Enqueue after the duplicate-name check above, so a
                 # duplicate directory keeps its specific error; a repeated
@@ -1391,7 +1453,10 @@ class PyCdlib:
                         raise pycdlibexception.PyCdlibInvalidISO('ISO Directory Records form a loop')
                     seen_dir_extents.add(new_extent_loc)
                     dirs.append(new_record)
-                    new_record.set_ptr(extent_to_ptr[new_extent_loc])
+                    ptr = extent_to_ptr.get(new_extent_loc)
+                    if ptr is None:
+                        raise pycdlibexception.PyCdlibInvalidISO('Directory record extent %d is not in the path table' % new_extent_loc)
+                    new_record.set_ptr(ptr)
 
                 if is_pvd:
                     if new_record.is_dir():
@@ -1432,12 +1497,12 @@ class PyCdlib:
         table entry found, a Path Table Record object is created and added to
         the output list.
 
-        Parameters:
-         ptr_size - The size of the PTR table to read.
-         extent - The extent at which this path table record starts.
+        Args:
+            ptr_size: The size of the PTR table to read.
+            extent: The extent at which this path table record starts.
         Returns:
-         A tuple consisting of the list of path table record entries and a
-         dictionary of the extent locations to the path table record entries.
+            A tuple consisting of the list of path table record entries and a
+            dictionary of the extent locations to the path table record entries.
         """
         self._seek_to_extent(extent)
         old = self._cdfp.tell()
@@ -1451,6 +1516,8 @@ class PyCdlib:
             ptr = path_table_record.PathTableRecord()
             len_di_byte = data[offset]
             read_len = path_table_record.PathTableRecord.record_length(len_di_byte)
+            if offset + read_len > ptr_size:
+                raise pycdlibexception.PyCdlibInvalidISO('Path table record extends past the end of the path table')
 
             ptr.parse(data[offset:offset + read_len])
             out.append(ptr)
@@ -1467,10 +1534,10 @@ class PyCdlib:
         El Torito Boot Record.  If it is, parse the El Torito Boot Catalog,
         verification entry, initial entry, and any additional section entries.
 
-        Parameters:
-         br - The boot record to examine for an El Torito signature.
+        Args:
+            br: The boot record to examine for an El Torito signature.
         Returns:
-         Nothing.
+            Nothing.
         """
         if br.boot_system_identifier != b'EL TORITO SPECIFICATION'.ljust(32, b'\x00'):
             return
@@ -1523,12 +1590,12 @@ class PyCdlib:
         """
         An internal method to assign UDF extents when reshuffling.
 
-        Parameters:
-         udf_files - The list of UDF Inodes that will need extents assigned.
-         current_extent - The current extent being assigned.
+        Args:
+            udf_files: The list of UDF Inodes that will need extents assigned.
+            current_extent: The current extent being assigned.
         Returns:
-         A tuple where the first entry is the new current extent, and the
-         second entry is the new partition start.
+            A tuple where the first entry is the new current extent, and the
+            second entry is the new partition start.
         """
         if current_extent > 32:
             # There is no *requirement* in the UDF specification that the UDF
@@ -1565,11 +1632,13 @@ class PyCdlib:
             self.udf_logical_volume_integrity_terminator.set_extent_location(current_extent)
             current_extent += 1
 
-        if len(self.udf_anchors) != 2:
-            raise pycdlibexception.PyCdlibInternalError('Expected 2 UDF anchors')
+        if len(self.udf_anchors) < 2:
+            raise pycdlibexception.PyCdlibInternalError('Expected at least 2 UDF anchors')
 
         # The first UDF anchor is hard-coded at extent 256.  We assign the
-        # other anchor later, since it needs to be the last extent.
+        # others later: the last one needs to be the last extent, and a
+        # middle one (if the ISO we parsed had it) needs to be exactly 256
+        # extents before that, in the middle of the file data.
         current_extent = 256
         self.udf_anchors[0].set_extent_location(current_extent,
                                                 self.udf_main_descs.pvds[0].extent_location(),
@@ -1692,16 +1761,13 @@ class PyCdlib:
         An internal function to set the location of an inode and update the
         metadata of all records attached to it.
 
-        Parameters:
-         ino - The inode to update.
-         current_extent - The extent to set the inode to.
-         part_start - The start of the partition that the inode is on.
+        Args:
+            ino: The inode to update.
+            current_extent: The extent to set the inode to.
+            part_start: The start of the partition that the inode is on.
         Returns:
-         The new extent location.
+            The new extent location.
         """
-        if len(self.udf_anchors) > 2 and current_extent == self.pvd.space_size - 256:
-            current_extent += 1
-
         ino.set_extent_location(current_extent)
         for rec, pvd_unused in ino.linked_records:
             # ISO9660 multi-extent chunks share a single Inode; each
@@ -1736,10 +1802,8 @@ class PyCdlib:
         sector, the El Torito Boot Catalog, the El Torito Initial Entry, the
         various UDF metadata entries, and the data for files.
 
-        Parameters:
-         None.
         Returns:
-         Nothing.
+            Nothing.
         """
         # Volume descriptors occupy whole Logical Sectors starting at sector
         # 16, so convert the start and stride into logical blocks.
@@ -1838,11 +1902,6 @@ class PyCdlib:
             rr.dr_entries.ce_record.update_extent(current_extent)
             current_extent += 1
 
-        if len(self.udf_anchors) > 2:
-            self.udf_anchors[1].set_extent_location(self.pvd.space_size - 256,
-                                                    self.udf_main_descs.pvds[0].extent_location(),
-                                                    self.udf_reserve_descs.pvds[0].extent_location())
-
         linked_inodes = set()
         if self.eltorito_boot_catalog is not None:
             self.eltorito_boot_catalog.update_catalog_extent(current_extent)
@@ -1926,15 +1985,65 @@ class PyCdlib:
                                                  part_start)
                 linked_inodes.add(id(enc.entry.inode))
 
+        # pycdlib itself writes two anchors, at 256 and at the last extent.
+        # An ISO we parsed may also carry the middle one at N-256, which
+        # has to end up exactly _UDF_MIDDLE_ANCHOR_GAP extents before the
+        # last anchor, i.e. inside the file data.  A file cannot be split
+        # around it, so choose files whose data fills that gap as closely
+        # as possible: lay out every other file first, then the middle
+        # anchor, then the chosen files, then zero padding up to the last
+        # anchor.  Anchors beyond the third have nowhere to go (the parser
+        # only keeps identical copies), so drop them.
+        middle_anchor_files = []  # type: List[inode.Inode]
+        if len(self.udf_anchors) > 2:
+            del self.udf_anchors[2:-1]
+            seen = set(linked_inodes)
+            candidates = []  # type: List[inode.Inode]
+            for ino in pvd_files + joliet_files + udf_files:
+                if id(ino) not in seen:
+                    seen.add(id(ino))
+                    candidates.append(ino)
+            middle_anchor_files = _pick_inodes_to_fill(candidates,
+                                                       _UDF_MIDDLE_ANCHOR_GAP,
+                                                       self.logical_block_size)
+        deferred_inodes = set(id(ino) for ino in middle_anchor_files)
+
         for ino in pvd_files + joliet_files + udf_files:
-            if id(ino) in linked_inodes:
+            if id(ino) in linked_inodes or id(ino) in deferred_inodes:
                 # We've already assigned an extent because it was linked to an
-                # earlier entry.
+                # earlier entry, or it goes after the middle anchor.
                 continue
 
             current_extent = self._set_inode(ino, current_extent, part_start)
 
             linked_inodes.add(id(ino))
+
+        middle_anchor_blocks = 0
+        if len(self.udf_anchors) > 2:
+            middle_extent = current_extent
+            self.udf_anchors[1].set_extent_location(middle_extent,
+                                                    self.udf_main_descs.pvds[0].extent_location(),
+                                                    self.udf_reserve_descs.pvds[0].extent_location())
+            current_extent += 1
+            for ino in middle_anchor_files:
+                current_extent = self._set_inode(ino, current_extent, part_start)
+                linked_inodes.add(id(ino))
+            # Whatever the chosen files did not fill is padding; together
+            # with the anchor's own extent, that is the space this costs.
+            end_extent = middle_extent + 1 + _UDF_MIDDLE_ANCHOR_GAP
+            middle_anchor_blocks = 1 + (end_extent - current_extent)
+            current_extent = end_extent
+
+        # The anchor and padding extents are inside the UDF partition, so
+        # keep the partition length (tracked incrementally as files are
+        # added and removed) in step with them across reshuffles.
+        middle_anchor_delta = middle_anchor_blocks - self._udf_middle_anchor_blocks
+        if middle_anchor_delta != 0:
+            self.udf_main_descs.partitions[0].part_length += middle_anchor_delta
+            self.udf_reserve_descs.partitions[0].part_length += middle_anchor_delta
+            if self.udf_logical_volume_integrity is not None:
+                self.udf_logical_volume_integrity.size_tables[0] += middle_anchor_delta
+        self._udf_middle_anchor_blocks = middle_anchor_blocks
 
         if self.enhanced_vd is not None:
             loc = self.pvd.root_directory_record().extent_location()
@@ -1965,31 +2074,44 @@ class PyCdlib:
         # type: (dr.DirectoryRecord) -> int
         """
         An internal method to add a child to a directory record, expanding the
-        space in the Volume Descriptor(s) if necessary.
+        space in the Volume Descriptor(s) if necessary.  A child whose name is
+        already in use raises PyCdlibInvalidInput.
 
-        Parameters:
-         child - The new child.
+        Args:
+            child: The new child.
         Returns:
-         The number of bytes to add for this directory record (this may be zero).
+            The number of bytes to add for this directory record (this may be zero).
         """
         if child.parent is None:
             raise pycdlibexception.PyCdlibInternalError('Trying to add child without a parent')
 
-        try_long_entry = False
-        try:
-            ret = child.parent.add_child(child, self.logical_block_size)
-        except pycdlibexception.PyCdlibInvalidInput:
-            # dir_record.add_child() may throw a PyCdlibInvalidInput if it was
-            # given a duplicate child.  However, we allow duplicate children if
-            # and only the last child is the same; this represents a very large
-            # file.
-            if not child.is_dir():
-                try_long_entry = True
-            else:
-                raise
+        ret = child.parent.add_child(child, self.logical_block_size)
 
-        if try_long_entry:
-            ret = child.parent.add_child(child, self.logical_block_size, True)
+        # The add_child() method returns True if the parent needs another extent
+        # in order to fit the directory record for this child.
+        if ret:
+            return self.logical_block_size
+
+        return 0
+
+    def _add_continuation_to_dr(self, child):
+        # type: (dr.DirectoryRecord) -> int
+        """
+        An internal method to add the directory record for the second or later
+        extent of a multi-extent file to its parent, expanding the space in the
+        Volume Descriptor(s) if necessary.  The child has the same name as the
+        file's previous directory record, and is linked to it as its
+        continuation.
+
+        Args:
+            child: The new child.
+        Returns:
+            The number of bytes to add for this directory record (this may be zero).
+        """
+        if child.parent is None:
+            raise pycdlibexception.PyCdlibInternalError('Trying to add child without a parent')
+
+        ret = child.parent.add_continuation(child, self.logical_block_size)
 
         # The add_child() method returns True if the parent needs another extent
         # in order to fit the directory record for this child.
@@ -2004,11 +2126,11 @@ class PyCdlib:
         An internal method to remove a child from a directory record, shrinking
         the space in the Volume Descriptor if necessary.
 
-        Parameters:
-         child - The child to remove.
-         index - The index of the child into the parent's child array.
+        Args:
+            child: The child to remove.
+            index: The index of the child into the parent's child array.
         Returns:
-         The number of bytes to remove for this directory record (this may be zero).
+            The number of bytes to remove for this directory record (this may be zero).
         """
 
         if child.parent is None:
@@ -2031,11 +2153,11 @@ class PyCdlib:
         An internal method to add a PTR to a VD, adding space to the VD if
         necessary.
 
-        Parameters:
-         ptr - The PTR to add to the vd.
+        Args:
+            ptr: The PTR to add to the vd.
         Returns:
-         The number of additional bytes that are needed to fit the new PTR
-         (this may be zero).
+            The number of additional bytes that are needed to fit the new PTR
+            (this may be zero).
         """
         num_bytes_to_add = 0
         for pvd in self.pvds:
@@ -2053,10 +2175,10 @@ class PyCdlib:
         An internal method to remove a PTR from a VD, removing space from the
         VD if necessary.
 
-        Parameters:
-         ptr - The PTR to remove from the VD.
+        Args:
+            ptr: The PTR to remove from the VD.
         Returns:
-         The number of bytes to remove from the VDs (this may be zero).
+            The number of bytes to remove from the VDs (this may be zero).
         """
         num_bytes_to_remove = 0
         for pvd in self.pvds:
@@ -2075,11 +2197,9 @@ class PyCdlib:
         already exists, the directory record to it is returned.  If it doesn't
         yet exist, it is created and the directory record to it is returned.
 
-        Parameters:
-         None.
         Returns:
-         The number of additional bytes needed for the rr_moved directory (this
-         may be zero).
+            The number of additional bytes needed for the rr_moved directory (this
+            may be zero).
         """
 
         if self._rr_moved_record.initialized:
@@ -2121,11 +2241,11 @@ class PyCdlib:
         Table.  This checksum is a simple 32-bit checksum over all of the data
         in the boot file, starting right after the Boot Info Table itself.
 
-        Parameters:
-         data_fp - The file object to read the input data from.
-         data_len - The length of the input file.
+        Args:
+            data_fp: The file object to read the input data from.
+            data_len: The length of the input file.
         Returns:
-         An integer representing the 32-bit checksum for the boot info table.
+            An integer representing the 32-bit checksum for the boot info table.
         """
         # Read the boot file so we can calculate the checksum over it.
         num_sectors = utils.ceiling_div(data_len, self.logical_block_size)
@@ -2154,10 +2274,10 @@ class PyCdlib:
         An internal method to check a boot directory record to see if it has
         an El Torito Boot Info Table embedded inside of it.
 
-        Parameters:
-         ino - The Inode to check for a Boot Info Table.
+        Args:
+            ino: The Inode to check for a Boot Info Table.
         Returns:
-         Nothing.
+            Nothing.
         """
         orig = self._cdfp.tell()
         with inode.InodeOpenData(ino, self.logical_block_size) as (data_fp, data_len):
@@ -2179,10 +2299,10 @@ class PyCdlib:
         """
         An internal method to check whether this ISO requires a Rock Ridge path.
 
-        Parameters:
-         rr_name - The Rock Ridge name.
+        Args:
+            rr_name: The Rock Ridge name.
         Returns:
-         The Rock Ridge name in bytes if this is a Rock Ridge ISO, an empty byte string otherwise.
+            The Rock Ridge name in bytes if this is a Rock Ridge ISO, an empty byte string otherwise.
         """
         if self.rock_ridge:
             if not rr_name:
@@ -2204,10 +2324,10 @@ class PyCdlib:
         An internal method to check whether this ISO requires a Joliet path.
         If a Joliet path is required, the path is normalized and returned.
 
-        Parameters:
-         joliet_path - The joliet_path to normalize (if necessary).
+        Args:
+            joliet_path: The joliet_path to normalize (if necessary).
         Returns:
-         The normalized joliet_path if this ISO has Joliet, an empty byte string otherwise.
+            The normalized joliet_path if this ISO has Joliet, an empty byte string otherwise.
         """
         tmp_path = b''
         if self.joliet_vd is not None:
@@ -2220,6 +2340,51 @@ class PyCdlib:
 
         return tmp_path
 
+    def _check_new_paths(self, iso_path, joliet_path, udf_path):
+        # type: (Optional[str], Optional[str], Optional[str]) -> None
+        """
+        An internal method to check, before an add changes anything, that each
+        of the given new paths can be added: that its parent exists and is a
+        directory, and that its name is valid and not already in use.  An add
+        that creates entries in more than one of the ISO9660, Joliet, and UDF
+        trees calls this first, so that a failure for one tree cannot leave
+        the entries already created in another tree behind.
+
+        Args:
+            iso_path: The new ISO9660 path, or None (or empty) for none.
+            joliet_path: The new Joliet path, or None (or empty) for none.
+            udf_path: The new UDF path, or None (or empty) for none.
+        Returns:
+            Nothing.
+        """
+        if iso_path:
+            (name, parent) = self._iso_name_and_parent_from_path(utils.normpath(iso_path))
+            if not parent.is_dir():
+                raise pycdlibexception.PyCdlibInvalidInput('Trying to add a child to a record that is not a directory')
+            if parent.child_name_in_use(name):
+                raise pycdlibexception.PyCdlibInvalidInput('Failed adding duplicate name to parent')
+
+        if joliet_path:
+            (name, parent) = self._joliet_name_and_parent_from_path(self._normalize_joliet_path(joliet_path))
+            if not parent.is_dir():
+                raise pycdlibexception.PyCdlibInvalidInput('Trying to add a child to a record that is not a directory')
+            if parent.child_name_in_use(name):
+                raise pycdlibexception.PyCdlibInvalidInput('Failed adding duplicate name to parent')
+
+        if udf_path:
+            if self.udf_root is None:
+                raise pycdlibexception.PyCdlibInvalidInput('Can only specify a UDF path for a UDF ISO')
+            (name, udf_parent) = self._udf_name_and_parent_from_path(utils.normpath(udf_path))
+            if not udf_parent.is_dir():
+                raise pycdlibexception.PyCdlibInvalidInput('Can only add a UDF File Identifier to a directory')
+            # Building a File Identifier validates the name and gives the key
+            # that the parent stores its File Identifiers under, without
+            # changing the parent.
+            file_ident = udfmod.UDFFileIdentifierDescriptor()
+            file_ident.new(False, False, name, udf_parent)
+            if file_ident.fi in udf_parent.fi_descs:
+                raise pycdlibexception.PyCdlibInvalidInput('Failed adding duplicate name to parent')
+
     def _link_eltorito(self, extent_to_inode):
         # type: (Dict[int, inode.Inode]) -> None
         """
@@ -2227,10 +2392,10 @@ class PyCdlib:
         corresponding Directory Records, creating new ones if they are
         'hidden'.  Should only be called on an El Torito ISO.
 
-        Parameters:
-         extent_to_inode - A map from extents to Inodes.
+        Args:
+            extent_to_inode: A map from extents to Inodes.
         Returns:
-         Nothing.
+            Nothing.
         """
         if self.eltorito_boot_catalog is None:
             raise pycdlibexception.PyCdlibInternalError('Trying to link El Torito entries on a non-El Torito ISO')
@@ -2267,13 +2432,14 @@ class PyCdlib:
         """
         An internal method to parse a set of UDF Volume Descriptors.
 
-        Parameters:
-         udf_extent_ad - The UDF Extent of the anchor volume to parse.
+        Args:
+            udf_extent_ad: The UDF Extent of the anchor volume to parse.
         Returns:
-         The UDFDescriptorSequence object that stores parsed objects.
+            The UDFDescriptorSequence object that stores parsed objects.
         """
         self._seek_to_extent(udf_extent_ad.extent_location)
-        vd_data = self._cdfp.read(udf_extent_ad.extent_length)
+        vd_data = self._read_clamped(udf_extent_ad.extent_length,
+                                     self._get_iso_size())
 
         return udfmod.parse_udf_vol_descs(vd_data, udf_extent_ad.extent_location,
                                           self.logical_block_size)
@@ -2285,10 +2451,8 @@ class PyCdlib:
         only be called if it the ISO has a valid UDF Volume Recognition Sequence
         at the beginning of the ISO.
 
-        Parameters:
-         None.
         Returns:
-         Nothing.
+            Nothing.
         """
         # Parse the anchors.  According to ECMA-167, Part 3, 8.4.2.1, there
         # must be anchors recorded in at least two of the three extent locations
@@ -2337,7 +2501,8 @@ class PyCdlib:
         if self.udf_main_descs.logical_volumes[0].integrity_sequence.extent_length > 0:
             # Parse the Logical Volume Integrity Sequence.
             self._seek_to_extent(self.udf_main_descs.logical_volumes[0].integrity_sequence.extent_location)
-            integrity_data = self._cdfp.read(self.udf_main_descs.logical_volumes[0].integrity_sequence.extent_length)
+            integrity_data = self._read_clamped(self.udf_main_descs.logical_volumes[0].integrity_sequence.extent_length,
+                                                self._get_iso_size())
 
             ulvi, ulvi_term = udfmod.parse_logical_volume_integrity(integrity_data,
                                                                     self.udf_main_descs.logical_volumes[0].integrity_sequence.extent_location,
@@ -2361,20 +2526,31 @@ class PyCdlib:
         An internal method to walk a UDF filesystem and add all the metadata to
         this object.
 
-        Parameters:
-         extent_to_inode - A map from extent numbers to Inodes.
+        Args:
+            extent_to_inode: A map from extent numbers to Inodes.
         Returns:
-         Nothing.
+            Nothing.
         """
         part_start = self.udf_main_descs.partitions[0].part_start_location
+        iso_file_length = self._get_iso_size()
 
         abs_file_entry_extent = part_start + self.udf_file_set.root_dir_icb.log_block_num
         self._seek_to_extent(abs_file_entry_extent)
-        icbdata = self._cdfp.read(self.udf_file_set.root_dir_icb.extent_length)
+        # The length of an ICB extent comes straight off of the disk, so it
+        # cannot be trusted.  A File Entry always fits within one logical
+        # block (ECMA-167, Part 4, 14.9), so never read more than that.  A
+        # longer extent is not an error by itself (a strategy 4096 ICB is a
+        # File Entry followed by a Terminal Entry), but only the first block
+        # is ever used.
+        icbdata = self._read_clamped(min(self.udf_file_set.root_dir_icb.extent_length,
+                                         self.logical_block_size),
+                                     iso_file_length)
         self.udf_root = udfmod.parse_file_entry(icbdata,
                                                 abs_file_entry_extent,
                                                 self.udf_file_set.root_dir_icb.log_block_num,
                                                 None)
+        if self.udf_root is None:
+            raise pycdlibexception.PyCdlibInvalidISO('Empty UDF File Entry for the root directory is not allowed')
 
         # Refuse to walk the same directory File Entry twice, so a
         # malicious image whose directory File Identifiers form a loop
@@ -2392,7 +2568,7 @@ class PyCdlib:
                 abs_file_ident_extent = part_start + desc.log_block_num
                 self._seek_to_extent(abs_file_ident_extent)
                 self._cdfp.seek(desc.offset, 1)
-                data = self._cdfp.read(desc.extent_length)
+                data = self._read_clamped(desc.extent_length, iso_file_length)
                 offset = 0
                 while offset < len(data):
                     current_extent = (abs_file_ident_extent * self.logical_block_size + offset) // self.logical_block_size
@@ -2410,7 +2586,10 @@ class PyCdlib:
 
                     abs_file_entry_extent = part_start + file_ident.icb.log_block_num
                     self._seek_to_extent(abs_file_entry_extent)
-                    icbdata = self._cdfp.read(file_ident.icb.extent_length)
+                    # As above, a File Entry is at most one logical block.
+                    icbdata = self._read_clamped(min(file_ident.icb.extent_length,
+                                                     self.logical_block_size),
+                                                 iso_file_length)
                     next_entry = udfmod.parse_file_entry(icbdata,
                                                          abs_file_entry_extent,
                                                          file_ident.icb.log_block_num,
@@ -2439,14 +2618,18 @@ class PyCdlib:
                         seen_file_entries.add(abs_file_entry_extent)
                         udf_file_entries.append(next_entry)
                     else:
-                        if next_entry.get_data_length() > 0:
+                        udf_data_length = next_entry.get_data_length()
+                        if udf_data_length > 0:
                             abs_file_data_extent = part_start + next_entry.alloc_descs[0].log_block_num
                         else:
                             abs_file_data_extent = 0
                         if self.eltorito_boot_catalog is not None and abs_file_data_extent == self.eltorito_boot_catalog.extent_location():
                             self.eltorito_boot_catalog.add_dirrecord(next_entry)
                         else:
-                            if abs_file_data_extent in extent_to_inode:
+                            # As on the ISO9660 side, zero-length files have no
+                            # data extent to correlate on, so they never share
+                            # an Inode with any other record.
+                            if udf_data_length > 0 and abs_file_data_extent in extent_to_inode:
                                 ino = extent_to_inode[abs_file_data_extent]
                                 # In a UDF Bridge ISO, the UDF File Entry
                                 # describes the whole file in one Inode while
@@ -2461,9 +2644,10 @@ class PyCdlib:
                             else:
                                 ino = inode.Inode()
                                 ino.parse(abs_file_data_extent,
-                                          next_entry.get_data_length(),
+                                          udf_data_length,
                                           self._cdfp, self.logical_block_size)
-                                extent_to_inode[abs_file_data_extent] = ino
+                                if udf_data_length > 0:
+                                    extent_to_inode[abs_file_data_extent] = ino
                                 self.inodes.append(ino)
 
                             ino.linked_records.append((next_entry, False))
@@ -2477,10 +2661,10 @@ class PyCdlib:
         for the lifetime of this object, as the PyCdlib class uses it internally
         to do writing and reading operations.
 
-        Parameters:
-         fp - The file object containing the ISO to open up.
+        Args:
+            fp: The file object containing the ISO to open up.
         Returns:
-         Nothing.
+            Nothing.
         """
         if hasattr(fp, 'mode') and 'b' not in fp.mode:
             raise pycdlibexception.PyCdlibInvalidInput("The file to open must be in binary mode (add 'b' to the open flags)")
@@ -2676,12 +2860,12 @@ class PyCdlib:
         exists in multiple contexts, the Joliet data will be tried first,
         followed by ISO9660, followed by Rock Ridge.
 
-        Parameters:
-         iso_path - The absolute path to the file to get data from.
-         outfp - The file object to write data to.
-         blocksize - The blocksize to use when copying data.
+        Args:
+            iso_path: The absolute path to the file to get data from.
+            outfp: The file object to write data to.
+            blocksize: The blocksize to use when copying data.
         Returns:
-         Nothing.
+            Nothing.
         """
         if self.joliet_vd is not None:
             try:
@@ -2717,12 +2901,12 @@ class PyCdlib:
         An internal method to fetch a single UDF file from the ISO and write it
         out to the file object.
 
-        Parameters:
-         outfp - The file object to write data to.
-         blocksize - The number of bytes in each transfer.
-         udf_path - The absolute UDF path to lookup on the ISO.
+        Args:
+            outfp: The file object to write data to.
+            blocksize: The number of bytes in each transfer.
+            udf_path: The absolute UDF path to lookup on the ISO.
         Returns:
-         Nothing.
+            Nothing.
         """
         if self.udf_root is None:
             raise pycdlibexception.PyCdlibInvalidInput('Cannot fetch a udf_path from a non-UDF ISO')
@@ -2748,17 +2932,17 @@ class PyCdlib:
         An internal method to fetch a single file from the ISO and write it out
         to the file object.
 
-        Parameters:
-         outfp - The file object to write data to.
-         blocksize - The number of bytes in each transfer.
-         iso_path - The absolute ISO9660 path to lookup on the ISO (exclusive
-                    with rr_path and joliet_path).
-         rr_path - The absolute Rock Ridge path to lookup on the ISO (exclusive
-                   with iso_path and joliet_path).
-         joliet_path - The absolute Joliet path to lookup on the ISO (exclusive
-                       with iso_path and rr_path).
+        Args:
+            outfp: The file object to write data to.
+            blocksize: The number of bytes in each transfer.
+            iso_path: The absolute ISO9660 path to lookup on the ISO (exclusive
+                with rr_path and joliet_path).
+            rr_path: The absolute Rock Ridge path to lookup on the ISO (exclusive
+                with iso_path and joliet_path).
+            joliet_path: The absolute Joliet path to lookup on the ISO (exclusive
+                with iso_path and rr_path).
         Returns:
-         Nothing.
+            Nothing.
         """
         if joliet_path is not None:
             if self.joliet_vd is None:
@@ -2870,15 +3054,15 @@ class PyCdlib:
         Internal method to write data out to the output file descriptor,
         ensuring that it doesn't go beyond the bounds of the ISO.
 
-        Parameters:
-         outfp - The file object to write to.
-         data - The actual data to write.
-         enable_overwrite_check - Whether to do overwrite checking if it is
-                                  enabled.  Some pieces of code explicitly want
-                                  to overwrite data, so this allows them to
-                                  disable the checking.
+        Args:
+            outfp: The file object to write to.
+            data: The actual data to write.
+            enable_overwrite_check: Whether to do overwrite checking if it is
+                enabled.  Some pieces of code explicitly want
+                to overwrite data, so this allows them to
+                disable the checking.
         Returns:
-         Nothing.
+            Nothing.
         """
         if self._track_writes:
             # When write tracking is on, capture the start offset and the
@@ -2902,12 +3086,12 @@ class PyCdlib:
         """
         Internal method to write a directory record entry out.
 
-        Parameters:
-         outfp - The file object to write the data to.
-         blocksize - The blocksize to use when writing the data out.
-         ino - The Inode to write.
+        Args:
+            outfp: The file object to write the data to.
+            blocksize: The blocksize to use when writing the data out.
+            ino: The Inode to write.
         Returns:
-         The total number of bytes written out.
+            The total number of bytes written out.
         """
         outfp.seek(ino.extent_location() * self.logical_block_size)
         start_offset = outfp.tell()
@@ -2974,12 +3158,12 @@ class PyCdlib:
         An internal method to write out the directory records from a particular
         Volume Descriptor.
 
-        Parameters:
-         vd - The Volume Descriptor to write the Directory Records from.
-         outfp - The file object to write data to.
-         progress - The _Progress object to use for outputting progress.
+        Args:
+            vd: The Volume Descriptor to write the Directory Records from.
+            outfp: The file object to write data to.
+            progress: The _Progress object to use for outputting progress.
         Returns:
-         Nothing.
+            Nothing.
         """
         le_ptr_offset = 0
         be_ptr_offset = 0
@@ -3062,12 +3246,12 @@ class PyCdlib:
         """
         An internal method to write out a UDF Descriptor sequence.
 
-        Parameters:
-         descs - The UDF Descriptors object to write out.
-         outfp - The output file descriptor to use for writing.
-         progress - The _Progress object to use for updating progress.
+        Args:
+            descs: The UDF Descriptors object to write out.
+            outfp: The output file descriptor to use for writing.
+            progress: The _Progress object to use for updating progress.
         Returns:
-         Nothing.
+            Nothing.
         """
         for pvd in descs.pvds:
             outfp.seek(pvd.extent_location() * self.logical_block_size)
@@ -3117,15 +3301,15 @@ class PyCdlib:
         Write a properly formatted ISO out to the file object passed in.  This
         also goes by the name of 'mastering'.
 
-        Parameters:
-         outfp - The file object to write the data to.
-         blocksize - The blocksize to use when copying data.
-         progress_cb - If not None, a function to call as the write call does its
-                       work.  The callback function must have a signature of:
-                       def func(done, total, progress_data).
-         progress_opaque - User data to be passed to the progress callback.
+        Args:
+            outfp: The file object to write the data to.
+            blocksize: The blocksize to use when copying data.
+            progress_cb: If not None, a function to call as the write call does its
+                work.  The callback function must have a signature of:
+                def func(done, total, progress_data).
+            progress_opaque: User data to be passed to the progress callback.
         Returns:
-         Nothing.
+            Nothing.
         """
         if hasattr(outfp, 'mode') and 'b' not in outfp.mode:
             raise pycdlibexception.PyCdlibInvalidInput("The file to write out must be in binary mode (add 'b' to the open flags)")
@@ -3324,10 +3508,10 @@ class PyCdlib:
         An internal method to update the Rock Ridge CE entry for the given
         record.
 
-        Parameters:
-         rec - The record to update the Rock Ridge CE entry for (if it exists).
+        Args:
+            rec: The record to update the Rock Ridge CE entry for (if it exists).
         Returns:
-         The number of additional bytes needed for this Rock Ridge CE entry.
+            The number of additional bytes needed for this Rock Ridge CE entry.
         """
         if rec.rock_ridge is not None and rec.rock_ridge.dr_entries.ce_record is not None:
             # The entries may need more than one area to hold them, in which
@@ -3359,13 +3543,13 @@ class PyCdlib:
         something is added to the ISO.  This method should only be called by
         public API methods.
 
-        Parameters:
-         num_bytes_to_add - The number of additional bytes to add to all
-                            descriptors.
-         num_partition_bytes_to_add - The number of additional bytes to add to
-                                      the partition if this is a UDF file.
+        Args:
+            num_bytes_to_add: The number of additional bytes to add to all
+                descriptors.
+            num_partition_bytes_to_add: The number of additional bytes to add to
+                the partition if this is a UDF file.
         Returns:
-         Nothing.
+            Nothing.
         """
         for pvd in self.pvds:
             pvd.add_to_space_size(num_bytes_to_add + num_partition_bytes_to_add)
@@ -3396,11 +3580,11 @@ class PyCdlib:
         something is removed from the ISO.  This method should only be called
         by public API methods.
 
-        Parameters:
-         num_bytes_to_remove - The number of additional bytes to remove from the descriptors.
-         is_partition - Whether these bytes are part of a UDF partition.
+        Args:
+            num_bytes_to_remove: The number of additional bytes to remove from the descriptors.
+            is_partition: Whether these bytes are part of a UDF partition.
         Returns:
-         Nothing.
+            Nothing.
         """
         for pvd in self.pvds:
             pvd.remove_from_space_size(num_bytes_to_remove)
@@ -3437,18 +3621,18 @@ class PyCdlib:
         In all cases, exactly one old path must be specified, and exactly one
         new path must be specified.
 
-        Parameters:
-         data_ino - The inode of the old record to link against.
-         length - The length of the old record to link against.
-         file_mode - The file mode of the old record to link against.
-         boot_catalog_old - Whether this is a link to an old boot catalog.
-         iso_new_path - The new path on the ISO9660 filesystem to link to.
-         joliet_new_path - The new path on the Joliet filesystem to link to.
-         rr_name - The Rock Ridge name to use for the new file if this is a
-                   Rock Ridge ISO and the new path is on the ISO9660 filesystem.
-         udf_new_path - The new path on the UDF filesystem to link to.
+        Args:
+            data_ino: The inode of the old record to link against.
+            length: The length of the old record to link against.
+            file_mode: The file mode of the old record to link against.
+            boot_catalog_old: Whether this is a link to an old boot catalog.
+            iso_new_path: The new path on the ISO9660 filesystem to link to.
+            joliet_new_path: The new path on the Joliet filesystem to link to.
+            rr_name: The Rock Ridge name to use for the new file if this is a
+                Rock Ridge ISO and the new path is on the ISO9660 filesystem.
+            udf_new_path: The new path on the UDF filesystem to link to.
         Returns:
-         The number of bytes to add to the descriptors.
+            The number of bytes to add to the descriptors.
         """
         num_new = 0
         iso_new_path = None
@@ -3511,7 +3695,13 @@ class PyCdlib:
                              time.time(), creation_time)
             new_rec.data_extent_offset = data_extent_offset_blocks
 
-            num_bytes_to_add += self._add_child_to_dr(new_rec)
+            # Only the continuation chunks of a multi-extent file share the
+            # name of the record before them; the first chunk of any file
+            # must have a name that is not yet in use.
+            if data_extent_offset_blocks > 0:
+                num_bytes_to_add += self._add_continuation_to_dr(new_rec)
+            else:
+                num_bytes_to_add += self._add_child_to_dr(new_rec)
             num_bytes_to_add += self._update_rr_ce_entry(new_rec)
         else:
             if self.udf_root is None:
@@ -3557,6 +3747,62 @@ class PyCdlib:
 
         return num_bytes_to_add
 
+    def _add_hard_link_chunks(self, data_ino, length, file_mode,
+                              boot_catalog_old, creation_time, **kwargs):
+        # type: (Optional[inode.Inode], int, int, bool, Optional[float], Optional[str]) -> int
+        """
+        Add a hard link to the ISO, splitting it into multi-extent chunks when
+        the new path is on the ISO9660 or Joliet filesystem and the data is
+        longer than a single directory record can describe.  A UDF link is
+        always a single File Entry.  This is the common path for both add_fp
+        and add_hard_link so that every view of a file is built the same way.
+
+        Args:
+            data_ino: The inode of the old record to link against.
+            length: The length of the old record to link against.
+            file_mode: The file mode of the old record to link against.
+            boot_catalog_old: Whether this is a link to an old boot catalog.
+            creation_time: Optional creation time for the new link.
+            kwargs: Exactly one of iso_new_path, joliet_new_path, or
+                udf_new_path, plus rr_name for a Rock Ridge iso_new_path.
+        Returns:
+            The number of bytes to add to the descriptors.
+        """
+        if kwargs.get('udf_new_path') is not None:
+            return self._add_hard_link_to_inode(data_ino, length, file_mode,
+                                                boot_catalog_old, creation_time,
+                                                0, **kwargs)
+
+        # The maximum length representable in a single ISO9660 directory
+        # record (taken from xorriso).  Files larger than this are split
+        # across multiple multi-extent directory records on the ISO9660 /
+        # Joliet side, while UDF represents the same file as a single File
+        # Entry whose allocation descriptors cover the full extent run.
+        # Both views reference the same physical extents on disc -- the
+        # "UDF Bridge" layout described in ECMA-167.  Each chunk records its
+        # block offset within the inode's extent run via
+        # DirectoryRecord.data_extent_offset.
+        single_chunk_length = 0xfffff800
+
+        num_bytes_to_add = 0
+        left = length
+        chunk_offset_blocks = 0
+        done = False
+        while not done:
+            thislen = min(left, single_chunk_length)
+            num_bytes_to_add += self._add_hard_link_to_inode(data_ino, thislen,
+                                                             file_mode,
+                                                             boot_catalog_old,
+                                                             creation_time,
+                                                             chunk_offset_blocks,
+                                                             **kwargs)
+            left -= thislen
+            chunk_offset_blocks += thislen // self.logical_block_size
+            if left == 0:
+                done = True
+
+        return num_bytes_to_add
+
     def _add_fp(self, fp, length, manage_fp, iso_path, rr_name,
                 joliet_path, udf_path, file_mode, eltorito_catalog,
                 creation_time):
@@ -3569,24 +3815,24 @@ class PyCdlib:
         lifetime of the ISO object, as the PyCdlib class uses the file
         descriptor internally when writing (mastering) the ISO.
 
-        Parameters:
-         fp - The file object to use for the contents of the new file.
-         length - The length of the data for the new file.
-         manage_fp - Whether or not pycdlib should internally manage the file
-                     pointer.  It is faster to manage the file pointer
-                     externally, but it is more convenient to have pycdlib do it
-                     internally.
-         iso_path - The ISO9660 absolute path to the file destination on the ISO.
-         rr_name - The Rock Ridge name of the file destination on the ISO.
-         joliet_path - The Joliet absolute path to the file destination on the ISO.
-         udf_path - The UDF absolute path to the file destination on the ISO.
-         file_mode - The POSIX file_mode to apply to this file.  This only
-                     applies if this is a Rock Ridge ISO.  If this is None (the
-                     default), the permissions from the original file are used.
-         eltorito_catalog - Whether this entry represents an El Torito Boot
-                            Catalog.
+        Args:
+            fp: The file object to use for the contents of the new file.
+            length: The length of the data for the new file.
+            manage_fp: Whether or not pycdlib should internally manage the file
+                pointer.  It is faster to manage the file pointer
+                externally, but it is more convenient to have pycdlib do it
+                internally.
+            iso_path: The ISO9660 absolute path to the file destination on the ISO.
+            rr_name: The Rock Ridge name of the file destination on the ISO.
+            joliet_path: The Joliet absolute path to the file destination on the ISO.
+            udf_path: The UDF absolute path to the file destination on the ISO.
+            file_mode: The POSIX file_mode to apply to this file.  This only
+                applies if this is a Rock Ridge ISO.  If this is None (the
+                default), the permissions from the original file are used.
+            eltorito_catalog: Whether this entry represents an El Torito Boot
+                Catalog.
         Returns:
-         The number of bytes to add to the descriptors.
+            The number of bytes to add to the descriptors.
         """
 
         if iso_path is None and joliet_path is None and udf_path is None:
@@ -3618,20 +3864,11 @@ class PyCdlib:
         if length > (2**32) - 1 and self.interchange_level < 3:
             raise pycdlibexception.PyCdlibInvalidInput('File sizes for interchange level < 3 must be less than 4GiB')
 
-        # The maximum length representable in a single ISO9660 directory
-        # record (taken from xorriso).  Files larger than this are split
-        # across multiple multi-extent directory records on the ISO9660 /
-        # Joliet side, while UDF represents the same file as a single File
-        # Entry whose allocation descriptors cover the full extent run.
-        # Both views reference the same physical extents on disc -- the
-        # "UDF Bridge" layout described in ECMA-167.
-        single_chunk_length = 0xfffff800
+        self._check_new_paths(iso_path, joliet_path, udf_path)
 
         # Single Inode covering the whole file.  Every view (ISO9660 chunks,
-        # Joliet chunks, and UDF) links to this same Inode.  Each ISO9660 /
-        # Joliet chunk records its block offset within the inode's extent
-        # run via DirectoryRecord.data_extent_offset; the UDF File Entry's
-        # alloc_descs walk consecutively from the inode's start.
+        # Joliet chunks, and UDF) links to this same Inode; see
+        # _add_hard_link_chunks for how the ISO9660 / Joliet views are split.
         ino = None
         if fp is not None:
             ino = inode.Inode()
@@ -3639,43 +3876,24 @@ class PyCdlib:
 
         num_bytes_to_add = length
 
-        if iso_path or joliet_path:
-            left = length
-            chunk_offset_blocks = 0
-            done = False
-            while not done:
-                thislen = min(left, single_chunk_length)
+        if iso_path:
+            num_bytes_to_add += self._add_hard_link_chunks(ino, length, fmode,
+                                                           eltorito_catalog,
+                                                           creation_time,
+                                                           iso_new_path=iso_path,
+                                                           rr_name=rr_name)
 
-                if iso_path:
-                    num_bytes_to_add += self._add_hard_link_to_inode(ino, thislen,
-                                                                     fmode,
-                                                                     eltorito_catalog,
-                                                                     creation_time,
-                                                                     iso_new_path=iso_path,
-                                                                     rr_name=rr_name,
-                                                                     data_extent_offset_blocks=chunk_offset_blocks)
-
-                if joliet_path:
-                    # If this is a Joliet ISO, then we can re-use add_hard_link to do
-                    # most of the work.
-                    num_bytes_to_add += self._add_hard_link_to_inode(ino, thislen,
-                                                                     fmode,
-                                                                     eltorito_catalog,
-                                                                     creation_time,
-                                                                     joliet_new_path=joliet_path,
-                                                                     data_extent_offset_blocks=chunk_offset_blocks)
-
-                left -= thislen
-                chunk_offset_blocks += thislen // self.logical_block_size
-                if left == 0:
-                    done = True
+        if joliet_path:
+            num_bytes_to_add += self._add_hard_link_chunks(ino, length, fmode,
+                                                           eltorito_catalog,
+                                                           creation_time,
+                                                           joliet_new_path=joliet_path)
 
         if udf_path:
-            num_bytes_to_add += self._add_hard_link_to_inode(ino, length,
-                                                             fmode,
-                                                             eltorito_catalog,
-                                                             creation_time,
-                                                             udf_new_path=udf_path)
+            num_bytes_to_add += self._add_hard_link_chunks(ino, length, fmode,
+                                                           eltorito_catalog,
+                                                           creation_time,
+                                                           udf_new_path=udf_path)
 
         # Track the Inode after all linked records have been created so that
         # a failure in one of the hard-link calls leaves no orphan behind.
@@ -3689,10 +3907,10 @@ class PyCdlib:
         """
         An internal method to remove a Directory Record link given the record.
 
-        Parameters:
-         rec - The Directory Record to remove.
+        Args:
+            rec: The Directory Record to remove.
         Returns:
-         The number of bytes to remove from the ISO.
+            The number of bytes to remove from the ISO.
         """
         if not rec.is_file():
             raise pycdlibexception.PyCdlibInvalidInput('Cannot remove a directory with rm_hard_link (try rm_directory instead)')
@@ -3745,11 +3963,11 @@ class PyCdlib:
         An internal method to remove a UDF File Identifier from the parent
         and remove any space from the Logical Volume as necessary.
 
-        Parameters:
-         parent - The parent entry to remove the UDF File Identifier from.
-         fi - The file identifier to remove.
+        Args:
+            parent: The parent entry to remove the UDF File Identifier from.
+            fi: The file identifier to remove.
         Returns:
-         The number of bytes to remove from the ISO.
+            The number of bytes to remove from the ISO.
         """
         num_extents_to_remove = parent.remove_file_ident_desc_by_name(fi,
                                                                       self.logical_block_size)
@@ -3765,10 +3983,10 @@ class PyCdlib:
         """
         An internal method to remove a UDF File Entry link.
 
-        Parameters:
-         rec - The UDF File Entry to remove.
+        Args:
+            rec: The UDF File Entry to remove.
         Returns:
-         The number of bytes to remove from the ISO.
+            The number of bytes to remove from the ISO.
         """
         if not rec.is_file() and not rec.is_symlink():
             raise pycdlibexception.PyCdlibInvalidInput('Cannot remove a directory with rm_hard_link (try rm_directory instead)')
@@ -3830,10 +4048,10 @@ class PyCdlib:
         """
         An internal method to add a joliet directory to the ISO.
 
-        Parameters:
-         joliet_path - The path to add to the Joliet portion of the ISO.
+        Args:
+            joliet_path: The path to add to the Joliet portion of the ISO.
         Returns:
-         The number of additional bytes needed on the ISO to fit this directory.
+            The number of additional bytes needed on the ISO to fit this directory.
         """
 
         if self.joliet_vd is None:
@@ -3866,10 +4084,10 @@ class PyCdlib:
         """
         An internal method to remove a directory from the Joliet portion of the ISO.
 
-        Parameters:
-         joliet_path - The Joliet directory to remove.
+        Args:
+            joliet_path: The Joliet directory to remove.
         Returns:
-         The number of bytes to remove from the ISO for this Joliet directory.
+            The number of bytes to remove from the ISO for this Joliet directory.
         """
         if self.joliet_vd is None:
             raise pycdlibexception.PyCdlibInternalError('Tried to remove joliet dir from non-Joliet ISO')
@@ -3891,10 +4109,10 @@ class PyCdlib:
         """
         Internal method to get the directory record for an ISO path.
 
-        Parameters:
-         iso_path - The path on the ISO filesystem to look up the record for.
+        Args:
+            iso_path: The path on the ISO filesystem to look up the record for.
         Returns:
-         A dr.DirectoryRecord object representing the path.
+            A dr.DirectoryRecord object representing the path.
         """
         if self._needs_reshuffle:
             self._reshuffle_extents()
@@ -3906,11 +4124,11 @@ class PyCdlib:
         """
         Internal method to get the directory record for a Rock Ridge path.
 
-        Parameters:
-         rr_path - The Rock Ridge path on the ISO filesystem to look up the
-                   record for.
+        Args:
+            rr_path: The Rock Ridge path on the ISO filesystem to look up the
+                record for.
         Returns:
-         A dr.DirectoryRecord object representing the path.
+            A dr.DirectoryRecord object representing the path.
         """
         if self._needs_reshuffle:
             self._reshuffle_extents()
@@ -3922,11 +4140,11 @@ class PyCdlib:
         """
         Internal method to get the directory record for a Joliet path.
 
-        Parameters:
-         joliet_path - The path on the Joliet filesystem to look up the record
-                       for.
+        Args:
+            joliet_path: The path on the Joliet filesystem to look up the record
+                for.
         Returns:
-         A dr.DirectoryRecord object representing the path.
+            A dr.DirectoryRecord object representing the path.
         """
         if self._needs_reshuffle:
             self._reshuffle_extents()
@@ -3938,10 +4156,10 @@ class PyCdlib:
         """
         Internal method to get the UDF File Entry for a particular path.
 
-        Parameters:
-         udf_path - The path on the UDF filesystem to look up the record for.
+        Args:
+            udf_path: The path on the UDF filesystem to look up the record for.
         Returns:
-         A udfmod.UDFFileEntry object representing the path.
+            A udfmod.UDFFileEntry object representing the path.
         """
         if self._needs_reshuffle:
             self._reshuffle_extents()
@@ -3953,10 +4171,10 @@ class PyCdlib:
         """
         Internal method to check if an Inode is referenced by El Torito at all.
 
-        Parameters:
-         ino - The Inode to look for in the El Torito part of the ISO.
+        Args:
+            ino: The Inode to look for in the El Torito part of the ISO.
         Returns:
-         Nothing.
+            Nothing.
         """
         if self.eltorito_boot_catalog is not None:
             eltorito_entries = set()
@@ -3976,10 +4194,10 @@ class PyCdlib:
         Internal method to remove all of the Directory Records and UDF File
         Entries linked to this child's Inode.
 
-        Parameters:
-         child - The DirectoryRecord to remove.
+        Args:
+            child: The DirectoryRecord to remove.
         Returns:
-         The number of bytes to remove from the ISO.
+            The number of bytes to remove from the ISO.
         """
 
         if not child.is_file():
@@ -4019,10 +4237,10 @@ class PyCdlib:
         """
         Internal method to completely remove a file given an ISO path.
 
-        Parameters:
-         iso_path - The path to the file in the ISO9660 context to remove.
+        Args:
+            iso_path: The path to the file in the ISO9660 context to remove.
         Returns:
-         The number of bytes to remove from the ISO.
+            The number of bytes to remove from the ISO.
         """
 
         iso_path_bytes = utils.normpath(iso_path)
@@ -4034,10 +4252,10 @@ class PyCdlib:
         """
         Internal method to completely remove a file given a Joliet path.
 
-        Parameters:
-         joliet_path - The path to the file in the Joliet context to remove.
+        Args:
+            joliet_path: The path to the file in the Joliet context to remove.
         Returns:
-         The number of bytes to remove from the ISO.
+            The number of bytes to remove from the ISO.
         """
 
         joliet_path_bytes = self._normalize_joliet_path(joliet_path)
@@ -4049,10 +4267,10 @@ class PyCdlib:
         """
         Internal method to completely remove a file given a UDF path.
 
-        Parameters:
-         udf_path - The path to the file in the UDF context to remove.
+        Args:
+            udf_path: The path to the file in the UDF context to remove.
         Returns:
-         The number of bytes to remove from the ISO.
+            The number of bytes to remove from the ISO.
         """
         if self.udf_root is None:
             raise pycdlibexception.PyCdlibInvalidInput('Can only specify a UDF path for a UDF ISO')
@@ -4105,14 +4323,14 @@ class PyCdlib:
         """
         An internal method to create a new 'dot' Directory Record.
 
-        Parameters:
-         vd - The volume descriptor to attach the 'dot' Directory Record to.
-         parent - The parent Directory Record for new Directory Record.
-         rock_ridge - The Rock Ridge version to use for this entry (if any).
-         xa - Whether this Directory Record should have extended attributes.
-         file_mode - The mode to assign to the dot directory (only applies to Rock Ridge).
+        Args:
+            vd: The volume descriptor to attach the 'dot' Directory Record to.
+            parent: The parent Directory Record for new Directory Record.
+            rock_ridge: The Rock Ridge version to use for this entry (if any).
+            xa: Whether this Directory Record should have extended attributes.
+            file_mode: The mode to assign to the dot directory (only applies to Rock Ridge).
         Returns:
-         Nothing.
+            Nothing.
         """
         dot = dr.DirectoryRecord()
         dot.new_dot(vd, parent, vd.sequence_number(), rock_ridge,
@@ -4124,15 +4342,15 @@ class PyCdlib:
         """
         An internal method to create a new 'dotdot' Directory Record.
 
-        Parameters:
-         vd - The volume descriptor to attach the 'dotdot' Directory Record to.
-         parent - The parent Directory Record for new Directory Record.
-         rock_ridge - The Rock Ridge version to use for this entry (if any).
-         relocated - Whether this Directory Record is a Rock Ridge relocated entry.
-         xa - Whether this Directory Record should have extended attributes.
-         file_mode - The mode to assign to the dot directory (only applies to Rock Ridge).
+        Args:
+            vd: The volume descriptor to attach the 'dotdot' Directory Record to.
+            parent: The parent Directory Record for new Directory Record.
+            rock_ridge: The Rock Ridge version to use for this entry (if any).
+            relocated: Whether this Directory Record is a Rock Ridge relocated entry.
+            xa: Whether this Directory Record should have extended attributes.
+            file_mode: The mode to assign to the dot directory (only applies to Rock Ridge).
         Returns:
-         Nothing.
+            Nothing.
         """
         dotdot = dr.DirectoryRecord()
         dotdot.new_dotdot(vd, parent, vd.sequence_number(), rock_ridge,
@@ -4143,9 +4361,25 @@ class PyCdlib:
 
     ########################### PUBLIC API #####################################
 
-    def __init__(self, always_consistent=False):
-        # type: (bool) -> None
+    def __init__(self, always_consistent=False, joliet_long=False):
+        # type: (bool, bool) -> None
+        """
+        Create a new PyCdlib object.  These settings apply to every ISO this
+        object creates or opens, and are kept across close().
+
+        Args:
+            always_consistent: Whether to recalculate the layout of the ISO
+                after every change, so that it is always consistent, rather
+                than only when it is written.  The default is False.
+            joliet_long: Whether to allow Joliet names of up to 103 characters
+                to be added, as genisoimage's -joliet-long does, rather than
+                the 64 that the Joliet specification allows.  Long names are
+                not readable by all operating systems.  This has no effect on
+                reading existing names, which may be long regardless, or on an
+                ISO without Joliet.  The default is False.
+        """
         self._always_consistent = always_consistent
+        self._joliet_long = joliet_long
         track_writes = os.getenv('PYCDLIB_TRACK_WRITES')
         self._track_writes = False
         if track_writes is not None:
@@ -4161,55 +4395,55 @@ class PyCdlib:
         """
         Create a new ISO from scratch.
 
-        Parameters:
-         interchange_level - The ISO9660 interchange level to use; this dictates
-                             the rules on the names of files.  Levels 1, 2, 3,
-                             and 4 are supported.  Level 1 is the most
-                             conservative, and is the default, but level 3 is
-                             recommended.
-         sys_ident - The system identification string to use on the new ISO.
-         vol_ident - The volume identification string to use on the new ISO.
-         set_size - The size of the set of ISOs this ISO is a part of.
-         seqnum - The sequence number of the set of this ISO.
-         log_block_size - The logical block size to use for the ISO.  Ecma-119
-                          allows 512, 1024, or 2048 (the default).  Sizes other
-                          than 2048 cannot be combined with UDF or El Torito,
-                          and most other ISO tools (though not the Linux
-                          kernel) only understand 2048.  Note that the Linux
-                          isofs driver refuses blocks smaller than its own
-                          'block=' mount option, which defaults to 1024, so a
-                          512-byte-block ISO must be mounted with
-                          '-o block=512'.
-         vol_set_ident - The volume set identification string to use on the new ISO.
-         pub_ident_str - The publisher identification string to use on the new ISO.
-         preparer_ident_str - The preparer identification string to use on the new ISO.
-         app_ident_str - The application identification string to use on the new ISO.
-         copyright_file - The name of a file at the root of the ISO to use as the
-                          copyright file.
-         abstract_file - The name of a file at the root of the ISO to use as the
-                         abstract file.
-         bibli_file - The name of a file at the root of the ISO to use as the
-                      bibliographic file.
-         vol_expire_date - The date that this ISO will expire at.
-         app_use - Arbitrary data that the application can stuff into the primary
-                   volume descriptor of this ISO.
-         joliet - A integer that can have the value 1, 2, or 3 for Joliet
-                  levels 1, 2, or 3 (3 is by far the most common), or None for
-                  no Joliet support (the default).  For legacy reasons, this
-                  parameter also accepts a boolean, where the value of 'False'
-                  means no Joliet and a value of 'True' means level 3.
-         rock_ridge - Whether to make this ISO have the Rock Ridge extensions or
-                      not.  The default value of None does not add Rock Ridge
-                      extensions.  A string value of '1.09', '1.10', or '1.12'
-                      adds the specified Rock Ridge version to the ISO.  If
-                      unsure, pass '1.09' to ensure maximum compatibility.
-         xa - Whether to add the ISO9660 Extended Attribute extensions to this
-              ISO.  The default is False.
-         udf - Whether to add UDF support to this ISO.  If it is None (the
-               default), no UDF support is added.  If it is "2.60", version 2.60
-               of the UDF spec is used.  All other values are disallowed.
+        Args:
+            interchange_level: The ISO9660 interchange level to use; this dictates
+                the rules on the names of files.  Levels 1, 2, 3,
+                and 4 are supported.  Level 1 is the most
+                conservative, and is the default, but level 3 is
+                recommended.
+            sys_ident: The system identification string to use on the new ISO.
+            vol_ident: The volume identification string to use on the new ISO.
+            set_size: The size of the set of ISOs this ISO is a part of.
+            seqnum: The sequence number of the set of this ISO.
+            log_block_size: The logical block size to use for the ISO.  Ecma-119
+                allows 512, 1024, or 2048 (the default).  Sizes other
+                than 2048 cannot be combined with UDF or El Torito,
+                and most other ISO tools (though not the Linux
+                kernel) only understand 2048.  Note that the Linux
+                isofs driver refuses blocks smaller than its own
+                'block=' mount option, which defaults to 1024, so a
+                512-byte-block ISO must be mounted with
+                '-o block=512'.
+            vol_set_ident: The volume set identification string to use on the new ISO.
+            pub_ident_str: The publisher identification string to use on the new ISO.
+            preparer_ident_str: The preparer identification string to use on the new ISO.
+            app_ident_str: The application identification string to use on the new ISO.
+            copyright_file: The name of a file at the root of the ISO to use as the
+                copyright file.
+            abstract_file: The name of a file at the root of the ISO to use as the
+                abstract file.
+            bibli_file: The name of a file at the root of the ISO to use as the
+                bibliographic file.
+            vol_expire_date: The date that this ISO will expire at.
+            app_use: Arbitrary data that the application can stuff into the primary
+                volume descriptor of this ISO.
+            joliet: An integer that can have the value 1, 2, or 3 for Joliet
+                levels 1, 2, or 3 (3 is by far the most common), or None for
+                no Joliet support (the default).  For legacy reasons, this
+                parameter also accepts a boolean, where the value of 'False'
+                means no Joliet and a value of 'True' means level 3.
+            rock_ridge: Whether to make this ISO have the Rock Ridge extensions or
+                not.  The default value of None does not add Rock Ridge
+                extensions.  A string value of '1.09', '1.10', or '1.12'
+                adds the specified Rock Ridge version to the ISO.  If
+                unsure, pass '1.09' to ensure maximum compatibility.
+            xa: Whether to add the ISO9660 Extended Attribute extensions to this
+                ISO.  The default is False.
+            udf: Whether to add UDF support to this ISO.  If it is None (the
+                default), no UDF support is added.  If it is "2.60", version 2.60
+                of the UDF spec is used.  All other values are disallowed.
         Returns:
-         Nothing.
+            Nothing.
         """
         if self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object already has an ISO; either close it or create a new object')
@@ -4486,11 +4720,11 @@ class PyCdlib:
         """
         Open up an existing ISO for inspection and modification.
 
-        Parameters:
-         filename - The filename containing the ISO to open up.
-         mode - The mode to use when opening the ISO file; the default is 'rb'.
+        Args:
+            filename: The filename containing the ISO to open up.
+            mode: The mode to use when opening the ISO file; the default is 'rb'.
         Returns:
-         Nothing.
+            Nothing.
         """
         if self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object already has an ISO; either close it or create a new object')
@@ -4509,13 +4743,13 @@ class PyCdlib:
         Open up an existing ISO for inspection and modification.  Note that the
         file object passed in here must stay open for the lifetime of this
         object, as the PyCdlib class uses it internally to do writing and reading
-        operations.  To have PyCdlib manage this automatically, use 'open'
+        operations.  To have PyCdlib manage this automatically, use :meth:`open`
         instead.
 
-        Parameters:
-         fp - The file object containing the ISO to open up.
+        Args:
+            fp: The file object containing the ISO to open up.
         Returns:
-         Nothing.
+            Nothing.
         """
         if self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object already has an ISO; either close it or create a new object')
@@ -4527,19 +4761,19 @@ class PyCdlib:
         """
         Fetch a single file from the ISO and write it out to a local file.
 
-        Parameters:
-         local_path - The local file to write to.
-         blocksize - The number of bytes in each transfer.
-         iso_path - The absolute ISO9660 path to lookup on the ISO (exclusive
-                    with rr_path, joliet_path, and udf_path).
-         rr_path - The absolute Rock Ridge path to lookup on the ISO (exclusive
-                   with iso_path, joliet_path, and udf_path).
-         joliet_path - The absolute Joliet path to lookup on the ISO (exclusive
-                       with iso_path, rr_path, and udf_path).
-         udf_path - The absolute UDF path to lookup on the ISO (exclusive with
-                    iso_path, rr_path, and joliet_path).
+        Args:
+            local_path: The local file to write to.
+            blocksize: The number of bytes in each transfer.
+            iso_path: The absolute ISO9660 path to lookup on the ISO (exclusive
+                with rr_path, joliet_path, and udf_path).
+            rr_path: The absolute Rock Ridge path to lookup on the ISO (exclusive
+                with iso_path, joliet_path, and udf_path).
+            joliet_path: The absolute Joliet path to lookup on the ISO (exclusive
+                with iso_path, rr_path, and udf_path).
+            udf_path: The absolute UDF path to lookup on the ISO (exclusive with
+                iso_path, rr_path, and joliet_path).
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -4597,19 +4831,19 @@ class PyCdlib:
         """
         Fetch a single file from the ISO and write it out to the file object.
 
-        Parameters:
-         outfp - The file object to write data to.
-         blocksize - The number of bytes in each transfer.
-         iso_path - The absolute ISO9660 path to lookup on the ISO (exclusive
-                    with rr_path, joliet_path, and udf_path).
-         rr_path - The absolute Rock Ridge path to lookup on the ISO (exclusive
-                   with iso_path, joliet_path, and udf_path).
-         joliet_path - The absolute Joliet path to lookup on the ISO (exclusive
-                       with iso_path, rr_path, and udf_path).
-         udf_path - The absolute UDF path to lookup on the ISO (exclusive with
-                    iso_path, rr_path, and joliet_path).
+        Args:
+            outfp: The file object to write data to.
+            blocksize: The number of bytes in each transfer.
+            iso_path: The absolute ISO9660 path to lookup on the ISO (exclusive
+                with rr_path, joliet_path, and udf_path).
+            rr_path: The absolute Rock Ridge path to lookup on the ISO (exclusive
+                with iso_path, joliet_path, and udf_path).
+            joliet_path: The absolute Joliet path to lookup on the ISO (exclusive
+                with iso_path, rr_path, and udf_path).
+            udf_path: The absolute UDF path to lookup on the ISO (exclusive with
+                iso_path, rr_path, and joliet_path).
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -4668,7 +4902,7 @@ class PyCdlib:
         that back a file on the ISO.
 
         Most users do NOT need this method.  For ordinary file extraction,
-        use get_file_from_iso() / get_file_from_iso_fp().  This method is
+        use :meth:`get_file_from_iso` / :meth:`get_file_from_iso_fp`.  This method is
         intended for advanced callers that need to address file data
         directly inside an ISO image without extracting it -- for example,
         telling a downstream tool the absolute byte ranges of a kernel or
@@ -4682,22 +4916,22 @@ class PyCdlib:
         (>4GB) and UDF files with multiple allocation descriptors can
         return more than one entry.
 
-        The offsets reflect the on-disk layout of the ISO: after open() /
-        open_fp() they correspond to positions in the source ISO; for an
-        ISO produced by new() they are valid only after a successful
-        write_fp().
+        The offsets reflect the on-disk layout of the ISO: after :meth:`open` /
+        :meth:`open_fp` they correspond to positions in the source ISO; for an
+        ISO produced by :meth:`new` they are valid only after a successful
+        :meth:`write_fp`.
 
-        Parameters:
-         iso_path - The absolute ISO9660 path to lookup on the ISO (exclusive
-                    with rr_path, joliet_path, and udf_path).
-         rr_path - The absolute Rock Ridge path to lookup on the ISO (exclusive
-                   with iso_path, joliet_path, and udf_path).
-         joliet_path - The absolute Joliet path to lookup on the ISO (exclusive
-                       with iso_path, rr_path, and udf_path).
-         udf_path - The absolute UDF path to lookup on the ISO (exclusive with
-                    iso_path, rr_path, and joliet_path).
+        Args:
+            iso_path: The absolute ISO9660 path to lookup on the ISO (exclusive
+                with rr_path, joliet_path, and udf_path).
+            rr_path: The absolute Rock Ridge path to lookup on the ISO (exclusive
+                with iso_path, joliet_path, and udf_path).
+            joliet_path: The absolute Joliet path to lookup on the ISO (exclusive
+                with iso_path, rr_path, and udf_path).
+            udf_path: The absolute UDF path to lookup on the ISO (exclusive with
+                iso_path, rr_path, and joliet_path).
         Returns:
-         A list of (byte_offset, length) tuples in file order.
+            A list of (byte_offset, length) tuples in file order.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -4790,21 +5024,24 @@ class PyCdlib:
     def get_and_write(self, iso_path, local_path, blocksize=8192):
         # type: (str, str, int) -> None
         """
-        (deprecated) Fetch a single file from the ISO and write it out to the
+        .. deprecated:: 1.20.0
+           Use :meth:`get_file_from_iso` instead.
+
+        Fetch a single file from the ISO and write it out to the
         specified file.  Note that this will overwrite the contents of the local
         file if it already exists.  Also note that 'iso_path' must be an
         absolute path to the file.  Finally, the 'iso_path' can be an ISO9660
         path, a Rock Ridge path, or a Joliet path.  In the case of ambiguity,
         the Joliet path is tried first, followed by the ISO9660 path, followed
-        by the Rock Ridge path.  It is recommended to use the get_file_from_iso
+        by the Rock Ridge path.  It is recommended to use the :meth:`get_file_from_iso`
         API instead to resolve this ambiguity.
 
-        Parameters:
-         iso_path - The absolute path to the file to get data from.
-         local_path - The local filename to write the contents to.
-         blocksize - The blocksize to use when copying data; the default is 8192.
+        Args:
+            iso_path: The absolute path to the file to get data from.
+            local_path: The local filename to write the contents to.
+            blocksize: The blocksize to use when copying data; the default is 8192.
         Returns:
-         Nothing.
+            Nothing.
         """
         warnings.warn('get_and_write is deprecated; use get_file_from_iso instead.',
                       DeprecationWarning, stacklevel=2)
@@ -4818,20 +5055,23 @@ class PyCdlib:
     def get_and_write_fp(self, iso_path, outfp, blocksize=8192):
         # type: (str, BinaryIO, int) -> None
         """
-        (deprecated) Fetch a single file from the ISO and write it out to the
+        .. deprecated:: 1.20.0
+           Use :meth:`get_file_from_iso_fp` instead.
+
+        Fetch a single file from the ISO and write it out to the
         file object.  Note that 'iso_path' must be an absolute path to the file.
         Also note that the 'iso_path' can be an ISO9660 path, a Rock Ridge path,
         or a Joliet path.  In the case of ambiguity, the Joliet path is tried
         first, followed by the ISO9660 path, followed by the Rock Ridge path.
-        It is recommend to use the get_file_from_iso_fp API instead to resolve
+        It is recommended to use the :meth:`get_file_from_iso_fp` API instead to resolve
         this ambiguity.
 
-        Parameters:
-         iso_path - The absolute path to the file to get data from.
-         outfp - The file object to write data to.
-         blocksize - The blocksize to use when copying data; the default is 8192.
+        Args:
+            iso_path: The absolute path to the file to get data from.
+            outfp: The file object to write data to.
+            blocksize: The blocksize to use when copying data; the default is 8192.
         Returns:
-         Nothing.
+            Nothing.
         """
         warnings.warn('get_and_write_fp is deprecated; use get_file_from_iso_fp instead.',
                       DeprecationWarning, stacklevel=2)
@@ -4848,16 +5088,16 @@ class PyCdlib:
         Write a properly formatted ISO out to the filename passed in.  This
         also goes by the name of 'mastering'.
 
-        Parameters:
-         filename - The filename to write the data to.
-         blocksize - The blocksize to use when copying data; the default is 32768.
-         progress_cb - If not None, a function to call as the write call does its
-                       work.  The callback function must have a signature of:
-                       def func(done, total, opaque).
-         progress_opaque - User data to be passed to the progress callback; the
-                           default is None.
+        Args:
+            filename: The filename to write the data to.
+            blocksize: The blocksize to use when copying data; the default is 32768.
+            progress_cb: If not None, a function to call as the write call does its
+                work.  The callback function must have a signature of:
+                def func(done, total, opaque).
+            progress_opaque: User data to be passed to the progress callback; the
+                default is None.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -4872,16 +5112,16 @@ class PyCdlib:
         Write a properly formatted ISO out to the file object passed in.  This
         also goes by the name of 'mastering'.
 
-        Parameters:
-         outfp - The file object to write the data to.
-         blocksize - The blocksize to use when copying data; the default is 32768.
-         progress_cb - If not None, a function to call as the write call does its
-                       work.  The callback function must have a signature of:
-                       def func(done, total, opaque).
-         progress_opaque - User data to be passed to the progress callback; the
-                           default is None.
+        Args:
+            outfp: The file object to write the data to.
+            blocksize: The blocksize to use when copying data; the default is 32768.
+            progress_cb: If not None, a function to call as the write call does its
+                work.  The callback function must have a signature of:
+                def func(done, total, opaque).
+            progress_opaque: User data to be passed to the progress callback; the
+                default is None.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -4898,27 +5138,27 @@ class PyCdlib:
         highly recommended.  Note that the caller must ensure that 'fp' remains
         open for the lifetime of the PyCdlib object, as the PyCdlib class uses
         the file descriptor internally when writing (mastering) the ISO.  To
-        have PyCdlib manage this automatically, use 'add_file' instead.
+        have PyCdlib manage this automatically, use :meth:`add_file` instead.
 
-        Parameters:
-         fp - The file object to use for the contents of the new file.
-         length - The length of the data for the new file.
-         iso_path - The ISO9660 absolute path to the file destination on the ISO.
-         rr_name - The Rock Ridge name of the file destination on the ISO.
-         joliet_path - The Joliet absolute path to the file destination on the ISO.
-         file_mode - The POSIX file_mode to apply to this file.  This only
-                     applies if this is a Rock Ridge ISO.  If this is None (the
-                     default), the permissions from the original file are used.
-         udf_path - The UDF name of the file destination on the ISO.
-         creation_time - Optional creation time, in seconds since the epoch.
-                         Stored on Rock Ridge TF (CREATION timestamp) and on
-                         UDF (forces an Extended File Entry, which has the
-                         on-disk slot).  Plain ISO9660 and Joliet have no
-                         creation-time field, so when supplied this value
-                         requires that at least one of iso_path (with Rock
-                         Ridge enabled) or udf_path is also supplied.
+        Args:
+            fp: The file object to use for the contents of the new file.
+            length: The length of the data for the new file.
+            iso_path: The ISO9660 absolute path to the file destination on the ISO.
+            rr_name: The Rock Ridge name of the file destination on the ISO.
+            joliet_path: The Joliet absolute path to the file destination on the ISO.
+            file_mode: The POSIX file_mode to apply to this file.  This only
+                applies if this is a Rock Ridge ISO.  If this is None (the
+                default), the permissions from the original file are used.
+            udf_path: The UDF absolute path to the file destination on the ISO.
+            creation_time: Optional creation time, in seconds since the epoch.
+                Stored on Rock Ridge TF (CREATION timestamp) and on
+                UDF (forces an Extended File Entry, which has the
+                on-disk slot).  Plain ISO9660 and Joliet have no
+                creation-time field, so when supplied this value
+                requires that at least one of iso_path (with Rock
+                Ridge enabled) or udf_path is also supplied.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -4945,19 +5185,19 @@ class PyCdlib:
         Joliet path may also be provided; while it is optional to do so, it is
         highly recommended.
 
-        Parameters:
-         filename - The filename to use for the data contents for the new file.
-         iso_path - The ISO9660 absolute path to the file destination on the ISO.
-         rr_name - The Rock Ridge name of the file destination on the ISO.
-         joliet_path - The Joliet absolute path to the file destination on the ISO.
-         file_mode - The POSIX file_mode to apply to this file.  This only
-                     applies if this is a Rock Ridge ISO.  If this is None (the
-                     default), the permissions from the original file are used.
-         udf_path - The UDF name of the file destination on the ISO.
-         creation_time - Optional creation time, in seconds since the epoch.
-                         See add_fp for storage rules.
+        Args:
+            filename: The filename to use for the data contents for the new file.
+            iso_path: The ISO9660 absolute path to the file destination on the ISO.
+            rr_name: The Rock Ridge name of the file destination on the ISO.
+            joliet_path: The Joliet absolute path to the file destination on the ISO.
+            file_mode: The POSIX file_mode to apply to this file.  This only
+                applies if this is a Rock Ridge ISO.  If this is None (the
+                default), the permissions from the original file are used.
+            udf_path: The UDF absolute path to the file destination on the ISO.
+            creation_time: Optional creation time, in seconds since the epoch.
+                See :meth:`add_fp` for storage rules.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -4977,33 +5217,28 @@ class PyCdlib:
                              joliet_path=None, udf_path=None, rr_path=None):
         # type: (BinaryIO, int, Optional[str], Optional[str], Optional[str], Optional[str], Optional[str]) -> None
         """
+        .. deprecated:: 1.20.0
+           Use :class:`pycdlib.inplaceeditor.InPlaceEditor` instead.
+
         Modify a file in place on the ISO.
 
-        .. deprecated::
-           Use :class:`pycdlib.InPlaceEditor` (a context manager)
-           instead.  It exposes the same in-place primitive but lives
-           on a focused class that intentionally does not surface
-           PyCdlib's mastering APIs, eliminating the silent
-           disk-corruption failure mode that arises when in-place edits
-           are mixed with ``add_*`` / ``rm_*`` / ``write_fp``.
-
-        Parameters:
-         fp - The file object to use for the contents of the new file.
-         length - The length of the new data for the file.
-         iso_path - The ISO9660 absolute path to the file destination on the ISO.
-         rr_name - Ignored.  Earlier versions accepted this parameter but
-                   never used it; pass rr_path to address a file via its
-                   Rock Ridge path.
-         joliet_path - The Joliet absolute path to the file destination on
-                       the ISO.  Ignored when iso_path is given, for
-                       backwards compatibility.
-         udf_path - The UDF absolute path to the file destination on the
-                    ISO.  Ignored when iso_path is given, for backwards
-                    compatibility.
-         rr_path - The Rock Ridge absolute path to the file destination on
-                   the ISO.  Only valid when iso_path is not given.
+        Args:
+            fp: The file object to use for the contents of the new file.
+            length: The length of the new data for the file.
+            iso_path: The ISO9660 absolute path to the file destination on the ISO.
+            rr_name: Ignored.  Earlier versions accepted this parameter but
+                never used it; pass rr_path to address a file via its
+                Rock Ridge path.
+            joliet_path: The Joliet absolute path to the file destination on
+                the ISO.  Ignored when iso_path is given, for
+                backwards compatibility.
+            udf_path: The UDF absolute path to the file destination on the
+                ISO.  Ignored when iso_path is given, for backwards
+                compatibility.
+            rr_path: The Rock Ridge absolute path to the file destination on
+                the ISO.  Only valid when iso_path is not given.
         Returns:
-         Nothing.
+            Nothing.
         """
         warnings.warn(
             'PyCdlib.modify_file_in_place is deprecated; use '
@@ -5050,11 +5285,11 @@ class PyCdlib:
         makes an in-place edit of a large directory dominated by
         syscalls (a 4000-child directory took ~4000 of each per edit).
 
-        Parameters:
-         parent - The parent DirectoryRecord whose children should be
-                  written out to disk.
+        Args:
+            parent: The parent DirectoryRecord whose children should be
+                written out to disk.
         Returns:
-         Nothing.
+            Nothing.
         """
         lbs = self.logical_block_size
         first_extent = parent.extent_location()
@@ -5109,11 +5344,11 @@ class PyCdlib:
         Idempotent: subdirectories whose in-memory dotdot already
         matches the on-disk bytes get the same bytes written back.
 
-        Parameters:
-         parent - The DirectoryRecord whose subdirectories' dotdot
-                  records should be brought up to date on disk.
+        Args:
+            parent: The DirectoryRecord whose subdirectories' dotdot
+                records should be brought up to date on disk.
         Returns:
-         Nothing.
+            Nothing.
         """
         lbs = self.logical_block_size
         for subdir in parent._subdir_children:
@@ -5201,7 +5436,7 @@ class PyCdlib:
         """
         Replace the contents of an existing file on the ISO with new
         content read from `fp`, deferring all disk writes to the next
-        `write_fp()` call.
+        :meth:`write_fp` call.
 
         Exactly one of `iso_path`, `rr_path`, `joliet_path`, or
         `udf_path` must be provided to identify the target file.  The
@@ -5209,22 +5444,22 @@ class PyCdlib:
         UDF) automatically because they share the same Inode.
 
         The caller is responsible for keeping `fp` open for the
-        lifetime of this PyCdlib object (until close() runs), the same
-        way `add_fp()` requires.
+        lifetime of this PyCdlib object (until :meth:`close` runs), the same
+        way :meth:`add_fp` requires.
 
-        Parameters:
-         fp - A file-like object containing the new contents.
-         length - The length of the new contents.
-         iso_path - The ISO9660 absolute path to the file destination on
-                    the ISO.
-         rr_path - The Rock Ridge absolute path to the file destination
-                   on the ISO.
-         joliet_path - The Joliet absolute path to the file destination
-                       on the ISO.
-         udf_path - The UDF absolute path to the file destination on the
-                    ISO.
+        Args:
+            fp: A file-like object containing the new contents.
+            length: The length of the new contents.
+            iso_path: The ISO9660 absolute path to the file destination on
+                the ISO.
+            rr_path: The Rock Ridge absolute path to the file destination
+                on the ISO.
+            joliet_path: The Joliet absolute path to the file destination
+                on the ISO.
+            udf_path: The UDF absolute path to the file destination on the
+                ISO.
         Returns:
-         Nothing.
+            Nothing.
         """
         self._update_file_contents(fp, length, False, iso_path, rr_path,
                                    joliet_path, udf_path)
@@ -5235,26 +5470,26 @@ class PyCdlib:
         """
         Replace the contents of an existing file on the ISO with the
         contents of `filename` on the local filesystem, deferring all
-        disk writes to the next `write_fp()` call.
+        disk writes to the next :meth:`write_fp` call.
 
-        Same semantics as `update_file_contents_fp` except that
-        pycdlib opens `filename` and manages its lifetime, the same
-        way `add_file()` does relative to `add_fp()`.  The file is
-        closed when the PyCdlib object is closed.
+        This method has the same semantics as :meth:`update_file_contents_fp`,
+        except that pycdlib opens `filename` and manages its lifetime, the
+        same way :meth:`add_file` does relative to :meth:`add_fp`.  The file
+        is closed when :meth:`close` is called on the PyCdlib object.
 
-        Parameters:
-         filename - The local filename whose contents replace the
-                    target file's contents.
-         iso_path - The ISO9660 absolute path to the file destination on
-                    the ISO.
-         rr_path - The Rock Ridge absolute path to the file destination
-                   on the ISO.
-         joliet_path - The Joliet absolute path to the file destination
-                       on the ISO.
-         udf_path - The UDF absolute path to the file destination on the
-                    ISO.
+        Args:
+            filename: The local filename whose contents replace the
+                target file's contents.
+            iso_path: The ISO9660 absolute path to the file destination on
+                the ISO.
+            rr_path: The Rock Ridge absolute path to the file destination
+                on the ISO.
+            joliet_path: The Joliet absolute path to the file destination
+                on the ISO.
+            udf_path: The UDF absolute path to the file destination on the
+                ISO.
         Returns:
-         Nothing.
+            Nothing.
         """
         self._update_file_contents(filename, os.stat(filename).st_size, True,
                                    iso_path, rr_path, joliet_path, udf_path)
@@ -5263,33 +5498,36 @@ class PyCdlib:
         # type: (...) -> None
         """
         Add a hard link to the ISO.  Hard links are alternate names for the
-        same file contents that don't take up any additional space on the the
+        same file contents that don't take up any additional space on the
         ISO.  This API can be used to create hard links between two files on
-        the ISO9660 filesystem, between two files on the Joliet filesystem, or
-        between a file on the ISO9660 filesystem and the Joliet filesystem.
-        In all cases, exactly one old path must be specified, and exactly one
-        new path must be specified.
-        Note that this is an advanced API, so using it in combination with the
-        higher-level APIs (like rm_file()) may result in unexpected behavior.
-        Once this API has been used, this API and rm_hard_link() should be
-        preferred over add_file() and rm_file(), respectively.
+        the ISO9660 filesystem, between two files on the Joliet filesystem,
+        between two files on the UDF filesystem, or between any two of those
+        filesystems.  In all cases, exactly one old path must be specified,
+        and exactly one new path must be specified.
 
-        Parameters:
-         iso_old_path - The old path on the ISO9660 filesystem to link from.
-         iso_new_path - The new path on the ISO9660 filesystem to link to.
-         joliet_old_path - The old path on the Joliet filesystem to link from.
-         joliet_new_path - The new path on the Joliet filesystem to link to.
-         rr_name - The Rock Ridge name to use for the new file if this is a Rock
-                   Ridge ISO and the new path is on the ISO9660 filesystem.
-         boot_catalog_old - Use the El Torito boot catalog as the old path.
-         udf_old_path - The old path on the UDF filesystem to link from.
-         udf_new_path - The new path on the UDF filesystem to link to.
-         creation_time - Optional creation time, in seconds since the epoch,
-                         for the newly-created link.  See add_fp for storage
-                         rules: requires iso_new_path on a Rock Ridge ISO or
-                         udf_new_path.
+        A file's identity is its data: every path to it, in every context, is
+        a link to that data.  :meth:`add_fp` and :meth:`add_file` create one
+        link per path they are given, this method adds one more, and the
+        links can be removed one at a time with :meth:`rm_hard_link` or all at
+        once with :meth:`rm_file`.  The data is dropped when its last link goes.
+        These APIs may be mixed freely.
+
+        Args:
+            iso_old_path: The old path on the ISO9660 filesystem to link from.
+            iso_new_path: The new path on the ISO9660 filesystem to link to.
+            joliet_old_path: The old path on the Joliet filesystem to link from.
+            joliet_new_path: The new path on the Joliet filesystem to link to.
+            rr_name: The Rock Ridge name to use for the new file if this is a Rock
+                Ridge ISO and the new path is on the ISO9660 filesystem.
+            boot_catalog_old: Use the El Torito boot catalog as the old path.
+            udf_old_path: The old path on the UDF filesystem to link from.
+            udf_new_path: The new path on the UDF filesystem to link to.
+            creation_time: Optional creation time, in seconds since the epoch,
+                for the newly-created link.  See :meth:`add_fp` for storage
+                rules: requires iso_new_path on a Rock Ridge ISO or
+                udf_new_path.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -5316,8 +5554,6 @@ class PyCdlib:
                 if value:
                     num_old += 1
                     boot_catalog_old = True
-                    if self.eltorito_boot_catalog is None:
-                        raise pycdlibexception.PyCdlibInvalidInput('Attempting to make link to non-existent El Torito boot catalog')
                 keys_to_remove.append(key)
             elif key == 'udf_old_path':
                 if value is not None:
@@ -5383,11 +5619,11 @@ class PyCdlib:
         # Above we checked to make sure we got at least one old path, so we
         # don't need to worry about the else situation here.
 
-        num_bytes_to_add = self._add_hard_link_to_inode(old_rec.inode,
-                                                        old_rec.get_data_length(),
-                                                        fmode, boot_catalog_old,
-                                                        creation_time,
-                                                        **kwargs)
+        num_bytes_to_add = self._add_hard_link_chunks(old_rec.inode,
+                                                      old_rec.get_data_length(),
+                                                      fmode, boot_catalog_old,
+                                                      creation_time,
+                                                      **kwargs)
 
         self._finish_add(0, num_bytes_to_add)
 
@@ -5396,22 +5632,23 @@ class PyCdlib:
         """
         Remove a hard link from the ISO.  If the number of links to a piece of
         data drops to zero, then the contents will be removed from the ISO.
-        This can be thought of as a lower-level interface to rm_file().  Either
-        an ISO9660 path or a Joliet path must be passed to this API, but not
-        both.  Thus, this interface can be used to hide files from either the
-        ISO9660 filesystem, the Joliet filesystem, or both (if there is another
-        reference to the data on the ISO, such as in El Torito).  Note that this
-        is an advanced API, so using it in combination with the higher-level APIs
-        (like rm_file()) may result in unexpected behavior.  Once this API has
-        been used, this API and add_hard_link() should be preferred over
-        rm_file() and add_file().
+        Exactly one of an ISO9660 path, a Joliet path, or a UDF path must be
+        passed to this API.  Thus, this interface can be used to hide a file
+        from one filesystem while leaving it visible in the others, or to hide
+        it from all of them while another reference to the data remains, such
+        as an El Torito boot entry.
 
-        Parameters:
-         iso_path - The ISO link path to remove.
-         joliet_path - The Joliet link path to remove.
-         udf_path - The UDF link path to remove.
+        A file's identity is its data: every path to it, in every context, is
+        a link to that data.  This method removes one link, while
+        :meth:`rm_file` removes every link to the same data at once, including
+        any added with :meth:`add_hard_link`.  These APIs may be mixed freely.
+
+        Args:
+            iso_path: The ISO link path to remove.
+            joliet_path: The Joliet link path to remove.
+            udf_path: The UDF link path to remove.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -5462,17 +5699,17 @@ class PyCdlib:
         ISO, or udf_path on a non-UDF ISO, is an error.  If the ISO contains
         Rock Ridge, then a Rock Ridge name must be provided.
 
-        Parameters:
-         iso_path - The ISO9660 absolute path to use for the directory.
-         rr_name - The Rock Ridge name to use for the directory.
-         joliet_path - The Joliet absolute path to use for the directory.
-         file_mode - The POSIX file mode to use for the directory.  This only
-                     applies for Rock Ridge ISOs.
-         udf_path - The UDF absolute path to use for the directory.
-         creation_time - Optional creation time, in seconds since the epoch.
-                         See add_fp for storage rules.
+        Args:
+            iso_path: The ISO9660 absolute path to use for the directory.
+            rr_name: The Rock Ridge name to use for the directory.
+            joliet_path: The Joliet absolute path to use for the directory.
+            file_mode: The POSIX file mode to use for the directory.  This only
+                applies for Rock Ridge ISOs.
+            udf_path: The UDF absolute path to use for the directory.
+            creation_time: Optional creation time, in seconds since the epoch.
+                See :meth:`add_fp` for storage rules.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -5492,6 +5729,8 @@ class PyCdlib:
         # required for Rock Ridge and remove this assumption.
         if file_mode is None:
             file_mode = 0o040555
+
+        self._check_new_paths(iso_path, joliet_path, udf_path)
 
         num_bytes_to_add = 0
         if iso_path is not None:
@@ -5626,17 +5865,20 @@ class PyCdlib:
     def add_joliet_directory(self, joliet_path):
         # type: (str) -> None
         """
-        (deprecated) Add a directory to the Joliet portion of the ISO.  Since
+        .. deprecated:: 1.20.0
+           Use :meth:`add_directory` with the ``joliet_path`` argument instead.
+
+        Add a directory to the Joliet portion of the ISO.  Since
         Joliet occupies a completely different context than ISO9660, this
         method can be invoked to create a completely different directory
         structure in the Joliet context, though that is generally not advised.
-        It is recommended to use the 'joliet_path' argument of the
-        'add_directory' instead of this method.
+        It is recommended to use the 'joliet_path' argument of
+        :meth:`add_directory` instead of this method.
 
-        Parameters:
-         joliet_path - The Joliet directory to create.
+        Args:
+            joliet_path: The Joliet directory to create.
         Returns:
-         Nothing.
+            Nothing.
         """
         warnings.warn("add_joliet_directory is deprecated; use add_directory(joliet_path=...) instead.",
                       DeprecationWarning, stacklevel=2)
@@ -5648,18 +5890,24 @@ class PyCdlib:
         """
         Remove a file from the ISO.  This removes the data and the listing of
         the file from all contexts, even when only one path is given (to only
-        remove it from a single context, use rm_hard_link() instead).  Due to
-        some complexities of the ISO format, removal of zero-byte files from all
-        contexts does not automatically happen, so this method may need to be
-        called more than once for zero-byte files.
+        remove it from a single context, use :meth:`rm_hard_link` instead).
 
-        Parameters:
-         iso_path - The path to the file to remove.
-         rr_name - The Rock Ridge name of the file to remove.
-         joliet_path - The Joliet path to the file to remove.
-         udf_path - The UDF path to the file to remove.
+        The contexts are tied together by the file's data extent, and a
+        zero-byte file has none.  For an ISO opened from disk, a zero-byte
+        file therefore only has its entry in the given context removed, so
+        this method must be called once per context (ISO9660, Joliet, UDF) to
+        remove it completely.  Zero-byte files added during this session are
+        removed from every context in one call.
+
+        Args:
+            iso_path: The path to the file to remove.
+            rr_name: Ignored.  Earlier versions accepted this parameter but
+                never used it; the file is identified by iso_path,
+                joliet_path, or udf_path.
+            joliet_path: The Joliet path to the file to remove.
+            udf_path: The UDF path to the file to remove.
         Returns:
-         Nothing.
+            Nothing.
         """
 
         if not self._initialized:
@@ -5683,13 +5931,15 @@ class PyCdlib:
         """
         Remove a directory from the ISO.  The directory must be empty.
 
-        Parameters:
-         iso_path - The path to the directory to remove.
-         rr_name - The Rock Ridge name of the directory to remove.
-         joliet_path - The Joliet path to the directory to remove.
-         udf_path - The UDF absolute path to the directory to remove.
+        Args:
+            iso_path: The path to the directory to remove.
+            rr_name: Ignored.  Earlier versions accepted this parameter but
+                never used it; the directory is identified by iso_path,
+                joliet_path, or udf_path.
+            joliet_path: The Joliet path to the directory to remove.
+            udf_path: The UDF absolute path to the directory to remove.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -5803,13 +6053,16 @@ class PyCdlib:
     def rm_joliet_directory(self, joliet_path):
         # type: (str) -> None
         """
-        (deprecated) Remove a Joliet directory from the ISO.  It is recommended
-        to use the 'joliet_path' parameter to 'rm_directory' instead.
+        .. deprecated:: 1.20.0
+           Use :meth:`rm_directory` with the ``joliet_path`` argument instead.
 
-        Parameters:
-         joliet_path - The Joliet path to the directory to remove.
+        Remove a Joliet directory from the ISO.  It is recommended
+        to use the 'joliet_path' parameter to :meth:`rm_directory` instead.
+
+        Args:
+            joliet_path: The Joliet path to the directory to remove.
         Returns:
-         Nothing.
+            Nothing.
         """
         warnings.warn("rm_joliet_directory is deprecated; use rm_directory(joliet_path=...) instead.",
                       DeprecationWarning, stacklevel=2)
@@ -5826,30 +6079,30 @@ class PyCdlib:
         file that will be used as the bootfile must be passed into this function
         and must already be present on the ISO.
 
-        Parameters:
-         bootfile_path - The file to use as the boot file; it must already
-                         exist on this ISO.
-         bootcatfile - The fake file to use as the boot catalog entry; set to
-                       BOOT.CAT;1 by default.
-         rr_bootcatname - The Rock Ridge name for the fake file to use as the
-                          boot catalog entry; set to 'boot.cat' by default.
-         joliet_bootcatfile - The Joliet name for the fake file to use as the
-                              boot catalog entry; set to 'boot.cat' by default.
-         boot_load_size - The number of sectors to use for the boot entry; if
-                          set to None (the default), the number of sectors will
-                          be calculated.
-         platform_id - The platform ID to set for the El Torito entry; 0 is for
-                       x86, 1 is for Power PC, 2 is for Mac, and 0xef is for
-                       UEFI.  0 is the default.
-         boot_info_table - Whether to add a boot info table to the ISO.  The
-                           default is False.
-         efi - Whether this is an EFI entry for El Torito.  The default is False.
-         media_name - The name of the media type, one of 'noemul', 'floppy', or 'hdemul'.
-         bootable - Whether the boot media is bootable.  The default is True.
-         boot_load_seg - The load segment address of the boot image.
-         udf_bootcatfile - The name of the boot.cat file on the UDF filesystem.
+        Args:
+            bootfile_path: The file to use as the boot file; it must already
+                exist on this ISO.
+            bootcatfile: The fake file to use as the boot catalog entry; set to
+                BOOT.CAT;1 by default.
+            rr_bootcatname: The Rock Ridge name for the fake file to use as the
+                boot catalog entry; set to 'boot.cat' by default.
+            joliet_bootcatfile: The Joliet name for the fake file to use as the
+                boot catalog entry; set to 'boot.cat' by default.
+            boot_load_size: The number of sectors to use for the boot entry; if
+                set to None (the default), the number of sectors will
+                be calculated.
+            platform_id: The platform ID to set for the El Torito entry; 0 is for
+                x86, 1 is for Power PC, 2 is for Mac, and 0xef is for
+                UEFI.  0 is the default.
+            boot_info_table: Whether to add a boot info table to the ISO.  The
+                default is False.
+            efi: Whether this is an EFI entry for El Torito.  The default is False.
+            media_name: The name of the media type, one of 'noemul', 'floppy', or 'hdemul'.
+            bootable: Whether the boot media is bootable.  The default is True.
+            boot_load_seg: The load segment address of the boot image.
+            udf_bootcatfile: The name of the boot.cat file on the UDF filesystem.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -5883,6 +6136,13 @@ class PyCdlib:
             if udf_bootcatfile:
                 raise pycdlibexception.PyCdlibInvalidInput('A UDF path must not be passed when adding El Torito to a non-UDF ISO')
 
+        # The Boot Catalog file is only added along with a new catalog, after
+        # the boot file and Boot Record have been changed, so check its paths
+        # first.
+        if self.eltorito_boot_catalog is None:
+            self._check_new_paths(bootcatfile, joliet_bootcatfile,
+                                  udf_bootcatfile)
+
         # Step 1.
         boot_dirrecord = self._find_iso_record(bootfile_path_bytes)
 
@@ -5895,15 +6155,10 @@ class PyCdlib:
         if boot_dirrecord.inode is None:
             raise pycdlibexception.PyCdlibInternalError('Tried to add an empty boot dirrecord inode to the El Torito boot catalog')
 
-        if boot_info_table:
-            orig_len = boot_dirrecord.get_data_length()
-            bi_table = eltorito.EltoritoBootInfoTable()
-            with inode.InodeOpenData(boot_dirrecord.inode, self.logical_block_size) as (data_fp, data_len):
-                bi_table.new(self.pvd, boot_dirrecord.inode, orig_len,
-                             self._calculate_eltorito_boot_info_table_csum(data_fp, data_len))
-
-            boot_dirrecord.inode.add_boot_info_table(bi_table)
-
+        # Everything that can fail with bad input (the MBR checks, and the
+        # media and platform checks in the Boot Catalog) has to happen before
+        # anything about the ISO changes, so that a failed add leaves the ISO
+        # as it was.
         system_type = 0
         if media_name == 'hdemul':
             with inode.InodeOpenData(boot_dirrecord.inode, self.logical_block_size) as (data_fp, data_len):
@@ -5913,9 +6168,18 @@ class PyCdlib:
                 system_type = eltorito.hdmbrcheck(disk_mbr, sector_count,
                                                   bootable)
 
+        bi_table = None
+        if boot_info_table:
+            orig_len = boot_dirrecord.get_data_length()
+            bi_table = eltorito.EltoritoBootInfoTable()
+            with inode.InodeOpenData(boot_dirrecord.inode, self.logical_block_size) as (data_fp, data_len):
+                bi_table.new(self.pvd, boot_dirrecord.inode, orig_len,
+                             self._calculate_eltorito_boot_info_table_csum(data_fp, data_len))
+
         num_bytes_to_add = 0
         if self.eltorito_boot_catalog is not None:
             # An El Torito Boot Catalog already exists; add a new section.
+            # add_section() checks its input before changing anything.
             self.eltorito_boot_catalog.add_section(boot_dirrecord.inode,
                                                    sector_count, boot_load_seg,
                                                    media_name, system_type, efi,
@@ -5939,18 +6203,20 @@ class PyCdlib:
             # Step 2.
             br = headervd.BootRecord()
             br.new(b'EL TORITO SPECIFICATION')
+
+            # Step 3.  Build the Boot Catalog before adding it or the Boot
+            # Record to the ISO, since new() can fail on bad input.
+            boot_catalog = eltorito.EltoritoBootCatalog(br)
+            boot_catalog.new(br, boot_dirrecord.inode, sector_count,
+                             boot_load_seg, media_name, system_type,
+                             platform_id, bootable)
+
             self.brs.append(br)
             # On a UDF ISO, adding a new Boot Record doesn't actually increase
             # the size, since there are a bunch of gaps at the beginning.
             if not self._has_udf:
                 num_bytes_to_add += _LOGICAL_SECTOR_SIZE
-
-            # Step 3.
-            self.eltorito_boot_catalog = eltorito.EltoritoBootCatalog(br)
-            self.eltorito_boot_catalog.new(br, boot_dirrecord.inode,
-                                           sector_count, boot_load_seg,
-                                           media_name, system_type, platform_id,
-                                           bootable)
+            self.eltorito_boot_catalog = boot_catalog
 
             # Step 4.
             rrname = ''
@@ -5965,6 +6231,9 @@ class PyCdlib:
                                              joliet_bootcatfile,
                                              udf_bootcatfile, None, True, None)
 
+        if bi_table is not None:
+            boot_dirrecord.inode.add_boot_info_table(bi_table)
+
         self._finish_add(0, num_bytes_to_add)
 
     def rm_eltorito(self):
@@ -5972,10 +6241,8 @@ class PyCdlib:
         """
         Remove the El Torito boot record (and Boot Catalog) from the ISO.
 
-        Parameters:
-         None.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6035,6 +6302,21 @@ class PyCdlib:
                         new_list.append((linkrec, is_pvd))
                 entry.inode.linked_records = new_list
 
+                # If the El Torito entry was the last reference to the boot
+                # image (every directory record view was hidden with
+                # rm_hard_link), the data has no owner left; reap the Inode
+                # and give its space back, just as removing the last
+                # directory record link would.  The boot image occupies its
+                # own whole extents, separate from the Boot Catalog's, so
+                # round it up here rather than letting _finish_remove round
+                # the two together.
+                if not entry.inode.linked_records:
+                    for index, ino in enumerate(self.inodes):
+                        if id(ino) == id(entry.inode):
+                            del self.inodes[index]
+                            num_bytes_to_remove += utils.ceiling_div(entry.inode.get_data_length(), self.logical_block_size) * self.logical_block_size
+                            break
+
         num_bytes_to_remove += len(self.eltorito_boot_catalog.record())
 
         self.eltorito_boot_catalog = None
@@ -6049,22 +6331,22 @@ class PyCdlib:
         Add a symlink from rr_symlink_name to the rr_path.  The ISO must have
         either Rock Ridge or UDF support (or both).
 
-        Parameters:
-         symlink_path - The ISO9660 path of the symlink itself on the ISO.
-         rr_symlink_name - The Rock Ridge name of the symlink itself on the ISO.
-         rr_path - The path that the symlink points to on the Rock Ridge part
-                   of the ISO.
-         joliet_path - The Joliet path of the symlink (if this ISO has Joliet).
-         udf_symlink_path - The UDF path of the symlink itself on the ISO.
-         udf_target - The UDF name of the entry on the ISO that the symlink
-                      points to.
-         creation_time - Optional creation time, in seconds since the epoch.
-                         See add_fp for storage rules.  At least one of a Rock
-                         Ridge symlink (rr_symlink_name + rr_path) or a UDF
-                         symlink (udf_symlink_path + udf_target) must be
-                         supplied to store it.
+        Args:
+            symlink_path: The ISO9660 path of the symlink itself on the ISO.
+            rr_symlink_name: The Rock Ridge name of the symlink itself on the ISO.
+            rr_path: The path that the symlink points to on the Rock Ridge part
+                of the ISO.
+            joliet_path: The Joliet path of the symlink (if this ISO has Joliet).
+            udf_symlink_path: The UDF path of the symlink itself on the ISO.
+            udf_target: The UDF name of the entry on the ISO that the symlink
+                points to.
+            creation_time: Optional creation time, in seconds since the epoch.
+                See :meth:`add_fp` for storage rules.  At least one of a Rock
+                Ridge symlink (rr_symlink_name + rr_path) or a UDF
+                symlink (udf_symlink_path + udf_target) must be
+                supplied to store it.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6132,12 +6414,7 @@ class PyCdlib:
             # Rule 9
             raise pycdlibexception.PyCdlibInvalidInput('A Joliet path can only be specified for a Joliet ISO')
 
-        if creation_time is not None and rr_vars_provided != 2 and udf_vars_provided != 2:
-            # Both ends of an RR symlink must be present for the TF record
-            # to apply; either rr-symlink or udf-symlink can store
-            # creation_time.
-            raise pycdlibexception.PyCdlibInvalidInput(
-                'creation_time on add_symlink requires either a Rock Ridge symlink (rr_symlink_name + rr_path) or a UDF symlink (udf_symlink_path + udf_target)')
+        self._check_new_paths(symlink_path, joliet_path, udf_symlink_path)
 
         # Checks complete, we can go on to make the symlink.
 
@@ -6164,13 +6441,12 @@ class PyCdlib:
 
         if udf_symlink_path is not None and udf_target is not None:
             # If we aren't making a Rock Ridge symlink at the same time, we need
-            # to add a new zero-byte file to the ISO.
+            # to add a new zero-byte file to the ISO.  Any Joliet path is added
+            # below, as it is for a Rock Ridge symlink, so it is not passed
+            # here (the empty paths just satisfy _add_fp's argument check).
             if rr_path is None:
-                tmp_joliet_path = joliet_path
-                if tmp_joliet_path is None:
-                    tmp_joliet_path = ''
                 num_bytes_to_add += self._add_fp(None, 0, False, symlink_path,
-                                                 '', tmp_joliet_path, '', None,
+                                                 '', '', '', None,
                                                  False, creation_time)
 
             udf_symlink_path_bytes = utils.normpath(udf_symlink_path)
@@ -6235,17 +6511,20 @@ class PyCdlib:
     def list_dir(self, iso_path, joliet=False):
         # type: (str, bool) -> Generator
         """
-        (deprecated) Generate a list of all of the file/directory objects in the
-        specified location on the ISO.  It is recommended to use the
-        'list_children' API instead.
+        .. deprecated:: 1.20.0
+           Use :meth:`list_children` instead.
 
-        Parameters:
-         iso_path - The path on the ISO to look up information for.
-         joliet - Whether to look for the path in the Joliet portion of the ISO.
+        Generate a list of all of the file/directory objects in the
+        specified location on the ISO.  It is recommended to use the
+        :meth:`list_children` API instead.
+
+        Args:
+            iso_path: The path on the ISO to look up information for.
+            joliet: Whether to look for the path in the Joliet portion of the ISO.
         Yields:
-         Children of this path.
+            Children of this path.
         Returns:
-         Nothing.
+            Nothing.
         """
         warnings.warn('list_dir is deprecated; use list_children instead.',
                       DeprecationWarning, stacklevel=2)
@@ -6277,18 +6556,18 @@ class PyCdlib:
         Generate a list of all of the file/directory objects in the
         specified location on the ISO.
 
-        Parameters:
-         iso_path - The absolute path on the ISO to list the children for.
-         rr_path - The absolute Rock Ridge path on the ISO to list the children for.
-         joliet_path - The absolute Joliet path on the ISO to list the children for.
-         udf_path - The absolute UDF path on the ISO to list the children for.
+        Args:
+            iso_path: The absolute path on the ISO to list the children for.
+            rr_path: The absolute Rock Ridge path on the ISO to list the children for.
+            joliet_path: The absolute Joliet path on the ISO to list the children for.
+            udf_path: The absolute UDF path on the ISO to list the children for.
         Yields:
-         Children of this path.  For iso_path, rr_path, and joliet_path these
-         are dr.DirectoryRecord objects, including the 'dot' and 'dotdot'
-         entries; for udf_path these are udf.UDFFileEntry objects, and the
-         UDF 'parent' entry (which has no File Entry) is omitted.
+            Children of this path.  For iso_path, rr_path, and joliet_path these
+            are dr.DirectoryRecord objects, including the 'dot' and 'dotdot'
+            entries; for udf_path these are udf.UDFFileEntry objects, and the
+            UDF 'parent' entry (which has no File Entry) is omitted.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6333,14 +6612,17 @@ class PyCdlib:
     def get_entry(self, iso_path, joliet=False):
         # type: (str, bool) -> dr.DirectoryRecord
         """
-        (deprecated) Get the directory record for a particular path.  It is
-        recommended to use the 'get_record' API instead.
+        .. deprecated:: 1.20.0
+           Use :meth:`get_record` instead.
 
-        Parameters:
-         iso_path - The path on the ISO to look up information for.
-         joliet - Whether to look for the path in the Joliet portion of the ISO.
+        Get the directory record for a particular path.  It is
+        recommended to use the :meth:`get_record` API instead.
+
+        Args:
+            iso_path: The path on the ISO to look up information for.
+            joliet: Whether to look for the path in the Joliet portion of the ISO.
         Returns:
-         A dr.DirectoryRecord object representing the path.
+            A dr.DirectoryRecord object representing the path.
         """
         warnings.warn('get_entry is deprecated; use get_record instead.',
                       DeprecationWarning, stacklevel=2)
@@ -6357,19 +6639,19 @@ class PyCdlib:
         """
         Get the directory record for a particular path.
 
-        Parameters:
-         iso_path - The absolute path on the ISO9660 filesystem to get the
-                    record for.
-         rr_path - The absolute path on the Rock Ridge filesystem to get the
-                   record for.
-         joliet_path - The absolute path on the Joliet filesystem to get the
-                       record for.
-         udf_path - The absolute path on the UDF filesystem to get the record
-                    for.
+        Args:
+            iso_path: The absolute path on the ISO9660 filesystem to get the
+                record for.
+            rr_path: The absolute path on the Rock Ridge filesystem to get the
+                record for.
+            joliet_path: The absolute path on the Joliet filesystem to get the
+                record for.
+            udf_path: The absolute path on the UDF filesystem to get the record
+                for.
         Returns:
-         An object that represents the path.  This may be a dr.DirectoryRecord
-         object (in the cases of iso_path, rr_path, or joliet_path), or a
-         udf.UDFFileEntry object (in the case of udf_path).
+            An object that represents the path.  This may be a dr.DirectoryRecord
+            object (in the cases of iso_path, rr_path, or joliet_path), or a
+            udf.UDFFileEntry object (in the case of udf_path).
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6405,21 +6687,21 @@ class PyCdlib:
         in order to work as a hybrid (if using syslinux, this generally means
         the isohdpfx.bin files).
 
-        Parameters:
-         part_entry - The partition entry to use; one by default.
-         mbr_id - The mbr_id to use.  If set to None (the default), a random one
-                  will be generated.
-         part_offset - The partition offset to use; zero by default.
-         geometry_sectors - The number of sectors to assign; thirty-two by
-                            default.
-         geometry_heads - The number of heads to assign; sixty-four by default.
-         part_type - The partition type to assign; twenty-three by default, but
-                     will automatically be set to 0 if mac or efi are True.
-         mac - Add support for Mac; False by default.
-         efi - Add support for EFI; False by default, but will automatically
-               be set to True if mac is True.
+        Args:
+            part_entry: The partition entry to use; one by default.
+            mbr_id: The mbr_id to use.  If set to None (the default), a random one
+                will be generated.
+            part_offset: The partition offset to use; zero by default.
+            geometry_sectors: The number of sectors to assign; thirty-two by
+                default.
+            geometry_heads: The number of heads to assign; sixty-four by default.
+            part_type: The partition type to assign; twenty-three by default, but
+                will automatically be set to 0 if mac or efi are True.
+            mac: Add support for Mac; False by default.
+            efi: Add support for EFI; False by default, but will automatically
+                be set to True if mac is True.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6463,10 +6745,8 @@ class PyCdlib:
         This means the ISO will no longer be able to be copied and booted off
         of traditional media (like USB sticks).
 
-        Parameters:
-         None.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6478,17 +6758,17 @@ class PyCdlib:
         """
         Get the absolute path of a directory record.
 
-        Parameters:
-         rec - The directory record to get the full path for.
-         rockridge - Whether to get the rock ridge full path.
-         encoding - The encoding to decode the on-disk file identifiers
-                    with.  When None, defaults to 'utf-8' for ISO9660 and
-                    Rock Ridge records, 'utf-16_be' for Joliet records,
-                    and the UDF file_ident's own encoding for UDF.  Pass
-                    a non-None value when walking an ISO whose names are
-                    in a different encoding (issue #109; e.g. shift_jis).
+        Args:
+            rec: The directory record to get the full path for.
+            rockridge: Whether to get the rock ridge full path.
+            encoding: The encoding to decode the on-disk file identifiers
+                with.  When None, defaults to 'utf-8' for ISO9660 and
+                Rock Ridge records, 'utf-16_be' for Joliet records,
+                and the UDF file_ident's own encoding for UDF.  Pass
+                a non-None value when walking an ISO whose names are
+                in a different encoding, such as shift_jis.
         Returns:
-         A string representing the absolute path to the file on the ISO.
+            A string representing the absolute path to the file on the ISO.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6559,10 +6839,8 @@ class PyCdlib:
         Add a duplicate PVD to the ISO.  This is a mostly useless feature
         allowed by Ecma-119 to have duplicate PVDs to avoid possible corruption.
 
-        Parameters:
-         None.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6580,12 +6858,12 @@ class PyCdlib:
         cause the file or directory not to show up when listing entries on the
         ISO.  Exactly one of iso_path, rr_path, or joliet_path must be specified.
 
-        Parameters:
-         iso_path - The path on the ISO to set the hidden bit on.
-         rr_path - The Rock Ridge path on the ISO to set the hidden bit on.
-         joliet_path - The Joliet path on the ISO to set the hidden bit on.
+        Args:
+            iso_path: The path on the ISO to set the hidden bit on.
+            rr_path: The Rock Ridge path on the ISO to set the hidden bit on.
+            joliet_path: The Joliet path on the ISO to set the hidden bit on.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6597,11 +6875,11 @@ class PyCdlib:
             rec = self._find_iso_record(utils.normpath(iso_path))
         elif rr_path is not None:
             rec = self._find_rr_record(utils.normpath(rr_path))
-        elif joliet_path is not None:
-            joliet_path_bytes = self._normalize_joliet_path(joliet_path)
-            rec = self._find_joliet_record(joliet_path_bytes)
         else:
-            raise pycdlibexception.PyCdlibInvalidInput('Must provide exactly one of iso_path, rr_path, or joliet_path')
+            # Exactly one path was passed and the other two are None, so
+            # joliet_path is set; mypy can't see that through the count.
+            joliet_path_bytes = self._normalize_joliet_path(joliet_path)  # type: ignore[arg-type]
+            rec = self._find_joliet_record(joliet_path_bytes)
 
         rec.change_existence(True)
 
@@ -6612,12 +6890,12 @@ class PyCdlib:
         cause the file or directory to show up when listing entries on the ISO.
         Exactly one of iso_path, rr_path, or joliet_path must be specified.
 
-        Parameters:
-         iso_path - The path on the ISO to clear the hidden bit from.
-         rr_path - The Rock Ridge path on the ISO to clear the hidden bit from.
-         joliet_path - The Joliet path on the ISO to clear the hidden bit from.
+        Args:
+            iso_path: The path on the ISO to clear the hidden bit from.
+            rr_path: The Rock Ridge path on the ISO to clear the hidden bit from.
+            joliet_path: The Joliet path on the ISO to clear the hidden bit from.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6629,11 +6907,11 @@ class PyCdlib:
             rec = self._find_iso_record(utils.normpath(iso_path))
         elif rr_path is not None:
             rec = self._find_rr_record(utils.normpath(rr_path))
-        elif joliet_path is not None:
-            joliet_path_bytes = self._normalize_joliet_path(joliet_path)
-            rec = self._find_joliet_record(joliet_path_bytes)
         else:
-            raise pycdlibexception.PyCdlibInvalidInput('Must provide exactly one of iso_path, rr_path, or joliet_path')
+            # Exactly one path was passed and the other two are None, so
+            # joliet_path is set; mypy can't see that through the count.
+            joliet_path_bytes = self._normalize_joliet_path(joliet_path)  # type: ignore[arg-type]
+            rec = self._find_joliet_record(joliet_path_bytes)
 
         rec.change_existence(False)
 
@@ -6647,10 +6925,8 @@ class PyCdlib:
         forces consistency.  This method allows the user to force a consistent
         view of this object.
 
-        Parameters:
-         None.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6664,11 +6940,11 @@ class PyCdlib:
         must be a Rock Ridge one, and must not have previously had the relocated
         name set.
 
-        Parameters:
-         name - The name for a relocated directory.
-         rr_name - The Rock Ridge name for a relocated directory.
+        Args:
+            name: The name for a relocated directory.
+            rr_name: The Rock Ridge name for a relocated directory.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6695,16 +6971,16 @@ class PyCdlib:
         Similar to os.walk(), yield a 3-tuple of (path-to-here, dirlist, filelist)
         for each directory level.
 
-        Parameters:
-         iso_path - The absolute ISO path to the starting entry on the ISO.
-         rr_path - The absolute Rock Ridge path to the starting entry on the ISO.
-         joliet_path - The absolute Joliet path to the starting entry on the ISO.
-         udf_path - The absolute UDF path to the starting entry on the ISO.
-         encoding - The encoding to use for returned strings.
+        Args:
+            iso_path: The absolute ISO path to the starting entry on the ISO.
+            rr_path: The absolute Rock Ridge path to the starting entry on the ISO.
+            joliet_path: The absolute Joliet path to the starting entry on the ISO.
+            udf_path: The absolute UDF path to the starting entry on the ISO.
+            encoding: The encoding to use for returned strings.
         Yields:
-         3-tuples of (path-to-here, dirlist, filelist)
+            3-tuples of (path-to-here, dirlist, filelist)
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6762,7 +7038,7 @@ class PyCdlib:
             # Iterate dir_record's children directly instead of going
             # through list_children(<path>) -- the latter would re-encode
             # relpath for path lookup with a hardcoded encoding, which
-            # fails on ISOs whose on-disk names aren't UTF-8 (issue #109).
+            # fails on ISOs whose on-disk names aren't UTF-8.
             if path_type == 'udf_path':
                 if not isinstance(dir_record, udfmod.UDFFileEntry):
                     raise pycdlibexception.PyCdlibInternalError('Internal error: expected UDF File Entry while walking UDF path')
@@ -6813,13 +7089,13 @@ class PyCdlib:
         operate on the file in user-defined chunks (utilizing the read() method
         of the returned context manager).
 
-        Parameters:
-         iso_path - The absolute ISO path to the file on the ISO.
-         rr_path - The absolute Rock Ridge path to the file on the ISO.
-         joliet_path - The absolute Joliet path to the file on the ISO.
-         udf_path - The absolute UDF path to the file on the ISO.
+        Args:
+            iso_path: The absolute ISO path to the file on the ISO.
+            rr_path: The absolute Rock Ridge path to the file on the ISO.
+            joliet_path: The absolute Joliet path to the file on the ISO.
+            udf_path: The absolute UDF path to the file on the ISO.
         Returns:
-         A PyCdlibIO object allowing access to the file.
+            A PyCdlibIO object allowing access to the file.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6865,10 +7141,8 @@ class PyCdlib:
         """
         Returns whether this ISO has Rock Ridge extensions.
 
-        Parameters:
-         None.
         Returns:
-         True if this ISO has Rock Ridge extensions, False otherwise.
+            True if this ISO has Rock Ridge extensions, False otherwise.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6879,10 +7153,8 @@ class PyCdlib:
         """
         Returns whether this ISO has Joliet extensions.
 
-        Parameters:
-         None.
         Returns:
-         True if this ISO has Joliet, False otherwise.
+            True if this ISO has Joliet, False otherwise.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6893,10 +7165,8 @@ class PyCdlib:
         """
         Returns whether this ISO has UDF extensions.
 
-        Parameters:
-         None.
         Returns:
-         True if this ISO has UDF, False otherwise.
+            True if this ISO has UDF, False otherwise.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6909,10 +7179,8 @@ class PyCdlib:
         PyCdlib class, while giving up some of the full power.  This facade
         only allows manipulation of the ISO9660 portions of the ISO.
 
-        Parameters:
-         None.
         Returns:
-         A PyCdlibISO9660 object that can be used to interact with the ISO.
+            A PyCdlibISO9660 object that can be used to interact with the ISO.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6926,10 +7194,8 @@ class PyCdlib:
         PyCdlib class, while giving up some of the full power.  This facade
         only allows manipulation of the Joliet portions of the ISO.
 
-        Parameters:
-         None.
         Returns:
-         A PyCdlibJoliet object that can be used to interact with the ISO.
+            A PyCdlibJoliet object that can be used to interact with the ISO.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6945,10 +7211,8 @@ class PyCdlib:
         PyCdlib class, while giving up some of the full power.  This facade
         only allows manipulation of the Rock Ridge portions of the ISO.
 
-        Parameters:
-         None.
         Returns:
-         A PyCdlibRockRidge object that can be used to interact with the ISO.
+            A PyCdlibRockRidge object that can be used to interact with the ISO.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6964,10 +7228,8 @@ class PyCdlib:
         PyCdlib class, while giving up some of the full power.  This facade
         only allows manipulation of the UDF portions of the ISO.
 
-        Parameters:
-         None.
         Returns:
-         A PyCdlibUDF object that can be used to interact with the ISO.
+            A PyCdlibUDF object that can be used to interact with the ISO.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -6979,16 +7241,16 @@ class PyCdlib:
     def file_mode(self, **kwargs):
         # type: (str) -> Optional[int]
         """
-        Get the POSIX file mode of the file if is a Rock Ridge file.
+        Get the POSIX file mode of the file if it is a Rock Ridge file.
 
-        Parameters:
-         iso_path - The absolute ISO path to the file on the ISO.
-         rr_path - The absolute Rock Ridge path to the file on the ISO.
-         joliet_path - The absolute Joliet path to the file on the ISO.
-         udf_path - The absolute UDF path to the file on the ISO.
+        Args:
+            iso_path: The absolute ISO path to the file on the ISO.
+            rr_path: The absolute Rock Ridge path to the file on the ISO.
+            joliet_path: The absolute Joliet path to the file on the ISO.
+            udf_path: The absolute UDF path to the file on the ISO.
         Returns:
-         An integer representing the POSIX file mode of the file if it is Rock
-         Ridge, or None otherwise.
+            An integer representing the POSIX file mode of the file if it is Rock
+            Ridge, or None otherwise.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')
@@ -7027,10 +7289,8 @@ class PyCdlib:
         Close the PyCdlib object, and re-initialize the object to the defaults.
         The object can then be re-used for manipulation of another ISO.
 
-        Parameters:
-         None.
         Returns:
-         Nothing.
+            Nothing.
         """
         if not self._initialized:
             raise pycdlibexception.PyCdlibInvalidInput('This object is not initialized; call either open() or new() to create an ISO')

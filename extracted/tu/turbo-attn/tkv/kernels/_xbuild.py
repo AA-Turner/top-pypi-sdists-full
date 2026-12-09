@@ -112,9 +112,9 @@ test -d /usr/local/cuda/targets/sbsa-linux/lib
 tv="$(python -c 'import torch; print(torch.__version__)')"
 cu="${tv#*+}"; cp="cp$(echo "${PY}" | tr -d .)"
 whl="torch-${tv%%+*}%2B${cu}-${cp}-${cp}-manylinux_2_28_aarch64.whl"
-sha="$(curl -fsSL "https://download.pytorch.org/whl/${cu}/torch/" | grep -o "${whl}#sha256=[0-9a-f]*" | head -1 | cut -d= -f2)"
+sha="$(curl -fsSL --retry 5 --retry-all-errors "https://download.pytorch.org/whl/${cu}/torch/" | grep -o "${whl}#sha256=[0-9a-f]*" | head -1 | cut -d= -f2)"
 test -n "$sha"
-curl -fsSL -o /tmp/torch.whl "https://download.pytorch.org/whl/${cu}/${whl}"
+curl -fsSL --retry 5 --retry-all-errors -o /tmp/torch.whl "https://download.pytorch.org/whl/${cu}/${whl}"
 echo "${sha}  /tmp/torch.whl" | sha256sum -c -
 mkdir -p "$DEST"
 python -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); [z.extract(n, sys.argv[2]) for n in z.namelist() if n.startswith(('torch/include/', 'torch/lib/'))]" \

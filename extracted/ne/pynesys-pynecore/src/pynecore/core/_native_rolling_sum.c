@@ -2500,8 +2500,25 @@ CYTHON_UNUSED static int __Pyx_CheckVectorcallKwarg(PyObject **kwnames, Py_ssize
 /* PyObjectCompare.proto */
 static CYTHON_INLINE int __Pyx_PyObject_CompareBoolGt_int_object(PyObject *op1, PyObject *op2, int pyop);
 
-/* PyObjectCompare.proto */
-static CYTHON_INLINE int __Pyx_PyObject_CompareBoolEq_object_object(PyObject *op1, PyObject *op2, int pyop);
+/* RaiseErrorWithObjectTypes.proto (used by PyNumberBinop) */
+#define __Pyx_RaiseErrorWithObjectTypes1(exc_type, message, arg, obj1, obj2) __Pyx_RaiseErrorWithTypes1(exc_type, message, arg, Py_TYPE(obj1), Py_TYPE(obj2))
+#define __Pyx_RaiseTypeErrorWithObjectTypes(message, obj1, obj2) __Pyx_RaiseTypeErrorWithTypes(message, Py_TYPE(obj1), Py_TYPE(obj2))
+#define __Pyx_RaiseTypeErrorWithTypes(message, type_obj1, type_obj2) __Pyx_RaiseErrorWithTypes1(PyExc_TypeError, "%.1s" message, "", type_obj1, type_obj2)
+CYTHON_UNUSED
+static void __Pyx_RaiseErrorWithTypes1(PyObject* exc_type, const char *message, const char *arg, PyTypeObject *type_obj1, PyTypeObject *type_obj2);
+
+/* PyNumberBinop.proto */
+#if CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL || CYTHON_COMPILING_IN_LIMITED_API
+#define __Pyx_PyNumber_Subtract_object_object(op1, op2)  PyNumber_Subtract(op1, op2)
+#define __Pyx_PyNumber_InPlaceSubtract_object_object(op1, op2)  PyNumber_InPlaceSubtract(op1, op2)
+#else
+#define __Pyx_PyNumber_Subtract_object_object(op1, op2)  __Pyx__PyNumber_Subtract_object_object(op1, op2, 0)
+#define __Pyx_PyNumber_InPlaceSubtract_object_object(op1, op2)  __Pyx__PyNumber_Subtract_object_object(op1, op2, 1)
+static CYTHON_INLINE PyObject* __Pyx__PyNumber_Subtract_object_object(PyObject *op1, PyObject *op2, int inplace);
+#endif
+
+/* PyLongCompare.proto */
+static CYTHON_INLINE int __Pyx_PyLong_BoolEqObjC(PyObject *op1, PyObject *op2, long intval, long inplace);
 
 /* RaiseErrorWithObjectType.proto (used by pyobject_as_double) */
 #define __Pyx_RaiseTypeErrorWithObjectType(message, obj)  __Pyx_RaiseErrorWithObjectType(PyExc_TypeError, message, obj)
@@ -2696,6 +2713,9 @@ static double __Pyx__PyObject_AsDouble(PyObject* obj);
 /* PyObjectCompare.proto */
 static CYTHON_INLINE int __Pyx_PyObject_CompareBoolGt_object_int(PyObject *op1, PyObject *op2, int pyop);
 
+/* PyObjectCompare.proto */
+static CYTHON_INLINE int __Pyx_PyObject_CompareBoolEq_object_object(PyObject *op1, PyObject *op2, int pyop);
+
 /* ArgTypeTestError.export */
 static void __Pyx_ArgTypeError(PyObject *obj, PyTypeObject *type, const char *name, int exact);
 
@@ -2734,13 +2754,6 @@ static CYTHON_INLINE int __Pyx_PyObject_SetAttrStr(PyObject* obj, PyObject* attr
 #else
 static PyObject *__Pyx_PyObject_FastCallMethod(PyObject *name, PyObject *const *args, size_t nargsf);
 #endif
-
-/* RaiseErrorWithObjectTypes.proto (used by ExtTypeTest) */
-#define __Pyx_RaiseErrorWithObjectTypes1(exc_type, message, arg, obj1, obj2) __Pyx_RaiseErrorWithTypes1(exc_type, message, arg, Py_TYPE(obj1), Py_TYPE(obj2))
-#define __Pyx_RaiseTypeErrorWithObjectTypes(message, obj1, obj2) __Pyx_RaiseTypeErrorWithTypes(message, Py_TYPE(obj1), Py_TYPE(obj2))
-#define __Pyx_RaiseTypeErrorWithTypes(message, type_obj1, type_obj2) __Pyx_RaiseErrorWithTypes1(PyExc_TypeError, "%.1s" message, "", type_obj1, type_obj2)
-CYTHON_UNUSED
-static void __Pyx_RaiseErrorWithTypes1(PyObject* exc_type, const char *message, const char *arg, PyTypeObject *type_obj1, PyTypeObject *type_obj2);
 
 /* ExtTypeTest.proto */
 static CYTHON_INLINE int __Pyx_TypeTest(PyObject *obj, PyTypeObject *type);
@@ -3814,7 +3827,7 @@ static __pyx_mstatetype * const __pyx_mstate_global = &__pyx_mstate_global_stati
 #define __pyx_kp_b_iso88591_Q_Q __pyx_string_tab[147]
 #define __pyx_kp_b_iso88591_A_y_A_83e3gQ_HHAQ_xwa_A_Q_XT_T_X __pyx_string_tab[148]
 #define __pyx_kp_b_iso88591_A_Q_83d_t7_A_1_7_wa_WAQ_q_t1_uG4 __pyx_string_tab[149]
-#define __pyx_kp_b_iso88591_A_A_a_A_4q_1_Qa_c_q_WCq_t1_Qa_4q __pyx_string_tab[150]
+#define __pyx_kp_b_iso88591_A_A_a_A_4q_1_Qa_b_c_q_WBgS_t1_Qa __pyx_string_tab[150]
 #define __pyx_int_0 __pyx_number_tab[0]
 #define __pyx_int_neg_1 __pyx_number_tab[1]
 #define __pyx_int_1 __pyx_number_tab[2]
@@ -7489,9 +7502,9 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
   PyObject *__pyx_r = NULL;
   __Pyx_RefNannyDeclarations
   int __pyx_t_1;
-  double __pyx_t_2;
-  int __pyx_t_3;
-  PyObject *__pyx_t_4 = NULL;
+  PyObject *__pyx_t_2 = NULL;
+  double __pyx_t_3;
+  int __pyx_t_4;
   PyObject *__pyx_t_5 = NULL;
   PyObject *__pyx_t_6 = NULL;
   PyObject *__pyx_t_7 = NULL;
@@ -7548,87 +7561,90 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
   __pyx_v_overflow = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":237
- *         cdef object bar
+  /* "pynecore/core/_native_rolling_sum.pyx":238
  * 
+ *         # An infinity is na here too (``x - x`` is nan for nan and +-inf alike)
  *         if type(source) is float:             # <<<<<<<<<<<<<<
  *             value = PyFloat_AS_DOUBLE(source)
- *             source_na = value != value
+ *             source_na = value - value != 0.0
 */
   __pyx_t_1 = (((PyObject *)Py_TYPE(__pyx_v_source)) == ((PyObject *)(&PyFloat_Type)));
   if (__pyx_t_1) {
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":238
- * 
+    /* "pynecore/core/_native_rolling_sum.pyx":239
+ *         # An infinity is na here too (``x - x`` is nan for nan and +-inf alike)
  *         if type(source) is float:
  *             value = PyFloat_AS_DOUBLE(source)             # <<<<<<<<<<<<<<
- *             source_na = value != value
+ *             source_na = value - value != 0.0
  *             if source_na:
 */
     __pyx_v_value = PyFloat_AS_DOUBLE(__pyx_v_source);
 
-    /* "pynecore/core/_native_rolling_sum.pyx":239
+    /* "pynecore/core/_native_rolling_sum.pyx":240
  *         if type(source) is float:
  *             value = PyFloat_AS_DOUBLE(source)
- *             source_na = value != value             # <<<<<<<<<<<<<<
+ *             source_na = value - value != 0.0             # <<<<<<<<<<<<<<
  *             if source_na:
  *                 value = 0.0
 */
-    __pyx_v_source_na = (__pyx_v_value != __pyx_v_value);
+    __pyx_v_source_na = ((__pyx_v_value - __pyx_v_value) != 0.0);
 
-    /* "pynecore/core/_native_rolling_sum.pyx":240
+    /* "pynecore/core/_native_rolling_sum.pyx":241
  *             value = PyFloat_AS_DOUBLE(source)
- *             source_na = value != value
+ *             source_na = value - value != 0.0
  *             if source_na:             # <<<<<<<<<<<<<<
  *                 value = 0.0
  *         else:
 */
     if (__pyx_v_source_na) {
 
-      /* "pynecore/core/_native_rolling_sum.pyx":241
- *             source_na = value != value
+      /* "pynecore/core/_native_rolling_sum.pyx":242
+ *             source_na = value - value != 0.0
  *             if source_na:
  *                 value = 0.0             # <<<<<<<<<<<<<<
  *         else:
- *             source_na = not (source == source)
+ *             source_na = not (source - source == 0)
 */
       __pyx_v_value = 0.0;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":240
+      /* "pynecore/core/_native_rolling_sum.pyx":241
  *             value = PyFloat_AS_DOUBLE(source)
- *             source_na = value != value
+ *             source_na = value - value != 0.0
  *             if source_na:             # <<<<<<<<<<<<<<
  *                 value = 0.0
  *         else:
 */
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":237
- *         cdef object bar
+    /* "pynecore/core/_native_rolling_sum.pyx":238
  * 
+ *         # An infinity is na here too (``x - x`` is nan for nan and +-inf alike)
  *         if type(source) is float:             # <<<<<<<<<<<<<<
  *             value = PyFloat_AS_DOUBLE(source)
- *             source_na = value != value
+ *             source_na = value - value != 0.0
 */
     goto __pyx_L3;
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":243
+  /* "pynecore/core/_native_rolling_sum.pyx":244
  *                 value = 0.0
  *         else:
- *             source_na = not (source == source)             # <<<<<<<<<<<<<<
+ *             source_na = not (source - source == 0)             # <<<<<<<<<<<<<<
  *             if not source_na:
  *                 value = float(source)
 */
   /*else*/ {
-    __pyx_t_1 = __Pyx_PyObject_CompareBoolEq_object_object(__pyx_v_source, __pyx_v_source, Py_EQ); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 243, __pyx_L1_error)
+    __pyx_t_2 = __Pyx_PyNumber_Subtract_object_object(__pyx_v_source, __pyx_v_source); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 244, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_2);
+    __pyx_t_1 = (__Pyx_PyLong_BoolEqObjC(__pyx_t_2, __pyx_mstate_global->__pyx_int_0, 0, 0)); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 244, __pyx_L1_error)
+    __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
     __pyx_v_source_na = (!__pyx_t_1);
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":244
+    /* "pynecore/core/_native_rolling_sum.pyx":245
  *         else:
- *             source_na = not (source == source)
+ *             source_na = not (source - source == 0)
  *             if not source_na:             # <<<<<<<<<<<<<<
  *                 value = float(source)
  * 
@@ -7638,19 +7654,19 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     if (__pyx_t_1) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":245
- *             source_na = not (source == source)
+      /* "pynecore/core/_native_rolling_sum.pyx":246
+ *             source_na = not (source - source == 0)
  *             if not source_na:
  *                 value = float(source)             # <<<<<<<<<<<<<<
  * 
  *         # ``native_int`` of the original, with its two common shapes kept in C: a
 */
-      __pyx_t_2 = __Pyx_PyObject_AsDouble(__pyx_v_source); if (unlikely(__PYX_CHECK_FLOAT_EXCEPTION(__pyx_t_2, ((double)((double)-1))) && PyErr_Occurred())) __PYX_ERR(0, 245, __pyx_L1_error)
-      __pyx_v_value = __pyx_t_2;
+      __pyx_t_3 = __Pyx_PyObject_AsDouble(__pyx_v_source); if (unlikely(__PYX_CHECK_FLOAT_EXCEPTION(__pyx_t_3, ((double)((double)-1))) && PyErr_Occurred())) __PYX_ERR(0, 246, __pyx_L1_error)
+      __pyx_v_value = __pyx_t_3;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":244
+      /* "pynecore/core/_native_rolling_sum.pyx":245
  *         else:
- *             source_na = not (source == source)
+ *             source_na = not (source - source == 0)
  *             if not source_na:             # <<<<<<<<<<<<<<
  *                 value = float(source)
  * 
@@ -7659,32 +7675,32 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
   }
   __pyx_L3:;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":250
+  /* "pynecore/core/_native_rolling_sum.pyx":251
  *         # float length truncates toward zero exactly like ``int()``, and a non-finite
  *         # one (an na) takes the Python path, where the length check rejects it
  *         if type(length) is float and PyFloat_AS_DOUBLE(length) - PyFloat_AS_DOUBLE(length) == 0.0:             # <<<<<<<<<<<<<<
  *             d = PyFloat_AS_DOUBLE(length)
  *             if d >= <double> _LENGTH_CAP:
 */
-  __pyx_t_3 = (((PyObject *)Py_TYPE(__pyx_v_length)) == ((PyObject *)(&PyFloat_Type)));
-  if (__pyx_t_3) {
+  __pyx_t_4 = (((PyObject *)Py_TYPE(__pyx_v_length)) == ((PyObject *)(&PyFloat_Type)));
+  if (__pyx_t_4) {
 
   } else {
 
-    __pyx_t_1 = __pyx_t_3;
+    __pyx_t_1 = __pyx_t_4;
 
     goto __pyx_L7_bool_binop_done;
   }
-  __pyx_t_3 = ((PyFloat_AS_DOUBLE(__pyx_v_length) - PyFloat_AS_DOUBLE(__pyx_v_length)) == 0.0);
+  __pyx_t_4 = ((PyFloat_AS_DOUBLE(__pyx_v_length) - PyFloat_AS_DOUBLE(__pyx_v_length)) == 0.0);
 
 
-  __pyx_t_1 = __pyx_t_3;
+  __pyx_t_1 = __pyx_t_4;
 
   __pyx_L7_bool_binop_done:;
   if (__pyx_t_1) {
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":251
+    /* "pynecore/core/_native_rolling_sum.pyx":252
  *         # one (an na) takes the Python path, where the length check rejects it
  *         if type(length) is float and PyFloat_AS_DOUBLE(length) - PyFloat_AS_DOUBLE(length) == 0.0:
  *             d = PyFloat_AS_DOUBLE(length)             # <<<<<<<<<<<<<<
@@ -7693,7 +7709,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     __pyx_v_d = PyFloat_AS_DOUBLE(__pyx_v_length);
 
-    /* "pynecore/core/_native_rolling_sum.pyx":252
+    /* "pynecore/core/_native_rolling_sum.pyx":253
  *         if type(length) is float and PyFloat_AS_DOUBLE(length) - PyFloat_AS_DOUBLE(length) == 0.0:
  *             d = PyFloat_AS_DOUBLE(length)
  *             if d >= <double> _LENGTH_CAP:             # <<<<<<<<<<<<<<
@@ -7705,7 +7721,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     if (__pyx_t_1) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":253
+      /* "pynecore/core/_native_rolling_sum.pyx":254
  *             d = PyFloat_AS_DOUBLE(length)
  *             if d >= <double> _LENGTH_CAP:
  *                 clen = _LENGTH_CAP             # <<<<<<<<<<<<<<
@@ -7714,7 +7730,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       __pyx_v_clen = __pyx_v_8pynecore_4core_19_native_rolling_sum__LENGTH_CAP;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":252
+      /* "pynecore/core/_native_rolling_sum.pyx":253
  *         if type(length) is float and PyFloat_AS_DOUBLE(length) - PyFloat_AS_DOUBLE(length) == 0.0:
  *             d = PyFloat_AS_DOUBLE(length)
  *             if d >= <double> _LENGTH_CAP:             # <<<<<<<<<<<<<<
@@ -7724,7 +7740,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       goto __pyx_L9;
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":254
+    /* "pynecore/core/_native_rolling_sum.pyx":255
  *             if d >= <double> _LENGTH_CAP:
  *                 clen = _LENGTH_CAP
  *             elif d <= -<double> _LENGTH_CAP:             # <<<<<<<<<<<<<<
@@ -7736,7 +7752,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     if (__pyx_t_1) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":255
+      /* "pynecore/core/_native_rolling_sum.pyx":256
  *                 clen = _LENGTH_CAP
  *             elif d <= -<double> _LENGTH_CAP:
  *                 clen = -1             # <<<<<<<<<<<<<<
@@ -7745,7 +7761,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       __pyx_v_clen = -1LL;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":254
+      /* "pynecore/core/_native_rolling_sum.pyx":255
  *             if d >= <double> _LENGTH_CAP:
  *                 clen = _LENGTH_CAP
  *             elif d <= -<double> _LENGTH_CAP:             # <<<<<<<<<<<<<<
@@ -7755,7 +7771,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       goto __pyx_L9;
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":257
+    /* "pynecore/core/_native_rolling_sum.pyx":258
  *                 clen = -1
  *             else:
  *                 clen = <long long> d             # <<<<<<<<<<<<<<
@@ -7767,7 +7783,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     }
     __pyx_L9:;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":258
+    /* "pynecore/core/_native_rolling_sum.pyx":259
  *             else:
  *                 clen = <long long> d
  *             if clen <= 0:             # <<<<<<<<<<<<<<
@@ -7779,7 +7795,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     if (unlikely(__pyx_t_1)) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":259
+      /* "pynecore/core/_native_rolling_sum.pyx":260
  *                 clen = <long long> d
  *             if clen <= 0:
  *                 raise _ArgumentNotPositiveError(function='math.sum', parameter='length',             # <<<<<<<<<<<<<<
@@ -7787,21 +7803,21 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
  *         else:
 */
       __pyx_t_5 = NULL;
-      __Pyx_GetModuleGlobalName(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_ArgumentNotPositiveError); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 259, __pyx_L1_error)
+      __Pyx_GetModuleGlobalName(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_ArgumentNotPositiveError); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 260, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_6);
 
-      /* "pynecore/core/_native_rolling_sum.pyx":260
+      /* "pynecore/core/_native_rolling_sum.pyx":261
  *             if clen <= 0:
  *                 raise _ArgumentNotPositiveError(function='math.sum', parameter='length',
  *                                                 value=clen)             # <<<<<<<<<<<<<<
  *         else:
  *             if type(length) is not int:
 */
-      __pyx_t_7 = __Pyx_PyLong_From_PY_LONG_LONG(__pyx_v_clen); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 260, __pyx_L1_error)
+      __pyx_t_7 = __Pyx_PyLong_From_PY_LONG_LONG(__pyx_v_clen); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 261, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_7);
       #if CYTHON_VECTORCALL
 
-      /* "pynecore/core/_native_rolling_sum.pyx":259
+      /* "pynecore/core/_native_rolling_sum.pyx":260
  *                 clen = <long long> d
  *             if clen <= 0:
  *                 raise _ArgumentNotPositiveError(function='math.sum', parameter='length',             # <<<<<<<<<<<<<<
@@ -7825,31 +7841,31 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
         PyObject *__pyx_callargs[4] = {__pyx_t_5, __pyx_mstate_global->__pyx_kp_u_math_sum, __pyx_mstate_global->__pyx_n_u_length, __pyx_t_7};
         #if CYTHON_VECTORCALL
         __pyx_t_9 = __pyx_mstate_global->__pyx_tuple[1];
-        if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 259, __pyx_L1_error)
+        if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 260, __pyx_L1_error)
         __Pyx_INCREF(__pyx_t_9);
         #else
         {
           PyObject *__pyx_temp[3] = {__pyx_mstate_global->__pyx_n_u_function, __pyx_mstate_global->__pyx_n_u_parameter, __pyx_mstate_global->__pyx_n_u_value};
           __pyx_t_9 = __Pyx_MakeKwargDict(__pyx_temp, __pyx_callargs+1, 3);
-          if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 259, __pyx_L1_error)
+          if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 260, __pyx_L1_error)
           __Pyx_GOTREF(__pyx_t_9);
         }
         #endif
-        __pyx_t_4 = __Pyx_Object_VectorcallKwds((PyObject*)__pyx_t_6, __pyx_callargs+__pyx_t_8, (1-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET), __pyx_t_9);
+        __pyx_t_2 = __Pyx_Object_VectorcallKwds((PyObject*)__pyx_t_6, __pyx_callargs+__pyx_t_8, (1-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET), __pyx_t_9);
         __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
         #if CYTHON_VECTORCALL
         #endif
         __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
         __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
         __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
-        if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 259, __pyx_L1_error)
-        __Pyx_GOTREF(__pyx_t_4);
+        if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 260, __pyx_L1_error)
+        __Pyx_GOTREF(__pyx_t_2);
       }
-      __Pyx_Raise(__pyx_t_4, 0, 0, 0);
-      __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-      __PYX_ERR(0, 259, __pyx_L1_error)
+      __Pyx_Raise(__pyx_t_2, 0, 0, 0);
+      __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+      __PYX_ERR(0, 260, __pyx_L1_error)
 
-      /* "pynecore/core/_native_rolling_sum.pyx":258
+      /* "pynecore/core/_native_rolling_sum.pyx":259
  *             else:
  *                 clen = <long long> d
  *             if clen <= 0:             # <<<<<<<<<<<<<<
@@ -7858,7 +7874,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":250
+    /* "pynecore/core/_native_rolling_sum.pyx":251
  *         # float length truncates toward zero exactly like ``int()``, and a non-finite
  *         # one (an na) takes the Python path, where the length check rejects it
  *         if type(length) is float and PyFloat_AS_DOUBLE(length) - PyFloat_AS_DOUBLE(length) == 0.0:             # <<<<<<<<<<<<<<
@@ -7868,7 +7884,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     goto __pyx_L6;
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":262
+  /* "pynecore/core/_native_rolling_sum.pyx":263
  *                                                 value=clen)
  *         else:
  *             if type(length) is not int:             # <<<<<<<<<<<<<<
@@ -7880,7 +7896,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     if (__pyx_t_1) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":263
+      /* "pynecore/core/_native_rolling_sum.pyx":264
  *         else:
  *             if type(length) is not int:
  *                 length = _native_int(length)             # <<<<<<<<<<<<<<
@@ -7888,7 +7904,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
  *                 clen = PyLong_AsLongLongAndOverflow(length, &overflow)
 */
       __pyx_t_6 = NULL;
-      __Pyx_GetModuleGlobalName(__pyx_t_9, __pyx_mstate_global->__pyx_n_u_native_int); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 263, __pyx_L1_error)
+      __Pyx_GetModuleGlobalName(__pyx_t_9, __pyx_mstate_global->__pyx_n_u_native_int); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 264, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_9);
       __pyx_t_8 = 1;
       #if CYTHON_UNPACK_METHODS
@@ -7904,16 +7920,16 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       #endif
       {
         PyObject *__pyx_callargs[2] = {__pyx_t_6, __pyx_v_length};
-        __pyx_t_4 = __Pyx_PyObject_FastCall((PyObject*)__pyx_t_9, __pyx_callargs+__pyx_t_8, (2-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+        __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)__pyx_t_9, __pyx_callargs+__pyx_t_8, (2-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
         __Pyx_XDECREF(__pyx_t_6); __pyx_t_6 = 0;
         __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
-        if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 263, __pyx_L1_error)
-        __Pyx_GOTREF(__pyx_t_4);
+        if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 264, __pyx_L1_error)
+        __Pyx_GOTREF(__pyx_t_2);
       }
-      __Pyx_DECREF_SET(__pyx_v_length, __pyx_t_4);
-      __pyx_t_4 = 0;
+      __Pyx_DECREF_SET(__pyx_v_length, __pyx_t_2);
+      __pyx_t_2 = 0;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":262
+      /* "pynecore/core/_native_rolling_sum.pyx":263
  *                                                 value=clen)
  *         else:
  *             if type(length) is not int:             # <<<<<<<<<<<<<<
@@ -7922,7 +7938,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":264
+    /* "pynecore/core/_native_rolling_sum.pyx":265
  *             if type(length) is not int:
  *                 length = _native_int(length)
  *             if type(length) is int:             # <<<<<<<<<<<<<<
@@ -7933,43 +7949,43 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     if (__pyx_t_1) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":265
+      /* "pynecore/core/_native_rolling_sum.pyx":266
  *                 length = _native_int(length)
  *             if type(length) is int:
  *                 clen = PyLong_AsLongLongAndOverflow(length, &overflow)             # <<<<<<<<<<<<<<
  *                 if overflow > 0 or clen > _LENGTH_CAP:
  *                     clen = _LENGTH_CAP
 */
-      __pyx_t_10 = PyLong_AsLongLongAndOverflow(__pyx_v_length, (&__pyx_v_overflow)); if (unlikely(__pyx_t_10 == ((PY_LONG_LONG)-1LL) && PyErr_Occurred())) __PYX_ERR(0, 265, __pyx_L1_error)
+      __pyx_t_10 = PyLong_AsLongLongAndOverflow(__pyx_v_length, (&__pyx_v_overflow)); if (unlikely(__pyx_t_10 == ((PY_LONG_LONG)-1LL) && PyErr_Occurred())) __PYX_ERR(0, 266, __pyx_L1_error)
       __pyx_v_clen = __pyx_t_10;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":266
+      /* "pynecore/core/_native_rolling_sum.pyx":267
  *             if type(length) is int:
  *                 clen = PyLong_AsLongLongAndOverflow(length, &overflow)
  *                 if overflow > 0 or clen > _LENGTH_CAP:             # <<<<<<<<<<<<<<
  *                     clen = _LENGTH_CAP
  *                 elif overflow < 0:
 */
-      __pyx_t_3 = (__pyx_v_overflow > 0);
+      __pyx_t_4 = (__pyx_v_overflow > 0);
 
-      if (!__pyx_t_3) {
+      if (!__pyx_t_4) {
 
       } else {
 
-        __pyx_t_1 = __pyx_t_3;
+        __pyx_t_1 = __pyx_t_4;
 
         goto __pyx_L14_bool_binop_done;
       }
-      __pyx_t_3 = (__pyx_v_clen > __pyx_v_8pynecore_4core_19_native_rolling_sum__LENGTH_CAP);
+      __pyx_t_4 = (__pyx_v_clen > __pyx_v_8pynecore_4core_19_native_rolling_sum__LENGTH_CAP);
 
 
-      __pyx_t_1 = __pyx_t_3;
+      __pyx_t_1 = __pyx_t_4;
 
       __pyx_L14_bool_binop_done:;
       if (__pyx_t_1) {
 
 
-        /* "pynecore/core/_native_rolling_sum.pyx":267
+        /* "pynecore/core/_native_rolling_sum.pyx":268
  *                 clen = PyLong_AsLongLongAndOverflow(length, &overflow)
  *                 if overflow > 0 or clen > _LENGTH_CAP:
  *                     clen = _LENGTH_CAP             # <<<<<<<<<<<<<<
@@ -7978,7 +7994,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_clen = __pyx_v_8pynecore_4core_19_native_rolling_sum__LENGTH_CAP;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":266
+        /* "pynecore/core/_native_rolling_sum.pyx":267
  *             if type(length) is int:
  *                 clen = PyLong_AsLongLongAndOverflow(length, &overflow)
  *                 if overflow > 0 or clen > _LENGTH_CAP:             # <<<<<<<<<<<<<<
@@ -7988,7 +8004,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
         goto __pyx_L13;
       }
 
-      /* "pynecore/core/_native_rolling_sum.pyx":268
+      /* "pynecore/core/_native_rolling_sum.pyx":269
  *                 if overflow > 0 or clen > _LENGTH_CAP:
  *                     clen = _LENGTH_CAP
  *                 elif overflow < 0:             # <<<<<<<<<<<<<<
@@ -8000,7 +8016,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       if (__pyx_t_1) {
 
 
-        /* "pynecore/core/_native_rolling_sum.pyx":269
+        /* "pynecore/core/_native_rolling_sum.pyx":270
  *                     clen = _LENGTH_CAP
  *                 elif overflow < 0:
  *                     clen = -1             # <<<<<<<<<<<<<<
@@ -8009,7 +8025,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_clen = -1LL;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":268
+        /* "pynecore/core/_native_rolling_sum.pyx":269
  *                 if overflow > 0 or clen > _LENGTH_CAP:
  *                     clen = _LENGTH_CAP
  *                 elif overflow < 0:             # <<<<<<<<<<<<<<
@@ -8019,7 +8035,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       }
       __pyx_L13:;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":270
+      /* "pynecore/core/_native_rolling_sum.pyx":271
  *                 elif overflow < 0:
  *                     clen = -1
  *                 if clen <= 0:             # <<<<<<<<<<<<<<
@@ -8031,7 +8047,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       if (unlikely(__pyx_t_1)) {
 
 
-        /* "pynecore/core/_native_rolling_sum.pyx":271
+        /* "pynecore/core/_native_rolling_sum.pyx":272
  *                     clen = -1
  *                 if clen <= 0:
  *                     raise _ArgumentNotPositiveError(function='math.sum', parameter='length',             # <<<<<<<<<<<<<<
@@ -8039,10 +8055,10 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
  *             else:
 */
         __pyx_t_9 = NULL;
-        __Pyx_GetModuleGlobalName(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_ArgumentNotPositiveError); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 271, __pyx_L1_error)
+        __Pyx_GetModuleGlobalName(__pyx_t_6, __pyx_mstate_global->__pyx_n_u_ArgumentNotPositiveError); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 272, __pyx_L1_error)
         __Pyx_GOTREF(__pyx_t_6);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":272
+        /* "pynecore/core/_native_rolling_sum.pyx":273
  *                 if clen <= 0:
  *                     raise _ArgumentNotPositiveError(function='math.sum', parameter='length',
  *                                                     value=length)             # <<<<<<<<<<<<<<
@@ -8051,7 +8067,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         #if CYTHON_VECTORCALL
 
-        /* "pynecore/core/_native_rolling_sum.pyx":271
+        /* "pynecore/core/_native_rolling_sum.pyx":272
  *                     clen = -1
  *                 if clen <= 0:
  *                     raise _ArgumentNotPositiveError(function='math.sum', parameter='length',             # <<<<<<<<<<<<<<
@@ -8075,30 +8091,30 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
           PyObject *__pyx_callargs[4] = {__pyx_t_9, __pyx_mstate_global->__pyx_kp_u_math_sum, __pyx_mstate_global->__pyx_n_u_length, __pyx_v_length};
           #if CYTHON_VECTORCALL
           __pyx_t_7 = __pyx_mstate_global->__pyx_tuple[1];
-          if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 271, __pyx_L1_error)
+          if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 272, __pyx_L1_error)
           __Pyx_INCREF(__pyx_t_7);
           #else
           {
             PyObject *__pyx_temp[3] = {__pyx_mstate_global->__pyx_n_u_function, __pyx_mstate_global->__pyx_n_u_parameter, __pyx_mstate_global->__pyx_n_u_value};
             __pyx_t_7 = __Pyx_MakeKwargDict(__pyx_temp, __pyx_callargs+1, 3);
-            if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 271, __pyx_L1_error)
+            if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 272, __pyx_L1_error)
             __Pyx_GOTREF(__pyx_t_7);
           }
           #endif
-          __pyx_t_4 = __Pyx_Object_VectorcallKwds((PyObject*)__pyx_t_6, __pyx_callargs+__pyx_t_8, (1-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET), __pyx_t_7);
+          __pyx_t_2 = __Pyx_Object_VectorcallKwds((PyObject*)__pyx_t_6, __pyx_callargs+__pyx_t_8, (1-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET), __pyx_t_7);
           __Pyx_XDECREF(__pyx_t_9); __pyx_t_9 = 0;
           #if CYTHON_VECTORCALL
           #endif
           __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
           __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
-          if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 271, __pyx_L1_error)
-          __Pyx_GOTREF(__pyx_t_4);
+          if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 272, __pyx_L1_error)
+          __Pyx_GOTREF(__pyx_t_2);
         }
-        __Pyx_Raise(__pyx_t_4, 0, 0, 0);
-        __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-        __PYX_ERR(0, 271, __pyx_L1_error)
+        __Pyx_Raise(__pyx_t_2, 0, 0, 0);
+        __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+        __PYX_ERR(0, 272, __pyx_L1_error)
 
-        /* "pynecore/core/_native_rolling_sum.pyx":270
+        /* "pynecore/core/_native_rolling_sum.pyx":271
  *                 elif overflow < 0:
  *                     clen = -1
  *                 if clen <= 0:             # <<<<<<<<<<<<<<
@@ -8107,7 +8123,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       }
 
-      /* "pynecore/core/_native_rolling_sum.pyx":264
+      /* "pynecore/core/_native_rolling_sum.pyx":265
  *             if type(length) is not int:
  *                 length = _native_int(length)
  *             if type(length) is int:             # <<<<<<<<<<<<<<
@@ -8117,7 +8133,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       goto __pyx_L12;
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":274
+    /* "pynecore/core/_native_rolling_sum.pyx":275
  *                                                     value=length)
  *             else:
  *                 if not length > 0:             # <<<<<<<<<<<<<<
@@ -8125,14 +8141,14 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
  *                                                     value=length)
 */
     /*else*/ {
-      __pyx_t_1 = __Pyx_PyObject_CompareBoolGt_object_int(__pyx_v_length, __pyx_mstate_global->__pyx_int_0, Py_GT); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 274, __pyx_L1_error)
-      __pyx_t_3 = (!__pyx_t_1);
+      __pyx_t_1 = __Pyx_PyObject_CompareBoolGt_object_int(__pyx_v_length, __pyx_mstate_global->__pyx_int_0, Py_GT); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 275, __pyx_L1_error)
+      __pyx_t_4 = (!__pyx_t_1);
 
 
-      if (unlikely(__pyx_t_3)) {
+      if (unlikely(__pyx_t_4)) {
 
 
-        /* "pynecore/core/_native_rolling_sum.pyx":275
+        /* "pynecore/core/_native_rolling_sum.pyx":276
  *             else:
  *                 if not length > 0:
  *                     raise _ArgumentNotPositiveError(function='math.sum', parameter='length',             # <<<<<<<<<<<<<<
@@ -8140,10 +8156,10 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
  *                 clen = length
 */
         __pyx_t_6 = NULL;
-        __Pyx_GetModuleGlobalName(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_ArgumentNotPositiveError); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 275, __pyx_L1_error)
+        __Pyx_GetModuleGlobalName(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_ArgumentNotPositiveError); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 276, __pyx_L1_error)
         __Pyx_GOTREF(__pyx_t_7);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":276
+        /* "pynecore/core/_native_rolling_sum.pyx":277
  *                 if not length > 0:
  *                     raise _ArgumentNotPositiveError(function='math.sum', parameter='length',
  *                                                     value=length)             # <<<<<<<<<<<<<<
@@ -8152,7 +8168,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         #if CYTHON_VECTORCALL
 
-        /* "pynecore/core/_native_rolling_sum.pyx":275
+        /* "pynecore/core/_native_rolling_sum.pyx":276
  *             else:
  *                 if not length > 0:
  *                     raise _ArgumentNotPositiveError(function='math.sum', parameter='length',             # <<<<<<<<<<<<<<
@@ -8176,30 +8192,30 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
           PyObject *__pyx_callargs[4] = {__pyx_t_6, __pyx_mstate_global->__pyx_kp_u_math_sum, __pyx_mstate_global->__pyx_n_u_length, __pyx_v_length};
           #if CYTHON_VECTORCALL
           __pyx_t_9 = __pyx_mstate_global->__pyx_tuple[1];
-          if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 275, __pyx_L1_error)
+          if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 276, __pyx_L1_error)
           __Pyx_INCREF(__pyx_t_9);
           #else
           {
             PyObject *__pyx_temp[3] = {__pyx_mstate_global->__pyx_n_u_function, __pyx_mstate_global->__pyx_n_u_parameter, __pyx_mstate_global->__pyx_n_u_value};
             __pyx_t_9 = __Pyx_MakeKwargDict(__pyx_temp, __pyx_callargs+1, 3);
-            if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 275, __pyx_L1_error)
+            if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 276, __pyx_L1_error)
             __Pyx_GOTREF(__pyx_t_9);
           }
           #endif
-          __pyx_t_4 = __Pyx_Object_VectorcallKwds((PyObject*)__pyx_t_7, __pyx_callargs+__pyx_t_8, (1-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET), __pyx_t_9);
+          __pyx_t_2 = __Pyx_Object_VectorcallKwds((PyObject*)__pyx_t_7, __pyx_callargs+__pyx_t_8, (1-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET), __pyx_t_9);
           __Pyx_XDECREF(__pyx_t_6); __pyx_t_6 = 0;
           #if CYTHON_VECTORCALL
           #endif
           __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
           __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
-          if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 275, __pyx_L1_error)
-          __Pyx_GOTREF(__pyx_t_4);
+          if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 276, __pyx_L1_error)
+          __Pyx_GOTREF(__pyx_t_2);
         }
-        __Pyx_Raise(__pyx_t_4, 0, 0, 0);
-        __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-        __PYX_ERR(0, 275, __pyx_L1_error)
+        __Pyx_Raise(__pyx_t_2, 0, 0, 0);
+        __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+        __PYX_ERR(0, 276, __pyx_L1_error)
 
-        /* "pynecore/core/_native_rolling_sum.pyx":274
+        /* "pynecore/core/_native_rolling_sum.pyx":275
  *                                                     value=length)
  *             else:
  *                 if not length > 0:             # <<<<<<<<<<<<<<
@@ -8208,21 +8224,21 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       }
 
-      /* "pynecore/core/_native_rolling_sum.pyx":277
+      /* "pynecore/core/_native_rolling_sum.pyx":278
  *                     raise _ArgumentNotPositiveError(function='math.sum', parameter='length',
  *                                                     value=length)
  *                 clen = length             # <<<<<<<<<<<<<<
  * 
  *         n = self.seen
 */
-      __pyx_t_11 = __Pyx_PyLong_As_PY_LONG_LONG(__pyx_v_length); if (unlikely((__pyx_t_11 == (PY_LONG_LONG)-1) && PyErr_Occurred())) __PYX_ERR(0, 277, __pyx_L1_error)
+      __pyx_t_11 = __Pyx_PyLong_As_PY_LONG_LONG(__pyx_v_length); if (unlikely((__pyx_t_11 == (PY_LONG_LONG)-1) && PyErr_Occurred())) __PYX_ERR(0, 278, __pyx_L1_error)
       __pyx_v_clen = __pyx_t_11;
     }
     __pyx_L12:;
   }
   __pyx_L6:;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":279
+  /* "pynecore/core/_native_rolling_sum.pyx":280
  *                 clen = length
  * 
  *         n = self.seen             # <<<<<<<<<<<<<<
@@ -8233,19 +8249,19 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
   __pyx_v_n = __pyx_t_11;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":280
+  /* "pynecore/core/_native_rolling_sum.pyx":281
  * 
  *         n = self.seen
  *         if not source_na:             # <<<<<<<<<<<<<<
  *             n += 1
  *         prev_w = self.window
 */
-  __pyx_t_3 = (!__pyx_v_source_na);
+  __pyx_t_4 = (!__pyx_v_source_na);
 
-  if (__pyx_t_3) {
+  if (__pyx_t_4) {
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":281
+    /* "pynecore/core/_native_rolling_sum.pyx":282
  *         n = self.seen
  *         if not source_na:
  *             n += 1             # <<<<<<<<<<<<<<
@@ -8254,7 +8270,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     __pyx_v_n = (__pyx_v_n + 1);
 
-    /* "pynecore/core/_native_rolling_sum.pyx":280
+    /* "pynecore/core/_native_rolling_sum.pyx":281
  * 
  *         n = self.seen
  *         if not source_na:             # <<<<<<<<<<<<<<
@@ -8263,7 +8279,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":282
+  /* "pynecore/core/_native_rolling_sum.pyx":283
  *         if not source_na:
  *             n += 1
  *         prev_w = self.window             # <<<<<<<<<<<<<<
@@ -8274,16 +8290,16 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
   __pyx_v_prev_w = __pyx_t_11;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":283
+  /* "pynecore/core/_native_rolling_sum.pyx":284
  *             n += 1
  *         prev_w = self.window
  *         new_w = clen if n >= clen else n             # <<<<<<<<<<<<<<
  *         if source_na and prev_w == new_w:
  *             return self.summ + self.compensation if new_w >= clen else _na_float
 */
-  __pyx_t_3 = (__pyx_v_n >= __pyx_v_clen);
+  __pyx_t_4 = (__pyx_v_n >= __pyx_v_clen);
 
-  if (__pyx_t_3) {
+  if (__pyx_t_4) {
 
     __pyx_t_11 = __pyx_v_clen;
   } else {
@@ -8293,7 +8309,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
   __pyx_v_new_w = __pyx_t_11;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":284
+  /* "pynecore/core/_native_rolling_sum.pyx":285
  *         prev_w = self.window
  *         new_w = clen if n >= clen else n
  *         if source_na and prev_w == new_w:             # <<<<<<<<<<<<<<
@@ -8303,36 +8319,36 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
   if (__pyx_v_source_na) {
   } else {
 
-    __pyx_t_3 = __pyx_v_source_na;
+    __pyx_t_4 = __pyx_v_source_na;
     goto __pyx_L20_bool_binop_done;
   }
   __pyx_t_1 = (__pyx_v_prev_w == __pyx_v_new_w);
 
 
-  __pyx_t_3 = __pyx_t_1;
+  __pyx_t_4 = __pyx_t_1;
 
   __pyx_L20_bool_binop_done:;
-  if (__pyx_t_3) {
+  if (__pyx_t_4) {
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":285
+    /* "pynecore/core/_native_rolling_sum.pyx":286
  *         new_w = clen if n >= clen else n
  *         if source_na and prev_w == new_w:
  *             return self.summ + self.compensation if new_w >= clen else _na_float             # <<<<<<<<<<<<<<
  * 
  *         values_gen = self.values_gen
 */
-    __pyx_t_3 = (__pyx_v_new_w >= __pyx_v_clen);
+    __pyx_t_4 = (__pyx_v_new_w >= __pyx_v_clen);
 
-    if (__pyx_t_3) {
-      __pyx_t_7 = PyFloat_FromDouble((__pyx_v_self->summ + __pyx_v_self->compensation)); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 285, __pyx_L1_error)
+    if (__pyx_t_4) {
+      __pyx_t_7 = PyFloat_FromDouble((__pyx_v_self->summ + __pyx_v_self->compensation)); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 286, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_7);
-      __pyx_t_4 = __pyx_t_7;
+      __pyx_t_2 = __pyx_t_7;
       __pyx_t_7 = 0;
     } else {
-      __Pyx_GetModuleGlobalName(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_na_float); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 285, __pyx_L1_error)
+      __Pyx_GetModuleGlobalName(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_na_float); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 286, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_7);
-      __pyx_t_4 = __pyx_t_7;
+      __pyx_t_2 = __pyx_t_7;
       __pyx_t_7 = 0;
     }
 
@@ -8340,14 +8356,14 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       PyObject *__pyx_temp;
       {
         __pyx_temp = __pyx_r;
-        __pyx_r = __pyx_t_4;
+        __pyx_r = __pyx_t_2;
       }
       __Pyx_XDECREF(__pyx_temp);
     }
-    __pyx_t_4 = 0;
+    __pyx_t_2 = 0;
     goto __pyx_L0;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":284
+    /* "pynecore/core/_native_rolling_sum.pyx":285
  *         prev_w = self.window
  *         new_w = clen if n >= clen else n
  *         if source_na and prev_w == new_w:             # <<<<<<<<<<<<<<
@@ -8356,7 +8372,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":287
+  /* "pynecore/core/_native_rolling_sum.pyx":288
  *             return self.summ + self.compensation if new_w >= clen else _na_float
  * 
  *         values_gen = self.values_gen             # <<<<<<<<<<<<<<
@@ -8367,31 +8383,31 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
   __pyx_v_values_gen = __pyx_t_12;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":289
+  /* "pynecore/core/_native_rolling_sum.pyx":290
  *         values_gen = self.values_gen
  * 
  *         if not source_na:             # <<<<<<<<<<<<<<
  *             bar = self.lib.bar_index
  *             size = self.values_size
 */
-  __pyx_t_3 = (!__pyx_v_source_na);
+  __pyx_t_4 = (!__pyx_v_source_na);
 
-  if (__pyx_t_3) {
+  if (__pyx_t_4) {
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":290
+    /* "pynecore/core/_native_rolling_sum.pyx":291
  * 
  *         if not source_na:
  *             bar = self.lib.bar_index             # <<<<<<<<<<<<<<
  *             size = self.values_size
  *             if self.values_bar == bar:
 */
-    __pyx_t_4 = __Pyx_PyObject_GetAttrStr(__pyx_v_self->lib, __pyx_mstate_global->__pyx_n_u_bar_index); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 290, __pyx_L1_error)
-    __Pyx_GOTREF(__pyx_t_4);
-    __pyx_v_bar = __pyx_t_4;
-    __pyx_t_4 = 0;
+    __pyx_t_2 = __Pyx_PyObject_GetAttrStr(__pyx_v_self->lib, __pyx_mstate_global->__pyx_n_u_bar_index); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 291, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_2);
+    __pyx_v_bar = __pyx_t_2;
+    __pyx_t_2 = 0;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":291
+    /* "pynecore/core/_native_rolling_sum.pyx":292
  *         if not source_na:
  *             bar = self.lib.bar_index
  *             size = self.values_size             # <<<<<<<<<<<<<<
@@ -8402,30 +8418,30 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
     __pyx_v_size = __pyx_t_11;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":292
+    /* "pynecore/core/_native_rolling_sum.pyx":293
  *             bar = self.lib.bar_index
  *             size = self.values_size
  *             if self.values_bar == bar:             # <<<<<<<<<<<<<<
  *                 if size:
  *                     pos = self.values_pos - 1
 */
-    __pyx_t_3 = __Pyx_PyObject_CompareBoolEq_object_object(__pyx_v_self->values_bar, __pyx_v_bar, Py_EQ); if (unlikely((__pyx_t_3 < 0))) __PYX_ERR(0, 292, __pyx_L1_error)
-    if (__pyx_t_3) {
+    __pyx_t_4 = __Pyx_PyObject_CompareBoolEq_object_object(__pyx_v_self->values_bar, __pyx_v_bar, Py_EQ); if (unlikely((__pyx_t_4 < 0))) __PYX_ERR(0, 293, __pyx_L1_error)
+    if (__pyx_t_4) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":293
+      /* "pynecore/core/_native_rolling_sum.pyx":294
  *             size = self.values_size
  *             if self.values_bar == bar:
  *                 if size:             # <<<<<<<<<<<<<<
  *                     pos = self.values_pos - 1
  *                     if pos < 0:
 */
-      __pyx_t_3 = (__pyx_v_size != 0);
+      __pyx_t_4 = (__pyx_v_size != 0);
 
-      if (__pyx_t_3) {
+      if (__pyx_t_4) {
 
 
-        /* "pynecore/core/_native_rolling_sum.pyx":294
+        /* "pynecore/core/_native_rolling_sum.pyx":295
  *             if self.values_bar == bar:
  *                 if size:
  *                     pos = self.values_pos - 1             # <<<<<<<<<<<<<<
@@ -8434,19 +8450,19 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_pos = (__pyx_v_self->values_pos - 1);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":295
+        /* "pynecore/core/_native_rolling_sum.pyx":296
  *                 if size:
  *                     pos = self.values_pos - 1
  *                     if pos < 0:             # <<<<<<<<<<<<<<
  *                         pos += self.values_cap
  *                     vals = self.values.data.as_doubles
 */
-        __pyx_t_3 = (__pyx_v_pos < 0);
+        __pyx_t_4 = (__pyx_v_pos < 0);
 
-        if (__pyx_t_3) {
+        if (__pyx_t_4) {
 
 
-          /* "pynecore/core/_native_rolling_sum.pyx":296
+          /* "pynecore/core/_native_rolling_sum.pyx":297
  *                     pos = self.values_pos - 1
  *                     if pos < 0:
  *                         pos += self.values_cap             # <<<<<<<<<<<<<<
@@ -8455,7 +8471,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
           __pyx_v_pos = (__pyx_v_pos + __pyx_v_self->values_cap);
 
-          /* "pynecore/core/_native_rolling_sum.pyx":295
+          /* "pynecore/core/_native_rolling_sum.pyx":296
  *                 if size:
  *                     pos = self.values_pos - 1
  *                     if pos < 0:             # <<<<<<<<<<<<<<
@@ -8464,21 +8480,21 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         }
 
-        /* "pynecore/core/_native_rolling_sum.pyx":297
+        /* "pynecore/core/_native_rolling_sum.pyx":298
  *                     if pos < 0:
  *                         pos += self.values_cap
  *                     vals = self.values.data.as_doubles             # <<<<<<<<<<<<<<
  *                     win_at = pos
  *                     win_old = vals[pos]
 */
-        __pyx_t_4 = ((PyObject *)__pyx_v_self->values);
-        __Pyx_INCREF(__pyx_t_4);
-        __pyx_t_13 = __pyx_f_7cpython_5array_5array_4data___get__(((arrayobject *)__pyx_t_4)).as_doubles;
+        __pyx_t_2 = ((PyObject *)__pyx_v_self->values);
+        __Pyx_INCREF(__pyx_t_2);
+        __pyx_t_13 = __pyx_f_7cpython_5array_5array_4data___get__(((arrayobject *)__pyx_t_2)).as_doubles;
 
-        __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+        __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
         __pyx_v_vals = __pyx_t_13;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":298
+        /* "pynecore/core/_native_rolling_sum.pyx":299
  *                         pos += self.values_cap
  *                     vals = self.values.data.as_doubles
  *                     win_at = pos             # <<<<<<<<<<<<<<
@@ -8487,7 +8503,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_win_at = __pyx_v_pos;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":299
+        /* "pynecore/core/_native_rolling_sum.pyx":300
  *                     vals = self.values.data.as_doubles
  *                     win_at = pos
  *                     win_old = vals[pos]             # <<<<<<<<<<<<<<
@@ -8496,7 +8512,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_win_old = (__pyx_v_vals[__pyx_v_pos]);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":300
+        /* "pynecore/core/_native_rolling_sum.pyx":301
  *                     win_at = pos
  *                     win_old = vals[pos]
  *                     vals[pos] = value             # <<<<<<<<<<<<<<
@@ -8505,7 +8521,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         (__pyx_v_vals[__pyx_v_pos]) = __pyx_v_value;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":293
+        /* "pynecore/core/_native_rolling_sum.pyx":294
  *             size = self.values_size
  *             if self.values_bar == bar:
  *                 if size:             # <<<<<<<<<<<<<<
@@ -8514,7 +8530,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       }
 
-      /* "pynecore/core/_native_rolling_sum.pyx":292
+      /* "pynecore/core/_native_rolling_sum.pyx":293
  *             bar = self.lib.bar_index
  *             size = self.values_size
  *             if self.values_bar == bar:             # <<<<<<<<<<<<<<
@@ -8524,7 +8540,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       goto __pyx_L23;
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":302
+    /* "pynecore/core/_native_rolling_sum.pyx":303
  *                     vals[pos] = value
  *             else:
  *                 if size < self.values_cap:             # <<<<<<<<<<<<<<
@@ -8532,12 +8548,12 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
  *                     pos = self.values_pos
 */
     /*else*/ {
-      __pyx_t_3 = (__pyx_v_size < __pyx_v_self->values_cap);
+      __pyx_t_4 = (__pyx_v_size < __pyx_v_self->values_cap);
 
-      if (__pyx_t_3) {
+      if (__pyx_t_4) {
 
 
-        /* "pynecore/core/_native_rolling_sum.pyx":304
+        /* "pynecore/core/_native_rolling_sum.pyx":305
  *                 if size < self.values_cap:
  *                     # The window is linear while it fills: the write lands at ``size``
  *                     pos = self.values_pos             # <<<<<<<<<<<<<<
@@ -8548,58 +8564,58 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
         __pyx_v_pos = __pyx_t_11;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":305
+        /* "pynecore/core/_native_rolling_sum.pyx":306
  *                     # The window is linear while it fills: the write lands at ``size``
  *                     pos = self.values_pos
  *                     if pos >= len(self.values):             # <<<<<<<<<<<<<<
  *                         grow = len(self.values) * 2
  *                         if grow < pos + 1:
 */
-        __pyx_t_4 = ((PyObject *)__pyx_v_self->values);
-        __Pyx_INCREF(__pyx_t_4);
-        if (unlikely(__pyx_t_4 == Py_None)) {
+        __pyx_t_2 = ((PyObject *)__pyx_v_self->values);
+        __Pyx_INCREF(__pyx_t_2);
+        if (unlikely(__pyx_t_2 == Py_None)) {
           PyErr_SetString(PyExc_TypeError, "object of type \047NoneType\047 has no len()");
-          __PYX_ERR(0, 305, __pyx_L1_error)
+          __PYX_ERR(0, 306, __pyx_L1_error)
         }
-        __pyx_t_14 = Py_SIZE(__pyx_t_4); if (unlikely(__pyx_t_14 == ((Py_ssize_t)-1))) __PYX_ERR(0, 305, __pyx_L1_error)
-        __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-        __pyx_t_3 = (__pyx_v_pos >= __pyx_t_14);
+        __pyx_t_14 = Py_SIZE(__pyx_t_2); if (unlikely(__pyx_t_14 == ((Py_ssize_t)-1))) __PYX_ERR(0, 306, __pyx_L1_error)
+        __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+        __pyx_t_4 = (__pyx_v_pos >= __pyx_t_14);
 
 
-        if (__pyx_t_3) {
+        if (__pyx_t_4) {
 
 
-          /* "pynecore/core/_native_rolling_sum.pyx":306
+          /* "pynecore/core/_native_rolling_sum.pyx":307
  *                     pos = self.values_pos
  *                     if pos >= len(self.values):
  *                         grow = len(self.values) * 2             # <<<<<<<<<<<<<<
  *                         if grow < pos + 1:
  *                             grow = pos + 1
 */
-          __pyx_t_4 = ((PyObject *)__pyx_v_self->values);
-          __Pyx_INCREF(__pyx_t_4);
-          if (unlikely(__pyx_t_4 == Py_None)) {
+          __pyx_t_2 = ((PyObject *)__pyx_v_self->values);
+          __Pyx_INCREF(__pyx_t_2);
+          if (unlikely(__pyx_t_2 == Py_None)) {
             PyErr_SetString(PyExc_TypeError, "object of type \047NoneType\047 has no len()");
-            __PYX_ERR(0, 306, __pyx_L1_error)
+            __PYX_ERR(0, 307, __pyx_L1_error)
           }
-          __pyx_t_14 = Py_SIZE(__pyx_t_4); if (unlikely(__pyx_t_14 == ((Py_ssize_t)-1))) __PYX_ERR(0, 306, __pyx_L1_error)
-          __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+          __pyx_t_14 = Py_SIZE(__pyx_t_2); if (unlikely(__pyx_t_14 == ((Py_ssize_t)-1))) __PYX_ERR(0, 307, __pyx_L1_error)
+          __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
           __pyx_v_grow = (__pyx_t_14 * 2);
 
 
-          /* "pynecore/core/_native_rolling_sum.pyx":307
+          /* "pynecore/core/_native_rolling_sum.pyx":308
  *                     if pos >= len(self.values):
  *                         grow = len(self.values) * 2
  *                         if grow < pos + 1:             # <<<<<<<<<<<<<<
  *                             grow = pos + 1
  *                         elif grow > self.values_cap:
 */
-          __pyx_t_3 = (__pyx_v_grow < (__pyx_v_pos + 1));
+          __pyx_t_4 = (__pyx_v_grow < (__pyx_v_pos + 1));
 
-          if (__pyx_t_3) {
+          if (__pyx_t_4) {
 
 
-            /* "pynecore/core/_native_rolling_sum.pyx":308
+            /* "pynecore/core/_native_rolling_sum.pyx":309
  *                         grow = len(self.values) * 2
  *                         if grow < pos + 1:
  *                             grow = pos + 1             # <<<<<<<<<<<<<<
@@ -8608,7 +8624,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
             __pyx_v_grow = (__pyx_v_pos + 1);
 
-            /* "pynecore/core/_native_rolling_sum.pyx":307
+            /* "pynecore/core/_native_rolling_sum.pyx":308
  *                     if pos >= len(self.values):
  *                         grow = len(self.values) * 2
  *                         if grow < pos + 1:             # <<<<<<<<<<<<<<
@@ -8618,19 +8634,19 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
             goto __pyx_L28;
           }
 
-          /* "pynecore/core/_native_rolling_sum.pyx":309
+          /* "pynecore/core/_native_rolling_sum.pyx":310
  *                         if grow < pos + 1:
  *                             grow = pos + 1
  *                         elif grow > self.values_cap:             # <<<<<<<<<<<<<<
  *                             grow = self.values_cap
  *                         array.resize(self.values, grow)
 */
-          __pyx_t_3 = (__pyx_v_grow > __pyx_v_self->values_cap);
+          __pyx_t_4 = (__pyx_v_grow > __pyx_v_self->values_cap);
 
-          if (__pyx_t_3) {
+          if (__pyx_t_4) {
 
 
-            /* "pynecore/core/_native_rolling_sum.pyx":310
+            /* "pynecore/core/_native_rolling_sum.pyx":311
  *                             grow = pos + 1
  *                         elif grow > self.values_cap:
  *                             grow = self.values_cap             # <<<<<<<<<<<<<<
@@ -8641,7 +8657,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
             __pyx_v_grow = __pyx_t_11;
 
-            /* "pynecore/core/_native_rolling_sum.pyx":309
+            /* "pynecore/core/_native_rolling_sum.pyx":310
  *                         if grow < pos + 1:
  *                             grow = pos + 1
  *                         elif grow > self.values_cap:             # <<<<<<<<<<<<<<
@@ -8651,20 +8667,20 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
           }
           __pyx_L28:;
 
-          /* "pynecore/core/_native_rolling_sum.pyx":311
+          /* "pynecore/core/_native_rolling_sum.pyx":312
  *                         elif grow > self.values_cap:
  *                             grow = self.values_cap
  *                         array.resize(self.values, grow)             # <<<<<<<<<<<<<<
  *                     self.values.data.as_doubles[pos] = value
  *                     self.values_size = size + 1
 */
-          __pyx_t_4 = ((PyObject *)__pyx_v_self->values);
-          __Pyx_INCREF(__pyx_t_4);
-          __pyx_t_15 = resize(((arrayobject *)__pyx_t_4), __pyx_v_grow); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 311, __pyx_L1_error)
-          __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+          __pyx_t_2 = ((PyObject *)__pyx_v_self->values);
+          __Pyx_INCREF(__pyx_t_2);
+          __pyx_t_15 = resize(((arrayobject *)__pyx_t_2), __pyx_v_grow); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 312, __pyx_L1_error)
+          __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
 
-          /* "pynecore/core/_native_rolling_sum.pyx":305
+          /* "pynecore/core/_native_rolling_sum.pyx":306
  *                     # The window is linear while it fills: the write lands at ``size``
  *                     pos = self.values_pos
  *                     if pos >= len(self.values):             # <<<<<<<<<<<<<<
@@ -8673,19 +8689,19 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         }
 
-        /* "pynecore/core/_native_rolling_sum.pyx":312
+        /* "pynecore/core/_native_rolling_sum.pyx":313
  *                             grow = self.values_cap
  *                         array.resize(self.values, grow)
  *                     self.values.data.as_doubles[pos] = value             # <<<<<<<<<<<<<<
  *                     self.values_size = size + 1
  *                     self.values_pos += 1
 */
-        __pyx_t_4 = ((PyObject *)__pyx_v_self->values);
-        __Pyx_INCREF(__pyx_t_4);
-        (__pyx_f_7cpython_5array_5array_4data___get__(((arrayobject *)__pyx_t_4)).as_doubles[__pyx_v_pos]) = __pyx_v_value;
-        __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+        __pyx_t_2 = ((PyObject *)__pyx_v_self->values);
+        __Pyx_INCREF(__pyx_t_2);
+        (__pyx_f_7cpython_5array_5array_4data___get__(((arrayobject *)__pyx_t_2)).as_doubles[__pyx_v_pos]) = __pyx_v_value;
+        __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":313
+        /* "pynecore/core/_native_rolling_sum.pyx":314
  *                         array.resize(self.values, grow)
  *                     self.values.data.as_doubles[pos] = value
  *                     self.values_size = size + 1             # <<<<<<<<<<<<<<
@@ -8694,7 +8710,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_self->values_size = (__pyx_v_size + 1);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":314
+        /* "pynecore/core/_native_rolling_sum.pyx":315
  *                     self.values.data.as_doubles[pos] = value
  *                     self.values_size = size + 1
  *                     self.values_pos += 1             # <<<<<<<<<<<<<<
@@ -8703,7 +8719,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_self->values_pos = (__pyx_v_self->values_pos + 1);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":302
+        /* "pynecore/core/_native_rolling_sum.pyx":303
  *                     vals[pos] = value
  *             else:
  *                 if size < self.values_cap:             # <<<<<<<<<<<<<<
@@ -8713,7 +8729,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
         goto __pyx_L26;
       }
 
-      /* "pynecore/core/_native_rolling_sum.pyx":316
+      /* "pynecore/core/_native_rolling_sum.pyx":317
  *                     self.values_pos += 1
  *                 else:
  *                     pos = self.values_pos             # <<<<<<<<<<<<<<
@@ -8725,19 +8741,19 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
         __pyx_v_pos = __pyx_t_11;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":317
+        /* "pynecore/core/_native_rolling_sum.pyx":318
  *                 else:
  *                     pos = self.values_pos
  *                     if pos >= self.values_cap:             # <<<<<<<<<<<<<<
  *                         pos = 0
  *                         self.values_pos = 1
 */
-        __pyx_t_3 = (__pyx_v_pos >= __pyx_v_self->values_cap);
+        __pyx_t_4 = (__pyx_v_pos >= __pyx_v_self->values_cap);
 
-        if (__pyx_t_3) {
+        if (__pyx_t_4) {
 
 
-          /* "pynecore/core/_native_rolling_sum.pyx":318
+          /* "pynecore/core/_native_rolling_sum.pyx":319
  *                     pos = self.values_pos
  *                     if pos >= self.values_cap:
  *                         pos = 0             # <<<<<<<<<<<<<<
@@ -8746,7 +8762,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
           __pyx_v_pos = 0;
 
-          /* "pynecore/core/_native_rolling_sum.pyx":319
+          /* "pynecore/core/_native_rolling_sum.pyx":320
  *                     if pos >= self.values_cap:
  *                         pos = 0
  *                         self.values_pos = 1             # <<<<<<<<<<<<<<
@@ -8755,7 +8771,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
           __pyx_v_self->values_pos = 1;
 
-          /* "pynecore/core/_native_rolling_sum.pyx":317
+          /* "pynecore/core/_native_rolling_sum.pyx":318
  *                 else:
  *                     pos = self.values_pos
  *                     if pos >= self.values_cap:             # <<<<<<<<<<<<<<
@@ -8765,7 +8781,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
           goto __pyx_L29;
         }
 
-        /* "pynecore/core/_native_rolling_sum.pyx":321
+        /* "pynecore/core/_native_rolling_sum.pyx":322
  *                         self.values_pos = 1
  *                     else:
  *                         self.values_pos = pos + 1             # <<<<<<<<<<<<<<
@@ -8777,21 +8793,21 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
         }
         __pyx_L29:;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":322
+        /* "pynecore/core/_native_rolling_sum.pyx":323
  *                     else:
  *                         self.values_pos = pos + 1
  *                     vals = self.values.data.as_doubles             # <<<<<<<<<<<<<<
  *                     win_at = pos
  *                     win_old = vals[pos]
 */
-        __pyx_t_4 = ((PyObject *)__pyx_v_self->values);
-        __Pyx_INCREF(__pyx_t_4);
-        __pyx_t_13 = __pyx_f_7cpython_5array_5array_4data___get__(((arrayobject *)__pyx_t_4)).as_doubles;
+        __pyx_t_2 = ((PyObject *)__pyx_v_self->values);
+        __Pyx_INCREF(__pyx_t_2);
+        __pyx_t_13 = __pyx_f_7cpython_5array_5array_4data___get__(((arrayobject *)__pyx_t_2)).as_doubles;
 
-        __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+        __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
         __pyx_v_vals = __pyx_t_13;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":323
+        /* "pynecore/core/_native_rolling_sum.pyx":324
  *                         self.values_pos = pos + 1
  *                     vals = self.values.data.as_doubles
  *                     win_at = pos             # <<<<<<<<<<<<<<
@@ -8800,7 +8816,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_win_at = __pyx_v_pos;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":324
+        /* "pynecore/core/_native_rolling_sum.pyx":325
  *                     vals = self.values.data.as_doubles
  *                     win_at = pos
  *                     win_old = vals[pos]             # <<<<<<<<<<<<<<
@@ -8809,7 +8825,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_win_old = (__pyx_v_vals[__pyx_v_pos]);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":325
+        /* "pynecore/core/_native_rolling_sum.pyx":326
  *                     win_at = pos
  *                     win_old = vals[pos]
  *                     vals[pos] = value             # <<<<<<<<<<<<<<
@@ -8820,7 +8836,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       }
       __pyx_L26:;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":326
+      /* "pynecore/core/_native_rolling_sum.pyx":327
  *                     win_old = vals[pos]
  *                     vals[pos] = value
  *                 self.values_bar = bar             # <<<<<<<<<<<<<<
@@ -8834,19 +8850,19 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     }
     __pyx_L23:;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":327
+    /* "pynecore/core/_native_rolling_sum.pyx":328
  *                     vals[pos] = value
  *                 self.values_bar = bar
  *             if clen > self.capacity:             # <<<<<<<<<<<<<<
  *                 self.capacity = clen
  *                 self._resize_values(clen)
 */
-    __pyx_t_3 = (__pyx_v_clen > __pyx_v_self->capacity);
+    __pyx_t_4 = (__pyx_v_clen > __pyx_v_self->capacity);
 
-    if (__pyx_t_3) {
+    if (__pyx_t_4) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":328
+      /* "pynecore/core/_native_rolling_sum.pyx":329
  *                 self.values_bar = bar
  *             if clen > self.capacity:
  *                 self.capacity = clen             # <<<<<<<<<<<<<<
@@ -8855,17 +8871,17 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       __pyx_v_self->capacity = __pyx_v_clen;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":329
+      /* "pynecore/core/_native_rolling_sum.pyx":330
  *             if clen > self.capacity:
  *                 self.capacity = clen
  *                 self._resize_values(clen)             # <<<<<<<<<<<<<<
  * 
  *         c = self.compensation
 */
-      __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_resize_values(__pyx_v_self, __pyx_v_clen); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 329, __pyx_L1_error)
+      __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_resize_values(__pyx_v_self, __pyx_v_clen); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 330, __pyx_L1_error)
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":327
+      /* "pynecore/core/_native_rolling_sum.pyx":328
  *                     vals[pos] = value
  *                 self.values_bar = bar
  *             if clen > self.capacity:             # <<<<<<<<<<<<<<
@@ -8874,7 +8890,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":289
+    /* "pynecore/core/_native_rolling_sum.pyx":290
  *         values_gen = self.values_gen
  * 
  *         if not source_na:             # <<<<<<<<<<<<<<
@@ -8883,29 +8899,29 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":331
+  /* "pynecore/core/_native_rolling_sum.pyx":332
  *                 self._resize_values(clen)
  * 
  *         c = self.compensation             # <<<<<<<<<<<<<<
  *         s = self.summ
  * 
 */
-  __pyx_t_2 = __pyx_v_self->compensation;
+  __pyx_t_3 = __pyx_v_self->compensation;
 
-  __pyx_v_c = __pyx_t_2;
+  __pyx_v_c = __pyx_t_3;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":332
+  /* "pynecore/core/_native_rolling_sum.pyx":333
  * 
  *         c = self.compensation
  *         s = self.summ             # <<<<<<<<<<<<<<
  * 
  *         if source_na:
 */
-  __pyx_t_2 = __pyx_v_self->summ;
+  __pyx_t_3 = __pyx_v_self->summ;
 
-  __pyx_v_s = __pyx_t_2;
+  __pyx_v_s = __pyx_t_3;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":334
+  /* "pynecore/core/_native_rolling_sum.pyx":335
  *         s = self.summ
  * 
  *         if source_na:             # <<<<<<<<<<<<<<
@@ -8914,7 +8930,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
   if (__pyx_v_source_na) {
 
-    /* "pynecore/core/_native_rolling_sum.pyx":335
+    /* "pynecore/core/_native_rolling_sum.pyx":336
  * 
  *         if source_na:
  *             shift = 0             # <<<<<<<<<<<<<<
@@ -8923,7 +8939,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     __pyx_v_shift = 0;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":334
+    /* "pynecore/core/_native_rolling_sum.pyx":335
  *         s = self.summ
  * 
  *         if source_na:             # <<<<<<<<<<<<<<
@@ -8933,7 +8949,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     goto __pyx_L31;
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":337
+  /* "pynecore/core/_native_rolling_sum.pyx":338
  *             shift = 0
  *         else:
  *             shift = 1             # <<<<<<<<<<<<<<
@@ -8945,19 +8961,19 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
   }
   __pyx_L31:;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":339
+  /* "pynecore/core/_native_rolling_sum.pyx":340
  *             shift = 1
  * 
  *         if prev_w + shift > new_w:             # <<<<<<<<<<<<<<
  *             top = prev_w - 1 + shift
  *             if top > new_w:
 */
-  __pyx_t_3 = ((__pyx_v_prev_w + __pyx_v_shift) > __pyx_v_new_w);
+  __pyx_t_4 = ((__pyx_v_prev_w + __pyx_v_shift) > __pyx_v_new_w);
 
-  if (__pyx_t_3) {
+  if (__pyx_t_4) {
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":340
+    /* "pynecore/core/_native_rolling_sum.pyx":341
  * 
  *         if prev_w + shift > new_w:
  *             top = prev_w - 1 + shift             # <<<<<<<<<<<<<<
@@ -8966,19 +8982,19 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     __pyx_v_top = ((__pyx_v_prev_w - 1) + __pyx_v_shift);
 
-    /* "pynecore/core/_native_rolling_sum.pyx":341
+    /* "pynecore/core/_native_rolling_sum.pyx":342
  *         if prev_w + shift > new_w:
  *             top = prev_w - 1 + shift
  *             if top > new_w:             # <<<<<<<<<<<<<<
  *                 need = top - new_w
  *                 if not (self.memo_valid and self.memo_n == n and self.memo_prev_w == prev_w
 */
-    __pyx_t_3 = (__pyx_v_top > __pyx_v_new_w);
+    __pyx_t_4 = (__pyx_v_top > __pyx_v_new_w);
 
-    if (__pyx_t_3) {
+    if (__pyx_t_4) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":342
+      /* "pynecore/core/_native_rolling_sum.pyx":343
  *             top = prev_w - 1 + shift
  *             if top > new_w:
  *                 need = top - new_w             # <<<<<<<<<<<<<<
@@ -8987,7 +9003,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       __pyx_v_need = (__pyx_v_top - __pyx_v_new_w);
 
-      /* "pynecore/core/_native_rolling_sum.pyx":343
+      /* "pynecore/core/_native_rolling_sum.pyx":344
  *             if top > new_w:
  *                 need = top - new_w
  *                 if not (self.memo_valid and self.memo_n == n and self.memo_prev_w == prev_w             # <<<<<<<<<<<<<<
@@ -8997,7 +9013,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       if (__pyx_v_self->memo_valid) {
       } else {
 
-        __pyx_t_3 = __pyx_v_self->memo_valid;
+        __pyx_t_4 = __pyx_v_self->memo_valid;
         goto __pyx_L35_bool_binop_done;
       }
       __pyx_t_1 = (__pyx_v_self->memo_n == __pyx_v_n);
@@ -9006,12 +9022,12 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
       } else {
 
-        __pyx_t_3 = __pyx_t_1;
+        __pyx_t_4 = __pyx_t_1;
 
         goto __pyx_L35_bool_binop_done;
       }
 
-      /* "pynecore/core/_native_rolling_sum.pyx":344
+      /* "pynecore/core/_native_rolling_sum.pyx":345
  *                 need = top - new_w
  *                 if not (self.memo_valid and self.memo_n == n and self.memo_prev_w == prev_w
  *                         and self.memo_shift == shift and self.memo_s == s and self.memo_c == c):             # <<<<<<<<<<<<<<
@@ -9024,7 +9040,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
       } else {
 
-        __pyx_t_3 = __pyx_t_1;
+        __pyx_t_4 = __pyx_t_1;
 
         goto __pyx_L35_bool_binop_done;
       }
@@ -9034,7 +9050,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
       } else {
 
-        __pyx_t_3 = __pyx_t_1;
+        __pyx_t_4 = __pyx_t_1;
 
         goto __pyx_L35_bool_binop_done;
       }
@@ -9044,41 +9060,41 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
       } else {
 
-        __pyx_t_3 = __pyx_t_1;
+        __pyx_t_4 = __pyx_t_1;
 
         goto __pyx_L35_bool_binop_done;
       }
       __pyx_t_1 = (__pyx_v_self->memo_c == __pyx_v_c);
 
 
-      __pyx_t_3 = __pyx_t_1;
+      __pyx_t_4 = __pyx_t_1;
 
       __pyx_L35_bool_binop_done:;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":343
+      /* "pynecore/core/_native_rolling_sum.pyx":344
  *             if top > new_w:
  *                 need = top - new_w
  *                 if not (self.memo_valid and self.memo_n == n and self.memo_prev_w == prev_w             # <<<<<<<<<<<<<<
  *                         and self.memo_shift == shift and self.memo_s == s and self.memo_c == c):
  *                     self._memo_reserve(1)
 */
-      __pyx_t_1 = (!__pyx_t_3);
+      __pyx_t_1 = (!__pyx_t_4);
 
 
       if (__pyx_t_1) {
 
 
-        /* "pynecore/core/_native_rolling_sum.pyx":345
+        /* "pynecore/core/_native_rolling_sum.pyx":346
  *                 if not (self.memo_valid and self.memo_n == n and self.memo_prev_w == prev_w
  *                         and self.memo_shift == shift and self.memo_s == s and self.memo_c == c):
  *                     self._memo_reserve(1)             # <<<<<<<<<<<<<<
  *                     self.memo_valid = True
  *                     self.memo_n = n
 */
-        __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_memo_reserve(__pyx_v_self, 1); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 345, __pyx_L1_error)
+        __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_memo_reserve(__pyx_v_self, 1); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 346, __pyx_L1_error)
 
 
-        /* "pynecore/core/_native_rolling_sum.pyx":346
+        /* "pynecore/core/_native_rolling_sum.pyx":347
  *                         and self.memo_shift == shift and self.memo_s == s and self.memo_c == c):
  *                     self._memo_reserve(1)
  *                     self.memo_valid = True             # <<<<<<<<<<<<<<
@@ -9087,7 +9103,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_self->memo_valid = 1;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":347
+        /* "pynecore/core/_native_rolling_sum.pyx":348
  *                     self._memo_reserve(1)
  *                     self.memo_valid = True
  *                     self.memo_n = n             # <<<<<<<<<<<<<<
@@ -9096,7 +9112,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_self->memo_n = __pyx_v_n;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":348
+        /* "pynecore/core/_native_rolling_sum.pyx":349
  *                     self.memo_valid = True
  *                     self.memo_n = n
  *                     self.memo_prev_w = prev_w             # <<<<<<<<<<<<<<
@@ -9105,7 +9121,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_self->memo_prev_w = __pyx_v_prev_w;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":349
+        /* "pynecore/core/_native_rolling_sum.pyx":350
  *                     self.memo_n = n
  *                     self.memo_prev_w = prev_w
  *                     self.memo_shift = shift             # <<<<<<<<<<<<<<
@@ -9114,7 +9130,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_self->memo_shift = __pyx_v_shift;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":350
+        /* "pynecore/core/_native_rolling_sum.pyx":351
  *                     self.memo_prev_w = prev_w
  *                     self.memo_shift = shift
  *                     self.memo_s = s             # <<<<<<<<<<<<<<
@@ -9123,7 +9139,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_self->memo_s = __pyx_v_s;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":351
+        /* "pynecore/core/_native_rolling_sum.pyx":352
  *                     self.memo_shift = shift
  *                     self.memo_s = s
  *                     self.memo_c = c             # <<<<<<<<<<<<<<
@@ -9132,7 +9148,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_self->memo_c = __pyx_v_c;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":352
+        /* "pynecore/core/_native_rolling_sum.pyx":353
  *                     self.memo_s = s
  *                     self.memo_c = c
  *                     self.memo_sums[0] = s             # <<<<<<<<<<<<<<
@@ -9141,7 +9157,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         (__pyx_v_self->memo_sums[0]) = __pyx_v_s;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":353
+        /* "pynecore/core/_native_rolling_sum.pyx":354
  *                     self.memo_c = c
  *                     self.memo_sums[0] = s
  *                     self.memo_comps[0] = c             # <<<<<<<<<<<<<<
@@ -9150,7 +9166,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         (__pyx_v_self->memo_comps[0]) = __pyx_v_c;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":354
+        /* "pynecore/core/_native_rolling_sum.pyx":355
  *                     self.memo_sums[0] = s
  *                     self.memo_comps[0] = c
  *                     self.memo_len = 1             # <<<<<<<<<<<<<<
@@ -9159,7 +9175,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_self->memo_len = 1;
 
-        /* "pynecore/core/_native_rolling_sum.pyx":343
+        /* "pynecore/core/_native_rolling_sum.pyx":344
  *             if top > new_w:
  *                 need = top - new_w
  *                 if not (self.memo_valid and self.memo_n == n and self.memo_prev_w == prev_w             # <<<<<<<<<<<<<<
@@ -9168,7 +9184,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       }
 
-      /* "pynecore/core/_native_rolling_sum.pyx":355
+      /* "pynecore/core/_native_rolling_sum.pyx":356
  *                     self.memo_comps[0] = c
  *                     self.memo_len = 1
  *                 walked = self.memo_len - 1             # <<<<<<<<<<<<<<
@@ -9177,7 +9193,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       __pyx_v_walked = (__pyx_v_self->memo_len - 1);
 
-      /* "pynecore/core/_native_rolling_sum.pyx":356
+      /* "pynecore/core/_native_rolling_sum.pyx":357
  *                     self.memo_len = 1
  *                 walked = self.memo_len - 1
  *                 if need <= walked:             # <<<<<<<<<<<<<<
@@ -9189,7 +9205,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       if (__pyx_t_1) {
 
 
-        /* "pynecore/core/_native_rolling_sum.pyx":357
+        /* "pynecore/core/_native_rolling_sum.pyx":358
  *                 walked = self.memo_len - 1
  *                 if need <= walked:
  *                     s = self.memo_sums[need]             # <<<<<<<<<<<<<<
@@ -9198,7 +9214,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_s = (__pyx_v_self->memo_sums[__pyx_v_need]);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":358
+        /* "pynecore/core/_native_rolling_sum.pyx":359
  *                 if need <= walked:
  *                     s = self.memo_sums[need]
  *                     c = self.memo_comps[need]             # <<<<<<<<<<<<<<
@@ -9207,7 +9223,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_c = (__pyx_v_self->memo_comps[__pyx_v_need]);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":356
+        /* "pynecore/core/_native_rolling_sum.pyx":357
  *                     self.memo_len = 1
  *                 walked = self.memo_len - 1
  *                 if need <= walked:             # <<<<<<<<<<<<<<
@@ -9217,7 +9233,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
         goto __pyx_L41;
       }
 
-      /* "pynecore/core/_native_rolling_sum.pyx":360
+      /* "pynecore/core/_native_rolling_sum.pyx":361
  *                     c = self.memo_comps[need]
  *                 else:
  *                     s = self.memo_sums[walked]             # <<<<<<<<<<<<<<
@@ -9227,7 +9243,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       /*else*/ {
         __pyx_v_s = (__pyx_v_self->memo_sums[__pyx_v_walked]);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":361
+        /* "pynecore/core/_native_rolling_sum.pyx":362
  *                 else:
  *                     s = self.memo_sums[walked]
  *                     c = self.memo_comps[walked]             # <<<<<<<<<<<<<<
@@ -9236,17 +9252,17 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_c = (__pyx_v_self->memo_comps[__pyx_v_walked]);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":364
+        /* "pynecore/core/_native_rolling_sum.pyx":365
  *                     # The memo is extended before the window read, as the original
  *                     # pads its lists before the read can raise
  *                     self._memo_reserve(need + 1)             # <<<<<<<<<<<<<<
  *                     for i in range(walked + 1, need + 1):
  *                         self.memo_sums[i] = 0.0
 */
-        __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_memo_reserve(__pyx_v_self, (__pyx_v_need + 1)); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 364, __pyx_L1_error)
+        __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_memo_reserve(__pyx_v_self, (__pyx_v_need + 1)); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 365, __pyx_L1_error)
 
 
-        /* "pynecore/core/_native_rolling_sum.pyx":365
+        /* "pynecore/core/_native_rolling_sum.pyx":366
  *                     # pads its lists before the read can raise
  *                     self._memo_reserve(need + 1)
  *                     for i in range(walked + 1, need + 1):             # <<<<<<<<<<<<<<
@@ -9260,7 +9276,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
         for (__pyx_t_17 = (__pyx_v_walked + 1); __pyx_t_17 < __pyx_t_16; __pyx_t_17+=1) {
           __pyx_v_i = __pyx_t_17;
 
-          /* "pynecore/core/_native_rolling_sum.pyx":366
+          /* "pynecore/core/_native_rolling_sum.pyx":367
  *                     self._memo_reserve(need + 1)
  *                     for i in range(walked + 1, need + 1):
  *                         self.memo_sums[i] = 0.0             # <<<<<<<<<<<<<<
@@ -9269,7 +9285,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
           (__pyx_v_self->memo_sums[__pyx_v_i]) = 0.0;
 
-          /* "pynecore/core/_native_rolling_sum.pyx":367
+          /* "pynecore/core/_native_rolling_sum.pyx":368
  *                     for i in range(walked + 1, need + 1):
  *                         self.memo_sums[i] = 0.0
  *                         self.memo_comps[i] = 0.0             # <<<<<<<<<<<<<<
@@ -9280,7 +9296,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
         }
 
 
-        /* "pynecore/core/_native_rolling_sum.pyx":368
+        /* "pynecore/core/_native_rolling_sum.pyx":369
  *                         self.memo_sums[i] = 0.0
  *                         self.memo_comps[i] = 0.0
  *                     self.memo_len = need + 1             # <<<<<<<<<<<<<<
@@ -9289,7 +9305,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_self->memo_len = (__pyx_v_need + 1);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":369
+        /* "pynecore/core/_native_rolling_sum.pyx":370
  *                         self.memo_comps[i] = 0.0
  *                     self.memo_len = need + 1
  *                     stop = top - walked + 1             # <<<<<<<<<<<<<<
@@ -9298,17 +9314,17 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_stop = ((__pyx_v_top - __pyx_v_walked) + 1);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":370
+        /* "pynecore/core/_native_rolling_sum.pyx":371
  *                     self.memo_len = need + 1
  *                     stop = top - walked + 1
  *                     self._check_stop(stop)             # <<<<<<<<<<<<<<
  *                     i = walked + 1
  *                     k = stop - 1
 */
-        __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_check_stop(__pyx_v_self, __pyx_v_stop); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 370, __pyx_L1_error)
+        __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_check_stop(__pyx_v_self, __pyx_v_stop); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 371, __pyx_L1_error)
 
 
-        /* "pynecore/core/_native_rolling_sum.pyx":371
+        /* "pynecore/core/_native_rolling_sum.pyx":372
  *                     stop = top - walked + 1
  *                     self._check_stop(stop)
  *                     i = walked + 1             # <<<<<<<<<<<<<<
@@ -9317,7 +9333,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_i = (__pyx_v_walked + 1);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":372
+        /* "pynecore/core/_native_rolling_sum.pyx":373
  *                     self._check_stop(stop)
  *                     i = walked + 1
  *                     k = stop - 1             # <<<<<<<<<<<<<<
@@ -9326,7 +9342,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_k = (__pyx_v_stop - 1);
 
-        /* "pynecore/core/_native_rolling_sum.pyx":373
+        /* "pynecore/core/_native_rolling_sum.pyx":374
  *                     i = walked + 1
  *                     k = stop - 1
  *                     while k >= new_w + 1:             # <<<<<<<<<<<<<<
@@ -9339,18 +9355,18 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
           if (!__pyx_t_1) break;
 
-          /* "pynecore/core/_native_rolling_sum.pyx":374
+          /* "pynecore/core/_native_rolling_sum.pyx":375
  *                     k = stop - 1
  *                     while k >= new_w + 1:
  *                         v = -self._offset(k)             # <<<<<<<<<<<<<<
  *                         t = s + v
  *                         if (s if s >= 0.0 else -s) >= (v if v >= 0.0 else -v):
 */
-          __pyx_t_2 = __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__offset(__pyx_v_self, __pyx_v_k); if (unlikely(PyErr_Occurred())) __PYX_ERR(0, 374, __pyx_L1_error)
-          __pyx_v_v = (-__pyx_t_2);
+          __pyx_t_3 = __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__offset(__pyx_v_self, __pyx_v_k); if (unlikely(PyErr_Occurred())) __PYX_ERR(0, 375, __pyx_L1_error)
+          __pyx_v_v = (-__pyx_t_3);
 
 
-          /* "pynecore/core/_native_rolling_sum.pyx":375
+          /* "pynecore/core/_native_rolling_sum.pyx":376
  *                     while k >= new_w + 1:
  *                         v = -self._offset(k)
  *                         t = s + v             # <<<<<<<<<<<<<<
@@ -9359,7 +9375,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
           __pyx_v_t = (__pyx_v_s + __pyx_v_v);
 
-          /* "pynecore/core/_native_rolling_sum.pyx":376
+          /* "pynecore/core/_native_rolling_sum.pyx":377
  *                         v = -self._offset(k)
  *                         t = s + v
  *                         if (s if s >= 0.0 else -s) >= (v if v >= 0.0 else -v):             # <<<<<<<<<<<<<<
@@ -9370,10 +9386,10 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
           if (__pyx_t_1) {
 
-            __pyx_t_2 = __pyx_v_s;
+            __pyx_t_3 = __pyx_v_s;
           } else {
 
-            __pyx_t_2 = (-__pyx_v_s);
+            __pyx_t_3 = (-__pyx_v_s);
           }
 
           __pyx_t_1 = (__pyx_v_v >= 0.0);
@@ -9386,14 +9402,14 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
             __pyx_t_18 = (-__pyx_v_v);
           }
 
-          __pyx_t_1 = (__pyx_t_2 >= __pyx_t_18);
+          __pyx_t_1 = (__pyx_t_3 >= __pyx_t_18);
 
 
 
           if (__pyx_t_1) {
 
 
-            /* "pynecore/core/_native_rolling_sum.pyx":377
+            /* "pynecore/core/_native_rolling_sum.pyx":378
  *                         t = s + v
  *                         if (s if s >= 0.0 else -s) >= (v if v >= 0.0 else -v):
  *                             c += (s - t) + v             # <<<<<<<<<<<<<<
@@ -9402,7 +9418,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
             __pyx_v_c = (__pyx_v_c + ((__pyx_v_s - __pyx_v_t) + __pyx_v_v));
 
-            /* "pynecore/core/_native_rolling_sum.pyx":376
+            /* "pynecore/core/_native_rolling_sum.pyx":377
  *                         v = -self._offset(k)
  *                         t = s + v
  *                         if (s if s >= 0.0 else -s) >= (v if v >= 0.0 else -v):             # <<<<<<<<<<<<<<
@@ -9412,7 +9428,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
             goto __pyx_L46;
           }
 
-          /* "pynecore/core/_native_rolling_sum.pyx":379
+          /* "pynecore/core/_native_rolling_sum.pyx":380
  *                             c += (s - t) + v
  *                         else:
  *                             c += (v - t) + s             # <<<<<<<<<<<<<<
@@ -9424,7 +9440,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
           }
           __pyx_L46:;
 
-          /* "pynecore/core/_native_rolling_sum.pyx":380
+          /* "pynecore/core/_native_rolling_sum.pyx":381
  *                         else:
  *                             c += (v - t) + s
  *                         s = t             # <<<<<<<<<<<<<<
@@ -9433,7 +9449,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
           __pyx_v_s = __pyx_v_t;
 
-          /* "pynecore/core/_native_rolling_sum.pyx":381
+          /* "pynecore/core/_native_rolling_sum.pyx":382
  *                             c += (v - t) + s
  *                         s = t
  *                         self.memo_sums[i] = s             # <<<<<<<<<<<<<<
@@ -9442,7 +9458,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
           (__pyx_v_self->memo_sums[__pyx_v_i]) = __pyx_v_s;
 
-          /* "pynecore/core/_native_rolling_sum.pyx":382
+          /* "pynecore/core/_native_rolling_sum.pyx":383
  *                         s = t
  *                         self.memo_sums[i] = s
  *                         self.memo_comps[i] = c             # <<<<<<<<<<<<<<
@@ -9451,7 +9467,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
           (__pyx_v_self->memo_comps[__pyx_v_i]) = __pyx_v_c;
 
-          /* "pynecore/core/_native_rolling_sum.pyx":383
+          /* "pynecore/core/_native_rolling_sum.pyx":384
  *                         self.memo_sums[i] = s
  *                         self.memo_comps[i] = c
  *                         i += 1             # <<<<<<<<<<<<<<
@@ -9460,7 +9476,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
           __pyx_v_i = (__pyx_v_i + 1);
 
-          /* "pynecore/core/_native_rolling_sum.pyx":384
+          /* "pynecore/core/_native_rolling_sum.pyx":385
  *                         self.memo_comps[i] = c
  *                         i += 1
  *                         k -= 1             # <<<<<<<<<<<<<<
@@ -9472,7 +9488,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       }
       __pyx_L41:;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":341
+      /* "pynecore/core/_native_rolling_sum.pyx":342
  *         if prev_w + shift > new_w:
  *             top = prev_w - 1 + shift
  *             if top > new_w:             # <<<<<<<<<<<<<<
@@ -9481,7 +9497,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":339
+    /* "pynecore/core/_native_rolling_sum.pyx":340
  *             shift = 1
  * 
  *         if prev_w + shift > new_w:             # <<<<<<<<<<<<<<
@@ -9491,43 +9507,43 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     goto __pyx_L32;
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":385
+  /* "pynecore/core/_native_rolling_sum.pyx":386
  *                         i += 1
  *                         k -= 1
  *         elif new_w > prev_w + shift or (new_w < n and not source_na):             # <<<<<<<<<<<<<<
  *             if source_na:
  *                 top = new_w
 */
-  __pyx_t_3 = (__pyx_v_new_w > (__pyx_v_prev_w + __pyx_v_shift));
+  __pyx_t_4 = (__pyx_v_new_w > (__pyx_v_prev_w + __pyx_v_shift));
 
-  if (!__pyx_t_3) {
-
-  } else {
-
-    __pyx_t_1 = __pyx_t_3;
-
-    goto __pyx_L47_bool_binop_done;
-  }
-  __pyx_t_3 = (__pyx_v_new_w < __pyx_v_n);
-
-  if (__pyx_t_3) {
+  if (!__pyx_t_4) {
 
   } else {
 
-    __pyx_t_1 = __pyx_t_3;
+    __pyx_t_1 = __pyx_t_4;
 
     goto __pyx_L47_bool_binop_done;
   }
-  __pyx_t_3 = (!__pyx_v_source_na);
+  __pyx_t_4 = (__pyx_v_new_w < __pyx_v_n);
+
+  if (__pyx_t_4) {
+
+  } else {
+
+    __pyx_t_1 = __pyx_t_4;
+
+    goto __pyx_L47_bool_binop_done;
+  }
+  __pyx_t_4 = (!__pyx_v_source_na);
 
 
-  __pyx_t_1 = __pyx_t_3;
+  __pyx_t_1 = __pyx_t_4;
 
   __pyx_L47_bool_binop_done:;
   if (__pyx_t_1) {
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":386
+    /* "pynecore/core/_native_rolling_sum.pyx":387
  *                         k -= 1
  *         elif new_w > prev_w + shift or (new_w < n and not source_na):
  *             if source_na:             # <<<<<<<<<<<<<<
@@ -9536,7 +9552,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     if (__pyx_v_source_na) {
 
-      /* "pynecore/core/_native_rolling_sum.pyx":387
+      /* "pynecore/core/_native_rolling_sum.pyx":388
  *         elif new_w > prev_w + shift or (new_w < n and not source_na):
  *             if source_na:
  *                 top = new_w             # <<<<<<<<<<<<<<
@@ -9545,7 +9561,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       __pyx_v_top = __pyx_v_new_w;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":386
+      /* "pynecore/core/_native_rolling_sum.pyx":387
  *                         k -= 1
  *         elif new_w > prev_w + shift or (new_w < n and not source_na):
  *             if source_na:             # <<<<<<<<<<<<<<
@@ -9555,7 +9571,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       goto __pyx_L50;
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":389
+    /* "pynecore/core/_native_rolling_sum.pyx":390
  *                 top = new_w
  *             else:
  *                 top = new_w + 1 if new_w < n else n             # <<<<<<<<<<<<<<
@@ -9577,17 +9593,17 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     }
     __pyx_L50:;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":390
+    /* "pynecore/core/_native_rolling_sum.pyx":391
  *             else:
  *                 top = new_w + 1 if new_w < n else n
  *             self._check_stop(top)             # <<<<<<<<<<<<<<
  *             start = prev_w + shift
  *             if start > top:
 */
-    __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_check_stop(__pyx_v_self, __pyx_v_top); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 390, __pyx_L1_error)
+    __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_check_stop(__pyx_v_self, __pyx_v_top); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 391, __pyx_L1_error)
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":391
+    /* "pynecore/core/_native_rolling_sum.pyx":392
  *                 top = new_w + 1 if new_w < n else n
  *             self._check_stop(top)
  *             start = prev_w + shift             # <<<<<<<<<<<<<<
@@ -9596,7 +9612,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     __pyx_v_start = (__pyx_v_prev_w + __pyx_v_shift);
 
-    /* "pynecore/core/_native_rolling_sum.pyx":392
+    /* "pynecore/core/_native_rolling_sum.pyx":393
  *             self._check_stop(top)
  *             start = prev_w + shift
  *             if start > top:             # <<<<<<<<<<<<<<
@@ -9608,7 +9624,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     if (__pyx_t_1) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":393
+      /* "pynecore/core/_native_rolling_sum.pyx":394
  *             start = prev_w + shift
  *             if start > top:
  *                 start = top             # <<<<<<<<<<<<<<
@@ -9617,7 +9633,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       __pyx_v_start = __pyx_v_top;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":392
+      /* "pynecore/core/_native_rolling_sum.pyx":393
  *             self._check_stop(top)
  *             start = prev_w + shift
  *             if start > top:             # <<<<<<<<<<<<<<
@@ -9626,7 +9642,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":395
+    /* "pynecore/core/_native_rolling_sum.pyx":396
  *                 start = top
  *             # Newest first: offsets ``start``..``top - 1``
  *             k = start             # <<<<<<<<<<<<<<
@@ -9635,7 +9651,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     __pyx_v_k = __pyx_v_start;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":396
+    /* "pynecore/core/_native_rolling_sum.pyx":397
  *             # Newest first: offsets ``start``..``top - 1``
  *             k = start
  *             while k < top:             # <<<<<<<<<<<<<<
@@ -9648,17 +9664,17 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
       if (!__pyx_t_1) break;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":397
+      /* "pynecore/core/_native_rolling_sum.pyx":398
  *             k = start
  *             while k < top:
  *                 v = self._offset(k)             # <<<<<<<<<<<<<<
  *                 t = s + v
  *                 if (s if s >= 0.0 else -s) >= (v if v >= 0.0 else -v):
 */
-      __pyx_t_18 = __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__offset(__pyx_v_self, __pyx_v_k); if (unlikely(PyErr_Occurred())) __PYX_ERR(0, 397, __pyx_L1_error)
+      __pyx_t_18 = __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__offset(__pyx_v_self, __pyx_v_k); if (unlikely(PyErr_Occurred())) __PYX_ERR(0, 398, __pyx_L1_error)
       __pyx_v_v = __pyx_t_18;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":398
+      /* "pynecore/core/_native_rolling_sum.pyx":399
  *             while k < top:
  *                 v = self._offset(k)
  *                 t = s + v             # <<<<<<<<<<<<<<
@@ -9667,7 +9683,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       __pyx_v_t = (__pyx_v_s + __pyx_v_v);
 
-      /* "pynecore/core/_native_rolling_sum.pyx":399
+      /* "pynecore/core/_native_rolling_sum.pyx":400
  *                 v = self._offset(k)
  *                 t = s + v
  *                 if (s if s >= 0.0 else -s) >= (v if v >= 0.0 else -v):             # <<<<<<<<<<<<<<
@@ -9688,20 +9704,20 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
       if (__pyx_t_1) {
 
-        __pyx_t_2 = __pyx_v_v;
+        __pyx_t_3 = __pyx_v_v;
       } else {
 
-        __pyx_t_2 = (-__pyx_v_v);
+        __pyx_t_3 = (-__pyx_v_v);
       }
 
-      __pyx_t_1 = (__pyx_t_18 >= __pyx_t_2);
+      __pyx_t_1 = (__pyx_t_18 >= __pyx_t_3);
 
 
 
       if (__pyx_t_1) {
 
 
-        /* "pynecore/core/_native_rolling_sum.pyx":400
+        /* "pynecore/core/_native_rolling_sum.pyx":401
  *                 t = s + v
  *                 if (s if s >= 0.0 else -s) >= (v if v >= 0.0 else -v):
  *                     c += (s - t) + v             # <<<<<<<<<<<<<<
@@ -9710,7 +9726,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
         __pyx_v_c = (__pyx_v_c + ((__pyx_v_s - __pyx_v_t) + __pyx_v_v));
 
-        /* "pynecore/core/_native_rolling_sum.pyx":399
+        /* "pynecore/core/_native_rolling_sum.pyx":400
  *                 v = self._offset(k)
  *                 t = s + v
  *                 if (s if s >= 0.0 else -s) >= (v if v >= 0.0 else -v):             # <<<<<<<<<<<<<<
@@ -9720,7 +9736,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
         goto __pyx_L54;
       }
 
-      /* "pynecore/core/_native_rolling_sum.pyx":402
+      /* "pynecore/core/_native_rolling_sum.pyx":403
  *                     c += (s - t) + v
  *                 else:
  *                     c += (v - t) + s             # <<<<<<<<<<<<<<
@@ -9732,7 +9748,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       }
       __pyx_L54:;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":403
+      /* "pynecore/core/_native_rolling_sum.pyx":404
  *                 else:
  *                     c += (v - t) + s
  *                 s = t             # <<<<<<<<<<<<<<
@@ -9741,7 +9757,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       __pyx_v_s = __pyx_v_t;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":404
+      /* "pynecore/core/_native_rolling_sum.pyx":405
  *                     c += (v - t) + s
  *                 s = t
  *                 k += 1             # <<<<<<<<<<<<<<
@@ -9751,7 +9767,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       __pyx_v_k = (__pyx_v_k + 1);
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":385
+    /* "pynecore/core/_native_rolling_sum.pyx":386
  *                         i += 1
  *                         k -= 1
  *         elif new_w > prev_w + shift or (new_w < n and not source_na):             # <<<<<<<<<<<<<<
@@ -9761,64 +9777,64 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
   }
   __pyx_L32:;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":406
+  /* "pynecore/core/_native_rolling_sum.pyx":407
  *                 k += 1
  * 
  *         if new_w < n and (shift or prev_w > new_w):             # <<<<<<<<<<<<<<
  *             self._check_stop(new_w + 1)
  *             v = -self._offset(new_w)
 */
-  __pyx_t_3 = (__pyx_v_new_w < __pyx_v_n);
+  __pyx_t_4 = (__pyx_v_new_w < __pyx_v_n);
 
-  if (__pyx_t_3) {
-
-  } else {
-
-    __pyx_t_1 = __pyx_t_3;
-
-    goto __pyx_L56_bool_binop_done;
-  }
-  __pyx_t_3 = (__pyx_v_shift != 0);
-
-  if (!__pyx_t_3) {
+  if (__pyx_t_4) {
 
   } else {
 
-    __pyx_t_1 = __pyx_t_3;
+    __pyx_t_1 = __pyx_t_4;
 
     goto __pyx_L56_bool_binop_done;
   }
-  __pyx_t_3 = (__pyx_v_prev_w > __pyx_v_new_w);
+  __pyx_t_4 = (__pyx_v_shift != 0);
+
+  if (!__pyx_t_4) {
+
+  } else {
+
+    __pyx_t_1 = __pyx_t_4;
+
+    goto __pyx_L56_bool_binop_done;
+  }
+  __pyx_t_4 = (__pyx_v_prev_w > __pyx_v_new_w);
 
 
-  __pyx_t_1 = __pyx_t_3;
+  __pyx_t_1 = __pyx_t_4;
 
   __pyx_L56_bool_binop_done:;
   if (__pyx_t_1) {
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":407
+    /* "pynecore/core/_native_rolling_sum.pyx":408
  * 
  *         if new_w < n and (shift or prev_w > new_w):
  *             self._check_stop(new_w + 1)             # <<<<<<<<<<<<<<
  *             v = -self._offset(new_w)
  *             t = s + v
 */
-    __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_check_stop(__pyx_v_self, (__pyx_v_new_w + 1)); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 407, __pyx_L1_error)
+    __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_check_stop(__pyx_v_self, (__pyx_v_new_w + 1)); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 408, __pyx_L1_error)
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":408
+    /* "pynecore/core/_native_rolling_sum.pyx":409
  *         if new_w < n and (shift or prev_w > new_w):
  *             self._check_stop(new_w + 1)
  *             v = -self._offset(new_w)             # <<<<<<<<<<<<<<
  *             t = s + v
  *             if (s if s >= 0.0 else -s) >= (v if v >= 0.0 else -v):
 */
-    __pyx_t_2 = __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__offset(__pyx_v_self, __pyx_v_new_w); if (unlikely(PyErr_Occurred())) __PYX_ERR(0, 408, __pyx_L1_error)
-    __pyx_v_v = (-__pyx_t_2);
+    __pyx_t_3 = __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__offset(__pyx_v_self, __pyx_v_new_w); if (unlikely(PyErr_Occurred())) __PYX_ERR(0, 409, __pyx_L1_error)
+    __pyx_v_v = (-__pyx_t_3);
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":409
+    /* "pynecore/core/_native_rolling_sum.pyx":410
  *             self._check_stop(new_w + 1)
  *             v = -self._offset(new_w)
  *             t = s + v             # <<<<<<<<<<<<<<
@@ -9827,7 +9843,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     __pyx_v_t = (__pyx_v_s + __pyx_v_v);
 
-    /* "pynecore/core/_native_rolling_sum.pyx":410
+    /* "pynecore/core/_native_rolling_sum.pyx":411
  *             v = -self._offset(new_w)
  *             t = s + v
  *             if (s if s >= 0.0 else -s) >= (v if v >= 0.0 else -v):             # <<<<<<<<<<<<<<
@@ -9838,10 +9854,10 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
     if (__pyx_t_1) {
 
-      __pyx_t_2 = __pyx_v_s;
+      __pyx_t_3 = __pyx_v_s;
     } else {
 
-      __pyx_t_2 = (-__pyx_v_s);
+      __pyx_t_3 = (-__pyx_v_s);
     }
 
     __pyx_t_1 = (__pyx_v_v >= 0.0);
@@ -9854,14 +9870,14 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       __pyx_t_18 = (-__pyx_v_v);
     }
 
-    __pyx_t_1 = (__pyx_t_2 >= __pyx_t_18);
+    __pyx_t_1 = (__pyx_t_3 >= __pyx_t_18);
 
 
 
     if (__pyx_t_1) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":411
+      /* "pynecore/core/_native_rolling_sum.pyx":412
  *             t = s + v
  *             if (s if s >= 0.0 else -s) >= (v if v >= 0.0 else -v):
  *                 c += (s - t) + v             # <<<<<<<<<<<<<<
@@ -9870,7 +9886,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       __pyx_v_c = (__pyx_v_c + ((__pyx_v_s - __pyx_v_t) + __pyx_v_v));
 
-      /* "pynecore/core/_native_rolling_sum.pyx":410
+      /* "pynecore/core/_native_rolling_sum.pyx":411
  *             v = -self._offset(new_w)
  *             t = s + v
  *             if (s if s >= 0.0 else -s) >= (v if v >= 0.0 else -v):             # <<<<<<<<<<<<<<
@@ -9880,7 +9896,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       goto __pyx_L59;
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":413
+    /* "pynecore/core/_native_rolling_sum.pyx":414
  *                 c += (s - t) + v
  *             else:
  *                 c += (v - t) + s             # <<<<<<<<<<<<<<
@@ -9892,7 +9908,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     }
     __pyx_L59:;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":414
+    /* "pynecore/core/_native_rolling_sum.pyx":415
  *             else:
  *                 c += (v - t) + s
  *             s = t             # <<<<<<<<<<<<<<
@@ -9901,7 +9917,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     __pyx_v_s = __pyx_v_t;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":406
+    /* "pynecore/core/_native_rolling_sum.pyx":407
  *                 k += 1
  * 
  *         if new_w < n and (shift or prev_w > new_w):             # <<<<<<<<<<<<<<
@@ -9910,7 +9926,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":415
+  /* "pynecore/core/_native_rolling_sum.pyx":416
  *                 c += (v - t) + s
  *             s = t
  *         if not source_na:             # <<<<<<<<<<<<<<
@@ -9922,7 +9938,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
   if (__pyx_t_1) {
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":416
+    /* "pynecore/core/_native_rolling_sum.pyx":417
  *             s = t
  *         if not source_na:
  *             t = s + value             # <<<<<<<<<<<<<<
@@ -9931,7 +9947,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     __pyx_v_t = (__pyx_v_s + __pyx_v_value);
 
-    /* "pynecore/core/_native_rolling_sum.pyx":417
+    /* "pynecore/core/_native_rolling_sum.pyx":418
  *         if not source_na:
  *             t = s + value
  *             if (s if s >= 0.0 else -s) >= (value if value >= 0.0 else -value):             # <<<<<<<<<<<<<<
@@ -9952,20 +9968,20 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
     if (__pyx_t_1) {
 
-      __pyx_t_2 = __pyx_v_value;
+      __pyx_t_3 = __pyx_v_value;
     } else {
 
-      __pyx_t_2 = (-__pyx_v_value);
+      __pyx_t_3 = (-__pyx_v_value);
     }
 
-    __pyx_t_1 = (__pyx_t_18 >= __pyx_t_2);
+    __pyx_t_1 = (__pyx_t_18 >= __pyx_t_3);
 
 
 
     if (__pyx_t_1) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":418
+      /* "pynecore/core/_native_rolling_sum.pyx":419
  *             t = s + value
  *             if (s if s >= 0.0 else -s) >= (value if value >= 0.0 else -value):
  *                 c += (s - t) + value             # <<<<<<<<<<<<<<
@@ -9974,7 +9990,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
       __pyx_v_c = (__pyx_v_c + ((__pyx_v_s - __pyx_v_t) + __pyx_v_value));
 
-      /* "pynecore/core/_native_rolling_sum.pyx":417
+      /* "pynecore/core/_native_rolling_sum.pyx":418
  *         if not source_na:
  *             t = s + value
  *             if (s if s >= 0.0 else -s) >= (value if value >= 0.0 else -value):             # <<<<<<<<<<<<<<
@@ -9984,7 +10000,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
       goto __pyx_L61;
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":420
+    /* "pynecore/core/_native_rolling_sum.pyx":421
  *                 c += (s - t) + value
  *             else:
  *                 c += (value - t) + s             # <<<<<<<<<<<<<<
@@ -9996,7 +10012,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     }
     __pyx_L61:;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":421
+    /* "pynecore/core/_native_rolling_sum.pyx":422
  *             else:
  *                 c += (value - t) + s
  *             s = t             # <<<<<<<<<<<<<<
@@ -10005,7 +10021,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
     __pyx_v_s = __pyx_v_t;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":415
+    /* "pynecore/core/_native_rolling_sum.pyx":416
  *                 c += (v - t) + s
  *             s = t
  *         if not source_na:             # <<<<<<<<<<<<<<
@@ -10014,7 +10030,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":422
+  /* "pynecore/core/_native_rolling_sum.pyx":423
  *                 c += (value - t) + s
  *             s = t
  *         self.summ = s             # <<<<<<<<<<<<<<
@@ -10023,7 +10039,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
   __pyx_v_self->summ = __pyx_v_s;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":423
+  /* "pynecore/core/_native_rolling_sum.pyx":424
  *             s = t
  *         self.summ = s
  *         self.compensation = c             # <<<<<<<<<<<<<<
@@ -10032,7 +10048,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
   __pyx_v_self->compensation = __pyx_v_c;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":424
+  /* "pynecore/core/_native_rolling_sum.pyx":425
  *         self.summ = s
  *         self.compensation = c
  *         self.seen = n             # <<<<<<<<<<<<<<
@@ -10041,7 +10057,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
   __pyx_v_self->seen = __pyx_v_n;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":425
+  /* "pynecore/core/_native_rolling_sum.pyx":426
  *         self.compensation = c
  *         self.seen = n
  *         self.window = new_w             # <<<<<<<<<<<<<<
@@ -10050,7 +10066,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
   __pyx_v_self->window = __pyx_v_new_w;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":426
+  /* "pynecore/core/_native_rolling_sum.pyx":427
  *         self.seen = n
  *         self.window = new_w
  *         if self.journal is not None:             # <<<<<<<<<<<<<<
@@ -10061,17 +10077,17 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
   if (__pyx_t_1) {
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":427
+    /* "pynecore/core/_native_rolling_sum.pyx":428
  *         self.window = new_w
  *         if self.journal is not None:
  *             self.journal.append(values_gen, win_at, win_old)             # <<<<<<<<<<<<<<
  * 
  *         return s + c if new_w >= clen else _na_float
 */
-    __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum__Journal *)__pyx_v_self->journal->__pyx_vtab)->append(__pyx_v_self->journal, __pyx_v_values_gen, __pyx_v_win_at, __pyx_v_win_old); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 427, __pyx_L1_error)
+    __pyx_t_15 = ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum__Journal *)__pyx_v_self->journal->__pyx_vtab)->append(__pyx_v_self->journal, __pyx_v_values_gen, __pyx_v_win_at, __pyx_v_win_old); if (unlikely(__pyx_t_15 == ((int)-1))) __PYX_ERR(0, 428, __pyx_L1_error)
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":426
+    /* "pynecore/core/_native_rolling_sum.pyx":427
  *         self.seen = n
  *         self.window = new_w
  *         if self.journal is not None:             # <<<<<<<<<<<<<<
@@ -10080,7 +10096,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 */
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":429
+  /* "pynecore/core/_native_rolling_sum.pyx":430
  *             self.journal.append(values_gen, win_at, win_old)
  * 
  *         return s + c if new_w >= clen else _na_float             # <<<<<<<<<<<<<<
@@ -10090,14 +10106,14 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
   __pyx_t_1 = (__pyx_v_new_w >= __pyx_v_clen);
 
   if (__pyx_t_1) {
-    __pyx_t_7 = PyFloat_FromDouble((__pyx_v_s + __pyx_v_c)); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 429, __pyx_L1_error)
+    __pyx_t_7 = PyFloat_FromDouble((__pyx_v_s + __pyx_v_c)); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 430, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_7);
-    __pyx_t_4 = __pyx_t_7;
+    __pyx_t_2 = __pyx_t_7;
     __pyx_t_7 = 0;
   } else {
-    __Pyx_GetModuleGlobalName(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_na_float); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 429, __pyx_L1_error)
+    __Pyx_GetModuleGlobalName(__pyx_t_7, __pyx_mstate_global->__pyx_n_u_na_float); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 430, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_7);
-    __pyx_t_4 = __pyx_t_7;
+    __pyx_t_2 = __pyx_t_7;
     __pyx_t_7 = 0;
   }
 
@@ -10105,11 +10121,11 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
     PyObject *__pyx_temp;
     {
       __pyx_temp = __pyx_r;
-      __pyx_r = __pyx_t_4;
+      __pyx_r = __pyx_t_2;
     }
     __Pyx_XDECREF(__pyx_temp);
   }
-  __pyx_t_4 = 0;
+  __pyx_t_2 = 0;
   goto __pyx_L0;
 
   /* "pynecore/core/_native_rolling_sum.pyx":223
@@ -10122,7 +10138,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
 
   /* function exit code */
   __pyx_L1_error:;
-  __Pyx_XDECREF(__pyx_t_4);
+  __Pyx_XDECREF(__pyx_t_2);
   __Pyx_XDECREF(__pyx_t_5);
   __Pyx_XDECREF(__pyx_t_6);
   __Pyx_XDECREF(__pyx_t_7);
@@ -10164,7 +10180,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_6st
   return __pyx_r;
 }
 
-/* "pynecore/core/_native_rolling_sum.pyx":431
+/* "pynecore/core/_native_rolling_sum.pyx":432
  *         return s + c if new_w >= clen else _na_float
  * 
  *     def __pyne_snapshot__(self):             # <<<<<<<<<<<<<<
@@ -10232,19 +10248,19 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__pyne_snapshot__", 0);
 
-  /* "pynecore/core/_native_rolling_sum.pyx":433
+  /* "pynecore/core/_native_rolling_sum.pyx":434
  *     def __pyne_snapshot__(self):
  *         """Rollback token of the current state (see ``__pyne_restore__``)."""
  *         cdef _SumToken token = _SumToken.__new__(_SumToken)             # <<<<<<<<<<<<<<
  *         cdef _Journal journal = self.journal
  *         cdef _Journal fresh
 */
-  __pyx_t_1 = ((PyObject *)__pyx_tp_new_8pynecore_4core_19_native_rolling_sum__SumToken(((PyTypeObject *)__pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum__SumToken), __pyx_mstate_global->__pyx_empty_tuple, NULL)); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 433, __pyx_L1_error)
+  __pyx_t_1 = ((PyObject *)__pyx_tp_new_8pynecore_4core_19_native_rolling_sum__SumToken(((PyTypeObject *)__pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum__SumToken), __pyx_mstate_global->__pyx_empty_tuple, NULL)); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 434, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   __pyx_v_token = ((struct __pyx_obj_8pynecore_4core_19_native_rolling_sum__SumToken *)__pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":434
+  /* "pynecore/core/_native_rolling_sum.pyx":435
  *         """Rollback token of the current state (see ``__pyne_restore__``)."""
  *         cdef _SumToken token = _SumToken.__new__(_SumToken)
  *         cdef _Journal journal = self.journal             # <<<<<<<<<<<<<<
@@ -10256,7 +10272,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
   __pyx_v_journal = ((struct __pyx_obj_8pynecore_4core_19_native_rolling_sum__Journal *)__pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":436
+  /* "pynecore/core/_native_rolling_sum.pyx":437
  *         cdef _Journal journal = self.journal
  *         cdef _Journal fresh
  *         if journal is None or journal.count:             # <<<<<<<<<<<<<<
@@ -10281,19 +10297,19 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
   if (__pyx_t_2) {
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":437
+    /* "pynecore/core/_native_rolling_sum.pyx":438
  *         cdef _Journal fresh
  *         if journal is None or journal.count:
  *             fresh = _Journal.__new__(_Journal)             # <<<<<<<<<<<<<<
  *             if journal is not None:
  *                 journal.following = fresh
 */
-    __pyx_t_1 = ((PyObject *)__pyx_tp_new_8pynecore_4core_19_native_rolling_sum__Journal(((PyTypeObject *)__pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum__Journal), __pyx_mstate_global->__pyx_empty_tuple, NULL)); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 437, __pyx_L1_error)
+    __pyx_t_1 = ((PyObject *)__pyx_tp_new_8pynecore_4core_19_native_rolling_sum__Journal(((PyTypeObject *)__pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum__Journal), __pyx_mstate_global->__pyx_empty_tuple, NULL)); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 438, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
     __pyx_v_fresh = ((struct __pyx_obj_8pynecore_4core_19_native_rolling_sum__Journal *)__pyx_t_1);
     __pyx_t_1 = 0;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":438
+    /* "pynecore/core/_native_rolling_sum.pyx":439
  *         if journal is None or journal.count:
  *             fresh = _Journal.__new__(_Journal)
  *             if journal is not None:             # <<<<<<<<<<<<<<
@@ -10304,7 +10320,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
     if (__pyx_t_2) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":439
+      /* "pynecore/core/_native_rolling_sum.pyx":440
  *             fresh = _Journal.__new__(_Journal)
  *             if journal is not None:
  *                 journal.following = fresh             # <<<<<<<<<<<<<<
@@ -10316,7 +10332,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
       __Pyx_GOTREF((PyObject *)__pyx_v_journal->following);
       __Pyx_DECREF_SET(__pyx_v_journal->following, __pyx_v_fresh);
 
-      /* "pynecore/core/_native_rolling_sum.pyx":438
+      /* "pynecore/core/_native_rolling_sum.pyx":439
  *         if journal is None or journal.count:
  *             fresh = _Journal.__new__(_Journal)
  *             if journal is not None:             # <<<<<<<<<<<<<<
@@ -10325,7 +10341,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
 */
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":440
+    /* "pynecore/core/_native_rolling_sum.pyx":441
  *             if journal is not None:
  *                 journal.following = fresh
  *             self.journal = journal = fresh             # <<<<<<<<<<<<<<
@@ -10339,7 +10355,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
     __Pyx_INCREF((PyObject *)__pyx_v_fresh);
     __Pyx_DECREF_SET(__pyx_v_journal, __pyx_v_fresh);
 
-    /* "pynecore/core/_native_rolling_sum.pyx":436
+    /* "pynecore/core/_native_rolling_sum.pyx":437
  *         cdef _Journal journal = self.journal
  *         cdef _Journal fresh
  *         if journal is None or journal.count:             # <<<<<<<<<<<<<<
@@ -10348,7 +10364,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
 */
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":441
+  /* "pynecore/core/_native_rolling_sum.pyx":442
  *                 journal.following = fresh
  *             self.journal = journal = fresh
  *         token.journal = journal             # <<<<<<<<<<<<<<
@@ -10360,7 +10376,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
   __Pyx_GOTREF((PyObject *)__pyx_v_token->journal);
   __Pyx_DECREF_SET(__pyx_v_token->journal, __pyx_v_journal);
 
-  /* "pynecore/core/_native_rolling_sum.pyx":442
+  /* "pynecore/core/_native_rolling_sum.pyx":443
  *             self.journal = journal = fresh
  *         token.journal = journal
  *         token.summ = self.summ             # <<<<<<<<<<<<<<
@@ -10371,7 +10387,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
 
   __pyx_v_token->summ = __pyx_t_4;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":443
+  /* "pynecore/core/_native_rolling_sum.pyx":444
  *         token.journal = journal
  *         token.summ = self.summ
  *         token.compensation = self.compensation             # <<<<<<<<<<<<<<
@@ -10382,7 +10398,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
 
   __pyx_v_token->compensation = __pyx_t_4;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":444
+  /* "pynecore/core/_native_rolling_sum.pyx":445
  *         token.summ = self.summ
  *         token.compensation = self.compensation
  *         token.seen = self.seen             # <<<<<<<<<<<<<<
@@ -10393,7 +10409,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
 
   __pyx_v_token->seen = __pyx_t_5;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":445
+  /* "pynecore/core/_native_rolling_sum.pyx":446
  *         token.compensation = self.compensation
  *         token.seen = self.seen
  *         token.window = self.window             # <<<<<<<<<<<<<<
@@ -10404,7 +10420,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
 
   __pyx_v_token->window = __pyx_t_5;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":446
+  /* "pynecore/core/_native_rolling_sum.pyx":447
  *         token.seen = self.seen
  *         token.window = self.window
  *         token.capacity = self.capacity             # <<<<<<<<<<<<<<
@@ -10415,7 +10431,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
 
   __pyx_v_token->capacity = __pyx_t_5;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":447
+  /* "pynecore/core/_native_rolling_sum.pyx":448
  *         token.window = self.window
  *         token.capacity = self.capacity
  *         token.values = self.values             # <<<<<<<<<<<<<<
@@ -10429,7 +10445,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
   __Pyx_DECREF_SET(__pyx_v_token->values, ((arrayobject *)__pyx_t_1));
   __pyx_t_1 = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":448
+  /* "pynecore/core/_native_rolling_sum.pyx":449
  *         token.capacity = self.capacity
  *         token.values = self.values
  *         token.values_cap = self.values_cap             # <<<<<<<<<<<<<<
@@ -10440,7 +10456,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
 
   __pyx_v_token->values_cap = __pyx_t_5;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":449
+  /* "pynecore/core/_native_rolling_sum.pyx":450
  *         token.values = self.values
  *         token.values_cap = self.values_cap
  *         token.values_size = self.values_size             # <<<<<<<<<<<<<<
@@ -10451,7 +10467,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
 
   __pyx_v_token->values_size = __pyx_t_5;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":450
+  /* "pynecore/core/_native_rolling_sum.pyx":451
  *         token.values_cap = self.values_cap
  *         token.values_size = self.values_size
  *         token.values_pos = self.values_pos             # <<<<<<<<<<<<<<
@@ -10462,7 +10478,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
 
   __pyx_v_token->values_pos = __pyx_t_5;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":451
+  /* "pynecore/core/_native_rolling_sum.pyx":452
  *         token.values_size = self.values_size
  *         token.values_pos = self.values_pos
  *         token.values_bar = self.values_bar             # <<<<<<<<<<<<<<
@@ -10476,7 +10492,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
   __Pyx_DECREF_SET(__pyx_v_token->values_bar, __pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":452
+  /* "pynecore/core/_native_rolling_sum.pyx":453
  *         token.values_pos = self.values_pos
  *         token.values_bar = self.values_bar
  *         token.values_gen = self.values_gen             # <<<<<<<<<<<<<<
@@ -10487,7 +10503,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
 
   __pyx_v_token->values_gen = __pyx_t_6;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":453
+  /* "pynecore/core/_native_rolling_sum.pyx":454
  *         token.values_bar = self.values_bar
  *         token.values_gen = self.values_gen
  *         return token             # <<<<<<<<<<<<<<
@@ -10505,7 +10521,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
   }
   goto __pyx_L0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":431
+  /* "pynecore/core/_native_rolling_sum.pyx":432
  *         return s + c if new_w >= clen else _na_float
  * 
  *     def __pyne_snapshot__(self):             # <<<<<<<<<<<<<<
@@ -10527,7 +10543,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_8__
   return __pyx_r;
 }
 
-/* "pynecore/core/_native_rolling_sum.pyx":455
+/* "pynecore/core/_native_rolling_sum.pyx":456
  *         return token
  * 
  *     cdef void _unwind(self, _Journal journal, _SumToken token):             # <<<<<<<<<<<<<<
@@ -10548,7 +10564,7 @@ static void __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__unwind(C
   double __pyx_t_6;
   __Pyx_RefNannySetupContext("_unwind", 0);
 
-  /* "pynecore/core/_native_rolling_sum.pyx":457
+  /* "pynecore/core/_native_rolling_sum.pyx":458
  *     cdef void _unwind(self, _Journal journal, _SumToken token):
  *         # The records of one journal, newest first, put back into the token's array
  *         cdef Py_ssize_t i = journal.count             # <<<<<<<<<<<<<<
@@ -10559,7 +10575,7 @@ static void __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__unwind(C
 
   __pyx_v_i = __pyx_t_1;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":459
+  /* "pynecore/core/_native_rolling_sum.pyx":460
  *         cdef Py_ssize_t i = journal.count
  *         cdef _Undo* record
  *         cdef double* values = token.values.data.as_doubles             # <<<<<<<<<<<<<<
@@ -10573,7 +10589,7 @@ static void __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__unwind(C
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
   __pyx_v_values = __pyx_t_3;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":460
+  /* "pynecore/core/_native_rolling_sum.pyx":461
  *         cdef _Undo* record
  *         cdef double* values = token.values.data.as_doubles
  *         while i > 0:             # <<<<<<<<<<<<<<
@@ -10586,7 +10602,7 @@ static void __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__unwind(C
 
     if (!__pyx_t_4) break;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":461
+    /* "pynecore/core/_native_rolling_sum.pyx":462
  *         cdef double* values = token.values.data.as_doubles
  *         while i > 0:
  *             i -= 1             # <<<<<<<<<<<<<<
@@ -10595,7 +10611,7 @@ static void __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__unwind(C
 */
     __pyx_v_i = (__pyx_v_i - 1);
 
-    /* "pynecore/core/_native_rolling_sum.pyx":462
+    /* "pynecore/core/_native_rolling_sum.pyx":463
  *         while i > 0:
  *             i -= 1
  *             record = &journal.records[i]             # <<<<<<<<<<<<<<
@@ -10604,7 +10620,7 @@ static void __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__unwind(C
 */
     __pyx_v_record = (&(__pyx_v_journal->records[__pyx_v_i]));
 
-    /* "pynecore/core/_native_rolling_sum.pyx":463
+    /* "pynecore/core/_native_rolling_sum.pyx":464
  *             i -= 1
  *             record = &journal.records[i]
  *             if record.win_at >= 0 and record.values_gen == token.values_gen:             # <<<<<<<<<<<<<<
@@ -10630,7 +10646,7 @@ static void __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__unwind(C
     if (__pyx_t_4) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":464
+      /* "pynecore/core/_native_rolling_sum.pyx":465
  *             record = &journal.records[i]
  *             if record.win_at >= 0 and record.values_gen == token.values_gen:
  *                 values[record.win_at] = record.win_old             # <<<<<<<<<<<<<<
@@ -10642,7 +10658,7 @@ static void __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__unwind(C
       (__pyx_v_values[__pyx_v_record->win_at]) = __pyx_t_6;
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":463
+      /* "pynecore/core/_native_rolling_sum.pyx":464
  *             i -= 1
  *             record = &journal.records[i]
  *             if record.win_at >= 0 and record.values_gen == token.values_gen:             # <<<<<<<<<<<<<<
@@ -10652,7 +10668,7 @@ static void __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__unwind(C
     }
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":455
+  /* "pynecore/core/_native_rolling_sum.pyx":456
  *         return token
  * 
  *     cdef void _unwind(self, _Journal journal, _SumToken token):             # <<<<<<<<<<<<<<
@@ -10668,7 +10684,7 @@ static void __pyx_f_8pynecore_4core_19_native_rolling_sum_10SumMachine__unwind(C
   __Pyx_RefNannyFinishContext();
 }
 
-/* "pynecore/core/_native_rolling_sum.pyx":466
+/* "pynecore/core/_native_rolling_sum.pyx":467
  *                 values[record.win_at] = record.win_old
  * 
  *     def __pyne_restore__(self, _SumToken token not None):             # <<<<<<<<<<<<<<
@@ -10716,32 +10732,32 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_token,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 466, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 467, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 466, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 467, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "__pyne_restore__", 0) < (0)) __PYX_ERR(0, 466, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "__pyne_restore__", 0) < (0)) __PYX_ERR(0, 467, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("__pyne_restore__", 1, 1, 1, i); __PYX_ERR(0, 466, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("__pyne_restore__", 1, 1, 1, i); __PYX_ERR(0, 467, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 1)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 466, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 467, __pyx_L3_error)
     }
     __pyx_v_token = ((struct __pyx_obj_8pynecore_4core_19_native_rolling_sum__SumToken *)values[0]);
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("__pyne_restore__", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 466, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("__pyne_restore__", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 467, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -10752,7 +10768,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   __Pyx_RefNannyFinishContext();
   return NULL;
   __pyx_L4_argument_unpacking_done:;
-  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_token), __pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum__SumToken, 0, "token", 0))) __PYX_ERR(0, 466, __pyx_L1_error)
+  if (unlikely(!__Pyx_ArgTypeTest(((PyObject *)__pyx_v_token), __pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum__SumToken, 0, "token", 0))) __PYX_ERR(0, 467, __pyx_L1_error)
   __pyx_r = __pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10__pyne_restore__(((struct __pyx_obj_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self), __pyx_v_token);
 
   /* function exit code */
@@ -10795,7 +10811,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__pyne_restore__", 0);
 
-  /* "pynecore/core/_native_rolling_sum.pyx":468
+  /* "pynecore/core/_native_rolling_sum.pyx":469
  *     def __pyne_restore__(self, _SumToken token not None):
  *         """Roll the machine back to a ``__pyne_snapshot__`` token (see the original)."""
  *         cdef _Journal journal = token.journal             # <<<<<<<<<<<<<<
@@ -10807,7 +10823,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
   __pyx_v_journal = ((struct __pyx_obj_8pynecore_4core_19_native_rolling_sum__Journal *)__pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":472
+  /* "pynecore/core/_native_rolling_sum.pyx":473
  *         cdef list nodes
  *         cdef Py_ssize_t i
  *         if journal is self.journal:             # <<<<<<<<<<<<<<
@@ -10818,7 +10834,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
   if (__pyx_t_2) {
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":473
+    /* "pynecore/core/_native_rolling_sum.pyx":474
  *         cdef Py_ssize_t i
  *         if journal is self.journal:
  *             if not journal.count:             # <<<<<<<<<<<<<<
@@ -10830,7 +10846,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
     if (__pyx_t_2) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":474
+      /* "pynecore/core/_native_rolling_sum.pyx":475
  *         if journal is self.journal:
  *             if not journal.count:
  *                 return             # <<<<<<<<<<<<<<
@@ -10847,7 +10863,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
       }
       goto __pyx_L0;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":473
+      /* "pynecore/core/_native_rolling_sum.pyx":474
  *         cdef Py_ssize_t i
  *         if journal is self.journal:
  *             if not journal.count:             # <<<<<<<<<<<<<<
@@ -10856,7 +10872,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 */
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":472
+    /* "pynecore/core/_native_rolling_sum.pyx":473
  *         cdef list nodes
  *         cdef Py_ssize_t i
  *         if journal is self.journal:             # <<<<<<<<<<<<<<
@@ -10866,7 +10882,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
     goto __pyx_L3;
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":476
+  /* "pynecore/core/_native_rolling_sum.pyx":477
  *                 return
  *         else:
  *             nodes = []             # <<<<<<<<<<<<<<
@@ -10874,12 +10890,12 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
  *             node = journal.following
 */
   /*else*/ {
-    __pyx_t_1 = PyList_New(0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 476, __pyx_L1_error)
+    __pyx_t_1 = PyList_New(0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 477, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
     __pyx_v_nodes = ((PyObject*)__pyx_t_1);
     __pyx_t_1 = 0;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":477
+    /* "pynecore/core/_native_rolling_sum.pyx":478
  *         else:
  *             nodes = []
  *             last = journal             # <<<<<<<<<<<<<<
@@ -10889,7 +10905,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
     __Pyx_INCREF((PyObject *)__pyx_v_journal);
     __pyx_v_last = __pyx_v_journal;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":478
+    /* "pynecore/core/_native_rolling_sum.pyx":479
  *             nodes = []
  *             last = journal
  *             node = journal.following             # <<<<<<<<<<<<<<
@@ -10901,7 +10917,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
     __pyx_v_node = ((struct __pyx_obj_8pynecore_4core_19_native_rolling_sum__Journal *)__pyx_t_1);
     __pyx_t_1 = 0;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":479
+    /* "pynecore/core/_native_rolling_sum.pyx":480
  *             last = journal
  *             node = journal.following
  *             while node is not None:             # <<<<<<<<<<<<<<
@@ -10913,17 +10929,17 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 
       if (!__pyx_t_2) break;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":480
+      /* "pynecore/core/_native_rolling_sum.pyx":481
  *             node = journal.following
  *             while node is not None:
  *                 nodes.append(node)             # <<<<<<<<<<<<<<
  *                 last = node
  *                 node = node.following
 */
-      __pyx_t_3 = __Pyx_PyList_Append(__pyx_v_nodes, ((PyObject *)__pyx_v_node)); if (unlikely(__pyx_t_3 == ((int)-1))) __PYX_ERR(0, 480, __pyx_L1_error)
+      __pyx_t_3 = __Pyx_PyList_Append(__pyx_v_nodes, ((PyObject *)__pyx_v_node)); if (unlikely(__pyx_t_3 == ((int)-1))) __PYX_ERR(0, 481, __pyx_L1_error)
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":481
+      /* "pynecore/core/_native_rolling_sum.pyx":482
  *             while node is not None:
  *                 nodes.append(node)
  *                 last = node             # <<<<<<<<<<<<<<
@@ -10933,7 +10949,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
       __Pyx_INCREF((PyObject *)__pyx_v_node);
       __Pyx_DECREF_SET(__pyx_v_last, __pyx_v_node);
 
-      /* "pynecore/core/_native_rolling_sum.pyx":482
+      /* "pynecore/core/_native_rolling_sum.pyx":483
  *                 nodes.append(node)
  *                 last = node
  *                 node = node.following             # <<<<<<<<<<<<<<
@@ -10946,7 +10962,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
       __pyx_t_1 = 0;
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":483
+    /* "pynecore/core/_native_rolling_sum.pyx":484
  *                 last = node
  *                 node = node.following
  *             if last is not self.journal:             # <<<<<<<<<<<<<<
@@ -10957,7 +10973,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
     if (unlikely(__pyx_t_2)) {
 
 
-      /* "pynecore/core/_native_rolling_sum.pyx":484
+      /* "pynecore/core/_native_rolling_sum.pyx":485
  *                 node = node.following
  *             if last is not self.journal:
  *                 raise RuntimeError(_STALE_TOKEN_ERROR)             # <<<<<<<<<<<<<<
@@ -10970,14 +10986,14 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
         PyObject *__pyx_callargs[2] = {__pyx_t_4, __pyx_v_8pynecore_4core_19_native_rolling_sum__STALE_TOKEN_ERROR};
         __pyx_t_1 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_RuntimeError)), __pyx_callargs+__pyx_t_5, (2-__pyx_t_5) | (__pyx_t_5*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
         __Pyx_XDECREF(__pyx_t_4); __pyx_t_4 = 0;
-        if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 484, __pyx_L1_error)
+        if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 485, __pyx_L1_error)
         __Pyx_GOTREF(__pyx_t_1);
       }
       __Pyx_Raise(__pyx_t_1, 0, 0, 0);
       __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
-      __PYX_ERR(0, 484, __pyx_L1_error)
+      __PYX_ERR(0, 485, __pyx_L1_error)
 
-      /* "pynecore/core/_native_rolling_sum.pyx":483
+      /* "pynecore/core/_native_rolling_sum.pyx":484
  *                 last = node
  *                 node = node.following
  *             if last is not self.journal:             # <<<<<<<<<<<<<<
@@ -10986,17 +11002,17 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 */
     }
 
-    /* "pynecore/core/_native_rolling_sum.pyx":485
+    /* "pynecore/core/_native_rolling_sum.pyx":486
  *             if last is not self.journal:
  *                 raise RuntimeError(_STALE_TOKEN_ERROR)
  *             i = len(nodes)             # <<<<<<<<<<<<<<
  *             while i > 0:
  *                 i -= 1
 */
-    __pyx_t_6 = __Pyx_PyList_GET_SIZE(__pyx_v_nodes); if (unlikely(__pyx_t_6 == ((Py_ssize_t)-1))) __PYX_ERR(0, 485, __pyx_L1_error)
+    __pyx_t_6 = __Pyx_PyList_GET_SIZE(__pyx_v_nodes); if (unlikely(__pyx_t_6 == ((Py_ssize_t)-1))) __PYX_ERR(0, 486, __pyx_L1_error)
     __pyx_v_i = __pyx_t_6;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":486
+    /* "pynecore/core/_native_rolling_sum.pyx":487
  *                 raise RuntimeError(_STALE_TOKEN_ERROR)
  *             i = len(nodes)
  *             while i > 0:             # <<<<<<<<<<<<<<
@@ -11009,7 +11025,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 
       if (!__pyx_t_2) break;
 
-      /* "pynecore/core/_native_rolling_sum.pyx":487
+      /* "pynecore/core/_native_rolling_sum.pyx":488
  *             i = len(nodes)
  *             while i > 0:
  *                 i -= 1             # <<<<<<<<<<<<<<
@@ -11018,7 +11034,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 */
       __pyx_v_i = (__pyx_v_i - 1);
 
-      /* "pynecore/core/_native_rolling_sum.pyx":488
+      /* "pynecore/core/_native_rolling_sum.pyx":489
  *             while i > 0:
  *                 i -= 1
  *                 self._unwind(<_Journal> nodes[i], token)             # <<<<<<<<<<<<<<
@@ -11027,22 +11043,22 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 */
       __pyx_t_1 = __Pyx_PyList_GET_ITEM(__pyx_v_nodes, __pyx_v_i);
       __Pyx_INCREF(__pyx_t_1);
-      ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_unwind(__pyx_v_self, ((struct __pyx_obj_8pynecore_4core_19_native_rolling_sum__Journal *)__pyx_t_1), __pyx_v_token); if (unlikely(PyErr_Occurred())) __PYX_ERR(0, 488, __pyx_L1_error)
+      ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_unwind(__pyx_v_self, ((struct __pyx_obj_8pynecore_4core_19_native_rolling_sum__Journal *)__pyx_t_1), __pyx_v_token); if (unlikely(PyErr_Occurred())) __PYX_ERR(0, 489, __pyx_L1_error)
       __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
     }
   }
   __pyx_L3:;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":489
+  /* "pynecore/core/_native_rolling_sum.pyx":490
  *                 i -= 1
  *                 self._unwind(<_Journal> nodes[i], token)
  *         self._unwind(journal, token)             # <<<<<<<<<<<<<<
  *         if self.memo_valid and self.memo_n > token.seen + 1:
  *             self.memo_valid = False
 */
-  ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_unwind(__pyx_v_self, __pyx_v_journal, __pyx_v_token); if (unlikely(PyErr_Occurred())) __PYX_ERR(0, 489, __pyx_L1_error)
+  ((struct __pyx_vtabstruct_8pynecore_4core_19_native_rolling_sum_SumMachine *)__pyx_v_self->__pyx_vtab)->_unwind(__pyx_v_self, __pyx_v_journal, __pyx_v_token); if (unlikely(PyErr_Occurred())) __PYX_ERR(0, 490, __pyx_L1_error)
 
-  /* "pynecore/core/_native_rolling_sum.pyx":490
+  /* "pynecore/core/_native_rolling_sum.pyx":491
  *                 self._unwind(<_Journal> nodes[i], token)
  *         self._unwind(journal, token)
  *         if self.memo_valid and self.memo_n > token.seen + 1:             # <<<<<<<<<<<<<<
@@ -11064,7 +11080,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
   if (__pyx_t_2) {
 
 
-    /* "pynecore/core/_native_rolling_sum.pyx":491
+    /* "pynecore/core/_native_rolling_sum.pyx":492
  *         self._unwind(journal, token)
  *         if self.memo_valid and self.memo_n > token.seen + 1:
  *             self.memo_valid = False             # <<<<<<<<<<<<<<
@@ -11073,7 +11089,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 */
     __pyx_v_self->memo_valid = 0;
 
-    /* "pynecore/core/_native_rolling_sum.pyx":490
+    /* "pynecore/core/_native_rolling_sum.pyx":491
  *                 self._unwind(<_Journal> nodes[i], token)
  *         self._unwind(journal, token)
  *         if self.memo_valid and self.memo_n > token.seen + 1:             # <<<<<<<<<<<<<<
@@ -11082,7 +11098,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 */
   }
 
-  /* "pynecore/core/_native_rolling_sum.pyx":492
+  /* "pynecore/core/_native_rolling_sum.pyx":493
  *         if self.memo_valid and self.memo_n > token.seen + 1:
  *             self.memo_valid = False
  *         self.summ = token.summ             # <<<<<<<<<<<<<<
@@ -11093,7 +11109,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 
   __pyx_v_self->summ = __pyx_t_8;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":493
+  /* "pynecore/core/_native_rolling_sum.pyx":494
  *             self.memo_valid = False
  *         self.summ = token.summ
  *         self.compensation = token.compensation             # <<<<<<<<<<<<<<
@@ -11104,7 +11120,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 
   __pyx_v_self->compensation = __pyx_t_8;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":494
+  /* "pynecore/core/_native_rolling_sum.pyx":495
  *         self.summ = token.summ
  *         self.compensation = token.compensation
  *         self.seen = token.seen             # <<<<<<<<<<<<<<
@@ -11115,7 +11131,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 
   __pyx_v_self->seen = __pyx_t_9;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":495
+  /* "pynecore/core/_native_rolling_sum.pyx":496
  *         self.compensation = token.compensation
  *         self.seen = token.seen
  *         self.window = token.window             # <<<<<<<<<<<<<<
@@ -11126,7 +11142,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 
   __pyx_v_self->window = __pyx_t_9;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":496
+  /* "pynecore/core/_native_rolling_sum.pyx":497
  *         self.seen = token.seen
  *         self.window = token.window
  *         self.capacity = token.capacity             # <<<<<<<<<<<<<<
@@ -11137,7 +11153,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 
   __pyx_v_self->capacity = __pyx_t_9;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":497
+  /* "pynecore/core/_native_rolling_sum.pyx":498
  *         self.window = token.window
  *         self.capacity = token.capacity
  *         self.values = token.values             # <<<<<<<<<<<<<<
@@ -11151,7 +11167,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
   __Pyx_DECREF_SET(__pyx_v_self->values, ((arrayobject *)__pyx_t_1));
   __pyx_t_1 = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":498
+  /* "pynecore/core/_native_rolling_sum.pyx":499
  *         self.capacity = token.capacity
  *         self.values = token.values
  *         self.values_cap = token.values_cap             # <<<<<<<<<<<<<<
@@ -11162,7 +11178,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 
   __pyx_v_self->values_cap = __pyx_t_9;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":499
+  /* "pynecore/core/_native_rolling_sum.pyx":500
  *         self.values = token.values
  *         self.values_cap = token.values_cap
  *         self.values_size = token.values_size             # <<<<<<<<<<<<<<
@@ -11173,7 +11189,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 
   __pyx_v_self->values_size = __pyx_t_9;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":500
+  /* "pynecore/core/_native_rolling_sum.pyx":501
  *         self.values_cap = token.values_cap
  *         self.values_size = token.values_size
  *         self.values_pos = token.values_pos             # <<<<<<<<<<<<<<
@@ -11184,7 +11200,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 
   __pyx_v_self->values_pos = __pyx_t_9;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":501
+  /* "pynecore/core/_native_rolling_sum.pyx":502
  *         self.values_size = token.values_size
  *         self.values_pos = token.values_pos
  *         self.values_bar = token.values_bar             # <<<<<<<<<<<<<<
@@ -11198,7 +11214,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
   __Pyx_DECREF_SET(__pyx_v_self->values_bar, __pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":502
+  /* "pynecore/core/_native_rolling_sum.pyx":503
  *         self.values_pos = token.values_pos
  *         self.values_bar = token.values_bar
  *         self.values_gen = token.values_gen             # <<<<<<<<<<<<<<
@@ -11209,7 +11225,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 
   __pyx_v_self->values_gen = __pyx_t_10;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":503
+  /* "pynecore/core/_native_rolling_sum.pyx":504
  *         self.values_bar = token.values_bar
  *         self.values_gen = token.values_gen
  *         journal.count = 0             # <<<<<<<<<<<<<<
@@ -11218,7 +11234,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
 */
   __pyx_v_journal->count = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":504
+  /* "pynecore/core/_native_rolling_sum.pyx":505
  *         self.values_gen = token.values_gen
  *         journal.count = 0
  *         journal.following = None             # <<<<<<<<<<<<<<
@@ -11230,7 +11246,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
   __Pyx_GOTREF((PyObject *)__pyx_v_journal->following);
   __Pyx_DECREF_SET(__pyx_v_journal->following, ((struct __pyx_obj_8pynecore_4core_19_native_rolling_sum__Journal *)Py_None));
 
-  /* "pynecore/core/_native_rolling_sum.pyx":505
+  /* "pynecore/core/_native_rolling_sum.pyx":506
  *         journal.count = 0
  *         journal.following = None
  *         self.journal = journal             # <<<<<<<<<<<<<<
@@ -11242,7 +11258,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_10_
   __Pyx_GOTREF((PyObject *)__pyx_v_self->journal);
   __Pyx_DECREF_SET(__pyx_v_self->journal, __pyx_v_journal);
 
-  /* "pynecore/core/_native_rolling_sum.pyx":466
+  /* "pynecore/core/_native_rolling_sum.pyx":467
  *                 values[record.win_at] = record.win_old
  * 
  *     def __pyne_restore__(self, _SumToken token not None):             # <<<<<<<<<<<<<<
@@ -11473,7 +11489,7 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum_10SumMachine_14_
   return __pyx_r;
 }
 
-/* "pynecore/core/_native_rolling_sum.pyx":508
+/* "pynecore/core/_native_rolling_sum.pyx":509
  * 
  * 
  * def _install():             # <<<<<<<<<<<<<<
@@ -11508,34 +11524,34 @@ static PyObject *__pyx_pf_8pynecore_4core_19_native_rolling_sum__install(CYTHON_
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("_install", 0);
 
-  /* "pynecore/core/_native_rolling_sum.pyx":515
+  /* "pynecore/core/_native_rolling_sum.pyx":516
  *     keeps the original reachable.
  *     """
  *     _rs.SumMachine = SumMachine             # <<<<<<<<<<<<<<
  *     _rs.rolling_sum_step = SumMachine.step
  * 
 */
-  __Pyx_GetModuleGlobalName(__pyx_t_1, __pyx_mstate_global->__pyx_n_u_rs); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 515, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_1, __pyx_mstate_global->__pyx_n_u_rs); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 516, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
-  if (__Pyx_PyObject_SetAttrStr(__pyx_t_1, __pyx_mstate_global->__pyx_n_u_SumMachine, ((PyObject *)__pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum_SumMachine)) < (0)) __PYX_ERR(0, 515, __pyx_L1_error)
+  if (__Pyx_PyObject_SetAttrStr(__pyx_t_1, __pyx_mstate_global->__pyx_n_u_SumMachine, ((PyObject *)__pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum_SumMachine)) < (0)) __PYX_ERR(0, 516, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":516
+  /* "pynecore/core/_native_rolling_sum.pyx":517
  *     """
  *     _rs.SumMachine = SumMachine
  *     _rs.rolling_sum_step = SumMachine.step             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_1 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum_SumMachine), __pyx_mstate_global->__pyx_n_u_step); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 516, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum_SumMachine), __pyx_mstate_global->__pyx_n_u_step); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 517, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
-  __Pyx_GetModuleGlobalName(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_rs); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 516, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_rs); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 517, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  if (__Pyx_PyObject_SetAttrStr(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_rolling_sum_step, __pyx_t_1) < (0)) __PYX_ERR(0, 516, __pyx_L1_error)
+  if (__Pyx_PyObject_SetAttrStr(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_rolling_sum_step, __pyx_t_1) < (0)) __PYX_ERR(0, 517, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":508
+  /* "pynecore/core/_native_rolling_sum.pyx":509
  * 
  * 
  * def _install():             # <<<<<<<<<<<<<<
@@ -13435,34 +13451,34 @@ __Pyx_RefNannySetupContext("PyInit__native_rolling_sum", 0);
   if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum_SumMachine, __pyx_mstate_global->__pyx_n_u_step, __pyx_t_6) < (0)) __PYX_ERR(0, 223, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":431
+  /* "pynecore/core/_native_rolling_sum.pyx":432
  *         return s + c if new_w >= clen else _na_float
  * 
  *     def __pyne_snapshot__(self):             # <<<<<<<<<<<<<<
  *         """Rollback token of the current state (see ``__pyne_restore__``)."""
  *         cdef _SumToken token = _SumToken.__new__(_SumToken)
 */
-  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8pynecore_4core_19_native_rolling_sum_10SumMachine_9__pyne_snapshot__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_SumMachine___pyne_snapshot, NULL, __pyx_mstate_global->__pyx_n_u_pynecore_core__native_rolling_su, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[5])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 431, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8pynecore_4core_19_native_rolling_sum_10SumMachine_9__pyne_snapshot__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_SumMachine___pyne_snapshot, NULL, __pyx_mstate_global->__pyx_n_u_pynecore_core__native_rolling_su, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[5])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 432, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum_SumMachine, __pyx_mstate_global->__pyx_n_u_pyne_snapshot, __pyx_t_6) < (0)) __PYX_ERR(0, 431, __pyx_L1_error)
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum_SumMachine, __pyx_mstate_global->__pyx_n_u_pyne_snapshot, __pyx_t_6) < (0)) __PYX_ERR(0, 432, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":466
+  /* "pynecore/core/_native_rolling_sum.pyx":467
  *                 values[record.win_at] = record.win_old
  * 
  *     def __pyne_restore__(self, _SumToken token not None):             # <<<<<<<<<<<<<<
  *         """Roll the machine back to a ``__pyne_snapshot__`` token (see the original)."""
  *         cdef _Journal journal = token.journal
 */
-  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8pynecore_4core_19_native_rolling_sum_10SumMachine_11__pyne_restore__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_SumMachine___pyne_restore, NULL, __pyx_mstate_global->__pyx_n_u_pynecore_core__native_rolling_su, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[6])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 466, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8pynecore_4core_19_native_rolling_sum_10SumMachine_11__pyne_restore__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_SumMachine___pyne_restore, NULL, __pyx_mstate_global->__pyx_n_u_pynecore_core__native_rolling_su, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[6])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 467, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum_SumMachine, __pyx_mstate_global->__pyx_n_u_pyne_restore, __pyx_t_6) < (0)) __PYX_ERR(0, 466, __pyx_L1_error)
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_8pynecore_4core_19_native_rolling_sum_SumMachine, __pyx_mstate_global->__pyx_n_u_pyne_restore, __pyx_t_6) < (0)) __PYX_ERR(0, 467, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
   /* "(tree fragment)":1
@@ -13492,28 +13508,28 @@ __Pyx_RefNannySetupContext("PyInit__native_rolling_sum", 0);
   if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_6) < (0)) __PYX_ERR(3, 3, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":508
+  /* "pynecore/core/_native_rolling_sum.pyx":509
  * 
  * 
  * def _install():             # <<<<<<<<<<<<<<
  *     """Rebind the Python module's machine to this compiled twin.
  * 
 */
-  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8pynecore_4core_19_native_rolling_sum_1_install, 0, __pyx_mstate_global->__pyx_n_u_install, NULL, __pyx_mstate_global->__pyx_n_u_pynecore_core__native_rolling_su, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[9])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 508, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_CyFunction_New(&__pyx_mdef_8pynecore_4core_19_native_rolling_sum_1_install, 0, __pyx_mstate_global->__pyx_n_u_install, NULL, __pyx_mstate_global->__pyx_n_u_pynecore_core__native_rolling_su, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[9])); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 509, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount(__pyx_t_6);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_install, __pyx_t_6) < (0)) __PYX_ERR(0, 508, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_install, __pyx_t_6) < (0)) __PYX_ERR(0, 509, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
 
-  /* "pynecore/core/_native_rolling_sum.pyx":519
+  /* "pynecore/core/_native_rolling_sum.pyx":520
  * 
  * 
  * _install()             # <<<<<<<<<<<<<<
 */
   __pyx_t_2 = NULL;
-  __Pyx_GetModuleGlobalName(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_install); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 519, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_install); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 520, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
   __pyx_t_7 = 1;
   {
@@ -13521,7 +13537,7 @@ __Pyx_RefNannySetupContext("PyInit__native_rolling_sum", 0);
     __pyx_t_6 = __Pyx_PyObject_FastCall((PyObject*)__pyx_t_4, __pyx_callargs+__pyx_t_7, (1-__pyx_t_7) | (__pyx_t_7*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
     __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-    if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 519, __pyx_L1_error)
+    if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 520, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_6);
   }
   __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
@@ -13689,30 +13705,30 @@ static int __Pyx_InitConstants(__pyx_mstatetype *__pyx_mstate) {
   CYTHON_UNUSED_VAR(__pyx_mstate);
   {
     const struct { const unsigned int length: 8; } str_length_index[] = {{15},{1},{1},{1},{179},{8},{7},{6},{2},{9},{34},{8},{50},{14},{26},{20},{19},{17},{41},{0},{24},{23},{21},{21},{10},{20},{10},{27},{28},{28},{30},{15},{25},{24},{8},{26},{28},{18},{11},{21},{9},{27},{29},{20},{7},{12},{8},{8},{12},{8},{10},{8},{7},{16},{17},{14},{12},{11},{10},{24},{14},{12},{10},{17},{13},{12},{12},{19},{8},{6},{11},{5},{8},{13},{9},{11},{3},{5},{18},{3},{9},{1},{4},{18},{1},{10},{5},{8},{4},{4},{1},{5},{7},{1},{4},{6},{3},{13},{1},{8},{10},{4},{5},{4},{5},{3},{8},{9},{3},{3},{6},{33},{11},{16},{1},{12},{4},{6},{10},{5},{4},{6},{9},{5},{5},{4},{4},{9},{1},{5},{3},{8},{6},{12},{1},{4},{5},{6},{10},{6},{3},{6},{7}};
-    const struct { const unsigned int length: 11; } bytes_length_index[] = {{9},{11},{55},{221},{21},{183},{303},{1754}};
+    const struct { const unsigned int length: 11; } bytes_length_index[] = {{9},{11},{55},{221},{21},{183},{303},{1762}};
     #ifndef CYTHON_COMPRESS_STRINGS
       #define CYTHON_COMPRESS_STRINGS 90
     #endif
-    #if (CYTHON_COMPRESS_STRINGS) == 1 /* compression: zlib (2392 bytes) */
-static const char cstring[] = "x\332\205VIw\323X\026\306N\002.0d\300\2200+\020\212\256\256S\241\014f(\272\317\351v\006\246\000!N\002\024\223\216,?\307\252\310\222\255!\211\253\250.\226^j\371\226Zj\251\245\227^f\251\245\227\376\t\374\204\372\356\223\235\201\204\3239\307zW\367=\335\341\273\337\275/\377p,\306\244\262\245\254U\231\341\3740\375\340?/L\207INEq\244\331\206S1\rI\263\245\022\323\265\"\263\024\207\351\r\311v,Mu\230E\207\014\351\345\374\313\237r\367s\222b\224$\213\375\306T\307\226l\267\250\352\212m3[2\313R\321\325tG3$\247Qc\366\264\364\244,5LW2\030+I\216)\325pn\357\007N\205\031\222\315\034\022\244\033\212a\230\216\342h\246!\343s\315X\273!\2254\013N\264\rF_?Tt\233M+\245\222\214s\254\244\331JQg\314\240\347\232\252\331\261T\322\034\204\246\250\025\230\207\273\330\264\355\230\026\"\250h$4\252\212S\231\266\335\252a\"\327\262\342\352\216$\313\330wU&\313R\311\025\316\014\323\370\t\271oh\212\216]U34G\226k\r\203\25105-\036\373\337l\245\314d\32546\230\345|\265\303,\215\331;:fY\246\245\232\245=\252\030-C\261-\365f_yS<dC\241\364e\313\324u \"#l\370\335\312[k.\325\020\365{i\332\032\035\231\047\263}\375\242\353,\226\013\212\261\026\253\347\346\037\346W\237\255\310\317\363o\344\231|a\031\217\331\005\274<y\276\372|\277rY\304\372\244Z\323ci\331-\332\252\245\325\034ag\331\255>\007\264\232\301v\245\351\030\026\000(P\226\345\203[\266\241\324\354\212\351|\265\327\203\\\025\314\373j\017\244\260\301\205Cwm\207\325\344o! \177\003\002\371\251\351Z\206\242\367\327\203\376\367\354\034\360./\257\344\237\315\313+\213\013\363/\344\371Ba\261 \357\"%\037\006\025\005\274b\2563cG8\304\343\236\255\203.\345\227\215-\374\346\320\177\362\013\266\345\024XY\226\025]\247\255^\2530\222Kt\000\177e\327Pi]\353[\302_U\321\204\251\252Yru\2411\224j\274\262MZ\366\227\356@\275H\261%\243\231\324u0/~\303i\264L,\367\034\221H\034\216%\327\250i\352\272\316v\363\213\365\033\0165(\031\255\273\212\336\017\244\337x\007\321\351+\330\026\275\000\240\235\340\355=)\036\002\234\203|\010$\313R\032rQ\261d\033\225\205!\201\224f\3408P\324lt\253e\272\230V""\014\206\345\262n*N\277\3354\303\221-[\030P\354\206\241j\346\364\316a\033\026\311\250f\224\330\226\252\352\314Pu\262\001\244\035KQYQQ\327K\273M^\006^\025\252\r\r\2665\313\334\254hk\025MsX\325\376-&\334:\246\241\0033kNE77\253\312\026\305l\313d\307\350\007\266\033\027\315R*\336\246\001\353\364\263\r\267jb\352\340\334fM\261\000\021\346u\315\254\325L\273f\261\rys\3774:d\242\034.\312\324g\366\336\261f3\275\034\0173\200\336\033\235vE+;\266\366;\2131\356!\215Q\346(V\\\030a\3061kv\277?\034\2078\001M\177\354\271\265\022\316\2716\333)\346\306\006f=~.\023\217X\264Amc\023x\261\322f\245\261\t\274\025\207\236\246^\372\234\350\014\036o\376\350-\221p\303\257\007G\003\345s\242;x\205\327#\351\347\360D\353_\355\365h\251\320\031<\355\375\302\037\373y\177\2513x\354\363\047\357\036\237\354\244~\014\262\301\263\326\251\266\322\031<\321\314~N|I\0359~\2016F\275\214\367\316\037\364\027\303\\\370{;\323~\275=\027\275|\035\275~\027\275+E\245JTq#\267\361\345\310\221\337\023\217\222X\036%\027hYH\276\241\345M\362=-\357\223\032-Z\262JK5\371\007-\177$\377\242\345\257\344\177\007:\251\021\357\230W\347G\271\036\300\345\211\346]o\234\017\361\025\177\264\223>\353)\235\364\005\236\355\342\221\343\215\340X\340\206\263\241\323\272\337\276\267}}\333\216\n\257\242W\305\250\250E\332o\224N\275\223\032\216\206\377\031L\005J\260\031\256\267\307\267\023\335\375\232Q$w\352\310P\352\363\377<\002 :v\201?\360\227>\347\273\251+0\237\n\023\341h\047%!chN4\357{\267=\306o\3635\240\225\316x\217{\300\245\207\233[\336&W:#\343\336\237~\276\223\036\361N\220\231N\352d\363\035O\320\362\306[\341\260t2:yId\262G\325|\3539<K\302{\236\341K\3734\037\221e\235\004\231\317\371\211}\232\257\205\341f\235\302\226\374!\177\t\365\372.-\242-\241j\010\317\021u\035\031\355\"j\304w\332\313\322\203t\3511\357z\034\373\031\3575\317\303?\222\250\323\203B\300\247\256\367H8\0309\353\351\376\244\237\245\354\006\274,\231\031\363\256z3\236\370\024\237\021\036y\376.\030\n\226\202R\210\312\245\233\217\275\274\367+l\003\272\\\363\023\3148\376\375\340V\260""\032~\337J\266&\311\322)\332\245\203\363\204E:J_\344\363\004\317\256\252\371\024\220gIx\006\026,\355\323\274\340\327)\365ts\221\337!x\366h\276\026\206\233\r\252\304p\363O\236\047\365\202\007\270\276\034=\362\335%\016\324.S\030\223\376(\001\007E\214_\256Y\367R|\200`\310D\231\353\376\222\017\362M\200\227*Q\021xwF&x\242\013\325\020\177\355\317\372\365\030\351,\251\021)W\276\034\337k\346\256\237\211\256\337\r\225p\253eE\371BTX\216\226\3217\037\243\2172\220\210F\340\336\027\305\262\274\323\336\223~!FO\243\212\212\327@z\302\033\224\237\374^af\251Pg\243\2637\203z\370]\353b\373\355v\275\3633<t\3438P\217G8:r\216_\350\3234\326\316R9\307\243\361\333a6|\334\312\267\340\212\246\300\014/\372\003\376\235 \211\266\313\240\311:g.C\223\350d.\0022\234\270#\260\310\234\217\316\323\207OZ\357\267\317G\313+\235\334\203\326d\027\3339\320H\034?\354\200H\246\013\334\347\274DL\007\2405\352\215\306#e\211z>\305\223\374\032\177\013\030\261\377\000\3151\216h\004Os\336\006/p\047\272\226\013\037\266\256\265\336\266a\351\014uO\267oi\314\233\212\251N\207{u\3707\267\201\347\010q=s\236Oa\232\\\r\362\235\014\021\373\026\320\235\270\0026f)\321\034\337\364Y\000\361\022\324\231\313\274$h\236\001\332\010!\321\025\231\047a@\351\n;Jl\3436\321\300\237\002\047`\t\236\374\234\337\010\223\340\375\304\005\2201\211\235b\220\350\\\274\006\275\025\214v.]\365\257\372s}M\275si\n5Y\t\316\341\003x:\306]\177\001U<\026\326\351u\330w\203\231@\211\305\372Wn\021^g\202\010;q\221\277\010&\273b\231\n\212a\342\377\047C]\372\"f\231\213\326%\310\240y\026o,\372Y\032s\275\032\211\205\000&\372{y19\350\365\036\232\376!\277\312E\377\337\340c\000\263\300{\220\337\362\226\342\311A\000\013\334\006\371\263`0\230\013S\255\201\326\255\326\n\256\214\017Qa5Z}E\321\317\371\351`6\330\010WZ\231\326\233\366\362vr{j\273\024\025\336Fo?D\037>R\320\247|\305\257\367\004Z\216\373\223=P\016*w\027p8A\342\t$4\017\354!\2461\226\321\010\031\360\213\252\261\313\346\t\204\370\264\357e\220/\340\246Lt\017\325bX\2349\047\"\332)\316\020_\205\267{ \326,.\242\231P""\324\344\2518\221\047\221\276\3038\214\003\230\017\306\202\036\337,\177<\3562\021\230\277\024S\300\362Gc\243\204\047j~\025\215\272\341\027\020\004L\345qmL\004\243\370\010/3\242\321&hV\216\371\267}\r\314\031\300\215\354\266fZj\373\334\366\344v\266s\221\3706\343\253\344\264\273\367E\030\373F\234\023D\032\3618y\032\305|\rGe\220\366(\310\225\014\247\302Rk\2627\367p\017w\361(\343\000\363\357\302\354\275P\214\363\264\270A@\225G\202\0028\274\341\025\274\376\240\034\001\257v/\215\2147\307S~\002IC\234\361\212\\\220p\036\214\272\3155\0044\020\344\004\250j\353\\{\262\235\215\021\231A\327\215\371\331\356\336\027\372,/.\241\256\370oa\014\241\257\362\3571=\356\211\226\357\305\365\312\277EC\020A`\342\274\241\371L/I\204#\216\014!P\233\377\000\312\314\372Np\007\t_\013\177m)-\221mQ\314&\324\245\273\367E\030\333\231f\337\264\365\213\230Z\277\266\225\366A[\345\235$b[\342\316\354]\204\371\335W\\y\275[\264\001\242\010g)\022\320@\217C\264%]\032c\2404\335M\347\203\354\337\355\216\243W";
-    PyObject *data = __Pyx_DecompressString(cstring, 2392, 1);
+    #if (CYTHON_COMPRESS_STRINGS) == 1 /* compression: zlib (2402 bytes) */
+static const char cstring[] = "x\332\205VIw\023I\022F\262\rj\020xA`\263\227\3014\323\323\257M\013\304\322\314\2747#/l\006\214e\033h\266z\245R\312\252v\251J\252\305\266\272\351i\216:\3261\217u\254c\035u\324\321\307:\352\250\237\300O\350/\262$/\330\274\361{\252\214\214\314\214\214\370\342\213H\377\303\261\030\223\312\226\262Ve\206\363\303\364\203\377\2740\035&9\025\305\221f\033N\3054$\315\226JL\327\212\314R\034\2467$\333\2614\325a\026m2\244\227\363/\177\312\335\317I\212Q\222,\366\033S\035[\262\335\242\252+\266\315l\311,KEW\323\035\315\220\234F\215\331\323\322\223\262\3240]\311`\254$9\246T\303\276\275\007\234\n3$\2339$H7\024\3030\035\305\321LC\306q\315X\273!\2254\013\227h\033\214N?Tt\233M+\245\222\214}\254\244\331JQg\314\240\357\232\252\331\261T\322\034\270\246\250\025\230\307u\261i\3331-xP\321HhT\025\2472m\273U\303D\254e\305\325\035I\226\261\356\252L\226\245\222+.3L\343\047\304\276\241):VU\315\320\034Y\2565\014\246\302\324\264\370\354\237\331J\231\311\252il0\313\371j\205Y\032\263wt\314\262LK5K{T1Z\206b[\352\315\276\362\246\370\310\206B\341\313\226\251\353@D\206\333\270w+o\255\271\224C\344\357\245ik\264e\236\314\366\365\213\256\263X.(\306Z\254\236\233\177\230_}\266\"?\317\277\221g\362\205e|f\0270y\362|\365\371~\345\262\360\365I\265\246\307\322\262[\264UK\2539\302\316\262[}\016h5\203\355J\3231,\000P\240,\313\007\227lC\251\331\025\323\371j\255\007\271*\230\367\325\032Ha\203\013\207\256\332\016\253\311\337B@\376\006\004\362S\323\265\014E\357\217\007\357\337\263r\340vyy%\377l^^Y\\\230\177!\317\027\n\213\005y\027)\3710\250\310\341\025s\235\031;\302!7\356Y:x\245\374\262\261\205\337\034\352O~\301\266\234\002+\313\262\242\353\264\324+\025Fr\2116\340\257\354\032*\215k}K\370\253*\2320U5K\256.4\206R\215G\266I\303\376\324\035\310\027)\266d\024\223\272\016\346\3053\354F\311\304r\357\"\022\211\303\261\344\0325M]\327\331n|\261~\303\241\002%\243uW\321\373\216\364\013\357 :}\005\333\242\t\000\332q\336\336\023\342!\3009\210\207@\262,\245!\027\025K\266\221Y\030\022Hi\006\266\003E\315F\265Z\246\213n\305`X.\353\246\342""\364\313M3\034\331\262\205\001\305n\030\252fN\357l\266a\221\214jF\211m\251\252\316\014U\047\033@\332\261\024\225\025\025u\275\264[\344e\340U\241\334Pc[\263\314\315\212\266V\3214\207U\355\337b\302\255\243\033:0\263\346Tts\263\252l\221\317\266Lv\214\276c\273~Q/\245\344m\032\260N?\333p\253&\272\016\366m\326\024\013\020\241_\327\314Z\315\264k\026\333\2207\367w\243C:\312\341\242Luf\357mk6\323\313q3\003\350\275\326iW\264\262ck\277\263\030\343\036\322he\216b\305\211\021f\034\263f\367\353\303q\210\023\320\364\333\236[+a\237k\263\235dnl\240\327\343\3472\361\211E\033\32466\201\027+mV\032\233\300[q\350k\352\245\317\211\316\340\361\346\217\336\022\t7\374zp4P>\047\272\203Wx=\222~\016O\264\376\325^\217\226\n\235\301\323\336/\374\261\237\367\227:\203\307>\177\362\356\361\311N\352\307 \033<k\235j+\235\301\023\315\354\347\304\227\324\221\343\027ha\324\313x\357\374A\1771\314\205\277\2673\355\327\333s\321\313\327\321\353w\321\273RT\252D\0257r\033_\216\034\371=\361(\211\341Qr\201\206\205\344\033\032\336$\337\323\360>\251\321\240%\2534T\223\177\320\360G\362/\032\376J\376w\240\223\032\361\216yu~\224\353\001\256<\321\274\353\215\363!\276\342\217v\322g=\245\223\276\300\263]|r\274\021\034\013\334p6tZ\367\333\367\266\257o\333Q\341U\364\252\030\025\265H\373\215\302\251wR\303\321\360?\203\251@\t6\303\365\366\370v\242\273_3\212\340N\035\031J}\376\237G\000D\307.\360\007\376\322\347|7u\005\346Sa\"\034\355\244$D\014\315\211\346}\357\266\307\370m\276\006\264\322\031\357q\017\270\364ps\313\333\344Jgd\334\373\323\317w\322#\336\t2\323I\235l\276\343\t\032\336x+\034\226NF\047/\211H\366\250\232o=\207gIx\3173|i\237\346#\242\254\223 \3639?\261O\363\2650\334\254\223\333\222?\344/!_\337\245\205\267%d\r\3569\"\257#\243]x\r\377N{Y\372\220.=\346]\217}?\343\275\346y\334\217 \352\364!\027p\324\365\036\211\013F\316z\272?\351g)\272\001/Kf\306\274\253\336\214\047\216\342\030\341\221\347\357\202\241`)(\205\310\\\272\371\330\313{\277\3026\240\3135?\301\214\343\337\017n\005\253\341\367\255dk\222,\235\242U\3328OX\244""\243\364E>O\360\354\252\232O\001y\226\204g`\301\322>\315\013~\235BO7\027\371\035\202g\217\346ka\270\331\240L\0147\377\344yR/x\200\353\313\321#\337]\342@\3552\2711\351\217\022pP|9N\370\345\232u/\305\007\010\206L\224\271\356/\371 \337\004xY\364\217\372j0J\350\000\227\t\236\350B=\304_\3733\376Z\260\034&b\304\263\264\004\217\271\262\337\334]?\023]\277\033*\341V\313\212\362\205\250\260\034-\243~>F\037e \022\215\300\r_$\315\362N{O\372\t\031=\215l*^\003a\212\033\241\374\344\367\0224K\t;\033\235\275\031\324\303\357Z\027\333o\267\353\235\237qC7\366\003yy\204\255#\347\370\205>]c\355,\245u<\032\277\035f\303\307\255|\013WQ7\230A\200\003\376\235 \211\362\313\240\330:g.C\223\350d.\002:\354\270#0\311\234\217\316\323\301\047\255\367\333\347\243\345\225N\356Ak\262\213\345\034\350$\266\037\266A\004\323\005\376s^\"\246E\275\223\036\365F\343\326\262D\265\237\342I~\215\277\365\353\264\376\000E2\016o\004_s\336\006/p\047\272\226\013\037\266\256\265\336\266a\351\014UQ\267oi\314\233\212)O\233\353q\244\377\3466\360\034!\316g\316\363)t\225\253A\276\223!\202\337\002\272\023W\300\312,\005\232\343\233>\013 ^\202:s\231\227\004\3353@\033.$\272\"\362$\014(]aG\211m\334\346*\0226\005n\300\022n\362s~#L\202\377\023\027@\312$V\212A\242s\361\032\364\0268s\351\252\177\325\237\353k\352\235KS\310\311Jp\016\007p\3231\356\372\013\310\342\261\260N\323a\337\rf\002%\026\353_]\013\367:\023D\334\211\213\374E0\331\025\303TP\004\377\376o0T\255/b\226\271(a\202\014\232g\361\302\242\237\245v\327\313\221\030\010`*\003//:\010M\357\241\370\037\362\253\\\364\201\033|\014`\026x\017\362[\336R\334A\010`\201\333 \177\026\014\006sa\2525\320\272\325Z\301\323\361!*\254F\253\257\310\3739?\035\314\006\033\341J+\323z\323^\336NnOm\227\242\302\333\350\355\207\350\303Gr\372\224\257\370\365\236@\303q\177\262\007\312A\345\356\000\016\047H<\201\200\346\201=\3044\3323\n!\003~Q6v\331<\001\027\237\366o\031\344\013x1\023\335C\265h\032g\316\t\217v\2223\304Wq\333=\020k\026\017\322L(r\362T\354\310\223H\347\320\026c\007\346\203\261\240\3077\313""\037\217\253L8\346/\305\024\260\374\321\330(\341\211\234_E\241n\370\0058\001Sy<\037\023\301(\016a2#\nm\202z\346\230\177\333\327\300\234\001\274\314nk\246\245\266\317mOng;\027\211o3hW\270\264\273w\"\214}\303\317\t\"\215\370\234<\215d\276\306Ee\220\366(\310\225\014\247\302Rk\262\327\373\360\036w\361)c\003\363\357\302\354\275P\264\365\264xI@\225G\202\002\330\274\341\025\274~\263\034\001\257v\037\217\2147\307S~\002AC\234\361\212\\\220p\036\214\272\315584\020\344\004\250j\353\\{\262\235\215\021\231A\325\215\371\331\356\336\t\035\313\213\307\250+\376k\030\203\353\253\374{t\217{\242\344{~\275\362oQ\023\204\023\3508o\250?\323$\tw\304\226!8j\363\037@\231Y\337\t\356 \340k\341\257-\245%\242-\212\336\204\274t\367N\204\261\235n\366M[\277\210\256\365k[i\037\264U\336\t\"\266%\336\316\336\203\230\337\235\342\351\353\275\246\r\020E\\\226\"\001\005\3648DY\322\2431\006J\037\205\261\363A\366o\375(\246\252";
+    PyObject *data = __Pyx_DecompressString(cstring, 2402, 1);
     #define __Pyx_DecompressString_LZSS_UNUSED
     if (unlikely(!data)) __PYX_ERR(0, 1, __pyx_L1_error)
     const char* const bytes = __Pyx_PyBytes_AsString(data);
     #if !CYTHON_ASSUME_SAFE_MACROS
     if (likely(bytes)); else { Py_DECREF(data); __PYX_ERR(0, 1, __pyx_L1_error) }
     #endif
-    #elif (CYTHON_COMPRESS_STRINGS) > 0 && (CYTHON_COMPRESS_STRINGS) <= 90 /* compression: lzss (3170 bytes) */
-static const char cstring[] = "\377(tree fr\377agment).\377:?Note t\377hat Cyth\377on is de\377liberate\377ly stric\367ter!\001n PE\377P-484 an\377d reject\377s subcla\377sses of \377builtin \377types. I\377f you ne\177ed to p%\000\376%\tthen se\375t\200\000e \047ann\377otation_\376<\000ing\047 di\355rb\000iv\242\000o F\377alse.add\375_%\000edisab\357leen\002\001gci\335s\004\003dit\230\000ac\361h\215\000l\000U\003stor\366\177\000hi\005\001ymat\177h.sumno\351\000\377fault __\376\035\000uce__ d\275uh\002non-\371\000v\367ial\033\000cini\377t__pynec\362H\000.\000\002\000\013safe\377_convert\276\013\014eries3\006e\177rrorcod\010\010~\250#nasrc/\\\005\335/e\001/_n\216 ve__roll\217 _\264\000\377.pyxArgu|\300A\275@Posit\237 \371ES\001\020\005OutOf\337Range\022\002DE\377FAULT_MA\277X_BARS\002\000C\275K\n\000IMUM\007\013S\336\247\002Impl\004\003Su\177bscriptZ\002\357SumM\330 ineb\000\007.\221#\276 \341\"__\t\017\377snapshotD\r\014\354$c\365b)\014\222`s\211`|\317 \014\017step_\352\025\375_\354\024_Journ\013al\000\005.\352Fx\005\017\010m\016\377_STALE_T\377OKEN_ERR\227OR_\240\047_\2271\203!T\017oken\000\006_\020\315 \037\002\274\301 a\017_Pyx\001\000D\377ict_Next\377Ref__allS__\004\000\245\205\003e\010\001d\035\001\336\022\000func\030\001geyt\265#&\000main,\001\337modul)\002na\rm\002\003ewE\001\316\204\001\261G\304D\374\246G\357\204\001x_chec\357ksum\010\003res[ul\210\205\002x_b\004p\247\000\374\356\206\001)\003unpick\230k\001\330\005A\003vt\255\206\001\273\001q\207ual\201\005\361\205\005\376/\214\206\005e\275x\357\001set_\265\005s\274\330\010\2460test\241!r\377ray_bar_\335s\371@ce_\245\"in\374\326`\303 is_cor\377outine_n\177a_float\347\205\005\177int_rsa=\001\377asyncio.\362$\006sO\000Q\001inde\377xcclencl\374@\001\347 traceb\257ackd\333\206\007f\255 h\374\230A\325\210\001growhi\377ghiitems}j\215\204\003klastD\000\377gthlowmaux\260\001s\266\000ckn\221\005\350\200\207\004\225\000\310\211\001n\272@wno\373de\000\001snumo\367ver\276\000wpar\376\335@terpopp\377osprev_w\340\250\210\013\277\207\020\322\207\010""\335\207\010\332@eps\276\313\210\tselfs\310\210\002s\357etde\266\211\002shi?ftsize\336#\343$\315n\317\000ar\202\204\003\253\206\001st7ops\303\207\005tt\224\205\001\017\000\376\357\210\005updateu\367se_\357\206\005vval\315s\001\000ue\000\002\005\003s_\377genwalke\377dwhywin_\373at\002\001old\200\001\177\330\004\n\210+\220Q\005\001\377\047\240q\250\006\250a\200\377\001\340\004\037\230q\320 \3770\260\013\270;\300k\320\377QR\330\004\023\2209\230\377H\240A\240Q\330\004\007\377\200|\2207\230!\330\010\377+\2501\250L\270\016\300\377a\330\004\013\2101\200\001\337\360\010\000\n\033\025\001\021\220\377\024\220[\240\004\240O\260\3774\260z\300\024\300W\310\377D\320PW\320W[\320\377[d\320dh\320hu\377\320uy\360\000\000z\001\273G\002\004\000G\002K\003\001K\273\002X\n\001X\002\\\021\001\\\273\002i\030\001i\002m\037\001m\273\002{&\001{\002\177-\001\177\377\002@\003\330\010\020\220\007\177\220q\230\006\230l\250\211\000\377\013\2106\220\027\230\005\230\377T\240\021\330\014\026\220a\277\330\014\033\2301\340\002\0004\377\230y\250\007\250u\260C\377\260t\2708\3007\310%\377\310s\320RV\320Vb\277\320bi\320ij\313\001q\377\330\010\017\320\017*\250$\377\250a\250w\260k\300\027\327\310\001\340\004\013\021\332\000\016\000\337\005\010\200~\220\375\001\320\007\377\033\230:\240Q\200A\340\373\010\037\\\000\010\260\001\260\021\347\330\010 \357\000\017\000\013\2108\377\2203\220e\2303\230g\336\253 \014\024\220H\262$\014\017\377\210x\220w\230a\330\020\377\027\220}\240A\330\014\020\373\220\013C\001\330\010\r\210[{\230\001\003\001X\220T\230G\000\217\r\320\r\035\305\002\027\000\013\005\210\337Z\220t\2301(\001\\\230\347\024\230Q1\001\t\006^\2304\375\230\302\000\r\210_\230D\240pD\002\t\006\022\006\035\004\017\210q\263\001\337 \240\005\240Q\255@\t\014\322\251\002d\314@\234\000t\323B\020\021\371\340\263\000\235\000\023\2201\330\014\275\023\347B\014\022\220%\266\003\025O\220W\230A}\000\302\000q\306\001\334\221\001\327\000u\220G\200\002\020\026\337\220l\240!\2406\000\020\220\357\003\2201\220\344\000\022\220\"[\220B""\217@\020\025\272 \020\214!\377A\230[\250\005\250Q\250\373d\260\303`\014\210H\220A\373\220Y\225 \010\013\2104\210\375|\311\000t\2408\2502\250\177U\260&\270\002\270!\244!\351\016\032\001%\001E\233!\014\320\014\327\034\230E\346@\010\t\007\210J\234\360 \234 \014\210L\203`\234 \014\356\010\007N\230%\233!\014\210O\033\2305\233!\014\210\t\006\022\006\035\004\367\017\210y\206A\017\210}\230\333A\330\\\000K\220\254 \360\006\257\000\t\035\230\352@\036\241\001!\343\240\021\265!\016\000\272#4\210q\357\220\010\230\003\231@\014\024\320\337\024%\240Q\240\372`\030\230\347\006\230c\207\204\001\355 \330\020\030\377\230\001\340\014\030\230\005\230\277W\240C\240q\330\345\"1\376\023\001\005\230Q\230a\360\n\371\000\204@?\0056\240\024\320%\3776\260a\260x\270r\320\377AR\320RS\320S[\277\320[^\320^_\257`\320\365\020|\000\240\221 \017\210r\220\267\023\220I\201E\021\023\361`a\243\220y\373@i\002\340`|\201A\017\337\210u\220C\220\246@\026\320\377\026/\250q\260\t\270\034\277\300Z\310q\3300_\000\340\336\202\003\220H\230G\255@\020\031\323\230\033\333\206\002\r\006C\321`\020\027\377\320\0273\2601\260H\270\337A\270Q\330\020\202\207\001B\230\377b\240\003\2405\250\002\250\377!\330\024\033\2301\330\025=\036\017\000\001\330\024\034\260 \037\000\2755\207\"\024\032\320\0325\001I\377\270\\\310\032\320ST\330\3374:\270!\340>\0004\220\261w)\003\r\021\227\205\001q\340\324@D\347\220\001\330\212b\253 \021\220\021\353\330\010\317\207\001Q\360\206\001\010\230\002\317\230#\230Z\304 \254`:\220\347T\230\027\213\000\243\204\0024\220v\377\230R\230t\320#4\260\277F\270#\270Z\300G\000\025z\315\205\001\340B\005\022\220$\220\346\204\002\357\023\2204\220\201D<\230s\374\315 \327\0001\330\024\032\230$\377\230l\250\"\250A\330\024\377\027\220t\2302\230Q\330\337\030\037\230t\240\030\000\033\230\2774\230w\240e\250#\000\035\177\230Q\330\024\036\230d\342\204\002\251\024\331@\200\000\001\327\0015\230\000$W\230a\340C\002a>\0033\203a\343\240$\221`G\000g\000\2404\240\377y\260\002\260!\330\030\033\357\2305\240\002\027\000b\250\001\367\330""\034#\025\000r\250\021\330\277\035\"\240\"\240D\n\005q\377\330\035$\240A\240T\250\373\031\260\351 \030\230\007\230u{\240K\303@\007\260q\330v\000\177\017\240u\250B\250a\005\003\331qh\014\234\000\330\030\255\204\001\030\034\337\230N\250!\340\002\002$\250\363b\260\247@\255\035\330\020\024\220\335N\340cu\220B\256\"\020\024\373\220L\331a\024\220O\2401\233\240A\233F\014\210\250@\335!1\361\330\261\207\001\265\207\002\354!7\220\"\220\357F\230\"\230\373\206\002\047\230\022\026\312 R\230\364\204\0042\204\207\001\331%\255b\377\004\230L\250\004\250D\260\377\010\270\003\2702\270T\300\377\024\300]\320RU\320U\373V\330\273\000D\240\014\250C\377\250v\260T\270\024\270X\377\300S\310\002\310$\310d\377\320RZ\320Z]\320]}^\205!\016\240a\240q\002\004\016\225!\n\240!\216$\003\017\025\004 \000S\2405\367 \275@\013\316\000E\371 \376\310@\014\240A\330\020\031\230\361\024\335`\212A\304\204\007\030\230\004\230\375J^\005\004\230K\240q\250\367\001\340\024\002\021\360\006\000\025\363\031\230\216\001\224F\005\230U\240\367!\2407\326`C\250u\260\047B\260a\322\001J\001u\347`\234@\366J\001\005\250\322`\030\230\014\240\357E\250\022\250\351dr\240\027\360\340\205\003\024\001\367\215\001\352`\007\230r\240m\021\371A\005\230\314!\024\032\341 \177C\230v\240R\240q\250!\377A\230T\240\030\250\021\250\326\335`\034\230\246\206\001\001\276!E\240\377\022\2403\240i\250q\260\377\003\2604\260u\270B\270\377c\300\031\310!\3101\330]\034\354aB\240cq\001\340\001\t\344H\002\221\024\030\376\204\001\000\002\r\023\220\3672\220Wf\000f\240D\250}\006\332`\002\260$\260d\260\212\001\376\363\210\002\026\220a\340\020\026\220\335f\207\000e\2406\326\0007\260z\312\212\002\014\275\213\002\014\024\220G\337\205\002?\014\017\210v\220R\242\210\001\244\211\002\337\020\220\001\330\014\254\213\006\024\220\177D\230\010\240\001\240\021\221\204\001_B\220b\230\001\232\204\001E\317`\3773\230i\240q\250\003\250\3754\320\"c\270\031\300!\300*\300\206\002\"\367\000c\360\0001\206\206\001\004\006\334\321\204\001\333@\025\220Q\214\207\0016\220}\022\270\000U""\230&\240\003\225B\234\212\216\002\224\001V\2402\263\216\001\202\000\220\347\024\220X\234\212\001\245\216\001\002\220\"\356\307\214\001\020\220\005\246\000s\230)\377\2401\240C\240t\2505\377\260\002\260#\260Y\270aq\270\337\211\001\232\000\230\210\001R\230q\362\001cb\230\006\004\345\216\001\304\210\007\020\2205\024\2759\261\210\002Y\300a\300:\017f\230\312\005E\004\257\215\002\330\010\204\215\002\243\214\002H\335\220\252\214\002J\220a\261\211\003y\230\335\007\352\205\001\020\220\010\005\001\240\014\277\250H\260A\340\010\261\213\001\022;\2205\227\214\002\032\2501";
-    PyObject *data = __Pyx_DecompressString_LZSS(cstring, 3170, 4311);
+    #elif (CYTHON_COMPRESS_STRINGS) > 0 && (CYTHON_COMPRESS_STRINGS) <= 90 /* compression: lzss (3178 bytes) */
+static const char cstring[] = "\377(tree fr\377agment).\377:?Note t\377hat Cyth\377on is de\377liberate\377ly stric\367ter!\001n PE\377P-484 an\377d reject\377s subcla\377sses of \377builtin \377types. I\377f you ne\177ed to p%\000\376%\tthen se\375t\200\000e \047ann\377otation_\376<\000ing\047 di\355rb\000iv\242\000o F\377alse.add\375_%\000edisab\357leen\002\001gci\335s\004\003dit\230\000ac\361h\215\000l\000U\003stor\366\177\000hi\005\001ymat\177h.sumno\351\000\377fault __\376\035\000uce__ d\275uh\002non-\371\000v\367ial\033\000cini\377t__pynec\362H\000.\000\002\000\013safe\377_convert\276\013\014eries3\006e\177rrorcod\010\010~\250#nasrc/\\\005\335/e\001/_n\216 ve__roll\217 _\264\000\377.pyxArgu|\300A\275@Posit\237 \371ES\001\020\005OutOf\337Range\022\002DE\377FAULT_MA\277X_BARS\002\000C\275K\n\000IMUM\007\013S\336\247\002Impl\004\003Su\177bscriptZ\002\357SumM\330 ineb\000\007.\221#\276 \341\"__\t\017\377snapshotD\r\014\354$c\365b)\014\222`s\211`|\317 \014\017step_\352\025\375_\354\024_Journ\013al\000\005.\352Fx\005\017\010m\016\377_STALE_T\377OKEN_ERR\227OR_\240\047_\2271\203!T\017oken\000\006_\020\315 \037\002\274\301 a\017_Pyx\001\000D\377ict_Next\377Ref__allS__\004\000\245\205\003e\010\001d\035\001\336\022\000func\030\001geyt\265#&\000main,\001\337modul)\002na\rm\002\003ewE\001\316\204\001\261G\304D\374\246G\357\204\001x_chec\357ksum\010\003res[ul\210\205\002x_b\004p\247\000\374\356\206\001)\003unpick\230k\001\330\005A\003vt\255\206\001\273\001q\207ual\201\005\361\205\005\376/\214\206\005e\275x\357\001set_\265\005s\274\330\010\2460test\241!r\377ray_bar_\335s\371@ce_\245\"in\374\326`\303 is_cor\377outine_n\177a_float\347\205\005\177int_rsa=\001\377asyncio.\362$\006sO\000Q\001inde\377xcclencl\374@\001\347 traceb\257ackd\333\206\007f\255 h\374\230A\325\210\001growhi\377ghiitems}j\215\204\003klastD\000\377gthlowmaux\260\001s\266\000ckn\221\005\350\200\207\004\225\000\310\211\001n\272@wno\373de\000\001snumo\367ver\276\000wpar\376\335@terpopp\377osprev_w\340\250\210\013\277\207\020\322\207\010""\335\207\010\332@eps\276\313\210\tselfs\310\210\002s\357etde\266\211\002shi?ftsize\336#\343$\315n\317\000ar\202\204\003\253\206\001st7ops\303\207\005tt\224\205\001\017\000\376\357\210\005updateu\367se_\357\206\005vval\315s\001\000ue\000\002\005\003s_\377genwalke\377dwhywin_\373at\002\001old\200\001\177\330\004\n\210+\220Q\005\001\377\047\240q\250\006\250a\200\377\001\340\004\037\230q\320 \3770\260\013\270;\300k\320\377QR\330\004\023\2209\230\377H\240A\240Q\330\004\007\377\200|\2207\230!\330\010\377+\2501\250L\270\016\300\377a\330\004\013\2101\200\001\337\360\010\000\n\033\025\001\021\220\377\024\220[\240\004\240O\260\3774\260z\300\024\300W\310\377D\320PW\320W[\320\377[d\320dh\320hu\377\320uy\360\000\000z\001\273G\002\004\000G\002K\003\001K\273\002X\n\001X\002\\\021\001\\\273\002i\030\001i\002m\037\001m\273\002{&\001{\002\177-\001\177\377\002@\003\330\010\020\220\007\177\220q\230\006\230l\250\211\000\377\013\2106\220\027\230\005\230\377T\240\021\330\014\026\220a\277\330\014\033\2301\340\002\0004\377\230y\250\007\250u\260C\377\260t\2708\3007\310%\377\310s\320RV\320Vb\277\320bi\320ij\313\001q\377\330\010\017\320\017*\250$\377\250a\250w\260k\300\027\327\310\001\340\004\013\021\332\000\016\000\337\005\010\200~\220\375\001\320\007\377\033\230:\240Q\200A\340\373\010\037\\\000\010\260\001\260\021\347\330\010 \357\000\017\000\013\2108\377\2203\220e\2303\230g\336\253 \014\024\220H\262$\014\017\377\210x\220w\230a\330\020\377\027\220}\240A\330\014\020\373\220\013C\001\330\010\r\210[{\230\001\003\001X\220T\230G\000\217\r\320\r\035\305\002\027\000\013\005\210\337Z\220t\2301(\001\\\230\347\024\230Q1\001\t\006^\2304\375\230\302\000\r\210_\230D\240pD\002\t\006\022\006\035\004\017\210q\263\001\337 \240\005\240Q\255@\t\014\322\251\002d\314@\234\000t\323B\020\021\371\340\263\000\235\000\023\2201\330\014\275\023\347B\014\022\220%\266\003\025O\220W\230A}\000\302\000q\306\001\334\221\001\327\000u\220G\200\002\020\026\337\220l\240!\2406\000\020\220\357\003\2201\220\344\000\022\220\"[\220B""\217@\020\025\272 \020\214!\377A\230[\250\005\250Q\250\373d\260\303`\014\210H\220A\373\220Y\225 \010\013\2104\210\375|\311\000t\2408\2502\250\177U\260&\270\002\270!\244!\351\016\032\001%\001E\233!\014\320\014\327\034\230E\346@\010\t\007\210J\234\360 \234 \014\210L\203`\234 \014\356\010\007N\230%\233!\014\210O\033\2305\233!\014\210\t\006\022\006\035\004\367\017\210y\206A\017\210}\230\333A\330\\\000K\220\254 \360\006\257\000\t\035\230\352@\036\241\001!s\240\021\265!\016\000\360\n\000\275 \1774\210q\220\010\230\003\231@\377\014\024\320\024%\240Q\240\376\372`\030\230\006\230b\240\006\237\240c\250\021\330\365@\247 \030\377\230\001\340\014\030\230\005\230\377W\240B\240g\250S\260\325\001\025\001t\340 \020\022\001Q\230\375aA\0136\240\024\320%6\377\260a\260x\270r\320A\377R\320RS\320S[\320\337[^\320^_\267`\320\020\372\204\000\240\231 \017\210r\220\023\333\220I\211E\021\023\371`a\220Yy\203`T\000\001\340\350`|\211A\277\017\210u\220C\220\256@\026\377\320\026/\250q\260\t\270\177\034\300Z\310q\3300_\000}\340\365B1\220H\230G\265@O\020\031\230\033\343\206\002\r\006C\331`\377\020\027\320\0273\2601\260\177H\270A\270Q\330\020\212\207\001\375B\336\000\003\2405\250\002\250\377!\330\024\033\2301\330\025=\036\360\000\001\330\024\034\270 \037\000\2755\217\"\024\032\320\0325\001I\377\270\\\310\032\320ST\330\3374:\270!\340>\0004\220\261w)\003\r\021\237\205\001q\340\334@D\367\220\001\330\222bq\330\014\021\257\220\021\330\010\327\207\001Q\370\206\001\010\377\230\002\230#\230Z\240q\376\034\001:\220T\230\027\240\003\376\363a\023\2204\220v\230R\377\230t\320#4\260F\270\257#\270Z\300G\000\025\325\205\001\340\236B\005\022\220$\220\356\204\002)\001q\316\202C<\230s\315 \327\0001\330\377\024\032\230$\230l\250\"\377\250A\330\024\027\220t\230\3772\230Q\330\030\037\230t\375\240\030\000\033\2304\230w\240\373e\250#\000\035\230Q\330\024\027\036\230d\352\204\002\024\335@\200\000\357 \367\023\2205\230\000$\230a\340\372C\002a>\0033\230c\240\021\343\240$\231`G\000g\000\2404\240\377y\260\002\260!\330\030\033\357""\2305\240\002\027\000b\250\001\327\330\034#\025\000r\261`\035\"\357\240\"\240D\n\005q\330\035\377$\240A\240T\250\031\260\376\351 \030\230\007\230u\240K\336\303@\007\260q\330v\000\017\240_u\250B\250a\005\003qh\014\366\234\000\330\030\265\204\001\030\034\230Nw\250!\340\002\002$\250b\375`}\024\255\035\330\020\024\220N\340c\367u\220B\256\"\020\024\220L\376\331a\024\220O\2401\240Af\233F\014\210\250@\335!1\330\271\207\001\374\275\207\002\354!7\220\"\220F\230\273\"\230\203\207\002\047\230\022\312 R\305\230\354$2\214\207\001\331%\255b\004\230\377L\250\004\250D\260\010\270\377\003\2702\270T\300\024\300\377]\320RU\320UV\330\376\273\000D\240\014\250C\250v\377\260T\270\024\270X\300S\377\310\002\310$\310d\320R\177Z\320Z]\320]^\205!\237\016\240a\240q\002\004\225!\n\303\240!\216$\003\017\025\004 \000\2405t\367 \275@\013\316\000E\250\021\316!\377\014\240A\330\020\031\230\024\370\335`\212A\304\204\007\030\230\004\230J\376^\005\004\230K\240q\250\001\373\340\024\002\021\360\006\000\025\031\371\230\216\001\224F\005\230U\240!\373\2407\326`C\250u\260B\023\260a\322\001J\001u\347`\234@J\001\367\005\250Q{\003E\250\022\250\356\351dr\240\027\340\205\003\030\230\014\274\376\215\002\352`\007\230r\240\246\002\005\355\230\314!\024\032\341 C\230v\357\240R\240q\250!A\230T\337\240\030\250\021\250\335`\034\230\372\246\206\001\001\276!E\240\022\2403\377\240i\250q\260\003\2604\377\260u\270B\270c\300\031\277\310!\3101\330\034\354aB\213\240cq\001\340\001\tH\002\221\024\030\374\376\204\001\000\002\r\023\2202\220W\276f\000f\240D\250\006\332`\002o\260$\260d\270\212\001\017\210\361\207\001\177\220a\340\020\026\220f\207\000\267e\2406\326\0007\260\322\212\002\014\336\305\213\002\014\024\220G\337\205\002\014\017\337\210v\220R\220\245\211\005\020\220\367\001\330\014\264\213\006\024\220D\230\337\010\240\001\240\021\221\204\001B\220\327b\230\001\232\204\001E\317`3\230\177i\240q\250\003\2504\320\"\277c\270\031\300!\300\300\206\002\"\n\367\000c\360\0001\206\206\001\004\006\321\204\001\333@w\025\220Q\214\207\0016""\220\022\270\000\037U\230&\240\003\225B\222\216\002\224\001\347V\2402\273\216\001\202\000\220\024\220\337X\230Q\230a\255\216\001\002\220\335\"\317\214\001\020\220\005\246\000s\230\377)\2401\240C\240t\250\3775\260\002\260#\260Y\270\353a\270\351\002b\227\210\002R\230q\260\362\001\004\006\355\216\001\304\210\007\020\2205\0249^\261\210\002Y\300a\300:\017f\312\005\314E\004\267\215\002\330\010\214\215\002\253\214\002H\220\356\262\214\002J\220a\261\211\003y\230\007\356\352\205\001\020\220\010\005\001\240\014\250\337H\260A\340\010\261\213\001\022\220\3775\230\006\230c\240\032\250\0011";
+    PyObject *data = __Pyx_DecompressString_LZSS(cstring, 3178, 4319);
     #define __Pyx_DecompressString_UNUSED
     if (unlikely(!data)) __PYX_ERR(0, 1, __pyx_L1_error)
     const char* const bytes = __Pyx_PyBytes_AsString(data);
     #if !CYTHON_ASSUME_SAFE_MACROS
     if (likely(bytes)); else { Py_DECREF(data); __PYX_ERR(0, 1, __pyx_L1_error) }
     #endif
-    #else /* compression: none (4311 bytes) */
-static const char bytes[] = "(tree fragment).:?Note that Cython is deliberately stricter than PEP-484 and rejects subclasses of builtin types. If you need to pass subclasses then set the \047annotation_typing\047 directive to False.add_notedisableenablegcisenabledit reaches past the stored historymath.sumno default __reduce__ due to non-trivial __cinit__pynecore.core.pynecore.core.safe_convertpynecore.core.seriespynecore.errorcodespynecore.types.nasrc/pynecore/core/_native_rolling_sum.pyxArgumentNotPositiveErrorArgumentOutOfRangeErrorDEFAULT_MAX_BARS_BACKMAXIMUM_MAX_BARS_BACKSeriesImplSeriesSubscriptErrorSumMachineSumMachine.__pyne_restore__SumMachine.__pyne_snapshot__SumMachine.__reduce_cython__SumMachine.__setstate_cython__SumMachine.step_ArgumentNotPositiveError_ArgumentOutOfRangeError_Journal_Journal.__reduce_cython___Journal.__setstate_cython___STALE_TOKEN_ERROR_SeriesImpl_SeriesSubscriptError_SumToken_SumToken.__reduce_cython___SumToken.__setstate_cython____Pyx_PyDict_NextRef__all____annotate____dict____func____getstate____main____module____name____new____pyne_restore____pyne_snapshot____pyx_checksum__pyx_result__pyx_state__pyx_type__pyx_unpickle__SumToken__pyx_vtable____qualname____reduce____reduce_cython____reduce_ex____set_name____setstate____setstate_cython____test___array_bar_source_dict_install_is_coroutine_na_float_native_int_rsarrayasyncio.coroutinesbarbar_indexcclencline_in_tracebackderrorcodesfreshfunctiongrowhighiitemsjournalklastlengthlowmax_bars_backnna_floatnative_intneednew_wnodenodesnumoverflowparameterpopposprev_wpynecore.core._native_rolling_sumrolling_sumrolling_sum_stepssafe_convertselfseriessetdefaultshiftsizesourcesource_nastartstatestepstopsubscriptttokentoptypes.naupdateuse_setstatevvalsvaluevaluesvalues_genwalkedwhywin_atwin_old\200\001\330\004\n\210+\220Q\200\001\330\004\047\240q\250\006\250a\200\001\340\004\037\230q\320 0\260\013\270;\300k\320QR\330\004\023\2209\230H\240A\240Q\330\004\007\200|\2207\230!\330\010+\2501\250L\270\016\300a\330\004\013\2101\200\001""\360\010\000\n\033\230!\330\010\021\220\024\220[\240\004\240O\2604\260z\300\024\300W\310D\320PW\320W[\320[d\320dh\320hu\320uy\360\000\000z\001G\002\360\000\000G\002K\002\360\000\000K\002X\002\360\000\000X\002\\\002\360\000\000\\\002i\002\360\000\000i\002m\002\360\000\000m\002{\002\360\000\000{\002\177\002\360\000\000\177\002@\003\330\010\020\220\007\220q\230\006\230l\250!\330\010\013\2106\220\027\230\005\230T\240\021\330\014\026\220a\330\014\033\2301\340\014\033\2304\230y\250\007\250u\260C\260t\2708\3007\310%\310s\320RV\320Vb\320bi\320ij\330\004\007\200q\330\010\017\320\017*\250$\250a\250w\260k\300\027\310\001\340\010\017\320\017*\250$\250a\250w\260k\300\021\200\001\360\016\000\005\010\200~\220Q\330\004\007\320\007\033\230:\240Q\200A\340\010\037\230y\250\010\260\001\260\021\330\010 \240\004\240A\340\010\013\2108\2203\220e\2303\230g\240Q\330\014\024\220H\230H\240A\240Q\330\014\017\210x\220w\230a\330\020\027\220}\240A\330\014\020\220\013\230:\240Q\330\010\r\210[\230\001\330\010\r\210X\220T\230\021\330\010\r\320\r\035\230T\240\021\330\010\r\210X\220T\230\021\330\010\r\210Z\220t\2301\330\010\r\210\\\230\024\230Q\330\010\r\210Z\220t\2301\330\010\r\210^\2304\230q\330\010\r\210_\230D\240\001\330\010\r\210^\2304\230q\330\010\r\210^\2304\230q\330\010\r\210^\2304\230q\330\010\017\210q\200A\340\010 \240\005\240Q\360\010\000\t\014\2108\2203\220d\230!\330\014\017\210t\2207\230!\330\020\021\340\014\024\220A\330\014\023\2201\330\014\023\2207\230!\330\014\022\220%\220w\230a\330\020\025\220W\230A\230Q\330\020\027\220q\330\020\027\220t\2301\330\014\017\210u\220G\2304\230q\330\020\026\220l\240!\2401\330\014\020\220\003\2201\220A\330\014\022\220\"\220B\220a\330\020\025\220Q\330\020\024\220H\230A\230[\250\005\250Q\250d\260!\330\010\014\210H\220A\220Y\230a\330\010\013\2104\210|\2304\230t\2408\2502\250U\260&\270\002\270!\330\014\020\220\016\230a\330\010\014\210H\220E\230\021\330\010\014\320\014\034\230E\240\021\330\010\014\210H\220E\230\021\330\010\014\210J\220e\2301\330\010\014\210L\230""\005\230Q\330\010\014\210J\220e\2301\330\010\014\210N\230%\230q\330\010\014\210O\2305\240\001\330\010\014\210N\230%\230q\330\010\014\210N\230%\230q\330\010\014\210N\230%\230q\330\010\017\210y\230\001\330\010\017\210}\230A\330\010\014\210K\220q\200A\360\006\000\t\035\230A\340\010\036\230a\330\010!\240\021\360\010\000\t\035\230A\360\010\000\t\014\2104\210q\220\010\230\003\2301\330\014\024\320\024%\240Q\240a\330\014\030\230\006\230c\240\021\330\014\017\210q\330\020\030\230\001\340\014\030\230\005\230W\240C\240q\330\014\017\210t\2201\330\020\030\230\005\230Q\230a\360\n\000\t\014\2104\210q\220\010\230\003\2306\240\024\320%6\260a\260x\270r\320AR\320RS\320S[\320[^\320^_\330\014\020\320\020!\240\021\240!\330\014\017\210r\220\023\220I\230Q\330\020\027\220q\330\021\023\2203\220a\220y\240\001\330\020\030\230\001\340\020\027\220|\2401\330\014\017\210u\220C\220q\330\020\026\320\026/\250q\260\t\270\034\300Z\310q\33006\260a\340\014\017\210t\2201\220H\230G\2401\330\020\031\230\033\240A\240Q\330\014\017\210t\2201\220H\230C\230q\330\020\027\320\0273\2601\260H\270A\270Q\330\020\023\2209\230B\230b\240\003\2405\250\002\250!\330\024\033\2301\330\025\036\230b\240\001\330\024\034\230A\330\020\023\2205\230\003\2301\330\024\032\320\0323\2601\260I\270\\\310\032\320ST\3304:\270!\340\020\023\2204\220w\230b\240\001\330\024\032\320\0323\2601\260I\270\\\310\032\320ST\3304:\270!\330\020\027\220q\340\010\014\210D\220\001\330\010\013\2104\210q\330\014\021\220\021\330\010\021\220\024\220Q\330\010\020\220\010\230\002\230#\230Z\240q\330\010\013\210:\220T\230\027\240\003\2401\330\014\023\2204\220v\230R\230t\320#4\260F\270#\270Z\300q\340\010\025\220T\230\021\340\010\013\2104\210q\330\014\022\220$\220d\230!\330\014\023\2204\220q\330\014\017\210t\220<\230s\240!\330\020\023\2201\330\024\032\230$\230l\250\"\250A\330\024\027\220t\2302\230Q\330\030\037\230t\2401\330\024\033\2304\230w\240e\2501\330\024\035\230Q\330\024\036\230d\240!\2401\330\024\030\230\001\230\027\240\001\340\020\023\2205\230\002\230$\230a\340""\024\032\230$\230a\330\024\027\220t\2303\230c\240\021\240$\240a\330\030\037\230s\240!\2404\240y\260\002\260!\330\030\033\2305\240\002\240$\240b\250\001\330\034#\2404\240r\250\021\330\035\"\240\"\240D\250\001\330\034#\2404\240q\330\035$\240A\240T\250\031\260!\330\024\030\230\007\230u\240K\250q\260\007\260q\330\024\030\230\017\240u\250B\250a\330\024\030\230\017\240q\340\024\032\230$\230a\330\024\027\220t\2303\230d\240!\330\030\036\230a\330\030\034\230N\250!\340\030\034\230N\250$\250b\260\001\330\024\033\2304\230w\240e\2501\330\024\035\230Q\330\024\036\230d\240!\2401\330\024\030\230\001\230\027\240\001\330\020\024\220N\240!\330\014\017\210u\220B\220d\230!\330\020\024\220L\240\001\330\020\024\220O\2401\240A\340\010\014\210D\220\001\330\010\014\210D\220\001\340\010\013\2101\330\014\024\220A\340\014\024\220A\340\010\013\2107\220\"\220F\230\"\230A\330\014\022\220\047\230\022\2302\230R\230q\330\014\017\210t\2202\220Q\330\020\027\220t\2302\230Q\330\020\023\2205\230\004\230L\250\004\250D\260\010\270\003\2702\270T\300\024\300]\320RU\320UV\330\030\034\230D\240\014\250C\250v\260T\270\024\270X\300S\310\002\310$\310d\320RZ\320Z]\320]^\330\024\030\230\016\240a\240q\330\024\030\230\016\240a\330\024\030\230\n\240!\330\024\030\230\017\240q\330\024\030\230\016\240a\330\024\030\230\n\240!\330\024\030\230\n\240!\330\024\030\230\n\240!\2405\250\001\330\024\030\230\013\2401\240E\250\021\330\024\030\230\014\240A\330\020\031\230\024\230Z\240r\250\021\330\020\023\2205\230\003\2301\330\024\030\230\004\230J\240a\240q\330\024\030\230\004\230K\240q\250\001\340\024\030\230\004\230J\240a\240q\330\024\030\230\004\230K\240q\250\001\360\006\000\025\031\230\016\240a\240u\250B\250a\330\024\030\230\005\230U\240!\2407\250\"\250C\250u\260B\260a\330\030\034\230J\240a\240u\250A\330\030\034\230K\240q\250\005\250Q\330\024\030\230\014\240E\250\022\2501\330\024\033\2304\230r\240\027\250\002\250!\330\024\030\230\014\240A\240Q\330\024\030\230\007\230r\240\021\330\024\030\230\005\230R\230q\330\024\032\230\"\230C""\230v\240R\240q\330\030\034\230A\230T\240\030\250\021\250!\330\030\034\230B\230b\240\001\330\030\034\230E\240\022\2403\240i\250q\260\003\2604\260u\270B\270c\300\031\310!\3101\330\034\"\240\"\240B\240c\250\022\2501\340\034\"\240\"\240B\240c\250\022\2501\330\030\034\230A\330\030\034\230J\240a\240u\250A\330\030\034\230K\240q\250\005\250Q\330\030\035\230Q\330\030\035\230Q\330\r\023\2202\220W\230B\230f\240D\250\006\250b\260\002\260$\260d\270!\330\014\017\210q\330\020\026\220a\340\020\026\220f\230B\230e\2406\250\022\2507\260!\330\014\020\220\014\230A\230Q\330\014\024\220G\2302\230Q\330\014\017\210v\220R\220q\330\020\030\230\001\340\014\020\220\001\330\014\022\220\"\220B\220a\330\020\024\220D\230\010\240\001\240\021\330\020\024\220B\220b\230\001\330\020\024\220E\230\022\2303\230i\240q\250\003\2504\250u\260B\260c\270\031\300!\3001\330\024\032\230\"\230B\230c\240\022\2401\340\024\032\230\"\230B\230c\240\022\2401\330\020\024\220A\330\020\025\220Q\340\010\013\2106\220\022\2202\220U\230&\240\003\2407\250\"\250A\330\014\020\220\014\230A\230V\2402\240Q\330\014\020\220\001\220\024\220X\230Q\230a\330\014\020\220\002\220\"\220A\330\014\020\220\005\220R\220s\230)\2401\240C\240t\2505\260\002\260#\260Y\270a\270q\330\020\026\220b\230\002\230#\230R\230q\340\020\026\220b\230\002\230#\230R\230q\330\014\020\220\001\330\010\013\2104\210q\330\014\020\220\002\220\"\220A\330\014\020\220\005\220R\220s\230)\2401\240C\240t\2509\260F\270#\270Y\300a\300q\330\020\026\220b\230\002\230#\230R\230q\340\020\026\220f\230B\230c\240\022\2401\330\014\020\220\001\330\010\014\210H\220A\330\010\014\320\014\034\230A\330\010\014\210H\220A\330\010\014\210J\220a\330\010\013\2104\210y\230\007\230q\330\014\020\220\010\230\007\230q\240\014\250H\260A\340\010\017\210r\220\022\2205\230\006\230c\240\032\2501";
+    #else /* compression: none (4319 bytes) */
+static const char bytes[] = "(tree fragment).:?Note that Cython is deliberately stricter than PEP-484 and rejects subclasses of builtin types. If you need to pass subclasses then set the \047annotation_typing\047 directive to False.add_notedisableenablegcisenabledit reaches past the stored historymath.sumno default __reduce__ due to non-trivial __cinit__pynecore.core.pynecore.core.safe_convertpynecore.core.seriespynecore.errorcodespynecore.types.nasrc/pynecore/core/_native_rolling_sum.pyxArgumentNotPositiveErrorArgumentOutOfRangeErrorDEFAULT_MAX_BARS_BACKMAXIMUM_MAX_BARS_BACKSeriesImplSeriesSubscriptErrorSumMachineSumMachine.__pyne_restore__SumMachine.__pyne_snapshot__SumMachine.__reduce_cython__SumMachine.__setstate_cython__SumMachine.step_ArgumentNotPositiveError_ArgumentOutOfRangeError_Journal_Journal.__reduce_cython___Journal.__setstate_cython___STALE_TOKEN_ERROR_SeriesImpl_SeriesSubscriptError_SumToken_SumToken.__reduce_cython___SumToken.__setstate_cython____Pyx_PyDict_NextRef__all____annotate____dict____func____getstate____main____module____name____new____pyne_restore____pyne_snapshot____pyx_checksum__pyx_result__pyx_state__pyx_type__pyx_unpickle__SumToken__pyx_vtable____qualname____reduce____reduce_cython____reduce_ex____set_name____setstate____setstate_cython____test___array_bar_source_dict_install_is_coroutine_na_float_native_int_rsarrayasyncio.coroutinesbarbar_indexcclencline_in_tracebackderrorcodesfreshfunctiongrowhighiitemsjournalklastlengthlowmax_bars_backnna_floatnative_intneednew_wnodenodesnumoverflowparameterpopposprev_wpynecore.core._native_rolling_sumrolling_sumrolling_sum_stepssafe_convertselfseriessetdefaultshiftsizesourcesource_nastartstatestepstopsubscriptttokentoptypes.naupdateuse_setstatevvalsvaluevaluesvalues_genwalkedwhywin_atwin_old\200\001\330\004\n\210+\220Q\200\001\330\004\047\240q\250\006\250a\200\001\340\004\037\230q\320 0\260\013\270;\300k\320QR\330\004\023\2209\230H\240A\240Q\330\004\007\200|\2207\230!\330\010+\2501\250L\270\016\300a\330\004\013\2101\200\001""\360\010\000\n\033\230!\330\010\021\220\024\220[\240\004\240O\2604\260z\300\024\300W\310D\320PW\320W[\320[d\320dh\320hu\320uy\360\000\000z\001G\002\360\000\000G\002K\002\360\000\000K\002X\002\360\000\000X\002\\\002\360\000\000\\\002i\002\360\000\000i\002m\002\360\000\000m\002{\002\360\000\000{\002\177\002\360\000\000\177\002@\003\330\010\020\220\007\220q\230\006\230l\250!\330\010\013\2106\220\027\230\005\230T\240\021\330\014\026\220a\330\014\033\2301\340\014\033\2304\230y\250\007\250u\260C\260t\2708\3007\310%\310s\320RV\320Vb\320bi\320ij\330\004\007\200q\330\010\017\320\017*\250$\250a\250w\260k\300\027\310\001\340\010\017\320\017*\250$\250a\250w\260k\300\021\200\001\360\016\000\005\010\200~\220Q\330\004\007\320\007\033\230:\240Q\200A\340\010\037\230y\250\010\260\001\260\021\330\010 \240\004\240A\340\010\013\2108\2203\220e\2303\230g\240Q\330\014\024\220H\230H\240A\240Q\330\014\017\210x\220w\230a\330\020\027\220}\240A\330\014\020\220\013\230:\240Q\330\010\r\210[\230\001\330\010\r\210X\220T\230\021\330\010\r\320\r\035\230T\240\021\330\010\r\210X\220T\230\021\330\010\r\210Z\220t\2301\330\010\r\210\\\230\024\230Q\330\010\r\210Z\220t\2301\330\010\r\210^\2304\230q\330\010\r\210_\230D\240\001\330\010\r\210^\2304\230q\330\010\r\210^\2304\230q\330\010\r\210^\2304\230q\330\010\017\210q\200A\340\010 \240\005\240Q\360\010\000\t\014\2108\2203\220d\230!\330\014\017\210t\2207\230!\330\020\021\340\014\024\220A\330\014\023\2201\330\014\023\2207\230!\330\014\022\220%\220w\230a\330\020\025\220W\230A\230Q\330\020\027\220q\330\020\027\220t\2301\330\014\017\210u\220G\2304\230q\330\020\026\220l\240!\2401\330\014\020\220\003\2201\220A\330\014\022\220\"\220B\220a\330\020\025\220Q\330\020\024\220H\230A\230[\250\005\250Q\250d\260!\330\010\014\210H\220A\220Y\230a\330\010\013\2104\210|\2304\230t\2408\2502\250U\260&\270\002\270!\330\014\020\220\016\230a\330\010\014\210H\220E\230\021\330\010\014\320\014\034\230E\240\021\330\010\014\210H\220E\230\021\330\010\014\210J\220e\2301\330\010\014\210L\230""\005\230Q\330\010\014\210J\220e\2301\330\010\014\210N\230%\230q\330\010\014\210O\2305\240\001\330\010\014\210N\230%\230q\330\010\014\210N\230%\230q\330\010\014\210N\230%\230q\330\010\017\210y\230\001\330\010\017\210}\230A\330\010\014\210K\220q\200A\360\006\000\t\035\230A\340\010\036\230a\330\010!\240\021\360\010\000\t\035\230A\360\n\000\t\014\2104\210q\220\010\230\003\2301\330\014\024\320\024%\240Q\240a\330\014\030\230\006\230b\240\006\240c\250\021\330\014\017\210q\330\020\030\230\001\340\014\030\230\005\230W\240B\240g\250S\260\001\330\014\017\210t\2201\330\020\030\230\005\230Q\230a\360\n\000\t\014\2104\210q\220\010\230\003\2306\240\024\320%6\260a\260x\270r\320AR\320RS\320S[\320[^\320^_\330\014\020\320\020!\240\021\240!\330\014\017\210r\220\023\220I\230Q\330\020\027\220q\330\021\023\2203\220a\220y\240\001\330\020\030\230\001\340\020\027\220|\2401\330\014\017\210u\220C\220q\330\020\026\320\026/\250q\260\t\270\034\300Z\310q\33006\260a\340\014\017\210t\2201\220H\230G\2401\330\020\031\230\033\240A\240Q\330\014\017\210t\2201\220H\230C\230q\330\020\027\320\0273\2601\260H\270A\270Q\330\020\023\2209\230B\230b\240\003\2405\250\002\250!\330\024\033\2301\330\025\036\230b\240\001\330\024\034\230A\330\020\023\2205\230\003\2301\330\024\032\320\0323\2601\260I\270\\\310\032\320ST\3304:\270!\340\020\023\2204\220w\230b\240\001\330\024\032\320\0323\2601\260I\270\\\310\032\320ST\3304:\270!\330\020\027\220q\340\010\014\210D\220\001\330\010\013\2104\210q\330\014\021\220\021\330\010\021\220\024\220Q\330\010\020\220\010\230\002\230#\230Z\240q\330\010\013\210:\220T\230\027\240\003\2401\330\014\023\2204\220v\230R\230t\320#4\260F\270#\270Z\300q\340\010\025\220T\230\021\340\010\013\2104\210q\330\014\022\220$\220d\230!\330\014\023\2204\220q\330\014\017\210t\220<\230s\240!\330\020\023\2201\330\024\032\230$\230l\250\"\250A\330\024\027\220t\2302\230Q\330\030\037\230t\2401\330\024\033\2304\230w\240e\2501\330\024\035\230Q\330\024\036\230d\240!\2401\330\024\030\230\001\230\027\240\001\340\020\023""\2205\230\002\230$\230a\340\024\032\230$\230a\330\024\027\220t\2303\230c\240\021\240$\240a\330\030\037\230s\240!\2404\240y\260\002\260!\330\030\033\2305\240\002\240$\240b\250\001\330\034#\2404\240r\250\021\330\035\"\240\"\240D\250\001\330\034#\2404\240q\330\035$\240A\240T\250\031\260!\330\024\030\230\007\230u\240K\250q\260\007\260q\330\024\030\230\017\240u\250B\250a\330\024\030\230\017\240q\340\024\032\230$\230a\330\024\027\220t\2303\230d\240!\330\030\036\230a\330\030\034\230N\250!\340\030\034\230N\250$\250b\260\001\330\024\033\2304\230w\240e\2501\330\024\035\230Q\330\024\036\230d\240!\2401\330\024\030\230\001\230\027\240\001\330\020\024\220N\240!\330\014\017\210u\220B\220d\230!\330\020\024\220L\240\001\330\020\024\220O\2401\240A\340\010\014\210D\220\001\330\010\014\210D\220\001\340\010\013\2101\330\014\024\220A\340\014\024\220A\340\010\013\2107\220\"\220F\230\"\230A\330\014\022\220\047\230\022\2302\230R\230q\330\014\017\210t\2202\220Q\330\020\027\220t\2302\230Q\330\020\023\2205\230\004\230L\250\004\250D\260\010\270\003\2702\270T\300\024\300]\320RU\320UV\330\030\034\230D\240\014\250C\250v\260T\270\024\270X\300S\310\002\310$\310d\320RZ\320Z]\320]^\330\024\030\230\016\240a\240q\330\024\030\230\016\240a\330\024\030\230\n\240!\330\024\030\230\017\240q\330\024\030\230\016\240a\330\024\030\230\n\240!\330\024\030\230\n\240!\330\024\030\230\n\240!\2405\250\001\330\024\030\230\013\2401\240E\250\021\330\024\030\230\014\240A\330\020\031\230\024\230Z\240r\250\021\330\020\023\2205\230\003\2301\330\024\030\230\004\230J\240a\240q\330\024\030\230\004\230K\240q\250\001\340\024\030\230\004\230J\240a\240q\330\024\030\230\004\230K\240q\250\001\360\006\000\025\031\230\016\240a\240u\250B\250a\330\024\030\230\005\230U\240!\2407\250\"\250C\250u\260B\260a\330\030\034\230J\240a\240u\250A\330\030\034\230K\240q\250\005\250Q\330\024\030\230\014\240E\250\022\2501\330\024\033\2304\230r\240\027\250\002\250!\330\024\030\230\014\240A\240Q\330\024\030\230\007\230r\240\021\330\024\030\230\005\230R""\230q\330\024\032\230\"\230C\230v\240R\240q\330\030\034\230A\230T\240\030\250\021\250!\330\030\034\230B\230b\240\001\330\030\034\230E\240\022\2403\240i\250q\260\003\2604\260u\270B\270c\300\031\310!\3101\330\034\"\240\"\240B\240c\250\022\2501\340\034\"\240\"\240B\240c\250\022\2501\330\030\034\230A\330\030\034\230J\240a\240u\250A\330\030\034\230K\240q\250\005\250Q\330\030\035\230Q\330\030\035\230Q\330\r\023\2202\220W\230B\230f\240D\250\006\250b\260\002\260$\260d\270!\330\014\017\210q\330\020\026\220a\340\020\026\220f\230B\230e\2406\250\022\2507\260!\330\014\020\220\014\230A\230Q\330\014\024\220G\2302\230Q\330\014\017\210v\220R\220q\330\020\030\230\001\340\014\020\220\001\330\014\022\220\"\220B\220a\330\020\024\220D\230\010\240\001\240\021\330\020\024\220B\220b\230\001\330\020\024\220E\230\022\2303\230i\240q\250\003\2504\250u\260B\260c\270\031\300!\3001\330\024\032\230\"\230B\230c\240\022\2401\340\024\032\230\"\230B\230c\240\022\2401\330\020\024\220A\330\020\025\220Q\340\010\013\2106\220\022\2202\220U\230&\240\003\2407\250\"\250A\330\014\020\220\014\230A\230V\2402\240Q\330\014\020\220\001\220\024\220X\230Q\230a\330\014\020\220\002\220\"\220A\330\014\020\220\005\220R\220s\230)\2401\240C\240t\2505\260\002\260#\260Y\270a\270q\330\020\026\220b\230\002\230#\230R\230q\340\020\026\220b\230\002\230#\230R\230q\330\014\020\220\001\330\010\013\2104\210q\330\014\020\220\002\220\"\220A\330\014\020\220\005\220R\220s\230)\2401\240C\240t\2509\260F\270#\270Y\300a\300q\330\020\026\220b\230\002\230#\230R\230q\340\020\026\220f\230B\230c\240\022\2401\330\014\020\220\001\330\010\014\210H\220A\330\010\014\320\014\034\230A\330\010\014\210H\220A\330\010\014\210J\220a\330\010\013\2104\210y\230\007\230q\330\014\020\220\010\230\007\230q\240\014\250H\260A\340\010\017\210r\220\022\2205\230\006\230c\240\032\2501";
     PyObject *data = NULL;
     #define __Pyx_DecompressString_UNUSED
     #define __Pyx_DecompressString_LZSS_UNUSED
@@ -13858,15 +13874,15 @@ static int __Pyx_CreateCodeObjects(__pyx_mstatetype *__pyx_mstate) {
   {
     const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 31, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 223};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_self, __pyx_mstate->__pyx_n_u_source, __pyx_mstate->__pyx_n_u_length, __pyx_mstate->__pyx_n_u_source_na, __pyx_mstate->__pyx_n_u_value, __pyx_mstate->__pyx_n_u_s, __pyx_mstate->__pyx_n_u_c, __pyx_mstate->__pyx_n_u_v, __pyx_mstate->__pyx_n_u_t, __pyx_mstate->__pyx_n_u_d, __pyx_mstate->__pyx_n_u_win_old, __pyx_mstate->__pyx_n_u_win_at, __pyx_mstate->__pyx_n_u_values_gen, __pyx_mstate->__pyx_n_u_clen, __pyx_mstate->__pyx_n_u_n, __pyx_mstate->__pyx_n_u_prev_w, __pyx_mstate->__pyx_n_u_new_w, __pyx_mstate->__pyx_n_u_pos, __pyx_mstate->__pyx_n_u_size, __pyx_mstate->__pyx_n_u_need, __pyx_mstate->__pyx_n_u_grow, __pyx_mstate->__pyx_n_u_i, __pyx_mstate->__pyx_n_u_shift, __pyx_mstate->__pyx_n_u_top, __pyx_mstate->__pyx_n_u_walked, __pyx_mstate->__pyx_n_u_k, __pyx_mstate->__pyx_n_u_stop, __pyx_mstate->__pyx_n_u_start, __pyx_mstate->__pyx_n_u_overflow, __pyx_mstate->__pyx_n_u_vals, __pyx_mstate->__pyx_n_u_bar};
-    __pyx_mstate_global->__pyx_codeobj_tab[4] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_pynecore_core__native_rollin, __pyx_mstate->__pyx_n_u_step, __pyx_mstate->__pyx_kp_b_iso88591_A_A_a_A_4q_1_Qa_c_q_WCq_t1_Qa_4q, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[4])) goto bad;
+    __pyx_mstate_global->__pyx_codeobj_tab[4] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_pynecore_core__native_rollin, __pyx_mstate->__pyx_n_u_step, __pyx_mstate->__pyx_kp_b_iso88591_A_A_a_A_4q_1_Qa_b_c_q_WBgS_t1_Qa, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[4])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 431};
+    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 432};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_self, __pyx_mstate->__pyx_n_u_token, __pyx_mstate->__pyx_n_u_journal, __pyx_mstate->__pyx_n_u_fresh};
     __pyx_mstate_global->__pyx_codeobj_tab[5] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_pynecore_core__native_rollin, __pyx_mstate->__pyx_n_u_pyne_snapshot, __pyx_mstate->__pyx_kp_b_iso88591_A_y_A_83e3gQ_HHAQ_xwa_A_Q_XT_T_X, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[5])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 7, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 466};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 7, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 467};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_self, __pyx_mstate->__pyx_n_u_token, __pyx_mstate->__pyx_n_u_journal, __pyx_mstate->__pyx_n_u_node, __pyx_mstate->__pyx_n_u_last, __pyx_mstate->__pyx_n_u_nodes, __pyx_mstate->__pyx_n_u_i};
     __pyx_mstate_global->__pyx_codeobj_tab[6] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_pynecore_core__native_rollin, __pyx_mstate->__pyx_n_u_pyne_restore, __pyx_mstate->__pyx_kp_b_iso88591_A_Q_83d_t7_A_1_7_wa_WAQ_q_t1_uG4, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[6])) goto bad;
   }
@@ -13881,7 +13897,7 @@ static int __Pyx_CreateCodeObjects(__pyx_mstatetype *__pyx_mstate) {
     __pyx_mstate_global->__pyx_codeobj_tab[8] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_tree_fragment, __pyx_mstate->__pyx_n_u_setstate_cython, __pyx_mstate->__pyx_kp_b_iso88591_Q, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[8])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {0, 0, 0, 0, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 508};
+    const __Pyx_PyCode_New_function_description descr = {0, 0, 0, 0, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 509};
     PyObject* const varnames[] = {0};
     __pyx_mstate_global->__pyx_codeobj_tab[9] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_src_pynecore_core__native_rollin, __pyx_mstate->__pyx_n_u_install, __pyx_mstate->__pyx_kp_b_iso88591_Q_Q, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[9])) goto bad;
   }
@@ -15957,6 +15973,533 @@ __pyx_return_false:
     return 0;
 }
 
+/* RaiseErrorWithObjectTypes (used by PyNumberBinop) */
+static void __Pyx_RaiseErrorWithTypes1(PyObject* exc_type, const char *message, const char *arg, PyTypeObject *type_obj1, PyTypeObject *type_obj2) {
+    __Pyx_TypeName type_name1 = __Pyx_PyType_GetFullyQualifiedName(type_obj1);
+    #if CYTHON_COMPILING_IN_LIMITED_API && __PYX_LIMITED_VERSION_HEX < 0x030d0000
+    if (unlikely(!type_name1)) return;
+    #endif
+    __Pyx_TypeName type_name2 = __Pyx_PyType_GetFullyQualifiedName(type_obj2);
+    #if CYTHON_COMPILING_IN_LIMITED_API && __PYX_LIMITED_VERSION_HEX < 0x030d0000
+    if (unlikely(!type_name2)) goto type2_failed;
+    #endif
+    PyErr_Format(exc_type, message, arg, type_name1, type_name2);
+    __Pyx_DECREF_TypeName(type_name2);
+#if CYTHON_COMPILING_IN_LIMITED_API && __PYX_LIMITED_VERSION_HEX < 0x030d0000
+type2_failed:
+#endif
+    __Pyx_DECREF_TypeName(type_name1);
+}
+
+/* PyNumberBinop */
+#if !(CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL || CYTHON_COMPILING_IN_LIMITED_API)
+#if CYTHON_USE_TYPE_SLOTS || __PYX_LIMITED_VERSION_HEX >= 0x030A0000
+#ifndef __Pyx_DEFINED_BinopTypeError
+#define __Pyx_DEFINED_BinopTypeError
+static void __Pyx_BinopTypeError(PyObject *op1, PyObject *op2, const char* op, int inplace) {
+    char opname[4] = {op[0], op[1], 0, 0};
+    if (inplace) {
+        opname[op[1] ? 2 : 1] = '=';
+    }
+    __Pyx_RaiseErrorWithObjectTypes1(
+        PyExc_TypeError,
+        "unsupported operand type(s) for %.3s: '" __Pyx_FMT_TYPENAME "' and '" __Pyx_FMT_TYPENAME "'",
+        opname, op1, op2);
+}
+#endif
+#endif
+#ifndef __Pyx_DEFINED_PyNumber_Subtract_xfloat_object
+#define __Pyx_DEFINED_PyNumber_Subtract_xfloat_object
+static PyObject* __Pyx_PyNumber_Subtract_xfloat_object(PyObject *op1, PyObject *op2, int inplace) {
+    if (PyLong_CheckExact(op2)) {
+        double int_op2;
+        #if CYTHON_USE_PYLONG_INTERNALS
+        if (__Pyx_PyLong_IsCompact(op2)) {
+            Py_ssize_t compact_op2 = __Pyx_PyLong_CompactValue(op2);
+            if (compact_op2 == 0) return __Pyx_NewRef(op1);
+            int_op2 = (double) compact_op2;
+        } else
+        #endif
+        {
+            int_op2 = PyLong_AsDouble(op2);
+            if (unlikely((int_op2 == -1.) && PyErr_Occurred())) return NULL;
+            #if !CYTHON_USE_PYLONG_INTERNALS
+            if (int_op2 == 0.) return __Pyx_NewRef(op1);
+            #endif
+        }
+        double float_op1 = __Pyx_PyFloat_AS_DOUBLE(op1);
+        #if !CYTHON_ASSUME_SAFE_MACROS
+        if (unlikely((float_op1 == -1.) && PyErr_Occurred())) return NULL;
+        #endif
+        return PyFloat_FromDouble(float_op1 - int_op2);
+    }
+    if (PyLong_Check(op2)) {
+        binaryfunc slot_func = __Pyx_PyType_GetSubSlot(&PyFloat_Type, tp_as_number, nb_subtract, binaryfunc);
+        if (likely(slot_func)) {
+            return slot_func(op1, op2);
+        }
+    }
+    #if CYTHON_USE_TYPE_SLOTS || __PYX_LIMITED_VERSION_HEX >= 0x030A0000
+    {
+        PyTypeObject *type_op2 = Py_TYPE(op2);
+        binaryfunc slot_func = __Pyx_PyType_GetSubSlot(type_op2, tp_as_number, nb_subtract, binaryfunc);
+        if (likely(slot_func)) {
+            PyObject *result = slot_func(op1, op2);
+            if (likely(result != Py_NotImplemented)) {
+                return result;
+            }
+            Py_DECREF(result);
+        }
+        __Pyx_BinopTypeError(op1, op2, "-", inplace);
+        return NULL;
+    }
+    #else
+    return (inplace) ? PyNumber_InPlaceSubtract(op1, op2) : PyNumber_Subtract(op1, op2);
+    #endif
+}
+#endif
+#ifndef __Pyx_DEFINED_PyNumber_Subtract_xint_object
+#define __Pyx_DEFINED_PyNumber_Subtract_xint_object
+static PyObject* __Pyx_PyNumber_Subtract_xint_object(PyObject *op1, PyObject *op2, int inplace) {
+    if (PyFloat_CheckExact(op2)) {
+        double int_op1;
+        #if CYTHON_USE_PYLONG_INTERNALS
+        if (__Pyx_PyLong_IsCompact(op1)) {
+            Py_ssize_t compact_op1 = __Pyx_PyLong_CompactValue(op1);
+            int_op1 = (double) compact_op1;
+        } else
+        #endif
+        {
+            int_op1 = PyLong_AsDouble(op1);
+            if (unlikely((int_op1 == -1.) && PyErr_Occurred())) return NULL;
+        }
+        double float_op2 = __Pyx_PyFloat_AS_DOUBLE(op2);
+        #if !CYTHON_ASSUME_SAFE_MACROS
+        if (unlikely((float_op2 == -1.) && PyErr_Occurred())) return NULL;
+        #endif
+        return PyFloat_FromDouble(int_op1 - float_op2);
+    }
+    #if CYTHON_USE_TYPE_SLOTS || __PYX_LIMITED_VERSION_HEX >= 0x030A0000
+    {
+        PyTypeObject *type_op2 = Py_TYPE(op2);
+        binaryfunc slot_func = __Pyx_PyType_GetSubSlot(type_op2, tp_as_number, nb_subtract, binaryfunc);
+        if (likely(slot_func)) {
+            PyObject *result = slot_func(op1, op2);
+            if (likely(result != Py_NotImplemented)) {
+                return result;
+            }
+            Py_DECREF(result);
+        }
+        __Pyx_BinopTypeError(op1, op2, "-", inplace);
+        return NULL;
+    }
+    #else
+    return (inplace) ? PyNumber_InPlaceSubtract(op1, op2) : PyNumber_Subtract(op1, op2);
+    #endif
+}
+#endif
+static CYTHON_INLINE PyObject* __Pyx__PyNumber_Subtract_object_object(PyObject *op1, PyObject *op2, int inplace) {
+    if (PyFloat_CheckExact(op1)) {
+        if (PyFloat_CheckExact(op2)) {
+            double float_op2 = __Pyx_PyFloat_AS_DOUBLE(op2);
+            #if !CYTHON_ASSUME_SAFE_MACROS
+            if (unlikely((float_op2 == -1.) && PyErr_Occurred())) return NULL;
+            #endif
+            double float_op1 = __Pyx_PyFloat_AS_DOUBLE(op1);
+            #if !CYTHON_ASSUME_SAFE_MACROS
+            if (unlikely((float_op1 == -1.) && PyErr_Occurred())) return NULL;
+            #endif
+            return PyFloat_FromDouble(float_op1 - float_op2);
+        }
+        return __Pyx_PyNumber_Subtract_xfloat_object(op1, op2, inplace);
+    }
+    if (PyLong_CheckExact(op1)) {
+        if (PyLong_CheckExact(op2)) {
+            #if CYTHON_USE_PYLONG_INTERNALS
+            if (__Pyx_PyLong_IsCompact(op1)) {
+                Py_ssize_t int_op1 = __Pyx_PyLong_CompactValue(op1);
+                if (__Pyx_PyLong_IsCompact(op2)) {
+                    Py_ssize_t int_op2 = __Pyx_PyLong_CompactValue(op2);
+                    if (int_op2 == 0) return __Pyx_NewRef(op1);
+                    return PyLong_FromSsize_t(int_op1 - int_op2);
+                }
+            }
+            else if (__Pyx_PyLong_IsZero(op2)) return __Pyx_NewRef(op1);
+            #endif
+            binaryfunc slot_func = __Pyx_PyType_GetSubSlot(&PyLong_Type, tp_as_number, nb_subtract, binaryfunc);
+            if (likely(slot_func)) {
+                return slot_func(op1, op2);
+            }
+        }
+        return __Pyx_PyNumber_Subtract_xint_object(op1, op2, inplace);
+    }
+    return (inplace) ? PyNumber_InPlaceSubtract(op1, op2) : PyNumber_Subtract(op1, op2);
+}
+#endif
+
+/* PyLongCompare */
+static CYTHON_INLINE int __Pyx_PyLong_BoolEqObjC(PyObject *op1, PyObject *op2, long intval, long inplace) {
+    CYTHON_MAYBE_UNUSED_VAR(intval);
+    CYTHON_UNUSED_VAR(inplace);
+    if (op1 == op2) {
+        return 1;
+    }
+    #if CYTHON_USE_PYLONG_INTERNALS
+    if (likely(PyLong_CheckExact(op1))) {
+        int unequal;
+        unsigned long uintval;
+        Py_ssize_t size = __Pyx_PyLong_DigitCount(op1);
+        const digit* digits = __Pyx_PyLong_Digits(op1);
+        if (intval == 0) {
+            return (__Pyx_PyLong_IsZero(op1) == 1);
+        } else if (intval < 0) {
+            if (__Pyx_PyLong_IsNonNeg(op1))
+                return 0;
+            intval = -intval;
+        } else {
+            if (__Pyx_PyLong_IsNeg(op1))
+                return 0;
+        }
+        uintval = (unsigned long) intval;
+#if PyLong_SHIFT * 4 < SIZEOF_LONG*8
+        if (uintval >> (PyLong_SHIFT * 4)) {
+            unequal = (size != 5) || (digits[0] != (uintval & (unsigned long) PyLong_MASK))
+                 | (digits[1] != ((uintval >> (1 * PyLong_SHIFT)) & (unsigned long) PyLong_MASK)) | (digits[2] != ((uintval >> (2 * PyLong_SHIFT)) & (unsigned long) PyLong_MASK)) | (digits[3] != ((uintval >> (3 * PyLong_SHIFT)) & (unsigned long) PyLong_MASK)) | (digits[4] != ((uintval >> (4 * PyLong_SHIFT)) & (unsigned long) PyLong_MASK));
+        } else
+#endif
+#if PyLong_SHIFT * 3 < SIZEOF_LONG*8
+        if (uintval >> (PyLong_SHIFT * 3)) {
+            unequal = (size != 4) || (digits[0] != (uintval & (unsigned long) PyLong_MASK))
+                 | (digits[1] != ((uintval >> (1 * PyLong_SHIFT)) & (unsigned long) PyLong_MASK)) | (digits[2] != ((uintval >> (2 * PyLong_SHIFT)) & (unsigned long) PyLong_MASK)) | (digits[3] != ((uintval >> (3 * PyLong_SHIFT)) & (unsigned long) PyLong_MASK));
+        } else
+#endif
+#if PyLong_SHIFT * 2 < SIZEOF_LONG*8
+        if (uintval >> (PyLong_SHIFT * 2)) {
+            unequal = (size != 3) || (digits[0] != (uintval & (unsigned long) PyLong_MASK))
+                 | (digits[1] != ((uintval >> (1 * PyLong_SHIFT)) & (unsigned long) PyLong_MASK)) | (digits[2] != ((uintval >> (2 * PyLong_SHIFT)) & (unsigned long) PyLong_MASK));
+        } else
+#endif
+#if PyLong_SHIFT * 1 < SIZEOF_LONG*8
+        if (uintval >> (PyLong_SHIFT * 1)) {
+            unequal = (size != 2) || (digits[0] != (uintval & (unsigned long) PyLong_MASK))
+                 | (digits[1] != ((uintval >> (1 * PyLong_SHIFT)) & (unsigned long) PyLong_MASK));
+        } else
+#endif
+            unequal = (size != 1) || (((unsigned long) digits[0]) != (uintval & (unsigned long) PyLong_MASK));
+        return (unequal == 0);
+    }
+    #endif
+    if (PyFloat_CheckExact(op1)) {
+        const long b = intval;
+        double a = __Pyx_PyFloat_AS_DOUBLE(op1);
+        return ((double)a == (double)b);
+    }
+    return __Pyx_PyObject_RichCompareBool(op1, op2, Py_EQ);
+}
+
+/* RaiseErrorWithObjectType (used by pyobject_as_double) */
+static void __Pyx_RaiseErrorWithType(PyObject* exc_type, const char* message, PyTypeObject *type_obj) {
+    __Pyx_TypeName type_name = __Pyx_PyType_GetFullyQualifiedName(type_obj);
+    #if CYTHON_COMPILING_IN_LIMITED_API && __PYX_LIMITED_VERSION_HEX < 0x030d0000
+    if (unlikely(!type_name)) return;
+    #endif
+    PyErr_Format(exc_type, message, type_name);
+    __Pyx_DECREF_TypeName(type_name);
+}
+
+/* pybytes_as_double (used by pyobject_as_double) */
+static double __Pyx_SlowPyString_AsDouble(PyObject *obj) {
+    PyObject *float_value = PyFloat_FromString(obj);
+    if (likely(float_value)) {
+        double value = __Pyx_PyFloat_AS_DOUBLE(float_value);
+        Py_DECREF(float_value);
+        return value;
+    }
+    return (double)-1;
+}
+static const char* __Pyx__PyBytes_AsDouble_Copy(const char* start, char* buffer, Py_ssize_t length) {
+    int last_was_punctuation = 1;
+    int parse_error_found = 0;
+    Py_ssize_t i;
+    for (i=0; i < length; i++) {
+        char chr = start[i];
+        int is_punctuation = (chr == '_') | (chr == '.') | (chr == 'e') | (chr == 'E');
+        *buffer = chr;
+        buffer += (chr != '_');
+        parse_error_found |= last_was_punctuation & is_punctuation;
+        last_was_punctuation = is_punctuation;
+    }
+    parse_error_found |= last_was_punctuation;
+    *buffer = '\0';
+    return unlikely(parse_error_found) ? NULL : buffer;
+}
+static double __Pyx__PyBytes_AsDouble_inf_nan(const char* start, Py_ssize_t length) {
+    int matches = 1;
+    char sign = start[0];
+    int is_signed = (sign == '+') | (sign == '-');
+    start += is_signed;
+    length -= is_signed;
+    switch (start[0]) {
+        #ifdef Py_NAN
+        case 'n':
+        case 'N':
+            if (unlikely(length != 3)) goto parse_failure;
+            matches &= (start[1] == 'a' || start[1] == 'A');
+            matches &= (start[2] == 'n' || start[2] == 'N');
+            if (unlikely(!matches)) goto parse_failure;
+            return (sign == '-') ? -Py_NAN : Py_NAN;
+        #endif
+        case 'i':
+        case 'I':
+            if (unlikely(length < 3)) goto parse_failure;
+            matches &= (start[1] == 'n' || start[1] == 'N');
+            matches &= (start[2] == 'f' || start[2] == 'F');
+            if (likely(length == 3 && matches))
+                return (sign == '-') ? -Py_HUGE_VAL : Py_HUGE_VAL;
+            if (unlikely(length != 8)) goto parse_failure;
+            matches &= (start[3] == 'i' || start[3] == 'I');
+            matches &= (start[4] == 'n' || start[4] == 'N');
+            matches &= (start[5] == 'i' || start[5] == 'I');
+            matches &= (start[6] == 't' || start[6] == 'T');
+            matches &= (start[7] == 'y' || start[7] == 'Y');
+            if (unlikely(!matches)) goto parse_failure;
+            return (sign == '-') ? -Py_HUGE_VAL : Py_HUGE_VAL;
+        case '.': case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
+            break;
+        default:
+            goto parse_failure;
+    }
+    return 0.0;
+parse_failure:
+    return -1.0;
+}
+static CYTHON_INLINE int __Pyx__PyBytes_AsDouble_IsSpace(char ch) {
+    return (ch == 0x20) | !((ch < 0x9) | (ch > 0xd));
+}
+CYTHON_UNUSED static double __Pyx__PyBytes_AsDouble(PyObject *obj, const char* start, Py_ssize_t length) {
+    double value;
+    Py_ssize_t i, digits;
+    const char *last = start + length;
+    char *end;
+    int valid_parse;
+    while (__Pyx__PyBytes_AsDouble_IsSpace(*start))
+        start++;
+    while (start < last - 1 && __Pyx__PyBytes_AsDouble_IsSpace(last[-1]))
+        last--;
+    length = last - start;
+    if (unlikely(length <= 0)) goto fallback;
+    value = __Pyx__PyBytes_AsDouble_inf_nan(start, length);
+    if (value != 0.0) {
+        if (unlikely(value == -1.0)) goto fallback;
+        return value;
+    }
+    digits = 0;
+    for (i=0; i < length; digits += start[i++] != '_');
+    if (likely(digits == length)) {
+        value = PyOS_string_to_double(start, &end, NULL);
+        valid_parse = (end == last);
+    } else if (digits < 40) {
+        char number[40];
+        last = __Pyx__PyBytes_AsDouble_Copy(start, number, length);
+        if (unlikely(!last)) goto fallback;
+        value = PyOS_string_to_double(number, &end, NULL);
+        valid_parse = (end == last);
+    } else {
+        char *number = (char*) PyMem_Malloc(((size_t) digits + 1) * sizeof(char));
+        if (unlikely(!number)) goto fallback;
+        last = __Pyx__PyBytes_AsDouble_Copy(start, number, length);
+        if (unlikely(!last)) {
+            PyMem_Free(number);
+            goto fallback;
+        }
+        value = PyOS_string_to_double(number, &end, NULL);
+        valid_parse = (end == last);
+        PyMem_Free(number);
+    }
+    if (likely(valid_parse) || (value == (double)-1 && PyErr_Occurred())) {
+        return value;
+    }
+fallback:
+    return __Pyx_SlowPyString_AsDouble(obj);
+}
+
+/* pyobject_as_double */
+static double __Pyx__PyObject_AsDouble(PyObject* obj) {
+    if (PyUnicode_CheckExact(obj)) {
+        return __Pyx_PyUnicode_AsDouble(obj);
+    } else if (PyBytes_CheckExact(obj)) {
+        return __Pyx_PyBytes_AsDouble(obj);
+    } else if (PyByteArray_CheckExact(obj)) {
+        return __Pyx_PyByteArray_AsDouble(obj);
+    } else {
+        PyObject* float_value;
+#if !CYTHON_USE_TYPE_SLOTS
+        float_value = PyNumber_Float(obj);  if ((0)) goto bad;
+        (void)&__Pyx_PyObject_CallOneArg;
+#else
+        PyNumberMethods *nb = Py_TYPE(obj)->tp_as_number;
+        if (likely(nb) && likely(nb->nb_float)) {
+            float_value = nb->nb_float(obj);
+            if (likely(float_value) && unlikely(!PyFloat_Check(float_value))) {
+                __Pyx_RaiseTypeErrorWithObjectType(
+                    "__float__ returned non-float (type " __Pyx_FMT_TYPENAME ")",
+                    float_value);
+                Py_DECREF(float_value);
+                goto bad;
+            }
+        } else {
+            float_value = __Pyx_PyObject_CallOneArg((PyObject*)&PyFloat_Type, obj);
+        }
+#endif
+        if (likely(float_value)) {
+            double value = __Pyx_PyFloat_AS_DOUBLE(float_value);
+            Py_DECREF(float_value);
+            return value;
+        }
+    }
+bad:
+    return (double)-1;
+}
+
+/* PyObjectCompare */
+#ifndef __Pyx_DEFINED_PyObject_CompareFloatIntBoolGt
+#define __Pyx_DEFINED_PyObject_CompareFloatIntBoolGt
+static int __Pyx_PyObject_CompareFloatIntBoolGt(PyObject *op1, PyObject *op2) {
+    double float_op1 = __Pyx_PyFloat_AS_DOUBLE(op1);
+    #if !CYTHON_ASSUME_SAFE_MACROS
+    if (unlikely(float_op1 == -1. && PyErr_Occurred())) return -1;
+    #endif
+    #if CYTHON_USE_PYLONG_INTERNALS
+    if (__Pyx_PyLong_IsCompact(op2)) {
+        Py_ssize_t iop2 = __Pyx_PyLong_CompactValue(op2);
+        if (float_op1 > ((double)iop2)) goto __pyx_return_true; else goto __pyx_return_false;
+    }
+    if (unlikely(!__Pyx_isfinite(float_op1))) {
+        if (float_op1 > 0.0) goto __pyx_return_true; else goto __pyx_return_false;
+    } else {
+        int sign2 = __Pyx_PyLong_Sign(op2);
+        if (float_op1 >= 0.) {
+            if (sign2 < 0) goto __pyx_return_true;
+            if (float_op1 < (double) (1L << PyLong_SHIFT)) goto __pyx_return_false;
+        } else {
+            if (sign2 > 0) goto __pyx_return_false;
+            if (float_op1 > -(double) (1L << PyLong_SHIFT)) goto __pyx_return_true;
+        }
+    }
+    #else
+    if (unlikely(!__Pyx_isfinite(float_op1))) {
+        if (float_op1 > 0.0) goto __pyx_return_true; else goto __pyx_return_false;
+    } else {
+        int overflow2;
+        long iop2 = PyLong_AsLongAndOverflow(op2, &overflow2);
+        if (likely(!overflow2)) {
+            if ((long long) iop2 >= (1LL << 53)) {
+                overflow2 = 1;
+            } else if ((long long) iop2 <= - (1LL << 53)) {
+                overflow2 = -1;
+            } else {
+                if (float_op1 > ((double) iop2)) goto __pyx_return_true; else goto __pyx_return_false;
+            }
+        }
+        if (overflow2 > 0) {
+            if (float_op1 < ((double) (1LL << 53))) goto __pyx_return_false;
+        } else {
+            if (float_op1 > - ((double) (1LL << 53))) goto __pyx_return_true;
+        }
+    }
+    #endif
+    return __Pyx_PyObject_RichCompareBool(op1, op2, Py_GT);
+__pyx_return_true:
+    return 1;
+__pyx_return_false:
+    return 0;
+}
+#endif
+#if CYTHON_USE_PYLONG_INTERNALS
+#ifndef __Pyx_DEFINED_PyObject_CompareIntIntBoolGt
+#define __Pyx_DEFINED_PyObject_CompareIntIntBoolGt
+static int __Pyx_PyObject_CompareIntIntBoolGt(PyObject *op1, PyObject *op2) {
+    Py_ssize_t cmp = __Pyx_PyLong_CompareSignAndSize(op1, op2);
+    if (cmp == 0) {
+        Py_ssize_t size = __Pyx_PyLong_DigitCount(op1);
+        if (size > 0) {
+            const digit* digits1 = __Pyx_PyLong_Digits(op1);
+            const digit* digits2 = __Pyx_PyLong_Digits(op2);
+            if (size == 1) {
+                cmp = (Py_ssize_t) digits1[0] - (Py_ssize_t) digits2[0];
+            } else if ((size == 2) && (8 * sizeof(Py_ssize_t) >= 2 * PyLong_SHIFT)) {
+                cmp = (Py_ssize_t) (((((size_t)digits1[1]) << PyLong_SHIFT) | (size_t)digits1[0])) - (Py_ssize_t) (((((size_t)digits2[1]) << PyLong_SHIFT) | (size_t)digits2[0]));
+            } else {
+                for (Py_ssize_t i=size-1; i >= 0 && !cmp; --i) {
+                    cmp = (Py_ssize_t) digits1[i] - (Py_ssize_t) digits2[i];
+                }
+            }
+        }
+        if (cmp == 0) return 0;
+        if (__Pyx_PyLong_IsNeg(op1)) cmp = -cmp;
+    }
+    return (cmp > 0);
+}
+#endif
+#ifndef __Pyx_DEFINED_PyObject_CompareIntIntBoolGt
+#define __Pyx_DEFINED_PyObject_CompareIntIntBoolGt
+static CYTHON_INLINE PyObject* __Pyx_PyObject_CompareIntIntGt(PyObject *op1, PyObject *op2) {
+    int result = __Pyx_PyObject_CompareIntIntBoolGt(op1, op2);
+    if (unlikely(result == -1)) return NULL;
+    return __Pyx_NewRef(result ? Py_True : Py_False);
+}
+#endif
+#else
+#ifndef __Pyx_DEFINED_PyObject_CompareIntIntBoolGt
+#define __Pyx_DEFINED_PyObject_CompareIntIntBoolGt
+static int __Pyx_PyObject_CompareIntIntBoolGt(PyObject *op1, PyObject *op2) {
+    int overflow1, overflow2;
+    long long iop1 = PyLong_AsLongLongAndOverflow(op1, &overflow1);
+    long long iop2 = PyLong_AsLongLongAndOverflow(op2, &overflow2);
+    if (likely(!(overflow1 | overflow2))) {
+        if (iop1 > iop2) goto __pyx_return_true; else goto __pyx_return_false;
+    } else if (overflow1 != overflow2) {
+        if (overflow1 > overflow2) goto __pyx_return_true; else goto __pyx_return_false;
+    } else {
+        return __Pyx_PyObject_RichCompareBool(op1, op2, Py_GT);
+    }
+__pyx_return_true:
+    return 1;
+__pyx_return_false:
+    return 0;
+}
+#endif
+#endif
+static CYTHON_INLINE int __Pyx_PyObject_CompareBoolGt_object_int(PyObject *op1, PyObject *op2, int pyop) {
+    CYTHON_UNUSED_VAR(pyop);
+    if (unlikely(op2 == Py_None)) {
+        goto __pyx_richcmp;
+    }
+    if (op1 == op2) goto __pyx_return_false;
+    if (PyFloat_CheckExact(op1)) {
+        if (likely(op2 != Py_None)) {
+            return __Pyx_PyObject_CompareFloatIntBoolGt(op1, op2);
+        }
+        goto __pyx_richcmp;
+    }
+    if (likely(PyLong_CheckExact(op1))) {
+        if (op1 == op2) goto __pyx_return_false;
+        if (likely(op2 != Py_None)) {
+            return __Pyx_PyObject_CompareIntIntBoolGt(op1, op2);
+        }
+        goto __pyx_richcmp;
+    }
+    if ((0)) goto __pyx_richcmp;
+    if ((0)) goto __pyx_return_true;
+    if ((0)) goto __pyx_return_false;
+__pyx_richcmp:
+    return __Pyx_PyObject_RichCompareBool(op1, op2, Py_GT);
+__pyx_return_true:
+    return 1;
+__pyx_return_false:
+    return 0;
+}
+
 /* PyObjectCompare */
 #ifndef __Pyx_DEFINED_PyObject_CompareStrStrBoolEq
 #define __Pyx_DEFINED_PyObject_CompareStrStrBoolEq
@@ -16347,309 +16890,6 @@ __pyx_return_false:
     return 0;
 }
 
-/* RaiseErrorWithObjectType (used by pyobject_as_double) */
-static void __Pyx_RaiseErrorWithType(PyObject* exc_type, const char* message, PyTypeObject *type_obj) {
-    __Pyx_TypeName type_name = __Pyx_PyType_GetFullyQualifiedName(type_obj);
-    #if CYTHON_COMPILING_IN_LIMITED_API && __PYX_LIMITED_VERSION_HEX < 0x030d0000
-    if (unlikely(!type_name)) return;
-    #endif
-    PyErr_Format(exc_type, message, type_name);
-    __Pyx_DECREF_TypeName(type_name);
-}
-
-/* pybytes_as_double (used by pyobject_as_double) */
-static double __Pyx_SlowPyString_AsDouble(PyObject *obj) {
-    PyObject *float_value = PyFloat_FromString(obj);
-    if (likely(float_value)) {
-        double value = __Pyx_PyFloat_AS_DOUBLE(float_value);
-        Py_DECREF(float_value);
-        return value;
-    }
-    return (double)-1;
-}
-static const char* __Pyx__PyBytes_AsDouble_Copy(const char* start, char* buffer, Py_ssize_t length) {
-    int last_was_punctuation = 1;
-    int parse_error_found = 0;
-    Py_ssize_t i;
-    for (i=0; i < length; i++) {
-        char chr = start[i];
-        int is_punctuation = (chr == '_') | (chr == '.') | (chr == 'e') | (chr == 'E');
-        *buffer = chr;
-        buffer += (chr != '_');
-        parse_error_found |= last_was_punctuation & is_punctuation;
-        last_was_punctuation = is_punctuation;
-    }
-    parse_error_found |= last_was_punctuation;
-    *buffer = '\0';
-    return unlikely(parse_error_found) ? NULL : buffer;
-}
-static double __Pyx__PyBytes_AsDouble_inf_nan(const char* start, Py_ssize_t length) {
-    int matches = 1;
-    char sign = start[0];
-    int is_signed = (sign == '+') | (sign == '-');
-    start += is_signed;
-    length -= is_signed;
-    switch (start[0]) {
-        #ifdef Py_NAN
-        case 'n':
-        case 'N':
-            if (unlikely(length != 3)) goto parse_failure;
-            matches &= (start[1] == 'a' || start[1] == 'A');
-            matches &= (start[2] == 'n' || start[2] == 'N');
-            if (unlikely(!matches)) goto parse_failure;
-            return (sign == '-') ? -Py_NAN : Py_NAN;
-        #endif
-        case 'i':
-        case 'I':
-            if (unlikely(length < 3)) goto parse_failure;
-            matches &= (start[1] == 'n' || start[1] == 'N');
-            matches &= (start[2] == 'f' || start[2] == 'F');
-            if (likely(length == 3 && matches))
-                return (sign == '-') ? -Py_HUGE_VAL : Py_HUGE_VAL;
-            if (unlikely(length != 8)) goto parse_failure;
-            matches &= (start[3] == 'i' || start[3] == 'I');
-            matches &= (start[4] == 'n' || start[4] == 'N');
-            matches &= (start[5] == 'i' || start[5] == 'I');
-            matches &= (start[6] == 't' || start[6] == 'T');
-            matches &= (start[7] == 'y' || start[7] == 'Y');
-            if (unlikely(!matches)) goto parse_failure;
-            return (sign == '-') ? -Py_HUGE_VAL : Py_HUGE_VAL;
-        case '.': case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
-            break;
-        default:
-            goto parse_failure;
-    }
-    return 0.0;
-parse_failure:
-    return -1.0;
-}
-static CYTHON_INLINE int __Pyx__PyBytes_AsDouble_IsSpace(char ch) {
-    return (ch == 0x20) | !((ch < 0x9) | (ch > 0xd));
-}
-CYTHON_UNUSED static double __Pyx__PyBytes_AsDouble(PyObject *obj, const char* start, Py_ssize_t length) {
-    double value;
-    Py_ssize_t i, digits;
-    const char *last = start + length;
-    char *end;
-    int valid_parse;
-    while (__Pyx__PyBytes_AsDouble_IsSpace(*start))
-        start++;
-    while (start < last - 1 && __Pyx__PyBytes_AsDouble_IsSpace(last[-1]))
-        last--;
-    length = last - start;
-    if (unlikely(length <= 0)) goto fallback;
-    value = __Pyx__PyBytes_AsDouble_inf_nan(start, length);
-    if (value != 0.0) {
-        if (unlikely(value == -1.0)) goto fallback;
-        return value;
-    }
-    digits = 0;
-    for (i=0; i < length; digits += start[i++] != '_');
-    if (likely(digits == length)) {
-        value = PyOS_string_to_double(start, &end, NULL);
-        valid_parse = (end == last);
-    } else if (digits < 40) {
-        char number[40];
-        last = __Pyx__PyBytes_AsDouble_Copy(start, number, length);
-        if (unlikely(!last)) goto fallback;
-        value = PyOS_string_to_double(number, &end, NULL);
-        valid_parse = (end == last);
-    } else {
-        char *number = (char*) PyMem_Malloc(((size_t) digits + 1) * sizeof(char));
-        if (unlikely(!number)) goto fallback;
-        last = __Pyx__PyBytes_AsDouble_Copy(start, number, length);
-        if (unlikely(!last)) {
-            PyMem_Free(number);
-            goto fallback;
-        }
-        value = PyOS_string_to_double(number, &end, NULL);
-        valid_parse = (end == last);
-        PyMem_Free(number);
-    }
-    if (likely(valid_parse) || (value == (double)-1 && PyErr_Occurred())) {
-        return value;
-    }
-fallback:
-    return __Pyx_SlowPyString_AsDouble(obj);
-}
-
-/* pyobject_as_double */
-static double __Pyx__PyObject_AsDouble(PyObject* obj) {
-    if (PyUnicode_CheckExact(obj)) {
-        return __Pyx_PyUnicode_AsDouble(obj);
-    } else if (PyBytes_CheckExact(obj)) {
-        return __Pyx_PyBytes_AsDouble(obj);
-    } else if (PyByteArray_CheckExact(obj)) {
-        return __Pyx_PyByteArray_AsDouble(obj);
-    } else {
-        PyObject* float_value;
-#if !CYTHON_USE_TYPE_SLOTS
-        float_value = PyNumber_Float(obj);  if ((0)) goto bad;
-        (void)&__Pyx_PyObject_CallOneArg;
-#else
-        PyNumberMethods *nb = Py_TYPE(obj)->tp_as_number;
-        if (likely(nb) && likely(nb->nb_float)) {
-            float_value = nb->nb_float(obj);
-            if (likely(float_value) && unlikely(!PyFloat_Check(float_value))) {
-                __Pyx_RaiseTypeErrorWithObjectType(
-                    "__float__ returned non-float (type " __Pyx_FMT_TYPENAME ")",
-                    float_value);
-                Py_DECREF(float_value);
-                goto bad;
-            }
-        } else {
-            float_value = __Pyx_PyObject_CallOneArg((PyObject*)&PyFloat_Type, obj);
-        }
-#endif
-        if (likely(float_value)) {
-            double value = __Pyx_PyFloat_AS_DOUBLE(float_value);
-            Py_DECREF(float_value);
-            return value;
-        }
-    }
-bad:
-    return (double)-1;
-}
-
-/* PyObjectCompare */
-#ifndef __Pyx_DEFINED_PyObject_CompareFloatIntBoolGt
-#define __Pyx_DEFINED_PyObject_CompareFloatIntBoolGt
-static int __Pyx_PyObject_CompareFloatIntBoolGt(PyObject *op1, PyObject *op2) {
-    double float_op1 = __Pyx_PyFloat_AS_DOUBLE(op1);
-    #if !CYTHON_ASSUME_SAFE_MACROS
-    if (unlikely(float_op1 == -1. && PyErr_Occurred())) return -1;
-    #endif
-    #if CYTHON_USE_PYLONG_INTERNALS
-    if (__Pyx_PyLong_IsCompact(op2)) {
-        Py_ssize_t iop2 = __Pyx_PyLong_CompactValue(op2);
-        if (float_op1 > ((double)iop2)) goto __pyx_return_true; else goto __pyx_return_false;
-    }
-    if (unlikely(!__Pyx_isfinite(float_op1))) {
-        if (float_op1 > 0.0) goto __pyx_return_true; else goto __pyx_return_false;
-    } else {
-        int sign2 = __Pyx_PyLong_Sign(op2);
-        if (float_op1 >= 0.) {
-            if (sign2 < 0) goto __pyx_return_true;
-            if (float_op1 < (double) (1L << PyLong_SHIFT)) goto __pyx_return_false;
-        } else {
-            if (sign2 > 0) goto __pyx_return_false;
-            if (float_op1 > -(double) (1L << PyLong_SHIFT)) goto __pyx_return_true;
-        }
-    }
-    #else
-    if (unlikely(!__Pyx_isfinite(float_op1))) {
-        if (float_op1 > 0.0) goto __pyx_return_true; else goto __pyx_return_false;
-    } else {
-        int overflow2;
-        long iop2 = PyLong_AsLongAndOverflow(op2, &overflow2);
-        if (likely(!overflow2)) {
-            if ((long long) iop2 >= (1LL << 53)) {
-                overflow2 = 1;
-            } else if ((long long) iop2 <= - (1LL << 53)) {
-                overflow2 = -1;
-            } else {
-                if (float_op1 > ((double) iop2)) goto __pyx_return_true; else goto __pyx_return_false;
-            }
-        }
-        if (overflow2 > 0) {
-            if (float_op1 < ((double) (1LL << 53))) goto __pyx_return_false;
-        } else {
-            if (float_op1 > - ((double) (1LL << 53))) goto __pyx_return_true;
-        }
-    }
-    #endif
-    return __Pyx_PyObject_RichCompareBool(op1, op2, Py_GT);
-__pyx_return_true:
-    return 1;
-__pyx_return_false:
-    return 0;
-}
-#endif
-#if CYTHON_USE_PYLONG_INTERNALS
-#ifndef __Pyx_DEFINED_PyObject_CompareIntIntBoolGt
-#define __Pyx_DEFINED_PyObject_CompareIntIntBoolGt
-static int __Pyx_PyObject_CompareIntIntBoolGt(PyObject *op1, PyObject *op2) {
-    Py_ssize_t cmp = __Pyx_PyLong_CompareSignAndSize(op1, op2);
-    if (cmp == 0) {
-        Py_ssize_t size = __Pyx_PyLong_DigitCount(op1);
-        if (size > 0) {
-            const digit* digits1 = __Pyx_PyLong_Digits(op1);
-            const digit* digits2 = __Pyx_PyLong_Digits(op2);
-            if (size == 1) {
-                cmp = (Py_ssize_t) digits1[0] - (Py_ssize_t) digits2[0];
-            } else if ((size == 2) && (8 * sizeof(Py_ssize_t) >= 2 * PyLong_SHIFT)) {
-                cmp = (Py_ssize_t) (((((size_t)digits1[1]) << PyLong_SHIFT) | (size_t)digits1[0])) - (Py_ssize_t) (((((size_t)digits2[1]) << PyLong_SHIFT) | (size_t)digits2[0]));
-            } else {
-                for (Py_ssize_t i=size-1; i >= 0 && !cmp; --i) {
-                    cmp = (Py_ssize_t) digits1[i] - (Py_ssize_t) digits2[i];
-                }
-            }
-        }
-        if (cmp == 0) return 0;
-        if (__Pyx_PyLong_IsNeg(op1)) cmp = -cmp;
-    }
-    return (cmp > 0);
-}
-#endif
-#ifndef __Pyx_DEFINED_PyObject_CompareIntIntBoolGt
-#define __Pyx_DEFINED_PyObject_CompareIntIntBoolGt
-static CYTHON_INLINE PyObject* __Pyx_PyObject_CompareIntIntGt(PyObject *op1, PyObject *op2) {
-    int result = __Pyx_PyObject_CompareIntIntBoolGt(op1, op2);
-    if (unlikely(result == -1)) return NULL;
-    return __Pyx_NewRef(result ? Py_True : Py_False);
-}
-#endif
-#else
-#ifndef __Pyx_DEFINED_PyObject_CompareIntIntBoolGt
-#define __Pyx_DEFINED_PyObject_CompareIntIntBoolGt
-static int __Pyx_PyObject_CompareIntIntBoolGt(PyObject *op1, PyObject *op2) {
-    int overflow1, overflow2;
-    long long iop1 = PyLong_AsLongLongAndOverflow(op1, &overflow1);
-    long long iop2 = PyLong_AsLongLongAndOverflow(op2, &overflow2);
-    if (likely(!(overflow1 | overflow2))) {
-        if (iop1 > iop2) goto __pyx_return_true; else goto __pyx_return_false;
-    } else if (overflow1 != overflow2) {
-        if (overflow1 > overflow2) goto __pyx_return_true; else goto __pyx_return_false;
-    } else {
-        return __Pyx_PyObject_RichCompareBool(op1, op2, Py_GT);
-    }
-__pyx_return_true:
-    return 1;
-__pyx_return_false:
-    return 0;
-}
-#endif
-#endif
-static CYTHON_INLINE int __Pyx_PyObject_CompareBoolGt_object_int(PyObject *op1, PyObject *op2, int pyop) {
-    CYTHON_UNUSED_VAR(pyop);
-    if (unlikely(op2 == Py_None)) {
-        goto __pyx_richcmp;
-    }
-    if (op1 == op2) goto __pyx_return_false;
-    if (PyFloat_CheckExact(op1)) {
-        if (likely(op2 != Py_None)) {
-            return __Pyx_PyObject_CompareFloatIntBoolGt(op1, op2);
-        }
-        goto __pyx_richcmp;
-    }
-    if (likely(PyLong_CheckExact(op1))) {
-        if (op1 == op2) goto __pyx_return_false;
-        if (likely(op2 != Py_None)) {
-            return __Pyx_PyObject_CompareIntIntBoolGt(op1, op2);
-        }
-        goto __pyx_richcmp;
-    }
-    if ((0)) goto __pyx_richcmp;
-    if ((0)) goto __pyx_return_true;
-    if ((0)) goto __pyx_return_false;
-__pyx_richcmp:
-    return __Pyx_PyObject_RichCompareBool(op1, op2, Py_GT);
-__pyx_return_true:
-    return 1;
-__pyx_return_false:
-    return 0;
-}
-
 /* ArgTypeTestError (used by ArgTypeTest) */
 static void __Pyx_ArgTypeError(PyObject *obj, PyTypeObject *type, const char *name, int exact)
 {
@@ -16769,24 +17009,6 @@ static PyObject *__Pyx_PyObject_FastCallMethod(PyObject *name, PyObject *const *
     return result;
 }
 #endif
-
-/* RaiseErrorWithObjectTypes (used by ExtTypeTest) */
-static void __Pyx_RaiseErrorWithTypes1(PyObject* exc_type, const char *message, const char *arg, PyTypeObject *type_obj1, PyTypeObject *type_obj2) {
-    __Pyx_TypeName type_name1 = __Pyx_PyType_GetFullyQualifiedName(type_obj1);
-    #if CYTHON_COMPILING_IN_LIMITED_API && __PYX_LIMITED_VERSION_HEX < 0x030d0000
-    if (unlikely(!type_name1)) return;
-    #endif
-    __Pyx_TypeName type_name2 = __Pyx_PyType_GetFullyQualifiedName(type_obj2);
-    #if CYTHON_COMPILING_IN_LIMITED_API && __PYX_LIMITED_VERSION_HEX < 0x030d0000
-    if (unlikely(!type_name2)) goto type2_failed;
-    #endif
-    PyErr_Format(exc_type, message, arg, type_name1, type_name2);
-    __Pyx_DECREF_TypeName(type_name2);
-#if CYTHON_COMPILING_IN_LIMITED_API && __PYX_LIMITED_VERSION_HEX < 0x030d0000
-type2_failed:
-#endif
-    __Pyx_DECREF_TypeName(type_name1);
-}
 
 /* ExtTypeTest */
 static CYTHON_INLINE int __Pyx_TypeTest(PyObject *obj, PyTypeObject *type) {

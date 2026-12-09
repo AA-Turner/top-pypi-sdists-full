@@ -10,6 +10,12 @@ from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
 from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
+from .._pagination import (
+    AsyncPaginator,
+    Paginator,
+    apaginate,
+    paginate,
+)
 
 if TYPE_CHECKING:
     from .._async_client import AsyncAnyAPI
@@ -77,6 +83,23 @@ class EbayProductFullInput(TypedDict, total=False):
     """Full eBay listing URL (e.g. https://www.ebay.com/itm/133576802017). Works on ended and sold listings as well as live ones, so it composes with ebay.sold_listings: pull the comps cheaply, then enrich the few you care about."""
 
 
+class EbayProductReviewsInput(TypedDict, total=False):
+    """Input for eBay Product Reviews."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Pagination cursor: pass the previous response's nextCursor; omit for the first page."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    productId: Required[str]
+    """eBay catalog product id (ePID), the number in https://www.ebay.com/p/<productId>, e.g. 19040936896. eBay Product returns it for a listing tied to a catalog product."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
 class EbaySearchInput(TypedDict, total=False):
     """Input for eBay Search."""
 
@@ -120,6 +143,72 @@ class EbaySearchInput(TypedDict, total=False):
     """Result sort order; omit for eBay's Best Match (e.g. price_low sorts by lowest price plus shipping first)."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
+class EbaySellerInput(TypedDict, total=False):
+    """Input for eBay Seller."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    requireFields: NotRequired[
+        list[
+            Literal[
+                "description",
+                "feedbackScore",
+                "isBusiness",
+                "location",
+                "memberSinceUtc",
+                "negativeLast12Months",
+                "neutralLast12Months",
+                "positiveLast12Months",
+                "topRated",
+            ]
+            | str
+        ]
+    ]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `feedbackScore`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    username: Required[str]
+    """eBay seller username, as in https://www.ebay.com/usr/<username>, e.g. musicmagpie. eBay Search and eBay Product return it as sellerName."""
+
+
+class EbaySellerFeedbackInput(TypedDict, total=False):
+    """Input for eBay Seller Feedback."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Pagination cursor: pass the previous response's nextCursor; omit for the first page."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    username: Required[str]
+    """eBay seller username, as in https://www.ebay.com/usr/<username>, e.g. musicmagpie. eBay Search and eBay Product return it as sellerName."""
+
+
+class EbaySellerListingsInput(TypedDict, total=False):
+    """Input for eBay Seller Listings."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    page: NotRequired[int]
+    """1-based page of the seller's listings, 60 a page. Each page is billed as one request. Minimum: 1. Default: 1."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    username: Required[str]
+    """eBay seller username, as in https://www.ebay.com/usr/<username>, e.g. musicmagpie. eBay Search and eBay Product return it as sellerName."""
 
 
 class EbaySoldListingsInput(TypedDict, total=False):
@@ -552,6 +641,91 @@ class EbayProductFullSpecification(BaseModel):
     )
 
 
+class EbayProductReviewsData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    items: list[EbayProductReviewsItem] = Field(
+        description="Buyer reviews of the product. Populated whenever the provider has data for the entity."
+    )
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Opaque cursor for the next page of reviews, or null when this is the last page. Pass it back as cursor to continue.",
+    )
+    rating: float | None = Field(
+        default=None, description="Average star rating, out of 5."
+    )
+    rating_distribution: EbayProductReviewsRatingDistribution | None = Field(
+        default=None,
+        alias="ratingDistribution",
+        description='Ratings at each star level, keyed "1" to "5".',
+    )
+    total_ratings: int | None = Field(
+        default=None,
+        alias="totalRatings",
+        description="Star ratings the product has in all.",
+    )
+    total_reviews: int | None = Field(
+        default=None,
+        alias="totalReviews",
+        description="Written reviews the product has in all.",
+    )
+
+
+class EbayProductReviewsItem(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    condition: str | None = Field(
+        default=None,
+        description="The condition the reviewer bought (new, pre-owned, ...), when shown.",
+    )
+    created_utc: int | None = Field(
+        default=None,
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. eBay shows only the day a review was written, so this is midnight UTC of that day.",
+    )
+    helpful_votes: int | None = Field(
+        default=None, alias="helpfulVotes", description="Readers who marked it helpful."
+    )
+    rating: float = Field(
+        description="Stars given, 1 to 5. Populated whenever the provider has data for the entity."
+    )
+    review_id: str = Field(
+        alias="reviewId",
+        description="eBay's id of the review. Populated whenever the provider has data for the entity.",
+    )
+    reviewer: str | None = Field(
+        default=None, description="The reviewer's eBay username."
+    )
+    sold_by: str | None = Field(
+        default=None,
+        alias="soldBy",
+        description="The eBay seller the reviewer bought from, when shown.",
+    )
+    text: str | None = Field(default=None, description="The review text.")
+    title: str | None = Field(default=None, description="The review's headline.")
+    unhelpful_votes: int | None = Field(
+        default=None,
+        alias="unhelpfulVotes",
+        description="Readers who marked it not helpful.",
+    )
+    verified_purchase: bool | None = Field(
+        default=None,
+        alias="verifiedPurchase",
+        description="True when eBay marks it a verified purchase.",
+    )
+
+
+class EbayProductReviewsRatingDistribution(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    field_1: int | None = Field(default=None, alias="1")
+    field_2: int | None = Field(default=None, alias="2")
+    field_3: int | None = Field(default=None, alias="3")
+    field_4: int | None = Field(default=None, alias="4")
+    field_5: int | None = Field(default=None, alias="5")
+
+
 class EbaySearchData(BaseModel):
     items: list[EbaySearchItem] = Field(
         description="Listing records: title, price, condition, shipping cost, seller info, image, and item URL. Populated whenever the provider has data for the entity."
@@ -609,6 +783,273 @@ class EbaySearchItem(BaseModel):
     )
     url: str = Field(
         description="Populated whenever the provider has data for the entity."
+    )
+
+
+class EbaySellerData(BaseModel):
+    items: list[EbaySellerItem] = Field(
+        description="Seller profile records (one per requested username). Populated whenever the provider has data for the entity."
+    )
+
+
+class EbaySellerItem(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    description: str | None = Field(
+        default=None,
+        description="What the seller writes about itself on its store page, or null.",
+    )
+    feedback_score: int | None = Field(
+        default=None,
+        alias="feedbackScore",
+        description="The seller's lifetime feedback score, or null when the serving source does not report it.",
+    )
+    followers: int | None = Field(
+        default=None,
+        description="People following the seller, as eBay shows it: rounded where eBay rounds it (505K is 505000).",
+    )
+    is_business: bool | None = Field(
+        default=None,
+        alias="isBusiness",
+        description="True for a registered business seller, or null when the serving source does not report it.",
+    )
+    items_sold: int | None = Field(
+        default=None,
+        alias="itemsSold",
+        description="Items the seller has sold, as eBay shows it: rounded where eBay rounds it (52.1M is 52100000).",
+    )
+    location: str | None = Field(
+        default=None,
+        description="The country the seller is registered in, or null when the serving source does not report it.",
+    )
+    member_since_utc: int | None = Field(
+        default=None,
+        alias="memberSinceUtc",
+        description="When the seller joined eBay. UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Null when the serving source does not report it.",
+    )
+    negative_last12_months: int | None = Field(
+        default=None,
+        alias="negativeLast12Months",
+        description="Negative ratings received in the last 12 months, or null when the serving source does not report it.",
+    )
+    neutral_last12_months: int | None = Field(
+        default=None,
+        alias="neutralLast12Months",
+        description="Neutral ratings received in the last 12 months, or null when the serving source does not report it.",
+    )
+    positive_last12_months: int | None = Field(
+        default=None,
+        alias="positiveLast12Months",
+        description="Positive ratings received in the last 12 months, or null when the serving source does not report it.",
+    )
+    positive_percent: float | None = Field(
+        default=None,
+        alias="positivePercent",
+        description="Positive feedback over the last 12 months, as a percentage (99.5 means 99.5%). Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+    )
+    store_name: str | None = Field(
+        default=None,
+        alias="storeName",
+        description="The seller's eBay Store name, or null when the seller has no store.",
+    )
+    store_url: str | None = Field(
+        default=None,
+        alias="storeUrl",
+        description="The seller's eBay Store page, or null when the seller has no store.",
+    )
+    top_rated: bool | None = Field(
+        default=None,
+        alias="topRated",
+        description="True when eBay shows the seller as Top Rated, or null when the serving source does not report it.",
+    )
+    url: str = Field(
+        description="The seller's eBay profile page. Populated whenever the provider has data for the entity."
+    )
+    username: str = Field(
+        description="The seller's eBay username. Populated whenever the provider has data for the entity."
+    )
+
+
+class EbaySellerFeedbackData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    accurate_description_rating: float | None = Field(
+        default=None,
+        alias="accurateDescriptionRating",
+        description="Detailed seller rating for accurate description, out of 5.",
+    )
+    communication_rating: float | None = Field(
+        default=None,
+        alias="communicationRating",
+        description="Detailed seller rating for communication, out of 5.",
+    )
+    items: list[EbaySellerFeedbackItem] = Field(
+        description="Feedback entries the seller received, newest first. Populated whenever the provider has data for the entity."
+    )
+    negative_last12_months: int | None = Field(
+        default=None,
+        alias="negativeLast12Months",
+        description="Negative ratings in the last 12 months.",
+    )
+    negative_last6_months: int | None = Field(
+        default=None,
+        alias="negativeLast6Months",
+        description="Negative ratings in the last 6 months.",
+    )
+    negative_last_month: int | None = Field(
+        default=None,
+        alias="negativeLastMonth",
+        description="Negative ratings in the last month.",
+    )
+    neutral_last12_months: int | None = Field(
+        default=None,
+        alias="neutralLast12Months",
+        description="Neutral ratings in the last 12 months.",
+    )
+    neutral_last6_months: int | None = Field(
+        default=None,
+        alias="neutralLast6Months",
+        description="Neutral ratings in the last 6 months.",
+    )
+    neutral_last_month: int | None = Field(
+        default=None,
+        alias="neutralLastMonth",
+        description="Neutral ratings in the last month.",
+    )
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Opaque cursor for the next page of feedback, or null when this is the last page. Pass it back as cursor to continue.",
+    )
+    positive_last12_months: int | None = Field(
+        default=None,
+        alias="positiveLast12Months",
+        description="Positive ratings in the last 12 months.",
+    )
+    positive_last6_months: int | None = Field(
+        default=None,
+        alias="positiveLast6Months",
+        description="Positive ratings in the last 6 months.",
+    )
+    positive_last_month: int | None = Field(
+        default=None,
+        alias="positiveLastMonth",
+        description="Positive ratings in the last month.",
+    )
+    shipping_cost_rating: float | None = Field(
+        default=None,
+        alias="shippingCostRating",
+        description="Detailed seller rating for reasonable shipping cost, out of 5.",
+    )
+    shipping_speed_rating: float | None = Field(
+        default=None,
+        alias="shippingSpeedRating",
+        description="Detailed seller rating for shipping speed, out of 5.",
+    )
+    total_feedback: int | None = Field(
+        default=None,
+        alias="totalFeedback",
+        description="Feedback entries the member has received in all.",
+    )
+
+
+class EbaySellerFeedbackItem(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    automated: bool | None = Field(
+        default=None,
+        description="True for eBay's automatic feedback on an order delivered on time.",
+    )
+    comment: str | None = Field(default=None, description="The feedback text.")
+    feedback_id: str = Field(
+        alias="feedbackId",
+        description="eBay's id of the feedback entry. Populated whenever the provider has data for the entity.",
+    )
+    from_: str | None = Field(
+        default=None,
+        alias="from",
+        description='Who left it, as eBay shows it (masked, e.g. c***7, or "eBay automated feedback").',
+    )
+    from_feedback_score: int | None = Field(
+        default=None,
+        alias="fromFeedbackScore",
+        description="The feedback score of whoever left it, when eBay shows it.",
+    )
+    item_currency: str | None = Field(
+        default=None,
+        alias="itemCurrency",
+        description="Currency code of itemPrice (e.g. USD, GBP).",
+    )
+    item_id: str | None = Field(
+        default=None, alias="itemId", description="The eBay item the feedback is about."
+    )
+    item_price: float | None = Field(
+        default=None,
+        alias="itemPrice",
+        description="What the item sold for, in itemCurrency.",
+    )
+    item_title: str | None = Field(
+        default=None, alias="itemTitle", description="The title of that item."
+    )
+    rating: str = Field(
+        description="positive, neutral or negative. Populated whenever the provider has data for the entity."
+    )
+    timeframe: str | None = Field(
+        default=None,
+        description='When it was left, as eBay labels it (e.g. "Past month", "Past 6 months"); eBay shows no exact date.',
+    )
+    verified_purchase: bool | None = Field(
+        default=None,
+        alias="verifiedPurchase",
+        description="True when eBay marks it a verified purchase.",
+    )
+
+
+class EbaySellerListingsData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    has_more: bool | None = Field(
+        default=None,
+        alias="hasMore",
+        description="True when another page of listings follows this one (request it with page + 1), or null when not reported.",
+    )
+    items: list[EbaySellerListingsItem] = Field(
+        description="The seller's active listings. Populated whenever the provider has data for the entity."
+    )
+
+
+class EbaySellerListingsItem(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    condition: str | None = Field(
+        default=None,
+        description="Condition as eBay shows it (Brand New, Pre-Owned, ...).",
+    )
+    currency: str | None = Field(
+        default=None, description="ISO currency code of the price (e.g. USD)."
+    )
+    image: str | None = Field(default=None, description="Primary listing image URL.")
+    item_id: str = Field(
+        alias="itemId",
+        description="eBay item identifier. Populated whenever the provider has data for the entity.",
+    )
+    listing_type: str | None = Field(
+        default=None,
+        alias="listingType",
+        description="Buy It Now or Auction, as eBay shows it.",
+    )
+    location: str | None = Field(default=None, description="Where the item ships from.")
+    price: float | None = Field(default=None, description="Listing price.")
+    shipping_cost: str | None = Field(
+        default=None,
+        alias="shippingCost",
+        description="Shipping cost or free-delivery label.",
+    )
+    title: str = Field(
+        description="Listing title. Populated whenever the provider has data for the entity."
+    )
+    url: str = Field(
+        description="Listing URL. Populated whenever the provider has data for the entity."
     )
 
 
@@ -845,6 +1286,51 @@ class EbayNamespace:
         )
         return parse_run_result(raw, EbayProductFullData)
 
+    def product_reviews(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EbayProductReviewsInput],
+    ) -> RunResult[EbayProductReviewsData]:
+        """eBay Product Reviews
+
+        Read buyer reviews of one eBay catalog product (the eBay product page, by
+        its product id), 10 a page, newest first: each review's stars, title, text,
+        reviewer, date, verified-purchase flag, condition bought and seller, plus
+        the product's average rating, rating and review counts and star
+        distribution.
+
+        Example:
+            res = client.ebay.product_reviews(productId="19040936896")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "ebay.product_reviews", dict(input), options
+        )
+        return parse_run_result(raw, EbayProductReviewsData)
+
+    def iter_product_reviews(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EbayProductReviewsInput],
+    ) -> Paginator[EbayProductReviewsItem, EbayProductReviewsData]:
+        """Iterate eBay Product Reviews results, following pagination cursors.
+
+        Yields validated `EbayProductReviewsItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "ebay.product_reviews",
+            dict(input),
+            "items",
+            item_model=EbayProductReviewsItem,
+            data_model=EbayProductReviewsData,
+            bare=False,
+            options=options,
+        )
+
     def search(
         self, *, options: RequestOptions | None = None, **input: Unpack[EbaySearchInput]
     ) -> RunResult[EbaySearchData]:
@@ -861,6 +1347,88 @@ class EbayNamespace:
             "ebay.search", dict(input), options
         )
         return parse_run_result(raw, EbaySearchData)
+
+    def seller(
+        self, *, options: RequestOptions | None = None, **input: Unpack[EbaySellerInput]
+    ) -> RunResult[EbaySellerData]:
+        """eBay Seller
+
+        Look up one eBay seller by username and get its store name and link,
+        positive feedback share, items sold, followers, feedback score, member-since
+        date, country, business and Top Rated status, and 12-month rating counts, in
+        one normalized response.
+
+        Example:
+            res = client.ebay.seller(username="musicmagpie")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "ebay.seller", dict(input), options
+        )
+        return parse_run_result(raw, EbaySellerData)
+
+    def seller_feedback(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EbaySellerFeedbackInput],
+    ) -> RunResult[EbaySellerFeedbackData]:
+        """eBay Seller Feedback
+
+        Read the feedback an eBay seller has received, newest first, 25 entries a
+        page: each entry's rating, comment, who left it, when, and the item and
+        price it was about, plus the seller's total feedback count, 1, 6 and
+        12-month rating counts and detailed seller ratings.
+
+        Example:
+            res = client.ebay.seller_feedback(username="musicmagpie")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "ebay.seller_feedback", dict(input), options
+        )
+        return parse_run_result(raw, EbaySellerFeedbackData)
+
+    def iter_seller_feedback(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EbaySellerFeedbackInput],
+    ) -> Paginator[EbaySellerFeedbackItem, EbaySellerFeedbackData]:
+        """Iterate eBay Seller Feedback results, following pagination cursors.
+
+        Yields validated `EbaySellerFeedbackItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "ebay.seller_feedback",
+            dict(input),
+            "items",
+            item_model=EbaySellerFeedbackItem,
+            data_model=EbaySellerFeedbackData,
+            bare=False,
+            options=options,
+        )
+
+    def seller_listings(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EbaySellerListingsInput],
+    ) -> RunResult[EbaySellerListingsData]:
+        """eBay Seller Listings
+
+        List the items one eBay seller has for sale, by username, 60 a page: each
+        listing's item id, title, link, price, currency, condition, Buy It Now or
+        auction, shipping, location and image.
+
+        Example:
+            res = client.ebay.seller_listings(username="musicmagpie")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "ebay.seller_listings", dict(input), options
+        )
+        return parse_run_result(raw, EbaySellerListingsData)
 
     def sold_listings(
         self,
@@ -978,6 +1546,51 @@ class AsyncEbayNamespace:
         )
         return parse_run_result(raw, EbayProductFullData)
 
+    async def product_reviews(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EbayProductReviewsInput],
+    ) -> RunResult[EbayProductReviewsData]:
+        """eBay Product Reviews
+
+        Read buyer reviews of one eBay catalog product (the eBay product page, by
+        its product id), 10 a page, newest first: each review's stars, title, text,
+        reviewer, date, verified-purchase flag, condition bought and seller, plus
+        the product's average rating, rating and review counts and star
+        distribution.
+
+        Example:
+            res = client.ebay.product_reviews(productId="19040936896")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "ebay.product_reviews", dict(input), options
+        )
+        return parse_run_result(raw, EbayProductReviewsData)
+
+    def iter_product_reviews(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EbayProductReviewsInput],
+    ) -> AsyncPaginator[EbayProductReviewsItem, EbayProductReviewsData]:
+        """Iterate eBay Product Reviews results, following pagination cursors.
+
+        Yields validated `EbayProductReviewsItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "ebay.product_reviews",
+            dict(input),
+            "items",
+            item_model=EbayProductReviewsItem,
+            data_model=EbayProductReviewsData,
+            bare=False,
+            options=options,
+        )
+
     async def search(
         self, *, options: RequestOptions | None = None, **input: Unpack[EbaySearchInput]
     ) -> RunResult[EbaySearchData]:
@@ -994,6 +1607,88 @@ class AsyncEbayNamespace:
             "ebay.search", dict(input), options
         )
         return parse_run_result(raw, EbaySearchData)
+
+    async def seller(
+        self, *, options: RequestOptions | None = None, **input: Unpack[EbaySellerInput]
+    ) -> RunResult[EbaySellerData]:
+        """eBay Seller
+
+        Look up one eBay seller by username and get its store name and link,
+        positive feedback share, items sold, followers, feedback score, member-since
+        date, country, business and Top Rated status, and 12-month rating counts, in
+        one normalized response.
+
+        Example:
+            res = client.ebay.seller(username="musicmagpie")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "ebay.seller", dict(input), options
+        )
+        return parse_run_result(raw, EbaySellerData)
+
+    async def seller_feedback(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EbaySellerFeedbackInput],
+    ) -> RunResult[EbaySellerFeedbackData]:
+        """eBay Seller Feedback
+
+        Read the feedback an eBay seller has received, newest first, 25 entries a
+        page: each entry's rating, comment, who left it, when, and the item and
+        price it was about, plus the seller's total feedback count, 1, 6 and
+        12-month rating counts and detailed seller ratings.
+
+        Example:
+            res = client.ebay.seller_feedback(username="musicmagpie")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "ebay.seller_feedback", dict(input), options
+        )
+        return parse_run_result(raw, EbaySellerFeedbackData)
+
+    def iter_seller_feedback(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EbaySellerFeedbackInput],
+    ) -> AsyncPaginator[EbaySellerFeedbackItem, EbaySellerFeedbackData]:
+        """Iterate eBay Seller Feedback results, following pagination cursors.
+
+        Yields validated `EbaySellerFeedbackItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "ebay.seller_feedback",
+            dict(input),
+            "items",
+            item_model=EbaySellerFeedbackItem,
+            data_model=EbaySellerFeedbackData,
+            bare=False,
+            options=options,
+        )
+
+    async def seller_listings(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[EbaySellerListingsInput],
+    ) -> RunResult[EbaySellerListingsData]:
+        """eBay Seller Listings
+
+        List the items one eBay seller has for sale, by username, 60 a page: each
+        listing's item id, title, link, price, currency, condition, Buy It Now or
+        auction, shipping, location and image.
+
+        Example:
+            res = client.ebay.seller_listings(username="musicmagpie")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "ebay.seller_listings", dict(input), options
+        )
+        return parse_run_result(raw, EbaySellerListingsData)
 
     async def sold_listings(
         self,

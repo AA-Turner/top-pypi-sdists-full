@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: apache-airflow-providers-microsoft-mssql
-Version: 4.7.3
+Version: 4.8.0
 Summary: Provider package apache-airflow-providers-microsoft-mssql for Apache Airflow
 Keywords: airflow-provider,microsoft.mssql,airflow,integration
 Author-email: Apache Software Foundation <dev@airflow.apache.org>
@@ -28,14 +28,16 @@ Requires-Dist: apache-airflow-providers-common-compat>=1.12.0
 Requires-Dist: pymssql>=2.3.5; python_version < '3.14'
 Requires-Dist: pymssql>=2.3.13; python_version >= '3.14'
 Requires-Dist: methodtools>=0.4.7
+Requires-Dist: mssql-python>=1.15.0 ; extra == "mssql-python"
 Requires-Dist: apache-airflow-providers-openlineage ; extra == "openlineage"
 Project-URL: Bug Tracker, https://github.com/apache/airflow/issues
-Project-URL: Changelog, https://airflow.apache.org/docs/apache-airflow-providers-microsoft-mssql/4.7.3/changelog.html
-Project-URL: Documentation, https://airflow.apache.org/docs/apache-airflow-providers-microsoft-mssql/4.7.3
+Project-URL: Changelog, https://airflow.apache.org/docs/apache-airflow-providers-microsoft-mssql/4.8.0/changelog.html
+Project-URL: Documentation, https://airflow.apache.org/docs/apache-airflow-providers-microsoft-mssql/4.8.0
 Project-URL: Mastodon, https://fosstodon.org/@airflow
 Project-URL: Slack Chat, https://s.apache.org/airflow-slack
 Project-URL: Source Code, https://github.com/apache/airflow
 Project-URL: YouTube, https://www.youtube.com/channel/UCSXwxpWZQ7XZ1WL3wqevChA/
+Provides-Extra: mssql-python
 Provides-Extra: openlineage
 Import-Name: airflow.providers.microsoft.mssql
 Import-Namespace: airflow
@@ -67,7 +69,7 @@ Import-Namespace: airflow.providers.microsoft
 
 Package ``apache-airflow-providers-microsoft-mssql``
 
-Release: ``4.7.3``
+Release: ``4.8.0``
 
 
 `Microsoft SQL Server (MSSQL) <https://www.microsoft.com/sql-server/>`__
@@ -80,7 +82,7 @@ This is a provider package for ``microsoft.mssql`` provider. All classes for thi
 are in ``airflow.providers.microsoft.mssql`` python package.
 
 You can find package information and changelog for the provider
-in the `documentation <https://airflow.apache.org/docs/apache-airflow-providers-microsoft-mssql/4.7.3/>`_.
+in the `documentation <https://airflow.apache.org/docs/apache-airflow-providers-microsoft-mssql/4.8.0/>`_.
 
 Installation
 ------------
@@ -127,12 +129,13 @@ Dependent package                                                               
 Optional dependencies
 ----------------------
 
-===============  ========================================
-Extra            Dependencies
-===============  ========================================
-``openlineage``  ``apache-airflow-providers-openlineage``
-===============  ========================================
+================  ========================================
+Extra             Dependencies
+================  ========================================
+``openlineage``   ``apache-airflow-providers-openlineage``
+``mssql-python``  ``mssql-python>=1.15.0``
+================  ========================================
 
 The changelog for the provider package can be found in the
-`changelog <https://airflow.apache.org/docs/apache-airflow-providers-microsoft-mssql/4.7.3/changelog.html>`_.
+`changelog <https://airflow.apache.org/docs/apache-airflow-providers-microsoft-mssql/4.8.0/changelog.html>`_.
 

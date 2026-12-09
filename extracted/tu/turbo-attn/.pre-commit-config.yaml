@@ -4,7 +4,8 @@
 #   pip install pre-commit && pre-commit install
 #   pre-commit install --hook-type commit-msg   # enables the commitizen check
 #
-# CI runs the same ruff checks on every PR and treats failures as blocking.
+# CI runs the same ruff checks on every PR as warnings (hygiene.yml) and pushes their fixes
+# (hygiene-autofix.yml); the release needs them clean.
 #
 # The commitizen commit-msg hook enforces Conventional Commits, which the
 # automated PyPI release (`cz bump` in .github/workflows/release.yml) relies
@@ -38,8 +39,8 @@ repos:
 
   # File-size ceiling (CLAUDE.md "Gates"): no maintained .py over
   # 1000 lines. Exemptions (kernels, csrc/third_party, internal, experiments)
-  # live in scripts/check_file_size.py. CI runs the same script in the `lint`
-  # job (.github/workflows/ci.yml) so it blocks on every PR too.
+  # live in scripts/check_file_size.py. CI reports the same ceiling as a
+  # hygiene warning (scripts/ci/hygiene_report.py), never a merge block.
   - repo: local
     hooks:
       - id: file-size-ceiling

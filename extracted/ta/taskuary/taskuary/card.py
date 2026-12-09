@@ -60,7 +60,7 @@ def state_of(r: dict) -> str:
     from .verdicts import under_way
     if s in ('pending', 'held'): return 'pressed' if r.get('DeliveryClaim') or r.get('DeliveryState') == 'sending' or under_way(r.get('ReviewId')) else 'pending'
     if cq.handed(r): return 'pressed' if cq.posting(r) else 'handed'       # ...his press under way on the card (sitepost), else the agent's
-    if passed(r): return 'set_aside'
+    if passed(r) or closed_with(r): return 'set_aside'       # ...his close put it down: he pressed nothing on it (the live app, 2026-12-08)
     if failed(r): return 'failed'
     if s in ('approved', 'edited', 'sent'): return 'done'
     return 'done' if s in ('rejected', 'no_reply', 'closed_unsent') and r.get('DecidedBy') not in TAKERS else 'withdrawn'
@@ -88,6 +88,12 @@ def told_failed(store, rows) -> None:
 
 
 VERBS = {'approved': 'yes', 'sent': 'yes', 'edited': 'edited', 'rejected': 'no', 'no_reply': 'no', 'closed_unsent': 'no'}
+# ...A CARD HIS CLOSE PUT DOWN IS NO ANSWER TO IT (the real-AI walk, 2026-12-08: told "he turned it down" of a reply his Mark done had closed
+# unsent, both roads told him he had marked it "not needed"; on screen it read "No reply needed" beside a Dismiss marked as his press): set aside
+def closed_with(r: dict) -> bool:
+    "Was card row `r` put down by its task's close (concierge.close_task), never answered itself?"
+    from .concierge import CLOSED_TASK
+    return (r or {}).get('DecideNote') == CLOSED_TASK
 
 
 def _error(r, told: bool = True) -> str:
@@ -330,7 +336,8 @@ def did(store, c: dict, verb: str = None) -> str:
     owner, 2026-12-02: "Yes, one wording"), read off the card as it stands now. Said so it reads true to him and to its agent alike: no "you",
     no "I". `verb`: the press just made, for a card whose row has not moved yet."""
     st, what, r = c['state'], c['what'], c.get('row') or {}
-    letter, err = c['kind'] == SEND, (_error(r, told=False) if r else c['error']).rstrip('. ')        # ...whether its agent was told is the card's line, not what became of it
+    # ...whether its agent was told is the card's line, not what became of it; and a send's own "Not sent: " is this sentence's to say, once
+    letter, err = c['kind'] == SEND, (_error(r, told=False) if r else c['error']).rstrip('. ').removeprefix('Not sent: ')
     if st == 'handed': return _handed(store, r)
     if st == 'failed': return f"The press failed - {err or 'it did not go'}{cq.connection_now(store, r)}. Nothing of {what} was done."
     if st == 'set_aside': return f'Greyed - the chat moved past {what}; nothing went.'

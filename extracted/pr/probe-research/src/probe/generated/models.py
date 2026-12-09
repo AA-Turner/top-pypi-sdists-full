@@ -230,6 +230,7 @@ from .enums import (  # noqa: F401 - re-exported
     PaneCheckReason,
     PaneCheckState,
     PaneCheckStatus,
+    PaneErrorCode,
     PanePartialReason,
     PanePreviewMode,
     PanePreviewState,
@@ -342,6 +343,7 @@ from .enums import (  # noqa: F401 - re-exported
     SubjectKind,
     SummaryDetail,
     SummaryFormat,
+    SummaryRefusalCode,
     SummaryState,
     SwitchedBy,
     SyncState,
@@ -6702,7 +6704,7 @@ class ProjectSummaryMarkdownCAS(BaseModel):
 
 class ProjectTokenIn(BaseModel):
     name: str = Field(..., max_length=120, min_length=1, title='Name')
-    ttl_seconds: int = Field(..., ge=1, le=604800, title='Ttl Seconds')
+    ttl_seconds: int = Field(..., ge=60, le=31536000, title='Ttl Seconds')
 
 
 class ProjectTokenOut(BaseModel):
@@ -7517,6 +7519,16 @@ class RunBeatIn(BaseModel):
     delivery: DeliveryBacklog | None = None
 
 
+class RunByCreationKeyOut(BaseModel):
+    """
+    The run a create under one `creation_key` (0268) made: what a rank on another node needs to send its queued
+    writes once its launcher's deferred create landed (outbox T9.8).
+    """
+
+    id: UUID = Field(..., title='Id')
+    write_epoch: int = Field(..., title='Write Epoch')
+
+
 class RunCapabilities(BaseModel):
     """
     What a run's script can be asked, sent on its writer beat: the built-in run kinds it has a handler for, and
@@ -7555,6 +7567,19 @@ class RunCommandAsk(BaseModel):
     args: dict[str, Any] | None = Field(None, title='Args')
     kind: CommandKind
     note: Note4 | None = Field(None, title='Note')
+
+
+class RunConfigFieldOut(BaseModel):
+    """
+    One config path the runs carry (`config.<path>` in `filter=` and `order=`).
+    """
+
+    examples: list[Any] = Field(..., title='Examples')
+    max: float | None = Field(None, title='Max')
+    min: float | None = Field(None, title='Min')
+    path: str = Field(..., title='Path')
+    run_count: int = Field(..., title='Run Count')
+    types: list[str] = Field(..., title='Types')
 
 
 class RunCounts(BaseModel):
@@ -7634,6 +7659,19 @@ class RunEditOut(BaseModel):
     target: EditTarget
 
 
+class RunExecutionRecordCreate(BaseModel):
+    """
+    `POST /v1/runs/{run}/execution-record`: the record, and whether it only fills a run with no env_ref.
+    """
+
+    code: dict[str, Any] | None = Field(None, title='Code')
+    deps: dict[str, Any] | None = Field(None, title='Deps')
+    hardware: dict[str, Any] | None = Field(None, title='Hardware')
+    is_fallback: bool | None = Field(False, title='Is Fallback')
+    paths: dict[str, Any] | None = Field(None, title='Paths')
+    settings: dict[str, Any] | None = Field(None, title='Settings')
+
+
 class RunFileOut(BaseModel):
     id: UUID = Field(..., title='Id')
     ref: str = Field(..., title='Ref')
@@ -7651,6 +7689,17 @@ class RunFileSpec(BaseModel):
     run_id: str = Field(..., max_length=512, min_length=1, title='Run Id')
     size_bytes: SizeBytes | None = Field(None, title='Size Bytes')
     uri: str = Field(..., max_length=4096, min_length=1, title='Uri')
+
+
+class RunFilterFieldOut(BaseModel):
+    """
+    One field of the `filter=` grammar as a caller spells it (`config.<path>`, `status`), its ops, and
+    whether `order=` sorts by it.
+    """
+
+    field: str = Field(..., title='Field')
+    ops: list[str] = Field(..., title='Ops')
+    orderable: bool = Field(..., title='Orderable')
 
 
 class RunGroupCreate(BaseModel):
@@ -7827,6 +7876,16 @@ class RunLoss(BaseModel):
     count: int = Field(..., title='Count')
     detail: str | None = Field('', title='Detail')
     kind: str = Field(..., title='Kind')
+
+
+class RunMetricFieldOut(BaseModel):
+    """
+    One metric key with a final value on the runs (`metric.<key>`, `metric_min.<key>`, `metric_max.<key>`),
+    from the source `metric.<key>` reads (app/runs/listing/DESIGN.md "metric source").
+    """
+
+    key: str = Field(..., title='Key')
+    run_count: int = Field(..., title='Run Count')
 
 
 class RunNode(BaseModel):
@@ -9998,10 +10057,20 @@ class TokenCreated(BaseModel):
     expires_at: AwareDatetime | None = Field(None, title='Expires At')
     id: UUID = Field(..., title='Id')
     last_used_at: AwareDatetime | None = Field(None, title='Last Used At')
+    minted_by_token_id: UUID | None = Field(None, title='Minted By Token Id')
     name: str = Field(..., title='Name')
+    project_id: UUID | None = Field(None, title='Project Id')
     scopes: list[str] | None = Field(None, title='Scopes')
     token: str = Field(..., title='Token')
     token_prefix: str = Field(..., title='Token Prefix')
+
+
+class TokenExtend(BaseModel):
+    """
+    POST /v1/tokens/{id}/extend: an SDK key's new life from now (1 minute to 365 days, as at mint).
+    """
+
+    ttl_seconds: int = Field(..., ge=60, le=31536000, title='Ttl Seconds')
 
 
 class TokenOut(BaseModel):
@@ -10014,7 +10083,9 @@ class TokenOut(BaseModel):
     expires_at: AwareDatetime | None = Field(None, title='Expires At')
     id: UUID = Field(..., title='Id')
     last_used_at: AwareDatetime | None = Field(None, title='Last Used At')
+    minted_by_token_id: UUID | None = Field(None, title='Minted By Token Id')
     name: str = Field(..., title='Name')
+    project_id: UUID | None = Field(None, title='Project Id')
     scopes: list[str] | None = Field(None, title='Scopes')
     token_prefix: str = Field(..., title='Token Prefix')
 
@@ -10978,6 +11049,7 @@ class WriterBeatOut(BaseModel):
     lease: Lease | None = Field(None, title='Lease')
     liveness_protocol: str | None = Field(None, title='Liveness Protocol')
     run_status: str = Field(..., title='Run Status')
+    spill_url: str | None = Field(None, title='Spill Url')
     write_epoch: int = Field(..., title='Write Epoch')
 
 
@@ -11994,6 +12066,7 @@ class DatasetRegisterIn(BaseModel):
     composition: Composition | None = Field(None, title='Composition')
     description: Description | None = Field(None, title='Description')
     display_name: DisplayName1 | None = Field(None, title='Display Name')
+    event_at: AwareDatetime | None = Field(None, title='Event At')
     from_artifact_id: UUID | None = Field(None, title='From Artifact Id')
     hosted: HostedSpec | None = None
     name: str = Field(..., title='Name')
@@ -14225,7 +14298,7 @@ class PlanSave(BaseModel):
         title='Replace',
     )
     source: PlanSource
-    stages: list[PlanStageIn] = Field(..., max_length=6, title='Stages')
+    stages: list[PlanStageIn] = Field(..., max_length=10, title='Stages')
     state: PlanState
 
 
@@ -14917,7 +14990,8 @@ class RunCodeOut(BaseModel):
 
 class RunCreatedOut(BaseModel):
     """
-    A create's answer: the run as read, plus whether its `stage` was applied (null when none was sent).
+    A create's answer: the run as read, plus whether its `stage` was applied (null when none was sent) and the
+    spill URL a writer on a throwaway disk asked for (T9.24).
     """
 
     alive: bool | None = Field(False, title='Alive')
@@ -14965,6 +15039,7 @@ class RunCreatedOut(BaseModel):
     run_type: RunType | None = 'general'
     slug: str | None = Field(None, title='Slug')
     source: str = Field(..., title='Source')
+    spill_url: str | None = Field(None, title='Spill Url')
     stage_applied: bool | None = Field(None, title='Stage Applied')
     started_at: AwareDatetime | None = Field(None, title='Started At')
     status: RunStatus
@@ -15079,6 +15154,20 @@ class RunFailures(BaseModel):
 
 class RunFailuresOut(BaseModel):
     failures: list[RunFailure] = Field(..., title='Failures')
+
+
+class RunFieldsOut(BaseModel):
+    """
+    `GET /v1/runs/fields`: what the runs the list's scope and `filter=` match can be filtered and sorted by,
+    read from the newest 2,000 of them (D2). `truncated`: more runs matched, or more paths or keys were found,
+    than the answer holds, so a path missing here may still be on an older run (count it with /counts).
+    """
+
+    config: list[RunConfigFieldOut] = Field(..., title='Config')
+    fields: list[RunFilterFieldOut] = Field(..., title='Fields')
+    metrics: list[RunMetricFieldOut] = Field(..., title='Metrics')
+    runs_read: int = Field(..., title='Runs Read')
+    truncated: bool = Field(..., title='Truncated')
 
 
 class RunGpuStintOut(BaseModel):
@@ -15384,6 +15473,7 @@ class RunPatch(BaseModel):
     document: str | None = Field(None, title='Document')
     email_alerts: bool | None = Field(None, title='Email Alerts')
     ended_at: AwareDatetime | None = Field(None, title='Ended At')
+    ended_at_named: bool | None = Field(False, title='Ended At Named')
     env_ref: str | None = Field(None, title='Env Ref')
     expected_name: ExpectedName | None = Field(None, title='Expected Name')
     experiment_id: UUID | None = Field(
@@ -16077,6 +16167,7 @@ class UseIn(BaseModel):
     """
 
     declared_path: DeclaredPath | None = Field(None, title='Declared Path')
+    event_at: AwareDatetime | None = Field(None, title='Event At')
     evidence: Evidence1 | None = Field(None, title='Evidence')
     mixture: Mixture | None = Field(None, title='Mixture')
     provenance: UseProvenance | None = None
@@ -16214,6 +16305,7 @@ class WriterBeat(BaseModel):
     instance_id: InstanceId | None = Field(None, title='Instance Id')
     interactive: bool | None = Field(False, title='Interactive')
     interval_seconds: float | None = Field(60.0, gt=0.0, title='Interval Seconds')
+    is_outbox_throwaway: bool | None = Field(False, title='Is Outbox Throwaway')
     k8s_node: K8sNode | None = Field(None, title='K8S Node')
     launch_id: UUID | None = Field(None, title='Launch Id')
     local_rank: LocalRank | None = Field(None, title='Local Rank')
@@ -17904,6 +17996,7 @@ class RunCreate(BaseModel):
     group_id: UUID | None = Field(None, title='Group Id')
     heartbeat: bool | None = Field(False, title='Heartbeat')
     hidden: bool | None = Field(False, title='Hidden')
+    is_outbox_throwaway: bool | None = Field(False, title='Is Outbox Throwaway')
     labeled_point_budget: LabeledPointBudget | None = Field(
         None, title='Labeled Point Budget'
     )

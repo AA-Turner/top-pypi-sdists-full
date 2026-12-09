@@ -18,11 +18,13 @@ if TYPE_CHECKING:
     from mistralai.workflows.core.execution import workflow_execution
 
 from mistralai.workflows.core._registration.search_key_ingestion import (
+    SearchKeyBuilder,
     SearchKeyValue,
     discard_search_keys,
     ingest_search_keys,
+    save_built_search_keys,
 )
-from mistralai.workflows.core._registration.search_keys import validate_search_key_paths
+from mistralai.workflows.core._registration.search_keys import split_search_key_entries, validate_search_key_paths
 from mistralai.workflows.core.config.config import (
     RESERVED_QUERY_NAMES,
     RESERVED_UPDATE_NAMES,
@@ -34,10 +36,11 @@ from mistralai.workflows.core.definition._workflow_preparation import (
     ensure_temporal_workflow_definition,
 )
 from mistralai.workflows.core.definition.validation._parameter_conversion import (
-    convert_params_dict_to_user_args,
     convert_query_update_result_to_temporal_format,
     convert_result_to_temporal_format,
     resolve_handler_args,
+    resolve_params_with_defaults,
+    user_args_from_model,
 )
 from mistralai.workflows.core.definition.validation._schema_generator import (
     generate_pydantic_model_from_params,
@@ -65,6 +68,7 @@ from mistralai.workflows.core.sandbox import log_if_sandbox_restriction_error
 from mistralai.workflows.core.tracing.utils import (
     set_otel_trace_id_in_current_workflow_execution,
 )
+from mistralai.workflows.core.workflow_hooks import ENTRYPOINT_RETURNED_HOOK
 from mistralai.workflows.exceptions import ErrorCode, WorkflowsException
 from mistralai.workflows.models import (
     QueryDefinition,
@@ -115,7 +119,7 @@ class workflow:
         enforce_determinism: bool | None = None,
         execution_timeout: timedelta = timedelta(hours=1),
         on_behalf_of: bool = False,
-        search_keys: list[str] | None = None,
+        search_keys: Sequence[str | SearchKeyBuilder] | None = None,
     ) -> Callable[[ClassType], ClassType]:
         """Decorator to define a workflow class.
 
@@ -131,6 +135,18 @@ class workflow:
                 are validated at import/startup. At most 20 keys may be declared, and each extracted
                 value is truncated to 8192 characters. WARNING: the extracted values are stored
                 UNENCRYPTED to be searchable! Do not declare search keys over sensitive fields.
+
+                An entry may also be a key builder: a function returning a mapping of search key
+                to value, persisted before the entrypoint body runs. It receives the validated
+                input, the same object dot paths are rooted at: the input model itself for a
+                single model parameter, a root model for a bare union of models, otherwise a
+                model whose fields are the parameter names.
+                It runs inside the workflow, so it must be deterministic and must not mutate its
+                input, which the entrypoint receives too. Adding one to a
+                deployed workflow breaks the replay of its running executions. Its keys count
+                toward the 20-key limit. Unlike a dot path, whose failures are logged and
+                skipped, a builder that raises, sets a key another entry already sets, or whose
+                keys are not persisted fails the execution.
 
         Returns:
             A decorator function that transforms the class into a Mistral workflow.
@@ -177,8 +193,9 @@ class workflow:
             )
             output_model = generate_pydantic_model_from_return_type(original_run_method.__name__, return_type)
 
-            if search_keys:
-                validate_search_key_paths(input_model, search_keys, workflow_name=actual_name)
+            search_key_entries = split_search_key_entries(search_keys or (), workflow_name=actual_name)
+            if search_key_entries.paths:
+                validate_search_key_paths(input_model, search_key_entries.paths, workflow_name=actual_name)
 
             @wraps(original_run_method, assigned=_WRAPS_ASSIGNED)
             async def run(self: Any, params: dict | None = None) -> Any:
@@ -192,13 +209,23 @@ class workflow:
                         **extract_error_context(exc),
                     )
 
-                actual_args = convert_params_dict_to_user_args(params, user_params_dict, input_model)
+                validated_params = resolve_params_with_defaults(params, tuple(user_params_dict), input_model)
+                actual_args = user_args_from_model(validated_params, user_params_dict)
+
+                if search_key_entries.builders:
+                    await save_built_search_keys(
+                        search_key_entries.builders, validated_params, search_key_entries.paths
+                    )
 
                 try:
                     result = await original_run_method(self, *actual_args)
                 except Exception as e:
                     log_if_sandbox_restriction_error(e, context="execution")
                     raise
+
+                on_returned = getattr(self, ENTRYPOINT_RETURNED_HOOK, None)
+                if on_returned is not None:
+                    on_returned()
 
                 return convert_result_to_temporal_format(result, output_model)
 
@@ -251,7 +278,7 @@ class workflow:
                 WorkflowDecoratorMetadata(name=name, enforce_determinism=enforce_determinism),
             )
             set_workflow_definition(cls_type, workflow_definition_obj)
-            set_workflow_search_key_info(cls_type, tuple(search_keys or ()), tuple(user_params_dict), input_model)
+            set_workflow_search_key_info(cls_type, search_key_entries.paths, tuple(user_params_dict), input_model)
 
             if temporalio.workflow.unsafe.in_sandbox():
                 ensure_temporal_workflow_definition(
@@ -639,9 +666,21 @@ class workflow:
         """Return a deterministic UUID for the current workflow execution.
 
         This is a pass-through to `temporalio.workflow.uuid4()` so SDK users can
-        rely on `mistralai.workflows.workflow` without importing Temporal.
+        rely on `mistralai.workflows.workflow` without importing Temporal. It is not
+        cryptographically safe: never use it as a secret or token.
         """
         return temporalio.workflow.uuid4()
+
+    @staticmethod
+    def uuid7() -> UUID:
+        """Return a deterministic, time-ordered UUID for the current workflow execution.
+
+        UUIDs made in the same workflow task share their timestamp and are not ordered among
+        themselves. This is a pass-through to `temporalio.workflow.uuid7()` so SDK users can
+        rely on `mistralai.workflows.workflow` without importing Temporal. They are not
+        cryptographically safe: never use them as secrets or tokens.
+        """
+        return temporalio.workflow.uuid7()
 
     @staticmethod
     def random() -> Random:
@@ -732,7 +771,9 @@ class workflow:
         await temporalio.workflow.wait_condition(temporalio.workflow.all_handlers_finished)
 
     @staticmethod
-    def continue_as_new(params: BaseModel, *, auto_upgrade: bool = False) -> None:
+    def continue_as_new(
+        params: BaseModel, *, auto_upgrade: bool = False, memo: Mapping[str, Any] | None = None
+    ) -> None:
         """Continue workflow execution with fresh history.
 
         Stops the current workflow and starts a new execution with the same workflow ID
@@ -751,6 +792,11 @@ class workflow:
             params: Parameters for the new execution (must be BaseModel)
             auto_upgrade: Start the new run on the version new executions are routed to instead
                 of this run's version. No effect without worker versioning.
+            memo: Entries added to the memo the run started with, read in the new run with
+                `temporalio.workflow.memo_value`. They override start entries of the same key.
+                Without it, the new run keeps the start memo only. The worker's context
+                interceptor does the merge: tests using `create_test_worker` pass
+                `ContextHandlerInterceptor()` to get it.
 
         Raises:
             WorkflowsException: If called outside workflow context
@@ -781,6 +827,7 @@ class workflow:
         temporalio.workflow.continue_as_new(
             params.model_dump(),
             initial_versioning_behavior=initial_versioning_behavior,
+            memo=memo,
         )
 
     @staticmethod

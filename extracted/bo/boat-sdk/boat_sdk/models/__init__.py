@@ -107,6 +107,7 @@ from boat_sdk.models.deletion_operation_list_response import DeletionOperationLi
 from boat_sdk.models.deletion_operation_response import DeletionOperationResponse
 from boat_sdk.models.desktop_request import DesktopRequest
 from boat_sdk.models.desktop_response import DesktopResponse
+from boat_sdk.models.disable_customer_key_request import DisableCustomerKeyRequest
 from boat_sdk.models.environment_item_change_response import EnvironmentItemChangeResponse
 from boat_sdk.models.environment_network_policy import EnvironmentNetworkPolicy
 from boat_sdk.models.error_envelope import ErrorEnvelope

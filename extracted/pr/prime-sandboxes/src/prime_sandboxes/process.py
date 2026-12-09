@@ -17,8 +17,9 @@ from ._connectrpc import raise_if_cancelled
 from .core import APIError
 from .exceptions import ProcessOutputLostError
 from .rpc_command_session import (
-    _CommandSessionStartResponseLike,
+    ReplayCursor,
     is_recoverable_stream_fault,
+    parse_command_session_end_info,
     parse_command_session_start_event,
 )
 
@@ -40,6 +41,7 @@ _ReleaseTransport = Callable[[], None]
 # Arguments are whether Start was observed and the last queued output sequence;
 # the callee retries Start (create-or-attach) or resumes the existing session.
 _Reconnect = Callable[[bool, int], AsyncIterator[Message]]
+_CheckSandboxState = Callable[[BaseException, int], Awaitable[BaseException]]
 
 
 class _AsyncProcessStream(AsyncIterator[bytes]):
@@ -94,6 +96,8 @@ class AsyncSandboxProcess:
         reconnect: _Reconnect | None = None,
         release_transport: _ReleaseTransport | None = None,
         session_uuid: str | None = None,
+        sandbox_id: str | None = None,
+        check_sandbox_state: _CheckSandboxState | None = None,
     ) -> None:
         self.stdout = _AsyncProcessStream()
         self.stderr = _AsyncProcessStream()
@@ -107,12 +111,14 @@ class AsyncSandboxProcess:
         self.session_uuid = session_uuid
         """The sandboxd session of this process, for another client to attach to it
         (``AsyncSandboxClient.attach_process``)."""
+        self.sandbox_id = sandbox_id
+        self._check_sandbox_state = check_sandbox_state
+        self.kill_cause: str | None = None
+        self.exit_status: str | None = None
+        self.output_truncated: bool = False
         self._detaching = False
         self._remote_exited = False
-        self._output_sequence = 0
-        self._output_replay: bool | None = None
-        self._interrupted = False
-        self._observed_pid: int | None = None
+        self._cursor = ReplayCursor(sandbox_id)
         self._output_recovery_failed = False
         self._signals_sent: set[Literal["terminate", "kill"]] = set()
         self._closed = False
@@ -140,6 +146,8 @@ class AsyncSandboxProcess:
         release_transport: _ReleaseTransport | None = None,
         session_uuid: str | None = None,
         attached: bool = False,
+        sandbox_id: str | None = None,
+        check_sandbox_state: _CheckSandboxState | None = None,
     ) -> "AsyncSandboxProcess":
         """``attached`` streams a process that outlives this handle (``attach_process``):
         a failed or cancelled attach detaches from it instead of stopping it."""
@@ -152,6 +160,8 @@ class AsyncSandboxProcess:
             reconnect,
             release_transport,
             session_uuid,
+            sandbox_id=sandbox_id,
+            check_sandbox_state=check_sandbox_state,
         )
         try:
             await asyncio.shield(process._started)
@@ -224,7 +234,7 @@ class AsyncSandboxProcess:
                 and self._started.exception() is None
             )
             if (
-                started or self._observed_pid is not None or self._output_recovery_failed
+                started or self._cursor.pid is not None or self._output_recovery_failed
             ) and not self._remote_exited:
                 if "kill" in self._signals_sent:
                     await self._wait_for_exit_event()
@@ -336,52 +346,22 @@ class AsyncSandboxProcess:
         )
         await self._aclose_stream()
         await asyncio.sleep(delay)
-        self._stream = reconnect(self._started.done(), self._output_sequence)
+        self._stream = reconnect(self._started.done(), self._cursor.sequence)
 
-    def _accept_output_event(self, response: Message) -> bool:
-        """Validate replay metadata before exposing any bytes or a successful exit."""
-        event = cast(_CommandSessionStartResponseLike, response).event
-        kind = event.WhichOneof("event")
-        if kind == "start":
-            pid = int(event.start.pid)
-            if self._observed_pid is not None and self._observed_pid != pid:
-                raise ProcessOutputLostError("Process identity changed while reconnecting")
-            self._observed_pid = pid
-            supported = event.start.output_replay
-            if (self._interrupted or self._output_replay is True) and not supported:
-                raise ProcessOutputLostError(
-                    "Process stream interrupted, but sandboxd does not support output replay; "
-                    "complete output cannot be guaranteed"
-                )
-            self._output_replay = supported
-        elif kind == "data" and self._output_replay:
-            sequence = event.data.sequence
-            if sequence == 0 or sequence > self._output_sequence + 1:
-                raise ProcessOutputLostError(
-                    f"Process output gap: expected sequence {self._output_sequence + 1}, "
-                    f"received {sequence}"
-                )
-            if sequence <= self._output_sequence:
-                return False
-            self._output_sequence = sequence
-        elif kind == "end" and self._output_replay:
-            if event.end.output_sequence != self._output_sequence:
-                raise ProcessOutputLostError(
-                    f"Process exited with missing output: received sequence "
-                    f"{self._output_sequence}, final sequence {event.end.output_sequence}"
-                )
-        return True
+    def _sandbox_prefix(self) -> str:
+        return f"sandbox {self.sandbox_id}: " if self.sandbox_id else ""
 
     async def _pump(self) -> None:
         ended = False
         reconnects = 0
+        total_reconnects = 0
         last_reconnect = 0.0
         try:
             while not ended:
                 error: BaseException | None = None
                 try:
                     async for response in self._stream:
-                        if not self._accept_output_event(response):
+                        if not self._cursor.accept(response):
                             continue
                         event = parse_command_session_start_event(response)
                         if event is None:
@@ -398,8 +378,17 @@ class AsyncSandboxProcess:
                         elif kind == "end":
                             ended = True
                             self._remote_exited = True
+                            end_info = parse_command_session_end_info(response)
+                            if end_info is not None:
+                                self.kill_cause = end_info.kill_cause
+                                self.exit_status = end_info.status
+                                self.output_truncated = end_info.output_truncated
                             if not self._started.done():
-                                raise APIError("Process ended before reporting its PID")
+                                raise APIError(
+                                    f"{self._sandbox_prefix()}"
+                                    "Process ended before reporting its PID",
+                                    sandbox_id=self.sandbox_id,
+                                )
                             if not self._exit.done():
                                 self._exit.set_result(cast(int, value))
                             break
@@ -418,30 +407,48 @@ class AsyncSandboxProcess:
                 if not self._can_reconnect(reconnects, error):
                     if error is not None:
                         raise error
-                    raise APIError("Process stream ended without an exit event")
+                    raise APIError(
+                        f"{self._sandbox_prefix()}Process stream ended without an exit event",
+                        sandbox_id=self.sandbox_id,
+                    )
 
-                self._interrupted = True
-                if self._output_replay is False:
-                    raise ProcessOutputLostError(
-                        "Process stream interrupted, but sandboxd does not support output replay; "
-                        "complete output cannot be guaranteed"
-                    ) from error
+                self._cursor.interrupt(error)
                 reconnects += 1
+                total_reconnects += 1
                 last_reconnect = time.monotonic()
                 await self._reconnect_stream(reconnects, error)
         except asyncio.CancelledError:
             raise
         except BaseException as error:
             raise_if_cancelled(error)
+            sbx = self._sandbox_prefix()
             if isinstance(error, ConnectError) and error.code in (
                 Code.OUT_OF_RANGE,
                 Code.DATA_LOSS,
             ):
                 error = ProcessOutputLostError(
-                    f"Process output replay unavailable: {error.message}"
+                    f"{sbx}Command output exceeded the replay buffer limit and some output could "
+                    f"not be recovered ({error.message})",
+                    sandbox_id=self.sandbox_id,
                 )
             elif isinstance(error, ConnectError):
-                error = APIError(f"process stream RPC failed ({error.code.value}): {error.message}")
+                attempts_note = (
+                    f" after {total_reconnects + 1} attempts" if total_reconnects else ""
+                )
+                wrapped = APIError(
+                    f"{sbx}process stream RPC failed ({error.code.value}){attempts_note}: "
+                    f"{error.message}",
+                    code=error.code.value,
+                    sandbox_id=self.sandbox_id,
+                )
+                wrapped.__cause__ = error
+                if self._check_sandbox_state is not None:
+                    error = await self._check_sandbox_state(wrapped, total_reconnects + 1)
+                else:
+                    error = wrapped
+            elif isinstance(error, APIError) and not isinstance(error, ProcessOutputLostError):
+                if self._check_sandbox_state is not None:
+                    error = await self._check_sandbox_state(error, total_reconnects + 1)
             # Replay can fail before the first PID is delivered. The session
             # may still be running remotely, so aclose must signal it by UUID.
             if isinstance(error, ProcessOutputLostError):

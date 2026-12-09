@@ -6,9 +6,10 @@ thing codegen and human authors see.
 
 `_ActionSpec.target_mode` splits the two worlds:
 - "element" → optionally settle → find → act, with the failure routing below.
-              Explicit native tree grounding skips the global page-source settle:
+              A native call with selectors skips the global page-source settle:
               its selector walk is the narrower readiness check, and stale/blocked
-              recovery still protects the action itself.
+              recovery still protects the action itself. The page is settled
+              before a recorded-coordinate fallback tap instead.
 - "driver"  → the verb acts on the session; find and heal are skipped entirely and
               a selector set is a generation error, not something to ignore
 
@@ -631,12 +632,12 @@ def _run_action_impl(
                 "failure must not degrade to a remembered point"
             )
 
-    # Explicit native tree grounding already carries selectors whose live, unique
-    # resolution is the readiness condition. Requiring the entire page source to be
-    # byte-identical first is both broader and much slower, and unrelated dynamic
-    # nodes can prevent it from ever settling. Keep page-source settlement for web
-    # placement, vision, recorded coordinates, and legacy calls; stale/blocked
-    # selector recovery below remains unchanged.
+    # A native call with selectors waits on them: their live, unique resolution is
+    # the readiness condition. Requiring the entire page source to be byte-identical
+    # first is both broader and much slower, and unrelated dynamic nodes can prevent
+    # it from ever settling. Page-source settlement stays for web placement, vision
+    # and point-only calls, and runs before a recorded-coordinate fallback tap
+    # (`_coordinate_fallback`); stale/blocked selector recovery below is unchanged.
     deadline = _Deadline()
     prepared_web_surface = (
         consume_authoring_web_surface()
@@ -645,11 +646,7 @@ def _run_action_impl(
         and bool(selectors)
         else None
     )
-    target_scoped_settle = (
-        surface == SURFACE_NATIVE
-        and grounded_by == "tree"
-        and bool(selectors)
-    )
+    target_scoped_settle = surface == SURFACE_NATIVE and bool(selectors)
     if prepared_web_surface is not None:
         ctx["_prepared_web_surface"] = prepared_web_surface
         ctx["_page_source"] = None
@@ -659,6 +656,7 @@ def _run_action_impl(
         _set_timing_detail("settle_strategy", "target_scoped")
     else:
         ctx["_page_source"] = _settle(driver, deadline)
+        ctx["_screen_settled"] = True
         _set_timing_detail("settle_strategy", "page_source")
     ctx["_deadline"] = deadline
 
@@ -1343,6 +1341,10 @@ def _act_at_healed_centre(driver, spec, ctx, x, y):
 def _coordinate_fallback(driver, spec, ctx, description, tried, basis, outcome):
     if not basis or spec.coord_runner is None:
         raise ElementNotFound(description, tried, outcome.reason)
+    if not ctx.get("_screen_settled"):
+        # A remembered point checks nothing about the screen it lands on.
+        _settle(driver, ctx["_deadline"])
+        ctx["_screen_settled"] = True
     try:
         with _timing_phase("coordinate_resolution"):
             x, y = _coordinates_from_basis(driver, basis)

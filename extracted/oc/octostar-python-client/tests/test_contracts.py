@@ -234,6 +234,7 @@ SPEC_ROUTES_WITHOUT_SDK = {
     # V2 Entities API (SDK-wrapped via write_file, read_file, write_attachment, read_attachment)
     "/api/v2/entities/{os_workspace}": "V2 entity creation",
     "/api/v2/entities/{os_workspace}/{entity_uid}": "V2 entity operations",
+    "/api/v2/entities/{os_workspace}/_records": "V2 records purge job (SDK follow-up in TEAM-9488)",
     "/api/v2/entities/{os_workspace}/{entity_uid}/attachment": "V2 entity attachment",
     "/api/v2/entities/{os_workspace}/{entity_uid}/attachment/_thumbnail": "V2 entity attachment thumbnail (browser image URL, not an SDK call)",
     "/api/v2/entities/{os_workspace}/_attachments_batch": "V2 entity attachments batch",

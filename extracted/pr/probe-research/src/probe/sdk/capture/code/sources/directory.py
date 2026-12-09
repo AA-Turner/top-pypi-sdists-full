@@ -59,10 +59,11 @@ def capture_directory_manifest(
     cwd: str | None = None,
     *,
     include: list[str] | None = None,
-    reference_over_bytes: int = DEFAULT_REFERENCE_OVER_BYTES,
+    reference_over_bytes: int | None = None,
     max_entries: int = DEFAULT_MAX_DIRECTORY_ENTRIES,
     scan: bool = True,
     scan_budget_bytes: int | None = DEFAULT_MAX_UPLOAD_BYTES,
+    is_uploading: bool = True,
     ignore: _ignore.IgnoreRules | None = None,
 ) -> dict[str, Any]:
     """Manifest for a directory that is NOT a git repository.
@@ -75,7 +76,11 @@ def capture_directory_manifest(
     The walk is size-gated like everything else: a file over
     ``reference_over_bytes`` is recorded as a file-path reference rather than
     swept into the archive, where it would push the whole snapshot past the
-    upload ceiling and lose the other files with it.
+    upload ceiling and lose the other files with it. Left None, it is
+    DEFAULT_REFERENCE_OVER_BYTES, lowered for this capture when the files under
+    it would pass ``scan_budget_bytes`` (:class:`_ContentGate`), uploading or
+    not (``is_uploading=False`` refuses nothing); every size is read by a stat
+    before any file's bytes.
 
     The exclusions are the whole design. Git gave the classifier `.gitignore` for
     free; a bare directory has nothing, so the defaults have to be conservative in
@@ -107,7 +112,14 @@ def capture_directory_manifest(
 
     entries: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
-    gate = _ContentGate(scan=scan, budget=scan_budget_bytes)
+    gate = _ContentGate(
+        scan=scan,
+        budget=scan_budget_bytes,
+        reference_over_bytes=DEFAULT_REFERENCE_OVER_BYTES if reference_over_bytes is None else reference_over_bytes,
+        is_threshold_chosen=reference_over_bytes is not None,
+        is_uploading=is_uploading,
+        root=cwd,
+    )
 
     def _guard() -> None:
         if len(entries) <= max_entries:
@@ -174,10 +186,9 @@ def capture_directory_manifest(
             if not os.path.isfile(full):
                 continue
             # Counted BEFORE the hash: reading the file is the cost the ceiling
-            # exists to stop paying.
-            entries.append({"path": rel})
+            # exists to stop paying. Queued here, read after the walk.
+            entries.append(gate.entry(full, rel))
             _guard()
-            entries[-1] = gate.entry(full, rel, reference_over_bytes=reference_over_bytes)
 
     if include:
         entries.extend(
@@ -188,12 +199,13 @@ def capture_directory_manifest(
                 # so an include that names one again neither re-adds nor re-reports it.
                 # A `.probeignore` exclusion is not in this set: an explicit include wins.
                 {e["path"] for e in entries} | {s["path"] for s in skipped},
-                reference_over_bytes=reference_over_bytes,
                 gate=gate,
                 skipped=skipped,
                 own=own,
             )
         )
+    gate.read_queued()
+    entries = [e for e in entries if e]  # a file gone since the walk
     skipped.extend(ignored.report(entries))
     skipped.extend(gate.skipped)
     # The walk above already includes lockfiles -- they are not in any SKIP

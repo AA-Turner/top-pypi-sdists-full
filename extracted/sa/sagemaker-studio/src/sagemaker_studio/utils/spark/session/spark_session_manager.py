@@ -17,6 +17,12 @@ LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 logger = logging.getLogger(__name__)
 
 
+def region_from_arn(arn) -> str:
+    """Return the Region field of ``arn``, or ``""`` if it is missing or malformed."""
+    parts = arn.split(":") if isinstance(arn, str) else []
+    return parts[3] if len(parts) > 3 else ""
+
+
 class SparkSessionManager(ABC):
     """
     Abstract base class for Spark session providers.
@@ -91,6 +97,17 @@ class SparkSessionManager(ABC):
         if base is not None:
             return base.merge(cls._CLIENT_RETRY_CONFIG)
         return cls._CLIENT_RETRY_CONFIG
+
+    @staticmethod
+    def _resolve_connection_region(connection, fallback_region: str) -> str:
+        """Return the Region of the connection's first physical endpoint, or ``fallback_region``.
+
+        Compute clients must target the Region where the connection's compute lives, which
+        differs from the domain Region when the project's tooling environment is in another Region.
+        """
+        endpoints = getattr(connection, "physical_endpoints", None) or []
+        region = getattr(endpoints[0], "aws_region", None) if endpoints else None
+        return region if isinstance(region, str) and region else fallback_region
 
     def _get_execution_role_arn(self):
         """Get the execution role ARN from the project's IAM connection."""

@@ -257,16 +257,19 @@ def _read_back_span_count(
     discrepancy worth reporting.
     """
     try:
-        response = client.get(f"/api/v1/traces/{trace_id}")
-        if response.status_code >= 400:
-            with lock:
-                failures.append({"status": response.status_code, "what": "verify", "detail": response.text})
-            return -1
-        body = response.json()
-        spans = body.get("spans")
-        if isinstance(spans, list):
-            return len(spans)
-        return int(body.get("span_count", -1))
+        # The route answers a page of spans at a time; count every page.
+        count, params = 0, {}
+        while True:
+            response = client.get(f"/api/v1/traces/{trace_id}", params=params)
+            if response.status_code >= 400:
+                with lock:
+                    failures.append({"status": response.status_code, "what": "verify", "detail": response.text})
+                return -1
+            body = response.json()
+            count += len(body.get("spans") or [])
+            if not body.get("next_cursor"):
+                return count
+            params = {"cursor": body["next_cursor"]}
     except Exception as e:
         with lock:
             failures.append({"status": 0, "what": "verify", "detail": repr(e)})

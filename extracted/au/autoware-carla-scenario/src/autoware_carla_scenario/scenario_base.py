@@ -26,6 +26,7 @@ import typesafe_carla.carla as carla
 from .actions import BaseAction, RoutingAction
 from .actions.environment import follow_tire_friction
 from .conditions.base import BaseCondition, find_actor_by_role_name, is_post_run
+from .reference_route import MapRoute, ReferenceRoute, RouteInput
 from .constants import DEFAULT_TM_PORT, EGO_ROLE_NAME
 from .coverage.items import CoverItem, CrossItem, SamplingEvent
 from .coordinate import (
@@ -47,7 +48,6 @@ from .failure import FailureCategory
 from .measures import BUILT_IN_MEASURES, Measure, check_measure_key
 from .seed import check_seed
 from .traffic.base import DrivenEntity, TrafficBackend, WalkedEntity
-from .traffic.driven import BackendDriven
 
 logger = logging.getLogger(__name__)
 
@@ -65,10 +65,7 @@ class _Registrations:
     That is what its ``__init__`` registered, which every run starts from
     (:meth:`BaseScenario._reset_registrations`).  The scenario copies each
     list on the way in and on the way out, so a run that appends to the
-    scenario's lists leaves this one as it was.  Filled field by field rather
-    than through a constructor: the check cannot spell a parameter of a list
-    of callables unless its type is named with a ``TypeAlias``, as
-    ``_TickCallbacks`` is (docs/typecheck.md).
+    scenario's lists leaves this one as it was.
     """
 
     entities: List[VehicleEntity]
@@ -108,8 +105,7 @@ def _own_ego_config(config: EgoConfig) -> EgoConfig:
     """A copy of *config* for one scenario to write its goal, waypoints and
     snapped spawn into (#2747).
 
-    Built from the fields, not with :func:`copy.copy`, so the static check
-    (docs/typecheck.md) compiles it; the waypoint list is a list of its own.
+    Built from the fields; the waypoint list is a list of its own.
     The poses and the spawn location are replaced, never changed in place, so
     sharing them is safe.  The copy is an :class:`EgoConfig`: a subclass's own
     state is not kept.
@@ -725,11 +721,7 @@ class BaseScenario(ABC):
         needs it the way a vehicle entity does.  Whichever of registration and
         :meth:`set_traffic_backend` comes second hands it over.
         """
-        # hasattr() rather than getattr() with a default, for the static check
-        # (docs/typecheck.md), which decides it when it compiles.
-        if not hasattr(action, "set_traffic_backend"):
-            return
-        inject = action.set_traffic_backend
+        inject = getattr(action, "set_traffic_backend", None)
         if callable(inject) and self._traffic_backend is not None:
             inject(self._traffic_backend)
 
@@ -829,12 +821,11 @@ class BaseScenario(ABC):
         # Also by role, so an action that names this entity can find it.  The
         # list above is walked to apply initial speeds; the registry answers
         # "who is 'npc1'?", which is what a scenario document asks.  Handed on
-        # as the vehicle it is (a typed local: the static check upcasts there);
-        # anything else (a duck-typed double) goes through register_entity,
-        # which keeps an object of neither kind as both, as it always has.
+        # as the vehicle it is; anything else (a duck-typed double) goes
+        # through register_entity, which keeps an object of neither kind as
+        # both, as it always has.
         if isinstance(entity, VehicleEntity):
-            driven: BackendDriven = entity
-            _register_vehicle_entity(entity.role_name, driven)
+            _register_vehicle_entity(entity.role_name, entity)
         else:
             _register_entity(entity.role_name, entity)
         # And whatever drives it.  One of the two, never both: the backend is
@@ -968,9 +959,39 @@ class BaseScenario(ABC):
                 condition say (:meth:`BaseCondition.failure_category`).  Give
                 one for a combination of conditions (AND, OR, NOT), which
                 says nothing.
+
+        Raises:
+            ValueError: *condition* is a MetricCondition on a route metric
+                whose route is not the one another registered condition's
+                route metric reads: a run is judged against one route.
         """
+        reference = getattr(condition, "reference", None)
+        route = (
+            self.reference_route()
+            if is_post_run(condition) and reference is not None
+            else None
+        )
+        if route is not None and reference != route:
+            raise ValueError(
+                f"register_fail_condition: {condition.label!r} reads the ego "
+                "against another route than the conditions registered before "
+                "it: a run is judged against one reference route"
+            )
         self._fail_conditions.append(condition)
         self._fail_categories.append(category)
+
+    def reference_route(self) -> Optional[RouteInput]:
+        """The route the registered MetricConditions' route metrics read the
+        ego against, as they were given (a
+        :class:`~autoware_carla_scenario.reference_route.ReferenceRoute`, or
+        a :class:`~autoware_carla_scenario.reference_route.MapRoute` not yet
+        placed on the map); ``None`` when none reads a route metric."""
+        for registered in self._fail_conditions:
+            if is_post_run(registered):
+                reference = getattr(registered, "reference", None)
+                if isinstance(reference, (ReferenceRoute, MapRoute)):
+                    return reference
+        return None
 
     def fail_category(self, index: int) -> FailureCategory:
         """The category of a run that fail condition *index* ends: the one it

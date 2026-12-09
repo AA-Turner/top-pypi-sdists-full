@@ -12,7 +12,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from .agents import AgentExecution, invoke, prepare_agent_input
 from .capture import capture_row, record_output, upload_capture
-from .client import EvalClient, replay_ingest_endpoint
+from .client import EvalAPIError, EvalClient, replay_ingest_endpoint
 from .datasets import (
     read_dataset,
     reference_column,
@@ -21,10 +21,12 @@ from .datasets import (
 )
 from .models import (
     MAX_REPETITIONS,
+    AgentEndpoint,
     Dataset,
     Destination,
     EvalProgram,
     EvalSuite,
+    Evaluator,
     LocalEvaluator,
     LocalEvaluatorContext,
     ReferenceOutput,
@@ -33,10 +35,12 @@ from .models import (
     RowResult,
     Selection,
     SuiteResult,
+    SuiteRunVerdict,
     assess_verdict,
     count_agent_errors,
     evaluator_name,
     parse_verdict,
+    suite_verdict_config,
     summarize_repetitions,
 )
 from .trace_tools import without_case_context
@@ -232,6 +236,27 @@ async def evaluate_eval_run(
         error = RuntimeError("Could not start every evaluator")
         error.started_runs, error.causes = starts, causes
         raise error
+    return {
+        "runId": run_id,
+        "evaluators": await wait_for_eval_runs(
+            client,
+            starts,
+            wait_ms=wait_ms,
+            poll_interval_ms=poll_interval_ms,
+            query_url=query_url,
+        ),
+    }
+
+
+async def wait_for_eval_runs(
+    client: EvalClient,
+    starts: list[tuple[str, dict[str, Any]]],
+    *,
+    wait_ms: float,
+    poll_interval_ms: float,
+    query_url: str | None = None,
+) -> list[dict[str, Any]]:
+    """Poll started hosted eval runs, keyed by evaluator slug, until each has finished."""
     deadline = time.monotonic() + wait_ms / 1000
 
     async def wait(slug: str, start: dict[str, Any]) -> dict[str, Any]:
@@ -246,7 +271,7 @@ async def evaluate_eval_run(
                     "evaluator": slug,
                     "runId": data["id"],
                     "status": data["status"],
-                    "url": start["url"],
+                    "url": start.get("url"),
                     "summary": data["summary"],
                     "error": data["error"],
                     "outcomes": data["traces"],
@@ -259,12 +284,7 @@ async def evaluate_eval_run(
                 min(poll_interval_ms / 1000, max(0, deadline - time.monotonic()))
             )
 
-    return {
-        "runId": run_id,
-        "evaluators": await asyncio.gather(
-            *(wait(slug, start) for slug, start in starts)
-        ),
-    }
+    return list(await asyncio.gather(*(wait(slug, start) for slug, start in starts)))
 
 
 class EvalSuiteRunSession:
@@ -279,6 +299,8 @@ class EvalSuiteRunSession:
         parameters: dict[str, Any] | None = None,
         run_id: str | None = None,
         repetitions: dict[str, int] | None = None,
+        baseline: str | None = None,
+        agent_endpoint: AgentEndpoint | None = None,
     ) -> None:
         self.client, self.suite, self.dataset, self.row_ids, self.destination = (
             client,
@@ -298,8 +320,21 @@ class EvalSuiteRunSession:
         }
         self.id = str(uuid4())
         self.queued_run_id = run_id
+        self.agent_endpoint = agent_endpoint
+        # A queued run was planned elsewhere, criteria included; claiming it sends none.
+        self.verdict_config = (
+            None
+            if run_id
+            else suite_verdict_config(
+                suite, baseline if baseline is not None else suite.baseline
+            )
+        )
+        # Set when Raindrop started the hosted eval runs with the replay; they are only awaited.
+        self.hosted_runs: list[tuple[str, dict[str, Any]]] | None = None
         self.execution: AgentExecution | None = (
-            suite.agent.start(parameters or {}) if suite.agent else None
+            suite.agent.start(parameters or {})
+            if suite.agent and agent_endpoint is None
+            else None
         )
         self.ready: asyncio.Task[None] | None = None
         self.finishing: asyncio.Task[SuiteResult] | None = None
@@ -341,6 +376,14 @@ class EvalSuiteRunSession:
                         f"Evaluator {evaluator.slug} requires a reference answer "
                         "or recorded reference trace before replay"
                     )
+        if self.queued_run_id is None and any(
+            not isinstance(entry.evaluator, LocalEvaluator)
+            for entry in self.suite.evaluators
+        ):
+            await self._start_suite_execution()
+            if self.agent_endpoint is not None:
+                self.id = self.queued_run_id
+                return
         git_fields = await self.client.git_fields()
         if self.queued_run_id:
             detail = await read_details(
@@ -366,6 +409,11 @@ class EvalSuiteRunSession:
                     "request_key": self.id,
                     "row_ids": self.row_ids,
                     **({"repetitions": self.repetitions} if self.repetitions else {}),
+                    **(
+                        {"verdict_config": self.verdict_config}
+                        if self.verdict_config is not None
+                        else {}
+                    ),
                     **git_fields,
                 },
                 retries=2,
@@ -425,6 +473,50 @@ class EvalSuiteRunSession:
                 raise ValueError("Local evaluator returned the wrong run id")
             self.parents[evaluator.slug] = started
 
+    def _hosted(self) -> list[Evaluator]:
+        return [
+            entry
+            for entry in self.suite.evaluators
+            if not isinstance(entry.evaluator, LocalEvaluator)
+        ]
+
+    async def _start_suite_execution(self) -> None:
+        """Raindrop creates a queued replay and starts the hosted eval runs that grade it.
+
+        Each row is graded as soon as its trace settles, while later rows still run.
+        """
+        hosted = self._hosted()
+        slugs = [evaluator_name(entry) for entry in hosted]
+        body: dict[str, Any] = {
+            "datasetId": str(self.dataset.dataset.id),
+            "datasetVersionId": str(self.dataset.dataset.version_id),
+            "rowIds": self.row_ids,
+            "evaluators": slugs,
+            "requestKey": self.id,
+        }
+        if self.repetitions:
+            body["repetitions"] = self.repetitions
+        if self.verdict_config is not None:
+            body["verdictConfig"] = self.verdict_config
+        if self.agent_endpoint is not None:
+            body["agent"] = self.agent_endpoint.wire()
+        pins = hosted_pins(hosted)
+        if pins:
+            body["evaluatorPins"] = pins
+        data = (
+            await self._request(
+                "POST", "/v1/evals/executions/suite", body=body, retries=2
+            )
+        )["data"]
+        started = {run["evaluator"]: run for run in data["evaluators"]}
+        if len(started) != len(data["evaluators"]) or set(started) != set(slugs):
+            raise ValueError("Raindrop started a different set of evaluators")
+        for slug, pin in pins.items():
+            if started[slug]["evalId"] != pin["expectedEvalId"]:
+                raise ValueError("Hosted evaluator did not honor its version pin")
+        self.hosted_runs = [(slug, started[slug]) for slug in slugs]
+        self.queued_run_id = data["replayId"]
+
     async def _ensure_ready(self) -> None:
         if self.ready is None:
             self.ready = asyncio.create_task(self._prepare())
@@ -457,11 +549,10 @@ class EvalSuiteRunSession:
         self.active.add(completion)
 
         async def run_one(planned_run: str) -> RowResult:
-            async with self.permits:
-                await self._ensure_ready()
-                result = await self._run_row(planned_run, attempt)
-                self.completed.append(result)
-                return result
+            await self._ensure_ready()
+            result = await self._run_row(planned_run, attempt)
+            self.completed.append(result)
+            return result
 
         try:
             # Every planned repetition of the row runs, and all settle before a failure is
@@ -569,23 +660,28 @@ class EvalSuiteRunSession:
             correlation = receipt["row"]["correlation_id"]
         capture = None
         failure = None
-        try:
-            agent_input = await prepare_agent_input(
-                row, self.execution.agent.to_input if self.execution else None
-            )
-            with capture_row(
-                correlation,
-                agent_input,
-                attributes=dict(self.client.app_git_snapshot.properties),
-            ) as capture:
-                result = (
-                    await self.execution.run(agent_input)
-                    if self.execution
-                    else await invoke(self.suite.run, agent_input, wait_on_cancel=True)
+        # `concurrency` limits agent calls only: the permit is released before this run's
+        # trace wait and grading, so they overlap with later rows' agent calls.
+        async with self.permits:
+            try:
+                agent_input = await prepare_agent_input(
+                    row, self.execution.agent.to_input if self.execution else None
                 )
-                record_output(result)
-        except Exception as error:
-            failure = str(error) or type(error).__name__
+                with capture_row(
+                    correlation,
+                    agent_input,
+                    attributes=dict(self.client.app_git_snapshot.properties),
+                ) as capture:
+                    result = (
+                        await self.execution.run(agent_input)
+                        if self.execution
+                        else await invoke(
+                            self.suite.run, agent_input, wait_on_cancel=True
+                        )
+                    )
+                    record_output(result)
+            except Exception as error:
+                failure = str(error) or type(error).__name__
         evidence = None
         try:
             if capture:
@@ -811,15 +907,94 @@ class EvalSuiteRunSession:
             raise failure
         return summaries
 
+    async def _wait_for_endpoint_rows(self) -> list[RowResult]:
+        """Raindrop runs the rows on the agent endpoint; wait for the replay to end."""
+        wait_ms = self.suite.eval_wait_ms
+        deadline = time.monotonic() + wait_ms / 1000
+        while True:
+            detail = await read_details(
+                self.client,
+                self.id,
+                query_url=self.destination.query_url,
+                retries=2,
+                deadline=deadline,
+            )
+            if detail["replay"]["status"] in ("complete", "failed"):
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Run {self.id} did not finish within {wait_ms}ms")
+            await asyncio.sleep(
+                min(
+                    self.suite.eval_poll_interval_ms / 1000,
+                    max(0, deadline - time.monotonic()),
+                )
+            )
+        rows = []
+        for run in detail["rows"]:
+            if run["row_id"] not in self.runs:
+                raise ValueError("Replay rows do not match the selected rows")
+            dataset_row_id, repetition = self.runs[run["row_id"]]
+            row = replay_row(
+                self.dataset.dataset.columns, self.dataset_rows[dataset_row_id]
+            )
+            rows.append(
+                RowResult(
+                    **{
+                        **row.model_dump(),
+                        "id": run["row_id"],
+                        "dataset_row_id": dataset_row_id,
+                        "repetition": repetition,
+                    },
+                    attempt=run["attempt"],
+                    status=run["status"],
+                    trace_id=run["trace_id"],
+                    error=run["error"],
+                )
+            )
+        return rows
+
+    async def _read_verdict(self) -> SuiteRunVerdict | None:
+        """Poll the run's verdict until Raindrop has decided it, or the wait runs out.
+
+        A claimed queued run may have been planned without criteria; it then has no verdict.
+        """
+        deadline = time.monotonic() + self.suite.eval_wait_ms / 1000
+        while True:
+            try:
+                data = await self._request(
+                    "GET", f"/v1/replays/{self.id}/verdict", retries=2, deadline=deadline
+                )
+            except EvalAPIError as error:
+                if error.status == 404:
+                    if self.verdict_config is None:
+                        return None
+                    raise RuntimeError(
+                        "Raindrop stored no pass/fail criteria for this run"
+                    ) from error
+                raise
+            verdict = SuiteRunVerdict.model_validate(data)
+            if verdict.status != "pending" or time.monotonic() >= deadline:
+                return verdict
+            await asyncio.sleep(
+                min(
+                    self.suite.eval_poll_interval_ms / 1000,
+                    max(0, deadline - time.monotonic()),
+                )
+            )
+
     async def _finish(self) -> SuiteResult:
         await asyncio.gather(*self.active, return_exceptions=True)
         try:
             failure = None
+            summaries: list[dict[str, Any]] = []
             try:
                 await self._ensure_ready()
             except BaseException as error:
                 failure = error
-            if failure is None or self.ingest_url:
+            if self.agent_endpoint is not None:
+                if failure is None:
+                    self.completed = await self._wait_for_endpoint_rows()
+            elif failure is None or self.ingest_url:
                 # Finalize independent resources even after partial preparation or API failure.
                 try:
                     await self._report({"type": "finished"})
@@ -833,44 +1008,35 @@ class EvalSuiteRunSession:
                         failure = error
             if failure is not None:
                 raise failure
-            hosted = [
-                e
-                for e in self.suite.evaluators
-                if not isinstance(e.evaluator, LocalEvaluator)
-            ]
+            hosted = self._hosted()
             if hosted:
-                evidence = [
-                    self.evidence[(row.id, row.attempt)]
-                    for row in self.completed
-                    if row.status == "done"
-                ]
-                pins = {}
-                for entry in hosted:
-                    e = entry.evaluator
-                    identity = e.expected if isinstance(e, EvalProgram) else None
-                    if identity:
-                        pins[e.slug] = {
-                            "expectedEvalId": str(identity.eval_id),
-                            "expectedProgramVersion": identity.program_version,
-                        }
-                    elif getattr(e, "kind", None) == "portable":
-                        pins[e.slug] = {
-                            "expectedEvalId": e.artifact["evaluator"]["id"],
-                            "expectedProgramVersion": e.artifact["evaluator"][
-                                "programVersion"
-                            ],
-                        }
-                evaluation = await evaluate_eval_run(
-                    self.client,
-                    self.id,
-                    evaluators=[evaluator_name(e) for e in hosted],
-                    evaluator_pins=pins,
-                    trace_evidence=evidence,
-                    query_url=self.destination.query_url,
-                    wait_ms=self.suite.eval_wait_ms,
-                    poll_interval_ms=self.suite.eval_poll_interval_ms,
-                )
-                for result in evaluation["evaluators"]:
+                if self.hosted_runs is not None:
+                    results = await wait_for_eval_runs(
+                        self.client,
+                        self.hosted_runs,
+                        wait_ms=self.suite.eval_wait_ms,
+                        poll_interval_ms=self.suite.eval_poll_interval_ms,
+                        query_url=self.destination.query_url,
+                    )
+                else:
+                    evidence = [
+                        self.evidence[(row.id, row.attempt)]
+                        for row in self.completed
+                        if row.status == "done"
+                    ]
+                    results = (
+                        await evaluate_eval_run(
+                            self.client,
+                            self.id,
+                            evaluators=[evaluator_name(e) for e in hosted],
+                            evaluator_pins=hosted_pins(hosted),
+                            trace_evidence=evidence,
+                            query_url=self.destination.query_url,
+                            wait_ms=self.suite.eval_wait_ms,
+                            poll_interval_ms=self.suite.eval_poll_interval_ms,
+                        )
+                    )["evaluators"]
+                for result in results:
                     entry = next(
                         e for e in hosted if evaluator_name(e) == result["evaluator"]
                     )
@@ -914,6 +1080,8 @@ class EvalSuiteRunSession:
                 traces_expire_at=replay["traces_expire_at"],
                 traces_expired=replay["traces_expired"],
             )
+            if self.verdict_config is not None:
+                result.verdict = await self._read_verdict()
         except BaseException:
             if self.execution:
                 try:
@@ -924,6 +1092,25 @@ class EvalSuiteRunSession:
         if self.execution:
             await self.execution.finish()
         return result
+
+
+def hosted_pins(hosted: list[Evaluator]) -> dict[str, dict[str, Any]]:
+    """The eval id and program version each pinned hosted evaluator must run at."""
+    pins = {}
+    for entry in hosted:
+        e = entry.evaluator
+        identity = e.expected if isinstance(e, EvalProgram) else None
+        if identity:
+            pins[e.slug] = {
+                "expectedEvalId": str(identity.eval_id),
+                "expectedProgramVersion": identity.program_version,
+            }
+        elif getattr(e, "kind", None) == "portable":
+            pins[e.slug] = {
+                "expectedEvalId": e.artifact["evaluator"]["id"],
+                "expectedProgramVersion": e.artifact["evaluator"]["programVersion"],
+            }
+    return pins
 
 
 async def create_eval_suite_run(
@@ -981,11 +1168,39 @@ async def run_eval_suite(
     selection: Selection | dict[str, Any] | None = None,
     attempt: int = 0,
     repetitions: Repetitions | dict[str, Any] | None = None,
+    baseline: str | None = None,
+    agent_endpoint: AgentEndpoint | dict[str, Any] | None = None,
 ) -> SuiteResult:
+    """Run a suite and grade it; `baseline` overrides the suite's.
+
+    With hosted evaluators, Raindrop grades each row as soon as its trace settles. With
+    `agent_endpoint`, Raindrop also calls the saved agent endpoint for every row instead
+    of running the agent here; only hosted evaluators can grade such a run.
+    """
     if run_id and repetitions is not None:
         raise ValueError(
             "Run is already planned: repetitions cannot be set together with run_id"
         )
+    endpoint = (
+        agent_endpoint
+        if isinstance(agent_endpoint, AgentEndpoint) or agent_endpoint is None
+        else AgentEndpoint.model_validate(agent_endpoint)
+    )
+    if endpoint is not None:
+        if run_id:
+            raise ValueError("An agent endpoint run cannot claim a queued run_id")
+        if attempt:
+            raise ValueError("An agent endpoint run cannot set attempt")
+        if parameters:
+            raise ValueError(
+                "An agent endpoint run cannot take parameters: Raindrop calls the "
+                "endpoint, so the agent there runs on its own parameters"
+            )
+        if any(isinstance(e.evaluator, LocalEvaluator) for e in definition.evaluators):
+            raise ValueError(
+                "Local evaluators cannot grade a run that Raindrop sends to an agent "
+                "endpoint; use saved (hosted) evaluators"
+            )
     dest = (
         destination
         if isinstance(destination, Destination)
@@ -1010,7 +1225,7 @@ async def run_eval_suite(
         definition = definition.model_copy(
             update={"dataset_version_id": selected.dataset.dataset.version_id}
         )
-    if definition.agent is not None:
+    if definition.agent is not None and endpoint is None:
         definition.agent.start(
             parameters
         )  # Validate before publication or claiming a run.
@@ -1057,5 +1272,13 @@ async def run_eval_suite(
         parameters=parameters,
         run_id=run_id,
         repetitions=counts,
+        baseline=baseline,
+        agent_endpoint=endpoint,
     )
-    return await session.run_selected(attempt=attempt)
+    if endpoint is not None:
+        return await session.finish()
+    result = await session.run_selected(attempt=attempt)
+    if run_id:
+        # The run was planned elsewhere; whatever criteria it was given decide it here too.
+        result.verdict = await session._read_verdict()
+    return result

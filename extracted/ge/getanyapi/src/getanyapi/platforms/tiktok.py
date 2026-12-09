@@ -362,10 +362,16 @@ class TiktokProfileVideosInput(TypedDict, total=False):
                 "authorFollowers",
                 "authorVerified",
                 "comments",
+                "downloads",
                 "likes",
+                "locationAddress",
+                "locationLat",
+                "locationLng",
                 "locationName",
                 "paidPartnership",
+                "region",
                 "shares",
+                "soundUrl",
                 "views",
             ]
             | str
@@ -414,7 +420,19 @@ class TiktokSearchKeywordInput(TypedDict, total=False):
     """Deprecated: name `nextCursor` in `requireFields` instead, which is the field this flag is translated into. It stays accepted so callers that already send it keep working. Sending it routes you to a source that returns a pagination cursor, which can raise your price when the cheapest source cannot page."""
     requireFields: NotRequired[
         list[
-            Literal["authorFollowers", "authorVerified", "locationName", "nextCursor"]
+            Literal[
+                "aiGenerated",
+                "authorFollowers",
+                "authorVerified",
+                "captionLanguage",
+                "downloads",
+                "locationAddress",
+                "locationLat",
+                "locationLng",
+                "locationName",
+                "nextCursor",
+                "soundUrl",
+            ]
             | str
         ]
     ]
@@ -768,7 +786,9 @@ class TiktokVideoCommentsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["authorUserId", "language"] | str]]
+    requireFields: NotRequired[
+        list[Literal["authorRegion", "authorUserId", "images", "language"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `authorUserId` or `language`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a comment that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -788,7 +808,19 @@ class TiktokVideoDownloadInput(TypedDict, total=False):
     requireFields: NotRequired[
         list[
             Literal[
-                "authorFollowers", "authorVerified", "height", "watermarkedUrl", "width"
+                "authorFollowers",
+                "authorVerified",
+                "comments",
+                "downloads",
+                "height",
+                "likes",
+                "paidPartnership",
+                "saves",
+                "shares",
+                "soundUrl",
+                "views",
+                "watermarkedUrl",
+                "width",
             ]
             | str
         ]
@@ -1910,6 +1942,10 @@ class TiktokProfileVideosVideo(BaseModel):
         alias="createdUtc",
         description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity.",
     )
+    downloads: int | None = Field(
+        default=None,
+        description="Number of times the video was downloaded. Null when the serving source does not report it.",
+    )
     duration_seconds: float | None = Field(
         default=None, alias="durationSeconds", description="Video duration in seconds."
     )
@@ -1930,6 +1966,21 @@ class TiktokProfileVideosVideo(BaseModel):
         description="Whether the video is pinned to the top of the creator's profile grid.",
     )
     likes: int
+    location_address: str | None = Field(
+        default=None,
+        alias="locationAddress",
+        description="Address of the place the video is tagged at, as TikTok gives it, such as 300 E Green St, Pasadena, CA 91101, USA. For a city or region tag it can be the region alone. Absent when the video has no location tag. Null when the serving source does not report it.",
+    )
+    location_lat: float | None = Field(
+        default=None,
+        alias="locationLat",
+        description="Latitude of the tagged place, in decimal degrees. Absent when the video has no location tag. Null when the serving source does not report it.",
+    )
+    location_lng: float | None = Field(
+        default=None,
+        alias="locationLng",
+        description="Longitude of the tagged place, in decimal degrees. Absent when the video has no location tag. Null when the serving source does not report it.",
+    )
     location_name: str | None = Field(
         default=None,
         alias="locationName",
@@ -1939,6 +1990,10 @@ class TiktokProfileVideosVideo(BaseModel):
         default=None,
         alias="paidPartnership",
         description="Whether the video is labeled as a paid partnership. Null when the serving source does not report it.",
+    )
+    region: str | None = Field(
+        default=None,
+        description="Two-letter code of the region the video was posted from, such as US. Absent when the source sends none for the video. Null when the serving source does not report it.",
     )
     saves: int | None = None
     shares: int | None = Field(default=None, description="Share count.")
@@ -1956,6 +2011,11 @@ class TiktokProfileVideosVideo(BaseModel):
         default=None,
         alias="soundTitle",
         description='Name of the sound. "original sound" means the creator\'s own audio rather than a licensed track. Null when the serving source does not report it.',
+    )
+    sound_url: str | None = Field(
+        default=None,
+        alias="soundUrl",
+        description="Audio file URL of the sound. Signed and short-lived, so keep the query string. Null when the serving source does not report it.",
     )
     url: str = Field(
         description="Populated whenever the provider has data for the entity."
@@ -2076,6 +2136,11 @@ class TiktokSearchKeywordData(BaseModel):
 class TiktokSearchKeywordVideo(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    ai_generated: bool | None = Field(
+        default=None,
+        alias="aiGenerated",
+        description="Whether TikTok labels the video as AI-generated content. Null when the serving source does not report it.",
+    )
     author: str | None = Field(
         default=None,
         description="Username (handle) of the account that posted, without the @ prefix.",
@@ -2108,11 +2173,20 @@ class TiktokSearchKeywordVideo(BaseModel):
     caption: str = Field(
         description="Populated whenever the provider has data for the entity."
     )
+    caption_language: str | None = Field(
+        default=None,
+        alias="captionLanguage",
+        description="Language TikTok detected for the caption, as a code such as en. Absent when TikTok could not determine it. Null when the serving source does not report it.",
+    )
     comments: int
     created_utc: float | None = Field(
         default=None,
         alias="createdUtc",
         description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    downloads: int | None = Field(
+        default=None,
+        description="Number of times the video was downloaded. Null when the serving source does not report it.",
     )
     duration_seconds: float | None = Field(
         default=None, alias="durationSeconds", description="Video duration in seconds."
@@ -2129,6 +2203,21 @@ class TiktokSearchKeywordVideo(BaseModel):
         description="URL of the video's cover/thumbnail image. A signed, short-lived TikTok CDN URL (typically expires within about a day; query params are load-bearing and kept intact), often served as HEIC rather than JPEG, so fetch it promptly and transcode if you need broad browser support. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     likes: int
+    location_address: str | None = Field(
+        default=None,
+        alias="locationAddress",
+        description="Address of the place the video is tagged at, as TikTok gives it, such as 300 E Green St, Pasadena, CA 91101, USA. For a city or region tag it can be the region alone. Absent when the video has no location tag. Null when the serving source does not report it.",
+    )
+    location_lat: float | None = Field(
+        default=None,
+        alias="locationLat",
+        description="Latitude of the tagged place, in decimal degrees. Absent when the video has no location tag. Null when the serving source does not report it.",
+    )
+    location_lng: float | None = Field(
+        default=None,
+        alias="locationLng",
+        description="Longitude of the tagged place, in decimal degrees. Absent when the video has no location tag. Null when the serving source does not report it.",
+    )
     location_name: str | None = Field(
         default=None,
         alias="locationName",
@@ -2156,6 +2245,11 @@ class TiktokSearchKeywordVideo(BaseModel):
         default=None,
         alias="soundTitle",
         description='Name of the sound. "original sound" means the creator\'s own audio rather than a licensed track. Null when the serving source does not report it.',
+    )
+    sound_url: str | None = Field(
+        default=None,
+        alias="soundUrl",
+        description="Audio file URL of the sound. Signed and short-lived, so keep the query string. Null when the serving source does not report it.",
     )
     url: str | None = Field(
         default=None,
@@ -3131,6 +3225,11 @@ class TiktokVideoCommentsComment(BaseModel):
     author_name: str | None = Field(
         default=None, alias="authorName", description="Comment author's display name."
     )
+    author_region: str | None = Field(
+        default=None,
+        alias="authorRegion",
+        description="Two-letter country code TikTok assigns the commenter's account, such as PH. Null when the serving source does not report it.",
+    )
     author_user_id: str | None = Field(
         default=None,
         alias="authorUserId",
@@ -3142,6 +3241,10 @@ class TiktokVideoCommentsComment(BaseModel):
     )
     id: str = Field(
         description="Populated whenever the provider has data for the entity."
+    )
+    images: list[str] | None = Field(
+        default=None,
+        description="Images attached to the comment, as URLs. Signed and short-lived, so keep the query string. Empty when the comment has none. Null when the serving source does not report it.",
     )
     language: str | None = Field(
         default=None,
@@ -3191,10 +3294,18 @@ class TiktokVideoDownloadData(BaseModel):
         description="Whether the author's account carries a TikTok verification badge. Null when the serving source does not report it.",
     )
     caption: str | None = Field(default=None, description="Post caption.")
+    comments: int | None = Field(
+        default=None,
+        description="Number of comments. Some sources round large counts (48.5K instead of 48,536); name `comments` in requireFields to be served only by a source that returns the exact count. Absent when the serving source does not report it.",
+    )
     created_utc: float | None = Field(
         default=None,
         alias="createdUtc",
         description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    downloads: int | None = Field(
+        default=None,
+        description="Number of times the video was downloaded. Null when the serving source does not report it.",
     )
     duration_seconds: float | None = Field(
         default=None,
@@ -3215,13 +3326,30 @@ class TiktokVideoDownloadData(BaseModel):
         default=None,
         description="Cover image for the video. A signed, short-lived TikTok CDN URL, often served as HEIC rather than JPEG, so fetch it promptly and transcode if you need broad browser support.",
     )
+    likes: int | None = Field(
+        default=None,
+        description="Number of likes. Some sources round large counts (2.9M instead of 2,884,604); name `likes` in requireFields to be served only by a source that returns the exact count. Absent when the serving source does not report it.",
+    )
+    paid_partnership: bool | None = Field(
+        default=None,
+        alias="paidPartnership",
+        description="Whether the video is labeled as a paid partnership. Null when the serving source does not report it.",
+    )
     region: str | None = Field(
         default=None, description="Two-letter region code the video was published from."
+    )
+    saves: int | None = Field(
+        default=None,
+        description="Number of times the video was saved to favorites. Absent when the serving source does not report it.",
     )
     sd_video_url: str | None = Field(
         default=None,
         alias="sdVideoUrl",
         description="Standard-resolution H.264 MP4 without the watermark (often 720p), playable in every browser; the same file as videoUrl when the source has no higher-resolution file. On a photo-mode post, the post's music. Signed and short-lived on the same terms as videoUrl.",
+    )
+    shares: int | None = Field(
+        default=None,
+        description="Number of shares. Some sources round large counts (35.9K instead of 35,923); name `shares` in requireFields to be served only by a source that returns the exact count. Absent when the serving source does not report it.",
     )
     sound_author: str | None = Field(
         default=None,
@@ -3238,12 +3366,21 @@ class TiktokVideoDownloadData(BaseModel):
         alias="soundTitle",
         description='Name of the sound. "original sound" means the creator\'s own audio rather than a licensed track. Some sources answer in another language ("原声" for original sound). Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.',
     )
+    sound_url: str | None = Field(
+        default=None,
+        alias="soundUrl",
+        description="Audio file URL of the sound. Signed and short-lived, so keep the query string. Null when the serving source does not report it.",
+    )
     url: str | None = Field(
         default=None, description="Canonical TikTok URL of the video."
     )
     video_url: str = Field(
         alias="videoUrl",
         description="Direct MP4 without the TikTok watermark or handle overlay, at the highest resolution the source has: often 1080p and often encoded as H.265 (HEVC), which some browsers such as Firefox cannot play; use sdVideoUrl for those. On a photo-mode post it is the post's music, an audio file (MP4 or MP3), not a video. A signed, short-lived TikTok CDN URL, so fetch it promptly; the query params are the signature and must be kept intact. Send no cookies with the request - a tt_chain_token cookie makes the CDN answer 403. Still returned when the creator has turned off downloads: it is then the clean file TikTok streams for playback. Populated whenever the provider has data for the entity.",
+    )
+    views: int | None = Field(
+        default=None,
+        description="Number of plays. Some sources round large counts (32.7M instead of 32,736,400); name `views` in requireFields to be served only by a source that returns the exact count. Absent when the serving source does not report it.",
     )
     watermarked_url: str | None = Field(
         default=None,

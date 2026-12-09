@@ -737,6 +737,10 @@ class MuseSparkRenderer(Renderer):
             raise ValueError("the tokenizer does not encode <|patch|> as one token")
         return ids[0]
 
+    @staticmethod
+    def _escapes_image_placeholder(text: str) -> bool:
+        return text not in _esc(text)
+
     def build_system_message_with_tools(
         self, tools: list[ToolSpec], system_prompt: str = ""
     ) -> Message:

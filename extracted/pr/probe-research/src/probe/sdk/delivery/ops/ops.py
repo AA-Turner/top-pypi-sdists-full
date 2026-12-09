@@ -25,9 +25,9 @@ SCHEMA = "probe.outbox/1"
 CATALOG_MANIFEST = "catalog_manifest"
 #: A note append, edit or checked-out push queued while Probe was unreachable (`op_handlers/note_change.py`).
 NOTE_CHANGE = "note_change"
-#: On a `note_change` dead letter: why it was refused (`note_change.NoteRefusal`, or a 403's code). Such a
-#: letter is never sent again by itself (`auto_retries.get_next_retry_at`): it could apply long after the
-#: person saw it fail and did the change by hand. `probe outbox retry` sends it again.
+#: On a `note_change` (or `sub_note_change`, `tag_change`) dead letter: why it was refused (`note_change.NoteRefusal`,
+#: or a 403's code). Such a letter is never sent again by itself (`auto_retries.get_next_retry_at`): it could apply
+#: long after the person saw it fail and did the change by hand. `probe outbox retry` sends it again.
 NOTE_REFUSAL_KEY = "note_refusal"
 #: An http op that carries its own `idempotency_key` (T9.1, E4): every attempt, the live send's included,
 #: sends that one key. A kind of its own so a drain from before keys holds it in its run's order
@@ -49,9 +49,43 @@ HANDOFF_TAG = "daemon_handoff"
 #: (`classify.SETTING_REFUSALS`, `decisions_off`). Never sent again by itself (`auto_retries.get_next_retry_at`):
 #: the same 403 would come back until the setting changes. `probe outbox retry` sends it again.
 SETTING_REFUSAL_KEY = "setting_refusal"
+#: On a queued page write's dead letter (a summary, visuals or pane PUT): the code Probe's page rules refused its text
+#: with (422). Never sent again by itself (`auto_retries.get_next_retry_at`): the same text is refused the same way.
+#: `probe outbox retry` sends it again.
+PAGE_REFUSAL_KEY = "page_refusal"
+#: On a dead letter the server refused for its shape (FastAPI's 422 list, `errors.names_invalid_request`): the fields
+#: it named. Never sent again by itself (`auto_retries.get_next_retry_at`, D8): the stored body is resent unchanged, so
+#: no newer CLI can fix it. Not stamped while a ref lookup may still find its row (`classify.RefNotFound`), on a write
+#: built at send time, or for fields only a newer server knows (`settle._is_shape_refused_for_good`).
+SHAPE_REFUSAL_KEY = "shape_refusal"
 #: On a dead letter set aside because the deferred run it needs was refused (`create_run.RunNeverCreated`): that
 #: run's `local:` ref. Its create landing requeues every letter naming it (`retry_failed(waits_for_run=)`), any run's.
 WAITS_FOR_RUN_KEY = "waits_for_run"
+#: On a letter whose create a person discarded (`probe outbox discard`): set aside for good, never sent again by
+#: itself (`auto_retries.get_next_retry_at`). `probe outbox retry` sends it again.
+CREATE_DISCARDED_KEY = "create_discarded"
+#: On a queued project or experiment create (T9.13): ``{"kind", "slug"}`` it makes. Its answer's id is kept beside
+#: the queue (`local_runs.json`, under `op:<op id>`), and the writes queued after it naming the slug bind to it.
+CREATES_KEY = "creates"
+#: On a queued write that needs an earlier queued op first (T9.13, `ops/awaited.py`): ``{"op:<op id>": the slug
+#: it names that op's created id by, or None for order alone (a dataset's manifest)}``.
+AFTER_KEY = "after"
+#: On a queued write the server reads as of when it was made (a use of `dataset:x` or `@latest`, or a registration
+#: whose `composition` names one; outbox T9.22): the refs of its `AFTER_KEY` that are registrations of that dataset
+#: queued here before it (`awaited.stamp_read_after`). It waits while one is queued or dead-lettered with no answer
+#: (an automatic retry sends it), so the version it makes counts; one that landed, was refused, set aside or
+#: discarded releases it, never sets it aside (it then reads as of its own time).
+READ_AFTER_KEY = "read_after"
+#: The path of a dataset's registration (`POST`), which `READ_AFTER_KEY` waits for.
+REGISTRATIONS_PATH = "/v1/catalog/datasets"
+#: The lane of a run's uses that wait for a registration (`READ_AFTER_KEY`), plus the run's lane: never the run's
+#: own, so its metrics and close never wait behind a dataset's bytes (review of #6884 R1-1). One per run, so those
+#: uses keep their order.
+READ_LANE_PREFIX = "dataset-use:"
+#: On the letter of an op others may wait for (a queued create, a manifest; T9.13): the 4xx Probe refused it with.
+#: Only such a refusal (or a discard) frees its slug and sets its waiters aside; a letter without it (out of retry
+#: budget, its key not kept) still holds them (review of #6849 B2).
+REFUSED_STATUS_KEY = "refused_status"
 #: When an attempt of this op first may have reached the server (T9.1, D2; epoch seconds). Never
 #: cleared by an automatic retry: the server's key life runs from that send. On a `note_change` op,
 #: when its latest `note_sent` went (I2).
@@ -64,9 +98,53 @@ KEY_TRUSTED_SECONDS = idempotency_routes.KEY_TTL_SECONDS - 3600
 #: in fields no `create_run` reader before 0.803 knows, so an older drain holds it in order (plan 1.11) instead of
 #: refusing it for want of a project.
 CHILD_CREATE_KIND = "create_child_run"
+#: A `run|project|paper tag` queued while Probe did not answer: its adds and removes, applied to the tags Probe
+#: holds when it is sent (`op_handlers/tag_change.py`, outbox T9.14).
+TAG_CHANGE = "tag_change"
+#: A hosted dataset's bytes queued while Probe did not answer (`op_handlers/catalog_host.py`, outbox T9.22): its
+#: files copied into `blobs/`, sent through the hosting door ahead of the registration, behind its manifest. One op
+#: (`HOST_KEY` naming every file) hosts them all, whatever their number.
+CATALOG_HOST = "catalog_host"
+#: On a `catalog_host` op: ``{name, manifest_hash, files: [{blob, size_bytes, relpath}], verifying?}``.
+HOST_KEY = "host"
+#: A `catalog_host` op's copies are `blobs/.host-<sha256>`: a dot name, which every blob gc from before this kind
+#: skips (it keeps only what an op's `upload` names, one blob per op), so no op per blob need hold them; this
+#: release's gc frees one once no op names it (`uploads.get_hosted_blobs`). Review of #6884 F6.
+HOST_BLOB_PREFIX = ".host-"
+
+
+def get_host_blob_name(digest: str) -> str:
+    """A `catalog_host` op's copy of blob ``digest`` in `blobs/` (`HOST_BLOB_PREFIX`)."""
+    return f"{HOST_BLOB_PREFIX}{digest}"
+
+
+#: One dataset's lane (`lane` on every queued registration of it, and on a queued version's manifest and hosted
+#: bytes): its bytes go one slice per pass, and the run's metrics and close must never wait behind them, as for a
+#: multipart upload (review of #6884 R1-1). One per dataset name, so its versions land in the order they were made:
+#: Probe numbers them as they arrive, and `@latest` is the highest number (R23-1). Its ops' `run_ref` stays the
+#: run's, so a `local:` run's id is still bound once its create lands.
+DATASET_LANE_PREFIX = "catalog-dataset:"
+
+
+def get_dataset_lane(name: str) -> str:
+    """The lane of dataset ``name``'s queued versions (`DATASET_LANE_PREFIX`)."""
+    return f"{DATASET_LANE_PREFIX}{name}"
+
+
+#: Kinds others wait on by order alone (`AFTER_KEY` value None): a dataset's manifest, then its hosted bytes.
+ORDER_ONLY_KINDS = (CATALOG_MANIFEST, CATALOG_HOST)
+#: A sub-note create or rename queued while Probe did not answer (`op_handlers/sub_note_change.py`, B17): the same
+#: `note` field as a `note_change`, but a kind of its own, so a worker from before it holds the op in order
+#: (`OP_KINDS`) instead of reading an unknown `change` as malformed and dead-lettering it (review of #6873 F4).
+SUB_NOTE_CHANGE = "sub_note_change"
+#: On a queued summary PUT (outbox T9.14): the checkout it was pushed from, ``{"kind", "id", "draft",
+#: "queued_version"}``. When it lands, the checkout's base moves to the text sent (`notes_file.record_delivery`), so
+#: the next push is not read as a conflict with itself; a later queued push of that checkout that 409s on it goes
+#: out on top of it (`op_handlers/page_push.py`, review of #6873 F1).
+PAGE_CHECKOUT_KEY = "page_checkout"
 OP_KINDS = frozenset(
     {"http", "upload", "rejected_http", "create_run", "multipart_upload", CATALOG_MANIFEST, NOTE_CHANGE, KEYED_HTTP,
-     DIAGNOSTIC_BUNDLE, CHILD_CREATE_KIND}
+     DIAGNOSTIC_BUNDLE, CHILD_CREATE_KIND, TAG_CHANGE, SUB_NOTE_CHANGE, CATALOG_HOST}
 )
 
 

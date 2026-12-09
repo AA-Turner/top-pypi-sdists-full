@@ -1,3 +1,5 @@
+from typing import Dict, Optional
+
 import click
 import click_config_file
 
@@ -45,6 +47,22 @@ def compile(ctx, project_dir, namespace, dbt_manifest):
         project_dir=project_dir,
         dbt_manifest_path=dbt_manifest,
     ).compile(namespace)
+
+
+def _parse_only_tag(ctx, param, value: Optional[str]) -> Optional[Dict[str, str]]:
+    """Parse NAME or NAME=VALUE (split on the first "=") into a tag."""
+    if value is None:
+        return None
+    name, sep, tag_value = value.partition("=")
+    if not name:
+        raise click.BadParameter("tag name must not be empty.")
+    if not sep:
+        return {"name": name}
+    if not tag_value:
+        raise click.BadParameter(
+            f"tag value must not be empty. To match a tag without a value, use {name}."
+        )
+    return {"name": name, "value": tag_value}
 
 
 @monitors.command(help="Compile and apply monitor configuration.")
@@ -96,6 +114,16 @@ def compile(ctx, project_dir, namespace, dbt_manifest):
     show_default=True,
     help="Enable or disable SQL syntax validation during apply.",
 )
+@click.option(
+    "--only-tag",
+    required=False,
+    callback=_parse_only_tag,
+    metavar="NAME[=VALUE]",
+    help="Apply only the monitors with this tag. Monitors without it, and notifications, "
+    "are not changed. NAME matches a tag with that name and no value; NAME=VALUE matches "
+    "that exact name and value. Removing the tag from a monitor in the YAML deletes the "
+    "monitor; a later apply without --only-tag creates it again as a new monitor.",
+)
 @click.pass_obj
 @click_config_file.configuration_option(settings.OPTION_FILE_FLAG)
 def apply(
@@ -107,6 +135,7 @@ def apply(
     auto_yes,
     create_non_ingested_tables,
     sql_validation,
+    only_tag,
 ):
     MonteCarloConfigService(
         config=ctx["config"],
@@ -120,6 +149,7 @@ def apply(
         skip_confirmation=auto_yes,
         create_non_ingested_tables=create_non_ingested_tables,
         sql_validation=sql_validation,
+        only_tag=only_tag,
     )
 
 

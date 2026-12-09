@@ -104,6 +104,12 @@ y = rng.randint(n_classes, size=n_samples)
             "'word_size' must be lower than or equal to window_size if "
             "'drop_sum=False'.",
         ),
+        (
+            {'window_size': 4, 'norm_mean': True},
+            ValueError,
+            "'word_size' must be lower than or equal to (window_size - 1) if "
+            "'norm_mean=True' and 'anova=False'.",
+        ),
     ],
 )
 def test_parameter_check(params, error, err_msg):
@@ -212,3 +218,23 @@ def test_accurate_results_floats():
     arr_actual_2 = boss.fit(X, None).transform(X).toarray()
     np.testing.assert_allclose(arr_actual_2, arr_desired, atol=1e-5, rtol=0)
     assert boss.vocabulary_ == vocabulary_desired
+
+
+def test_transform_series_of_another_length():
+    """Series of another length are cut into the windows used in ``fit``."""
+    rng_length = np.random.RandomState(0)
+    X_fit = rng_length.randn(10, 60)
+    boss = BOSS(word_size=4, window_size=0.25, numerosity_reduction=False)
+    boss.fit(X_fit)
+    # The window size is resolved with the training series: 15 timestamps.
+    # The beginning of the training series only has known words, so all of
+    # its 26 windows are counted.
+    X_new = boss.transform(X_fit[:3, :40])
+    assert X_new.shape == (3, len(boss.vocabulary_))
+    np.testing.assert_array_equal(np.asarray(X_new.sum(axis=1)).ravel(), 40 - 15 + 1)
+    msg_error = (
+        "The time series must have at least as many timestamps as the window "
+        "size used in `fit` (10 < 15)."
+    )
+    with pytest.raises(ValueError, match=re.escape(msg_error)):
+        boss.transform(rng_length.randn(3, 10))

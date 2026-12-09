@@ -30,6 +30,7 @@ class gree_climate(generic.FhemModule):
     # FHEM FUNCTION
     async def Define(self, hash, args, argsh):
         await super().Define(hash, args, argsh)
+        self._errors.track_connection(hash)
 
         attr_config = {
             "interval": {
@@ -94,7 +95,7 @@ class gree_climate(generic.FhemModule):
             self.create_async_task(self.scan_devices())
             await self.set_set_config({})
         else:
-            self.create_async_task(self.update_loop())
+            self.create_async_task(self.update_loop, restart=True)
 
     async def scan_devices(self, name=None):
         device_infos = await self.discovery.scan(wait_for=5)

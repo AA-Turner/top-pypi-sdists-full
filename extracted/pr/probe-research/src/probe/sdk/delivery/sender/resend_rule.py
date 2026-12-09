@@ -46,7 +46,7 @@ def is_queueable(exc: BaseException) -> bool:
     and not an error raised here before anything was sent (a ref that is not a slug)."""
     from ..ops.classify import classify
 
-    if isinstance(exc, errors.TransportError):
+    if isinstance(exc, (errors.TransportError, errors.WaitsInOutbox)):
         return True
     return isinstance(getattr(exc, "status", None), int) and classify(exc) == "transient"
 

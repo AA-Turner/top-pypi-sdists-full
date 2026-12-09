@@ -51,6 +51,7 @@ from captain_hook.types import HOST_EVENTS, TOOL_EVENTS, Event
 from captain_hook.update.cli import update
 from captain_hook.update.launchers import dispatch_launcher_check
 from captain_hook.update.updater import dispatch_update
+from captain_hook.util import proc
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -95,10 +96,15 @@ type DiscoveryScope = Literal["all", "hooks"]
 class CliState:
     root: Path
     hooks: str | None = None
+    packs: tuple[str, ...] | None = None
+    plugin_dirs: tuple[Path, ...] | None = None
 
     @property
     def hooks_dir(self) -> str:
         return self.hooks or str(self.root / ".claude" / "hooks")
+
+    def resolved_plugin_dirs(self) -> tuple[Path, ...]:
+        return proc.claude_plugin_dirs() if self.plugin_dirs is None else self.plugin_dirs
 
     def plugin_packs(self) -> list[manager.ResolvedPack]:
         """The pack each of this root's enabled plugins ships, or ``[]`` with the failure on the record.
@@ -110,12 +116,17 @@ class CliState:
         session start tells the user about — three places a person looks, none of them silent.
         """
         try:
-            return plugins.resolve_plugin_packs(self.root)
+            installed = plugins.resolve_plugin_packs(self.root)
         except plugins.PluginListError as exc:
             logger.opt(exception=True).error("plugin roster unusable; no plugin-shipped pack is loaded")
             _state.load_errors.append(LoadError(PLUGIN_ROSTER_SOURCE, exc))
             faults.record(PLUGIN_ROSTER_SOURCE, exc)
-            return []
+            installed = []
+        inline = plugins.resolve_inline_plugin_packs(self.resolved_plugin_dirs())
+        if not inline:
+            return installed
+        inline_names = {plugins.plugin_id_name(pack_.name) for pack_ in inline}
+        return [*(pack_ for pack_ in installed if plugins.plugin_id_name(pack_.name) not in inline_names), *inline]
 
     def discover(
         self, *, scope: DiscoveryScope = "all", languages: Iterable[str] | None = None
@@ -124,14 +135,20 @@ class CliState:
         load_gitignore(self.root)
         if (root := str(self.root)) not in sys.path:
             sys.path.append(root)
-        discover_hooks(self.hooks_dir)
+        if self.packs is None:
+            discover_hooks(self.hooks_dir)
         if scope == "hooks":
             return []
-        names = manager.active_builtins(self.root) if languages is None else manager.builtins_for(languages)
-        builtins = [manager.resolve_builtin(name) for name in names]
-        packs = [*builtins, *self.plugin_packs()]
+        if self.packs is None:
+            names = manager.active_builtins(self.root) if languages is None else manager.builtins_for(languages)
+            packs = [*(manager.resolve_builtin(name) for name in names), *self.plugin_packs()]
+        else:
+            guards = [manager.resolve_builtin(name) for name in sorted(manager.GUARD_PACKS)]
+            packs = [*guards, *plugins.resolve_session_packs(self.root, self.packs)]
         for pack_ in packs:
             discover_pack(pack_.name, pack_.path)
+        if self.packs is not None:
+            _state.hooks[:] = [h for h in _state.hooks if h.pack_name not in manager.GUARD_PACKS or h.spec.mandatory]
         register_pack_tools(packs)
         before = len(_state.hooks)
         # Resource provisioning is one shared SessionStart hook; register it once with the union.

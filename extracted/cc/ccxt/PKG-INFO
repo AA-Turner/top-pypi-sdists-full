@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ccxt
-Version: 4.5.96
+Version: 4.5.97
 Summary: A cryptocurrency trading API with more than 100 exchanges in JavaScript / TypeScript / Python / C# / PHP / Go
 Author-email: Igor Kroitor <igor.kroitor@gmail.com>
 License-Expression: MIT
@@ -47,7 +47,7 @@ Requires-Dist: attrs==26.1.0
 Requires-Dist: frozenlist==1.8.0
 Requires-Dist: multidict==6.9.1
 Requires-Dist: propcache==0.5.2
-Requires-Dist: cffi==2.0.0
+Requires-Dist: cffi==2.1.1
 Requires-Dist: pycparser==3.0
 Requires-Dist: charset_normalizer==3.4.7
 Requires-Dist: idna==3.18
@@ -348,13 +348,13 @@ console.log(version, Object.keys(exchanges));
 
 All-in-one browser bundle (dependencies included), served from a CDN of your choice:
 
-* jsDelivr: https://cdn.jsdelivr.net/npm/ccxt@4.5.95/dist/ccxt.browser.min.js
-* unpkg: https://unpkg.com/ccxt@4.5.95/dist/ccxt.browser.min.js
+* jsDelivr: https://cdn.jsdelivr.net/npm/ccxt@4.5.96/dist/ccxt.browser.min.js
+* unpkg: https://unpkg.com/ccxt@4.5.96/dist/ccxt.browser.min.js
 
 CDNs are not updated in real-time and may have delays. Defaulting to the most recent version without specifying the version number is not recommended. Please, keep in mind that we are not responsible for the correct operation of those CDN servers.
 
 ```HTML
-<script type="text/javascript" src="https://cdn.jsdelivr.net/npm/ccxt@4.5.95/dist/ccxt.browser.min.js"></script>
+<script type="text/javascript" src="https://cdn.jsdelivr.net/npm/ccxt@4.5.96/dist/ccxt.browser.min.js"></script>
 ```
 
 Creates a global `ccxt` object:

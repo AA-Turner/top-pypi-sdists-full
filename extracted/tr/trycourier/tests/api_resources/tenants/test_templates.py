@@ -250,7 +250,7 @@ class TestTemplates:
             tenant_id="tenant_id",
             template={
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 }
             },
@@ -279,8 +279,9 @@ class TestTemplates:
                                     "loop": "loop",
                                     "ref": "ref",
                                     "align": "left",
-                                    "bold": "bold",
-                                    "color": "color",
+                                    "background_color": "background_color",
+                                    "border_color": "border_color",
+                                    "border_size": "border_size",
                                     "content": "Hello {{name}}",
                                     "elements": [
                                         {
@@ -302,7 +303,6 @@ class TestTemplates:
                                     ],
                                     "font_size": "font_size",
                                     "format": "markdown",
-                                    "italic": "italic",
                                     "line_height": "line_height",
                                     "locales": {
                                         "foo": {
@@ -314,9 +314,8 @@ class TestTemplates:
                                             "title": "title",
                                         }
                                     },
-                                    "strikethrough": "strikethrough",
+                                    "padding": "padding",
                                     "text_style": "text",
-                                    "underline": "underline",
                                     "type": "text",
                                 }
                             ],
@@ -396,7 +395,7 @@ class TestTemplates:
             tenant_id="tenant_id",
             template={
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 }
             },
@@ -415,7 +414,7 @@ class TestTemplates:
             tenant_id="tenant_id",
             template={
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 }
             },
@@ -437,7 +436,7 @@ class TestTemplates:
                 tenant_id="",
                 template={
                     "content": {
-                        "elements": [{}],
+                        "elements": [{"type": "channel"}],
                         "version": "2022-01-01",
                     }
                 },
@@ -449,7 +448,7 @@ class TestTemplates:
                 tenant_id="tenant_id",
                 template={
                     "content": {
-                        "elements": [{}],
+                        "elements": [{"type": "channel"}],
                         "version": "2022-01-01",
                     }
                 },
@@ -687,7 +686,7 @@ class TestAsyncTemplates:
             tenant_id="tenant_id",
             template={
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 }
             },
@@ -716,8 +715,9 @@ class TestAsyncTemplates:
                                     "loop": "loop",
                                     "ref": "ref",
                                     "align": "left",
-                                    "bold": "bold",
-                                    "color": "color",
+                                    "background_color": "background_color",
+                                    "border_color": "border_color",
+                                    "border_size": "border_size",
                                     "content": "Hello {{name}}",
                                     "elements": [
                                         {
@@ -739,7 +739,6 @@ class TestAsyncTemplates:
                                     ],
                                     "font_size": "font_size",
                                     "format": "markdown",
-                                    "italic": "italic",
                                     "line_height": "line_height",
                                     "locales": {
                                         "foo": {
@@ -751,9 +750,8 @@ class TestAsyncTemplates:
                                             "title": "title",
                                         }
                                     },
-                                    "strikethrough": "strikethrough",
+                                    "padding": "padding",
                                     "text_style": "text",
-                                    "underline": "underline",
                                     "type": "text",
                                 }
                             ],
@@ -833,7 +831,7 @@ class TestAsyncTemplates:
             tenant_id="tenant_id",
             template={
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 }
             },
@@ -852,7 +850,7 @@ class TestAsyncTemplates:
             tenant_id="tenant_id",
             template={
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 }
             },
@@ -874,7 +872,7 @@ class TestAsyncTemplates:
                 tenant_id="",
                 template={
                     "content": {
-                        "elements": [{}],
+                        "elements": [{"type": "channel"}],
                         "version": "2022-01-01",
                     }
                 },
@@ -886,7 +884,7 @@ class TestAsyncTemplates:
                 tenant_id="tenant_id",
                 template={
                     "content": {
-                        "elements": [{}],
+                        "elements": [{"type": "channel"}],
                         "version": "2022-01-01",
                     }
                 },

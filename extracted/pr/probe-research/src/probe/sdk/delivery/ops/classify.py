@@ -133,7 +133,9 @@ def classify(exc: Exception) -> str:
         # letter for a person (`_send_http_request` sets `is_own_key`).
         return "idempotent" if getattr(exc, "is_own_key", False) else "permanent"
     if isinstance(exc, errors.ConflictError):
-        return "idempotent" if exc.existing_id else "permanent"
+        # `existing_id` on a retry reads as this op's own earlier delivery, except on its own kept key, which the
+        # server would have replayed (`op_handler._mark_keyed_conflict`): then another row holds the natural key.
+        return "idempotent" if exc.existing_id and not getattr(exc, "is_another_row", False) else "permanent"
     if isinstance(exc, errors.ValidationError):
         # Includes locally raised journal errors (missing staged bytes, unknown op kind)
         # with no HTTP status: retrying never satisfies them, and 'transient' would park
@@ -240,19 +242,26 @@ def _is_conflict_letter(op: dict) -> bool:
     return str(op.get("last_error") or "").partition(": ")[0] == errors.ConflictError.__name__
 
 
+class RefNotFound(Exception):
+    """Probe answered a queued ref's lookup with no row (`_resolve_queued_run_ref`): the op handler re-raises the
+    422 marked ``awaits_ref``, so it is never stamped a shape refusal (D8) and is retried until the row exists."""
+
+
 def _resolve_queued_run_ref(
     client, ref: str | None, cache: dict[str, str], *, kind: str = "run"
 ) -> tuple[str, str] | None:
-    """``(petname, uuid)`` for a run ref a 422 just rejected, or None to re-raise it. Enqueue never
-    reads the run (async queues with no network), and every replayed route but one wants a uuid.
-    Only after a 422, so the happy path pays nothing; cached per drain, never longer. A lookup Probe did
-    not answer raises its error, so the op is retried rather than dead-lettered.
+    """``(petname, uuid)`` for a run ref a 422 just rejected, or None to re-raise it (no ref, or one already an
+    id). Enqueue never reads the run (async queues with no network), and every replayed route but one wants a
+    uuid. Only after a 422, so the happy path pays nothing; cached per drain, never longer. A lookup Probe did
+    not answer raises its error, so the op is retried rather than dead-lettered; one it answered with no row
+    raises `RefNotFound`.
 
     ``kind="project"``: a project's or experiment's slug instead (one namespace, `GET /v1/scopes?slug=`),
     which a queued `edge add` end carries when its lookup went unanswered (outbox T9.12, D4)."""
     if not ref or _is_uuid(ref):
         return None
-    key = ref if kind == "run" else f"{kind}:{ref}"
+    # Per server and credential (T9.13): one pass may send for several queues, and a slug names a row per team.
+    key = f"{_get_cache_owner(client)}|{ref if kind == 'run' else f'{kind}:{ref}'}"
     if key not in cache:
         try:
             row = client.get_run(ref) if kind == "run" else client.get_scope_by_slug(ref)
@@ -264,8 +273,18 @@ def _resolve_queued_run_ref(
                 # The lookup itself went unanswered (a 5xx, no connection): the op stays queued and is
                 # looked up again next drain, never dead-lettered on a 422 a lookup would have answered.
                 raise
-            return None
+            raise RefNotFound(ref) from None
     return (ref, cache[key]) if cache[key] != ref else None
+
+
+def _get_cache_owner(client) -> str:
+    """Whose lookups a cached ref is: the client's server and a one-way name of its credential."""
+    from ..outbox.drain.credentials import credential_fingerprint
+
+    settings = getattr(client, "settings", None)
+    return "|".join((str(getattr(settings, "base_url", "") or ""),
+                     str(credential_fingerprint(getattr(settings, "token", None),
+                                                getattr(settings, "ingest_token", None)) or "")))
 
 
 #: The edge end types a queued `edge add` may carry by slug or petname (`_resolve_queued_edge_ends`).
@@ -274,7 +293,7 @@ _EDGE_END_KINDS = frozenset({"run", "project"})
 
 def _resolve_queued_edge_ends(client, method: str, path: str, body: Any, cache: dict[str, str]) -> dict | None:
     """A queued `POST /v1/edges` body a 422 just rejected, its run petname and project or experiment slug ends
-    named by id (`_resolve_queued_run_ref`), or None to re-raise it. `edge add` queues an end as typed when
+    named by id (`_resolve_queued_run_ref`, which raises `RefNotFound`), or None to re-raise it. `edge add` queues an end as typed when
     Probe did not answer its lookup (outbox T9.12, D4); the route takes only ids."""
     if method.upper() != "POST" or path.partition("?")[0] != "/v1/edges" or not isinstance(body, dict):
         return None
@@ -289,6 +308,51 @@ def _resolve_queued_edge_ends(client, method: str, path: str, body: Any, cache: 
             return None
         resolved[f"{side}_id"] = named[1]
     return resolved if resolved != body else None
+
+
+#: A queued write's project segment: a slug there was queued as typed when Probe did not answer its lookup.
+_PROJECT_SEGMENT = re.compile(r"^/v1/projects/([^/?#]+)")
+#: `reference remove`'s target, a project queued as typed too.
+_REFERENCE_TARGET = re.compile(r"^(/v1/projects/[^/]+/references/)([^/?#]+)")
+
+
+def _resolve_queued_scope_refs(client, path: str, body: Any, cache: dict[str, str]) -> tuple[str, Any] | None:
+    """``(path, body)`` of a queued write a 422 just rejected, its project and experiment slugs named by id
+    (`_resolve_queued_run_ref`, which raises `RefNotFound`), or None to re-raise it. A project, paper, plan or catalog write queues a slug
+    as typed when Probe did not answer its lookup (outbox T9.13, D4); these routes take only ids. Only the
+    segment is rewritten, never a match elsewhere in the path."""
+    from ...routes import UNPLACED_PROJECT
+    from .awaited import SCOPE_BODY_FIELDS
+
+    resolved_path = path
+    match = _PROJECT_SEGMENT.match(path)
+    if match is not None and match.group(1) != UNPLACED_PROJECT and not _is_uuid(match.group(1)):
+        named = _resolve_queued_run_ref(client, match.group(1), cache, kind="project")
+        if named is None:
+            return None
+        resolved_path = f"/v1/projects/{named[1]}{path[match.end():]}"
+    target = _REFERENCE_TARGET.match(resolved_path)
+    if target is not None and not _is_uuid(target.group(2)):
+        named = _resolve_queued_run_ref(client, target.group(2), cache, kind="project")
+        if named is None:
+            return None
+        resolved_path = f"{target.group(1)}{named[1]}{resolved_path[target.end():]}"
+    resolved_body = body
+    bare = path.partition("?")[0]
+    fields = next((names for pattern, names in SCOPE_BODY_FIELDS if pattern.match(bare)), ())
+    if fields and isinstance(body, dict):
+        resolved_body = dict(body)
+        for field in fields:
+            ref = body.get(field)
+            if not isinstance(ref, str) or _is_uuid(ref):
+                continue
+            named = _resolve_queued_run_ref(client, ref, cache, kind="project")
+            if named is None:
+                return None
+            resolved_body[field] = named[1]
+    if resolved_path == path and resolved_body == body:
+        return None
+    return resolved_path, resolved_body
 
 
 _URL_QUERY = re.compile(r"\?\S+")

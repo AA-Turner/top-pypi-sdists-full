@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import functools
 import os
+import re
 
 import torch
 
@@ -37,6 +39,8 @@ void tq_sparse_index_plan(torch::Tensor cu_seqlens_q, torch::Tensor seq_lens,
                           int64_t num_tokens, int64_t page_size, int64_t k, int64_t group);
 void tq_sparse_index_score(std::vector<c10::optional<torch::Tensor>> tensors,
                            std::vector<double> floats, std::vector<int64_t> ints);
+void tq_sparse_index_key_store(std::vector<c10::optional<torch::Tensor>> tensors,
+                               std::vector<int64_t> ints);
 """.strip()
 
 #: The fused score-select's tile, mirrored from ``_cuda_sparse_topk.cu``
@@ -57,9 +61,38 @@ def max_supported_k() -> int:
     return cap
 
 
+_GLOBAL_KERNEL = re.compile(r"__global__\s+(?:__launch_bounds__\([^)]*\)\s+)?void\s+(\w+)")
+
+
+def kernel_names(source: str) -> tuple[str, ...]:
+    """The ``__global__`` kernels a source defines, sorted."""
+    return tuple(sorted(set(_GLOBAL_KERNEL.findall(source))))
+
+
+def source_digest(cu_path: str = _SPARSE_TOPK_CU) -> str:
+    """Digest of the module's source, every header it includes and its kernel list.
+
+    A cache keyed by module name alone (a boot pack, a census preload) holds one build per name: a
+    hand-bumped version suffix left the name unchanged when a kernel was added, and such a cache
+    served the older fatbin without it."""
+    with open(cu_path, encoding="utf-8") as fh:
+        source = fh.read()
+    from tkv.kernels import _jit_publish as publish
+
+    return publish.content_key(
+        generation="",
+        sources={"module.cu": source, "kernels": "\n".join(kernel_names(source))},
+        cflags=[],
+        src_dirs=[os.path.dirname(cu_path)],
+    )[:12]
+
+
+_source_digest = functools.cache(source_digest)
+
+
 def sparse_topk_cache_name(*, threads: int) -> str:
-    """On-disk module name for one build of the selection kernel."""
-    return f"tkv_sparse_topk_t{int(threads)}_v2"
+    """On-disk module name for one build of the selection kernel: its content digest is in the name."""
+    return f"tkv_sparse_topk_t{int(threads)}_c{_source_digest()}"
 
 
 def sparse_topk_defines(*, threads: int) -> dict:
@@ -90,6 +123,7 @@ def _get_sparse_topk_module(
             "tq_sparse_topk_ids",
             "tq_sparse_index_plan",
             "tq_sparse_index_score",
+            "tq_sparse_index_key_store",
         ],
         cache_name=sparse_topk_cache_name(threads=threads),
         defines=sparse_topk_defines(threads=threads),
@@ -155,8 +189,38 @@ def tq_sparse_index_score(
     rot: int,
     k: int,
     group: int,
+    key_group: int = 32,
+    unit: int = 1,
+    map_block: int = 1,
+    round_bf16: bool = False,
+    key_pos_stride: int = 1,
     threads: int = DEFAULT_THREADS,
 ) -> None:
     """Launch the fused score-select (:func:`tkv.runtime.sparse_index.score_select`)."""
     mod = _get_sparse_topk_module(threads=threads)
-    mod.tq_sparse_index_score(list(tensors), [float(scale)], [int(rot), int(k), int(group)])
+    mod.tq_sparse_index_score(
+        list(tensors),
+        [float(scale)],
+        [
+            int(rot),
+            int(k),
+            int(group),
+            int(key_group),
+            int(unit),
+            int(map_block),
+            int(round_bf16),
+            int(key_pos_stride),
+        ],
+    )
+
+
+def tq_sparse_index_key_store(
+    tensors: list[torch.Tensor | None],
+    *,
+    rot: int,
+    rope_bf16: bool,
+    threads: int = DEFAULT_THREADS,
+) -> None:
+    """Launch the int8 index-key store (:func:`tkv.runtime.sparse_index.store_index_keys`)."""
+    mod = _get_sparse_topk_module(threads=threads)
+    mod.tq_sparse_index_key_store(list(tensors), [int(rot), int(rope_bf16)])

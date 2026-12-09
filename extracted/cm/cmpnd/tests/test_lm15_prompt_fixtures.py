@@ -17,7 +17,8 @@ import pytest
 dspy = pytest.importorskip("dspy")
 
 from cmpnd import configuration, context  # noqa: E402
-from tests import _resolve_refs, lm15_prompt_fixture  # noqa: E402
+from cmpnd import resolve_references as _resolve_refs  # noqa: E402
+from tests import lm15_prompt_fixture  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

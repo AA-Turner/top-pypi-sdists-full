@@ -85,10 +85,13 @@ inline void check_params(const void* func, bool stub, const char* file, int role
 
 // cudaLaunchKernel(func, grid, block, &args..., smem, stream). Each argument
 // must be passed as its parameter's exact type; `checked` records that the
-// role's first launch proved the list.
+// role's first launch proved the list. `cooperative` launches through
+// cudaLaunchCooperativeKernel instead, whose guarantee is that every CTA of
+// the grid is resident at once, so the kernel may wait on its own CTAs.
 template <typename... A>
-inline void launch(const void* func, bool stub, std::atomic<bool>& checked, const char* file,
-                   int role, dim3 grid, dim3 block, size_t smem, cudaStream_t stream, A... args)
+inline void launch_as(bool cooperative, const void* func, bool stub, std::atomic<bool>& checked,
+                      const char* file, int role, dim3 grid, dim3 block, size_t smem,
+                      cudaStream_t stream, A... args)
 {
     static_assert(((!std::is_same_v<A, std::nullptr_t> && !std::is_same_v<A, bool>
                     && (std::is_pointer_v<A> || std::is_same_v<A, int> || std::is_same_v<A, int64_t>
@@ -102,7 +105,20 @@ inline void launch(const void* func, bool stub, std::atomic<bool>& checked, cons
         checked.store(true, std::memory_order_release);
     }
     void* params[] = {static_cast<void*>(&args)...};
+    if (cooperative) {
+        const cudaError_t err = cudaLaunchCooperativeKernel(func, grid, block, params, smem, stream);
+        TORCH_CHECK(err == cudaSuccess, "tkv launch: ", file, ": cooperative launch of role ", role,
+                    " (", grid.x, " x ", grid.y, " CTAs) failed: ", cudaGetErrorString(err));
+        return;
+    }
     cudaLaunchKernel(func, grid, block, params, smem, stream);
+}
+
+template <typename... A>
+inline void launch(const void* func, bool stub, std::atomic<bool>& checked, const char* file,
+                   int role, dim3 grid, dim3 block, size_t smem, cudaStream_t stream, A... args)
+{
+    launch_as(false, func, stub, checked, file, role, grid, block, smem, stream, args...);
 }
 
 }  // namespace tkv_launch

@@ -154,6 +154,22 @@ pub(super) const FUNCTIONS_PROJECT: &[ResourceSpec] = &[
     ),
 ];
 
+/// Functions called at two depths of a model chain, and a function a function calls.
+pub(super) const CALLED_FUNCTIONS_PROJECT: &[ResourceSpec] = &[
+    ("udf", "fmt", &[], &[], None),
+    ("udf", "tax", &[("udf", "fmt")], &[], None),
+    ("udf", "rate", &[], &[], None),
+    ("model", "staging", &[("udf", "rate")], &[], None),
+    (
+        "model",
+        "mart",
+        &[("model", "staging"), ("udf", "tax")],
+        &[],
+        None,
+    ),
+    ("model", "report", &[("model", "mart")], &[], None),
+];
+
 pub(super) fn orders_graph() -> ProjectGraph {
     project_graph(ORDERS_PROJECT)
 }
@@ -250,7 +266,7 @@ fn orders_jobs(files: bool) -> BTreeMap<String, JobSelection> {
         written: None,
         file: files.then(|| format!("orchestration/jobs/{file}")),
     };
-    let group = |members: &[&str]| JobSelection::Group {
+    let group = |members: &[&str]| JobSelection::JobGroup {
         members: members.iter().map(|value| (*value).to_owned()).collect(),
     };
     BTreeMap::from([
@@ -282,6 +298,7 @@ fn orders_jobs(files: bool) -> BTreeMap<String, JobSelection> {
                 keys: vec![("model".to_owned(), "customers".to_owned())],
                 written: None,
                 file: Some("orchestration/job_groups/published_group.toml".to_owned()),
+                group: true,
             },
         ),
         (

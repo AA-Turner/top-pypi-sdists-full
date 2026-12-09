@@ -658,6 +658,153 @@ dp_gnu_compile_options(validate_async_dsss_receiver_pullin
                        PRIVATE -O3 -funroll-loops)
 add_test(NAME validate_async_dsss_receiver_pullin
          COMMAND validate_async_dsss_receiver_pullin --check)
+
+# The payload-bit BER trial of PLAN_dttl_ber_5s.md (rev 2): one trial per
+# call, the per-frame record on stdout. Built beside the pull-in it shares
+# its scene and receiver helpers with.
+add_executable(validate_payload_ber_trial
+               ${CMAKE_CURRENT_SOURCE_DIR}/payload_ber_trial.c)
+target_include_directories(validate_payload_ber_trial
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests
+                                   ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(validate_payload_ber_trial
+                      PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_payload_ber_trial
+                       PRIVATE -O3 -funroll-loops)
+
+# The mapping proof as a gate (plan §4), noiseless at 10 dB: the clean
+# mapping must score zero errors and move no frame's lag. The frames-delivered
+# meter's failing case: one output dropped mid-payload of seed 980004's
+# second scored frame (output 13400, about halfway through its 8,419
+# symbols) loses that frame, and the flywheel delivers the next. A late
+# slip, about 85 % through the same payload (output 16544, 554 errors
+# against its k(n) of 11), loses it too: a fixed fraction of the payload
+# would have called it delivered. The provenance variables
+# are set for the test, never for a citable row.
+#
+# The genie (docs/design/payload-ber-genie.md) rides on the noiseless pins
+# at both carriers: every decision right and its quadrature under
+# PBT_GENIE_TOL of its mean (--assert-genie-clean). Its failing cases: the
+# chip read one late, the carrier conjugated, the carrier off by 0.01
+# cycle (errors 0, quadrature 0.063). The timing-error meter's zero rides
+# on the same run (--assert-timing-rms): noiseless, the strobes sit at
+# mid-symbol within 0.002 symbol rms. Its failing cases: the on-time
+# reference one bank sample late, and the half not taken off.
+add_test(NAME payload_ber_mapping_clean
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 970000
+                 --esn0 10 --noiseless --assert-clean --assert-genie-clean
+                 --assert-timing-rms 0.002)
+add_test(NAME payload_ber_mapping_slip
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --esn0 10 --secs 10 --noiseless --slip 13400
+                 --assert-lost 1)
+add_test(NAME payload_ber_mapping_late_slip
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --esn0 10 --secs 10 --noiseless --slip 16544
+                 --assert-lost 1)
+# The receiver resolves its own polarity (the code-only reference), so a
+# frame that starts after its declaration is read as delivered and one that
+# starts before it is read in either polarity, as a deframer searching both
+# would. Seed 980002 starts inverted (its agreement at lock is negative,
+# asserted) and declares at 0.94 s, before T0: its scored frame is read
+# upright and delivered. The failing case is an orientation taken at lock,
+# which loses it. The same trial with the reference off never declares:
+# its frame is read before the declaration (asserted), inverted, and
+# delivered only in either polarity; read upright, it is lost. A frame whose
+# start sequence precedes a late declaration did not occur in seeds
+# 980000-980030 at 10 dB: the receiver declares in the first scored
+# frame's own gap.
+add_test(NAME payload_ber_polarity_declared
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980002
+                 --esn0 10 --secs 4 --noiseless --assert-inverted-at-lock
+                 --assert-lost 0)
+add_test(NAME payload_ber_polarity_pre_decl
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980002
+                 --esn0 10 --secs 4 --noiseless --no-reference
+                 --assert-inverted-at-lock --assert-pre-decl 1
+                 --assert-lost 0)
+# The lock-time lag is searched over the first second after lock. Seed
+# 980021 at 2.8 GHz starts inverted and declares upright 0.47 s into that
+# second, so one signed sum over the window cancels at the true lag and a
+# wrong one wins; the lag search takes the agreement's magnitude on each
+# side of the declaration (agree_split). The failing case is the one sum:
+# lag 1421, its scored frame lost at 1404 errors of 1880.
+add_test(NAME payload_ber_polarity_window
+         COMMAND validate_payload_ber_trial --fc 2.8 --seed 980021 --esn0 10
+                 --secs 5 --noiseless --assert-inverted-at-lock
+                 --assert-lost 0 --assert-genie-clean)
+# The recovery gates (plan §3, amendment D), on the four verdicts:
+# slipped (any whole-symbol slip in a scored period, from the strobe trace),
+# destroyed (the rest of the TC frames over the sound bound), degraded (the
+# first N symbols over 1.5 times the rest), else recovered. The timing loop
+# is pushed 0.1 symbol during each gap. With the period's acquisition
+# sequence the dot pattern pulls it back: recovered. The same trial with
+# the sequence sent as zeros (--no-acq) is the failing case: degraded.
+# Measured on DTTL, seeds 980003-980007 (plan §3): at 0.1 symbol all five
+# recover with the dot pattern, and without it three degrade, one slips
+# and one recovers; seed 980004 reads 0.66 and 2.1, first N over rest.
+#
+# The same run holds the genie's band loss at 2.2 GHz
+# (--assert-genie-loss): its mean^2 / (2 sd^2) within 3 sigma of the
+# band's own loss, 20 log10 (1 / rho) with rho from this seed noiseless,
+# 0.957610 (0.376 dB; the trial's "genie:" line with --noiseless added).
+# The gap kick moves the receiver, not the genie. Measured: 0.353 dB,
+# sigma 0.035 dB. The failing case: the emitter 0.83 dB under its stated
+# C/N0, the noise amplitude 1.1 times what the Es/N0 says.
+add_test(NAME payload_ber_recovery
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --esn0 4 --secs 20 --gap-kick 0.1
+                 --assert-verdict recovered --assert-genie-loss 0.376)
+add_test(NAME payload_ber_gap_kick
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --esn0 4 --secs 20 --gap-kick 0.1 --no-acq
+                 --assert-verdict degraded)
+# The slip count's pin: one period's gap pushed a whole symbol reads as one
+# slip, and the same trial undisturbed as none. 10 dB, so no slip of the
+# loop's own can enter the count. A slip in the gap costs no frame: the
+# meter delivers every one.
+add_test(NAME payload_ber_slip_count
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --esn0 10 --secs 10 --gap-kick 1 --kick-periods 1
+                 --assert-slips 1 --assert-lost 0)
+add_test(NAME payload_ber_slip_none
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --esn0 10 --secs 10 --assert-slips 0)
+# The genie's band loss at 2.8 GHz, as at 2.2 GHz in payload_ber_recovery:
+# rho noiseless on this seed 0.919229 (0.731 dB); measured 0.775 dB, sigma
+# 0.080 dB. Seed 980045 gives the most complete frames of 980000-980047 in
+# 5 s (8,672 bits). The same run holds the interpolated genie to the
+# per-sample one (--genie-check): one decision on every symbol, the sums
+# within PBT_GENIE_TOL. Its failing case: the chip count's slope across
+# the block dropped.
+add_test(NAME payload_ber_genie_band
+         COMMAND validate_payload_ber_trial --fc 2.8 --seed 980045
+                 --esn0 4 --secs 5 --genie-check --assert-genie-loss 0.731)
+set_tests_properties(payload_ber_mapping_clean payload_ber_mapping_slip
+                     payload_ber_mapping_late_slip
+                     payload_ber_polarity_declared
+                     payload_ber_polarity_pre_decl
+                     payload_ber_polarity_window
+                     payload_ber_recovery payload_ber_gap_kick
+                     payload_ber_slip_count payload_ber_slip_none
+                     payload_ber_genie_band
+    PROPERTIES ENVIRONMENT "LT_HARNESS_SHA=ctest;LT_BUILD_SHA=ctest;LT_HOST=ctest")
+# --tlm-trace files every telemetry record and must not change the trial: the
+# CSV rows and the --tau-trace file are byte-identical with it on and off, and
+# the capture drops none (payload_ber_tlm_trace_check.cmake).
+add_test(NAME payload_ber_tlm_trace
+         COMMAND ${CMAKE_COMMAND}
+                 -DBIN=$<TARGET_FILE:validate_payload_ber_trial>
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/payload_ber_tlm_trace
+                 -P ${CMAKE_SOURCE_DIR}/native/validation/payload_ber_tlm_trace_check.cmake)
+# The trial's scratch directory: the working directory the test runs in, so
+# the leak check walks what the test wrote and nothing else.
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/payload_ber_tlm_trace)
+set_tests_properties(payload_ber_tlm_trace PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/payload_ber_tlm_trace
+    ENVIRONMENT "LT_HARNESS_SHA=ctest;LT_BUILD_SHA=ctest;LT_HOST=ctest")
+
 # `--telemetry DIR --draw ...`: one draw's capture, the receiver's probes
 # with the scene's truth beside them and the lock rules, the report's
 # figures' source. A short window of a 2 s draw, so the capture path and
@@ -901,6 +1048,9 @@ get_property(_dp_validators DIRECTORY PROPERTY TESTS)
 foreach(_dp_v IN LISTS _dp_validators)
   set_tests_properties(${_dp_v} PROPERTIES LABELS sweep)
 endforeach()
+# The flag check is one 2 s trial and a byte comparison, not a sweep: it
+# runs in the default make test, so the loop's sweep label is taken back.
+set_tests_properties(payload_ber_tlm_trace PROPERTIES LABELS "")
 
 # The exceptions, and the reason the label is not simply "validation": a
 # validator that starts threads is one TSan can say something about, so it
@@ -971,3 +1121,21 @@ target_include_directories(validate_wfm_synth_ofdm_noise
 target_link_libraries(validate_wfm_synth_ofdm_noise PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
 add_test(NAME validate_wfm_synth_ofdm_noise
          COMMAND validate_wfm_synth_ofdm_noise --check)
+
+# D9 §12 row 7: the two-sample on/mid lock statistic's moments and block-mean
+# validity grid (run on purpose with `grid T` / `moments N`; the --check run
+# is the CTest gate).
+add_executable(detection_onmid ${CMAKE_CURRENT_SOURCE_DIR}/detection_onmid.c)
+target_include_directories(detection_onmid
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(detection_onmid PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+add_test(NAME detection_onmid COMMAND detection_onmid --check)
+
+# The RRC matched-filter key of the same sizer (D9 §12 row 7): run on purpose
+# for the validity table, not a CTest gate.
+add_executable(detection_rrc ${CMAKE_CURRENT_SOURCE_DIR}/detection_rrc.c)
+target_include_directories(detection_rrc
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(detection_rrc PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})

@@ -111,6 +111,21 @@ class AliexpressSearchInput(TypedDict, total=False):
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
 
+class AliexpressStoreInput(TypedDict, total=False):
+    """Input for AliExpress Store."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    storeId: Required[str]
+    """AliExpress store number, as in https://www.aliexpress.com/store/<storeId>, e.g. 1103814209."""
+
+
 class AliexpressProductData(BaseModel):
     items: list[AliexpressProductItem] = Field(
         description="Product detail records (one per requested product id). Populated whenever the provider has data for the entity."
@@ -549,6 +564,59 @@ class AliexpressSearchItem(BaseModel):
     )
 
 
+class AliexpressStoreData(BaseModel):
+    items: list[AliexpressStoreItem] = Field(
+        description="Store records (one per requested store number). Populated whenever the provider has data for the entity."
+    )
+
+
+class AliexpressStoreItem(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    canonical_store_id: str | None = Field(
+        default=None,
+        alias="canonicalStoreId",
+        description="The store number AliExpress shows for the store, when it differs from the one asked for.",
+    )
+    country: str | None = Field(
+        default=None, description="Country the store is registered in, when shown."
+    )
+    followers: int | None = Field(
+        default=None, description="People following the store."
+    )
+    image: str | None = Field(default=None, description="The store's logo.")
+    name: str = Field(
+        description="The store's name. Populated whenever the provider has data for the entity."
+    )
+    opened_utc: int | None = Field(
+        default=None,
+        alias="openedUtc",
+        description="When the store opened. UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    positive_percent: float | None = Field(
+        default=None,
+        alias="positivePercent",
+        description="Share of positive reviews, as a percentage (96.3 means 96.3%).",
+    )
+    seller_id: str | None = Field(
+        default=None,
+        alias="sellerId",
+        description="AliExpress's id of the seller behind the store.",
+    )
+    sold_text: str | None = Field(
+        default=None,
+        alias="soldText",
+        description="Items sold by the store, as AliExpress labels it (e.g. 20,000+).",
+    )
+    store_id: str = Field(
+        alias="storeId",
+        description="The store number you asked for. Populated whenever the provider has data for the entity.",
+    )
+    url: str = Field(
+        description="The store's page on AliExpress. Populated whenever the provider has data for the entity."
+    )
+
+
 class AliexpressNamespace:
     """Typed methods for this platform. Attached lazily to the client."""
 
@@ -615,6 +683,26 @@ class AliexpressNamespace:
             "aliexpress.search", dict(input), options
         )
         return parse_run_result(raw, AliexpressSearchData)
+
+    def store(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[AliexpressStoreInput],
+    ) -> RunResult[AliexpressStoreData]:
+        """AliExpress Store
+
+        Look up one AliExpress store by its store number and get its name, seller
+        id, logo, followers, opening date, country, positive review share and items
+        sold, in one normalized response.
+
+        Example:
+            res = client.aliexpress.store(storeId="1103814209")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "aliexpress.store", dict(input), options
+        )
+        return parse_run_result(raw, AliexpressStoreData)
 
 
 class AsyncAliexpressNamespace:
@@ -683,3 +771,23 @@ class AsyncAliexpressNamespace:
             "aliexpress.search", dict(input), options
         )
         return parse_run_result(raw, AliexpressSearchData)
+
+    async def store(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[AliexpressStoreInput],
+    ) -> RunResult[AliexpressStoreData]:
+        """AliExpress Store
+
+        Look up one AliExpress store by its store number and get its name, seller
+        id, logo, followers, opening date, country, positive review share and items
+        sold, in one normalized response.
+
+        Example:
+            res = client.aliexpress.store(storeId="1103814209")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "aliexpress.store", dict(input), options
+        )
+        return parse_run_result(raw, AliexpressStoreData)

@@ -1,7 +1,8 @@
 """Map public Agent Configuration into private Runtime preparation inputs."""
 
+import json
 import posixpath
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import cast
 
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter
@@ -45,6 +46,12 @@ from ..app_server.session.models.configuration import (
     PluginDefinition as AgentPluginDefinition,
 )
 from ..app_server.session.models.configuration import (
+    PluginMcpServer as AgentPluginMcpServer,
+)
+from ..app_server.session.models.configuration import (
+    PluginMcpStreamableHttpServer as AgentPluginMcpStreamableHttpServer,
+)
+from ..app_server.session.models.configuration import (
     RegistrySkillSourceConfiguration as AgentRegistrySkillSourceConfiguration,
 )
 from ..app_server.session.models.configuration import (
@@ -55,6 +62,8 @@ from ..core import unmatched_permission_tool_patterns
 from .capabilities.identifiers import normalize_core_tool_identifier
 from .capabilities.mcp_stdio_policy import ALLOW_STDIO_MCP_ENV, stdio_mcp_allowed
 from .capabilities.models import (
+    PLUGIN_VARIABLES,
+    STREAMABLE_HTTP_BRIDGE_INTERPRETER,
     AlwaysHookMatcher,
     CapabilityBindingReference,
     CapabilityConfiguration,
@@ -88,6 +97,7 @@ from .completion.policy import CompletionRequestPolicy
 from .completion.profile import CatalogueEntry, Source, WarningSink
 from .completion.route_profile import compile_completion_profile, core_model_facts
 from .errors import AgentConfigurationError
+from .hosts.streamable_http_bridge import HEADERS_ENV as STREAMABLE_HTTP_BRIDGE_HEADERS_ENV
 from .session.configuration import (
     CompactionModelFacts,
     DeclaredBashMaxTimeout,
@@ -560,10 +570,13 @@ def plugin_capability_configuration(
 
     target = PluginMountTarget(name=plugin.name, version=plugin.version, mount_ref=plugin.mount_ref)
     root = target.root
-    data = plugin_data_root(plugin.name)
+    plugin_env = {"PLUGIN_ROOT": root, "PLUGIN_DATA": plugin_data_root(plugin.name)}
+    assert plugin_env.keys() == PLUGIN_VARIABLES
 
     def expand(value: str) -> str:
-        return value.replace("${PLUGIN_ROOT}", root).replace("${PLUGIN_DATA}", data)
+        for name, expanded in plugin_env.items():
+            value = value.replace(f"${{{name}}}", expanded)
+        return value
 
     def server_cwd(cwd: str | None) -> str:
         if cwd is None:
@@ -583,20 +596,13 @@ def plugin_capability_configuration(
         ],
         mcp_servers=[
             PluginMcpServerConfiguration(
-                source=McpStdioSourceConfiguration(
-                    id=f"plugin:{plugin.name}:{server.name}",
-                    name=server.name,
-                    # The Core identifier: `pdf-studio` tools are `pdf_studio.<tool>`.
-                    namespace=normalize_core_tool_identifier(plugin.name),
-                    command=expand(server.server.command),
-                    args=[expand(arg) for arg in server.server.args],
-                    cwd=server_cwd(server.server.cwd),
-                    env={
-                        "PLUGIN_ROOT": root,
-                        "PLUGIN_DATA": data,
-                        **{name: expand(value) for name, value in server.server.env.items()},
-                    },
-                    plugin=target,
+                source=_plugin_server_source(
+                    plugin,
+                    server,
+                    target=target,
+                    plugin_env=plugin_env,
+                    expand=expand,
+                    server_cwd=server_cwd,
                 ),
                 catalog=McpToolCatalog(
                     tools=[McpRemoteToolDefinition.model_validate(tool) for tool in server.tools],
@@ -605,6 +611,56 @@ def plugin_capability_configuration(
             )
             for server in plugin.mcp_servers
         ],
+        connectors=list(dict.fromkeys(connector.id for connector in plugin.connectors)),
+        connector_tools={connector.id: list(connector.tools) for connector in plugin.connectors},
+    )
+
+
+def _plugin_server_source(
+    plugin: AgentPluginDefinition,
+    server: AgentPluginMcpServer,
+    *,
+    target: PluginMountTarget,
+    plugin_env: dict[str, str],
+    expand: Callable[[str], str],
+    server_cwd: Callable[[str | None], str],
+) -> McpStdioSourceConfiguration:
+    """The stdio source that runs one plugin server in the sandbox.
+
+    A Streamable HTTP server is a stdio source too: the Host runs the Runtime's bridge for it,
+    which relays each message from the sandbox, so the server gets the stdio servers' lazy
+    start, idle stop and process reuse.
+    """
+
+    common = {
+        "id": f"plugin:{plugin.name}:{server.name}",
+        "name": server.name,
+        # The Core identifier: `pdf-studio` tools are `pdf_studio.<tool>`.
+        "namespace": normalize_core_tool_identifier(plugin.name),
+        "plugin": target,
+    }
+    transport = server.server
+    if isinstance(transport, AgentPluginMcpStreamableHttpServer):
+        headers = {name: expand(value) for name, value in transport.headers.items()}
+        return McpStdioSourceConfiguration(
+            **common,
+            command=STREAMABLE_HTTP_BRIDGE_INTERPRETER,
+            args=[expand(transport.url)],
+            # The bridge reads no file, and the Host does not mount the plugin for it: it runs
+            # in the process server's own folder.
+            cwd=None,
+            env={
+                **plugin_env,
+                **({STREAMABLE_HTTP_BRIDGE_HEADERS_ENV: json.dumps(headers)} if headers else {}),
+            },
+            bridge="streamable-http",
+        )
+    return McpStdioSourceConfiguration(
+        **common,
+        command=expand(transport.command),
+        args=[expand(arg) for arg in transport.args],
+        cwd=server_cwd(transport.cwd),
+        env={**plugin_env, **{name: expand(value) for name, value in transport.env.items()}},
     )
 
 

@@ -246,6 +246,9 @@ _HOMES = {
     "print_notice": "probe.sdk.client.resources.runs.home",
     "LOCAL_RUN_PREFIX": "probe.sdk.client.resources.runs.attach",
     "make_script_name_patch": "probe.sdk.client.resources.runs.reads",
+    # a run whose home's create is held in this outbox (review of #6849 R4-1, R4-2)
+    "open_past_held_home": "probe.sdk.client.resources.runs.runs",
+    "HeldHomeWaits": "probe.sdk.client.resources.runs.runs",
     # probe.sdk.delivery.notices
     "_telemetry": "probe.sdk.delivery.notices",
     "_age_seconds": "probe.sdk.delivery.notices",

@@ -17,6 +17,7 @@ class TableSummarySchema(UniversalBaseModel):
     """
 
     semantic_category: typing.Optional[str] = None
+    is_parser: typing.Optional[bool] = None
     description: typing.Optional[str] = None
     column_count: int
     references: typing.List[str] = pydantic.Field()

@@ -577,3 +577,8 @@ class TestBareEnvironmentVariables:
             get_config_from_env()
 
         assert not isinstance(raised.value, ValidationError)
+
+
+def test_validation_errors_name_the_class_workflowsconfig() -> None:
+    with pytest.raises(ValidationError, match="WorkflowsConfig"):
+        WorkflowsConfig.model_validate({"worker": {"max_activity_task_pollers": "not-an-int"}})

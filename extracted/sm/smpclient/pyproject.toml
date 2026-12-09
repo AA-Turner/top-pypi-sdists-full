@@ -55,7 +55,7 @@ source = "vcs"
 dev = [
 "smpclient[all]",
 "hatch>=1.14.1",
-"mypy>=1.7.0",
+"mypy>=2.4,<3",
 "mypy-extensions>=1.0.0",
 "types-pyserial>=3.5.0.11",
 "pydoclint>=0.5.8",
@@ -91,6 +91,7 @@ quote-style = "preserve"
 
 [tool.mypy]
 disallow_untyped_defs = true
+enable_error_code = ["deprecated"]
 exclude = ['dutfirmware']
 
 [tool.pydoclint]
@@ -110,7 +111,7 @@ markers = [
 [tool.coverage.run]
 source = ["smpclient", "tests"]
 branch = true
-omit = ["tests/integration/*"]
+omit = ["tests/integration/*", "tests/test_generics_typing.py"]
 
 [tool.coverage.report]
 fail_under = 91

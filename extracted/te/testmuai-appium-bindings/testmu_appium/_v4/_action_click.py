@@ -9,10 +9,10 @@ from testmu_appium._v4._timing import action_phase as _action_phase, count as _t
 def _runner(element, ctx):
     _timing_count("click_commands")
     with _action_phase("click"):
-        element = click_target(ctx["driver"], element)
-        if apply_click_modifier(ctx["driver"], element, ctx.get("click_modifier")):
+        target = click_target(ctx["driver"], element)
+        if apply_click_modifier(ctx["driver"], target, ctx.get("click_modifier")):
             return True
-        element.click()
+        target.click()
     return True
 
 

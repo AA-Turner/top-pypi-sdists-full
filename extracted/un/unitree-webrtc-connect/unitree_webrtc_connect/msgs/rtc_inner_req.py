@@ -58,7 +58,7 @@ class WebRTCDataChannelNetworkStatus:
             )
             self.handle_response(response.get("info"))
         except Exception as e:
-            logging.error("Failed to publish:", e)
+            logging.error("Failed to fetch network status: %s", e)
         
     def handle_response(self, info):
         """Handle a received network status message."""
@@ -168,6 +168,8 @@ class WebRTCDataChannelFileDownloader:
                 "file_md5": "null",
                 "file_path": file_path
             }
+            # No timeout: a chunked transfer resolves only after its last chunk,
+            # and a lost connection rejects the pending request anyway.
             response = await self.publish("", request_message, DATA_CHANNEL_TYPE["RTC_INNER_REQ"])
 
             # Check if the download was canceled

@@ -19,6 +19,7 @@ from .models import (
     CapabilityInvocation,
     CapabilityInvocationFailed,
     CapabilityInvocationResult,
+    HookNotice,
     ProvidedToolInvocation,
 )
 from .partial_results import ActionResultReporter
@@ -78,6 +79,41 @@ def pass_result_reporter(reporter: ActionResultReporter | None) -> Iterator[None
         _passed_result_reporter.reset(token)
 
 
+# The notice sink of the running hook callable, if any.
+type _HookNoticeSink = Callable[[HookNotice], Awaitable[None]]
+_hook_notice_sink: ContextVar[_HookNoticeSink | None] = ContextVar("hook_notice_sink", default=None)
+_passed_hook_notice_sink: ContextVar[_HookNoticeSink | None] = ContextVar(
+    "passed_hook_notice_sink", default=None
+)
+
+
+async def emit_hook_notice(notice: HookNotice) -> None:
+    """Publish a display-only notice for the running hook, or no-op outside one."""
+
+    sink = _hook_notice_sink.get()
+    if sink is None:
+        return
+    try:
+        await sink(notice)
+    except Exception as error:  # noqa: BLE001 - a hook notice is observational.
+        logger.warning(
+            "Harness hook notice publication failed",
+            error_type=type(error).__name__,
+            exc_info=error,
+        )
+
+
+@contextmanager
+def pass_hook_notice_sink(sink: _HookNoticeSink | None) -> Iterator[None]:
+    """Pass `sink` to the hook calls that the block invokes in this process."""
+
+    token = _passed_hook_notice_sink.set(sink)
+    try:
+        yield
+    finally:
+        _passed_hook_notice_sink.reset(token)
+
+
 @runtime_checkable
 class CapabilityCallableAdapter(Protocol):
     """Host adapter that executes one callable-backed capability."""
@@ -103,10 +139,19 @@ class DirectCapabilityCallableAdapter(CapabilityCallableAdapter):
     ) -> object:
         try:
             if not isinstance(invocation, ProvidedToolInvocation):
-                result = self._handler(invocation)
-                if inspect.isawaitable(result):
-                    result = await cast(Awaitable[object], result)
-                return result
+                notice_sink = _passed_hook_notice_sink.get()
+                tokens = (
+                    _hook_notice_sink.set(notice_sink),
+                    _passed_hook_notice_sink.set(None),
+                )
+                try:
+                    result = self._handler(invocation)
+                    if inspect.isawaitable(result):
+                        result = await cast(Awaitable[object], result)
+                    return result
+                finally:
+                    _passed_hook_notice_sink.reset(tokens[1])
+                    _hook_notice_sink.reset(tokens[0])
             handler_kwargs = dict(invocation.arguments)
             # Absent kwarg means the tool declared no Session inputs.
             if invocation.injected_session_inputs:

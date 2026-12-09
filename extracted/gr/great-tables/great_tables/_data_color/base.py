@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 from great_tables._gt_data import DataColorInfo
 from great_tables._locations import RowSelectExpr, resolve_cols_c, resolve_rows_i
+from great_tables._styles import _FillWithoutContrastText
 from great_tables._tab_create_modify import tab_style
 from great_tables._tbl_data import (
     DataFrameLike,
@@ -19,7 +20,16 @@ from great_tables._tbl_data import (
 from great_tables.loc import body
 from great_tables.style import fill, text
 
-from .constants import ALL_PALETTES, COLOR_NAME_TO_HEX, DEFAULT_PALETTE
+from .constants import ALL_PALETTES, DEFAULT_PALETTE
+from .palettes import GradientPalette
+from .utils import (
+    RGBColor,
+    _add_alpha,  # noqa: F401 (gt-extras imports it from here)
+    _float_to_hex,
+    _hex_to_rgb,
+    _html_color,
+    rgb_to_hex,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -27,7 +37,6 @@ if TYPE_CHECKING:
     from great_tables._types import GTSelf
 
 
-RGBColor: TypeAlias = tuple[int, int, int]
 ContrastAlgo: TypeAlias = Literal["apca", "wcag"]
 
 # Coefficients for the SAPC APCA (Accessible Perceptual Contrast Algorithm); these values are
@@ -69,19 +78,40 @@ def data_color(
     """
     Perform data cell colorization.
 
-    It's possible to add color to data cells according to their values with the `data_color()`
-    method. There is a multitude of ways to perform data cell colorizing here:
+    Color lets readers take in the pattern of a column at a glance, picking out its high and low
+    values, the categories it holds, or how far values are from a target, before they read any
+    of the numbers. The [`data_color()`](`great_tables.GT.data_color`) method colors the background
+    of body cells according to their values, so that with `palette=["white", "red"]` a column
+    running from `0` to `100` goes from white at `0` to full red at `100`, with `50` in between
+    (`"#FF9E81"`, since the colors between those of a palette are interpolated in the perceptually
+    even CIELAB color space).
 
-    - targeting: we can constrain which columns should receive the colorization treatment through
-    the `columns=` argument)
-    - color palettes: with `palette=` we could supply a list of colors composed of hexadecimal
-    values or color names
-    - value domain: we can either opt to have the range of values define the domain, or, specify
-    one explicitly with the `domain=` argument
-    - color-mapping function: for complete control over the mapping of values to colors, a
-    function can be supplied to `fn=`
-    - text autocoloring: `data_color()` will automatically recolor the foreground text to provide
-    the best contrast (can be deactivated with `autocolor_text=False`)
+    Numeric columns are colored along a continuous gradient spanning their values, and string
+    columns are treated as categories, with each one taking its own color from the palette. The
+    `palette=` can be a list of colors (as hexadecimal values or color names) or the name of a
+    ColorBrewer or viridis palette (like `"Blues"` or `"viridis"`), and `reverse=True` runs it the
+    other way. By default the domain of each column is the range of its values, and `domain=` sets
+    one explicitly, which is the way to color several columns on the same scale. Values outside of
+    the domain and missing values are given the `na_color=` color (gray, `"#808080"`, by default),
+    unless `truncate=True` gives values outside of the domain the color at the nearest end.
+    `midpoint=` centers the colors on a value like `0`, and `direction="row"` computes the colors
+    across each row rather than down each column.
+
+    The text of each colored cell is recolored as well, in black or white, whichever has the better
+    contrast with the background color (as judged by the APCA algorithm, or by the WCAG one with
+    `contrast_algo="wcag"`). This can be turned off with `autocolor_text=False`, and `alpha=` makes
+    the background colors partly transparent. For complete control over the mapping of values to
+    colors, a function can be given to `fn=`, and the
+    [`col_numeric()`](`great_tables.col_numeric`), [`col_bin()`](`great_tables.col_bin`), and
+    [`col_factor()`](`great_tables.col_factor`) helpers create such functions for gradients, bins,
+    and categories.
+
+    The colors are applied as cell styles, like those of
+    [`tab_style()`](`great_tables.GT.tab_style`), so when both methods set the background color of
+    a cell, the one called last is used. Styles aren't yet supported in LaTeX output, where the
+    cells aren't colored. The
+    [*Colorizing with Data*](../user-guide/colorizing-with-data.qmd) page of the **User Guide**
+    shows every palette and goes through each of these options.
 
     Parameters
     ----------
@@ -90,8 +120,9 @@ def data_color(
         provided in a list.
     rows
         In conjunction with `columns=`, we can specify which rows should be colored. By default,
-        all rows in the targeted columns will be colored. Alternatively, we can provide a list
-        of row indices.
+        all rows in the targeted columns will be colored. Alternatively, we can supply a row index,
+        a list of row indices, or (for Polars DataFrames) a Polars expression such as
+        `pl.col("x") > 0`.
     palette
         The color palette to use. This should be a list of colors (e.g., `["#FF0000", "#00FF00",
         "#0000FF"]`). A ColorBrewer palette could also be used, just supply the name (reference
@@ -252,6 +283,9 @@ def data_color(
 
     We can also use the *viridis* and associated color palettes by providing to `palette=` any of
     the following string values: `"viridis"`, `"plasma"`, `"inferno"`, `"magma"`, or `"cividis"`.
+    The colors of every palette are shown in the
+    [*Named Palettes*](../user-guide/colorizing-with-data.qmd#named-palettes) section of the
+    **User Guide**.
 
     Custom color-mapping functions
     ------------------------------
@@ -572,9 +606,6 @@ def _map_data_colors(
     Map the values of a column (given by `column=`) or of a row (given by `row=`) to colors.
     """
 
-    # TODO: there is a circular import in palettes (which imports functions from this module)
-    from great_tables._data_color.palettes import GradientPalette
-
     # Name the values in error messages
     label = f"column '{column}'" if column is not None else f"row {row}"
 
@@ -726,7 +757,9 @@ def _apply_data_color_styles(
 
         else:
             gt_obj = tab_style(
-                gt_obj, style=fill(color=color_val), locations=body(columns=col, rows=[i])
+                gt_obj,
+                style=_FillWithoutContrastText(color=color_val),
+                locations=body(columns=col, rows=[i]),
             )
 
     return gt_obj
@@ -845,8 +878,7 @@ def _alpha_composite_with_white(color: str) -> str:
     result_b = max(0, min(255, result_b))
 
     # Convert back to hex format
-    # TODO: After refactor, use rgb_to_hex (now in palettes.py)
-    return f"#{result_r:02X}{result_g:02X}{result_b:02X}"
+    return rgb_to_hex((result_r, result_g, result_b)).upper()
 
 
 def _get_wcag_contrast_ratio(color_1: str, color_2: str) -> float:
@@ -952,32 +984,6 @@ def _relative_luminance_apca(rgb: RGBColor) -> float:
     return lum
 
 
-def _hex_to_rgb(hex_color: str) -> RGBColor:
-    """
-    Convert a hexadecimal color value to RGB.
-
-    Parameters
-    ----------
-    hex_color
-        The hexadecimal color value.
-
-    Returns
-    -------
-    RGBColor
-        The RGB values.
-    """
-
-    # If the hexadecimal color value is in the #RRGGBBAA format, then we need to remove the
-    # alpha value from it before converting it to RGB
-    if len(hex_color) == 9:
-        hex_color = hex_color[:-2]
-
-    # Convert the hexadecimal color value to RGB
-    rgb = tuple(int(hex_color[i : i + 2], 16) for i in (1, 3, 5))
-
-    return rgb  # type: ignore
-
-
 def _relative_luminance(rgb: RGBColor) -> float:
     """
     Calculate the relative luminance of an RGB color.
@@ -1022,155 +1028,6 @@ def _srgb(x: int) -> float:
     x_frac = x_frac / 12.92 if x_frac <= 0.03928 else ((x_frac + 0.055) / 1.055) ** 2.4
 
     return x_frac
-
-
-def _html_color(colors: list[str], alpha: float | None = None) -> list[str]:
-    """
-    Normalize HTML colors.
-
-    Input colors can be color names (e.g., `"green"`, `"steelblue"`, etc.) or colors in hexadecimal
-    format with or without an alpha component (either #RRGGBB or #RRGGBBAA). Output will be a list
-    of hexadecimal colors of the same length as the input but it will contain #RRGGBB and #RRGGBBAA
-    colors.
-    """
-
-    # Expand any shorthand hexadecimal color values to the `RRGGBB` form
-    colors = [_expand_short_hex(hex_color=color) for color in colors]
-
-    # If not classified as hexadecimal, assume other values are named colors to be handled separately
-    all_hex_colors = all(_is_hex_col(colors=colors))
-
-    if not all_hex_colors:
-        # Translate named colors to hexadecimal values
-        colors = _color_name_to_hex(colors=colors)
-
-    # If `alpha` is not None, then we need to add the alpha value to the
-    # color value but only if it doesn't already exist
-    if alpha is not None:
-        colors = _add_alpha(colors=colors, alpha=alpha)
-
-    return colors
-
-
-def _add_alpha(colors: list[str], alpha: float) -> list[str]:
-    # If `alpha` is an integer, then convert it to a float
-    if isinstance(alpha, int):
-        alpha = float(alpha)
-
-    # If `alpha` is not between 0 and 1, then throw an error
-    if alpha < 0 or alpha > 1:
-        raise ValueError(
-            f"Invalid alpha value provided ({alpha}). Please ensure that alpha is a value between 0 and 1."
-        )
-
-    # Loop through the indices of the colors and add the alpha value to each one
-    for i in range(len(colors)):
-        color = colors[i]
-        if color == "#FFFFFF00":
-            continue
-
-        # If the color value is already in the `#RRGGBBAA` format, then we need to remove the
-        # alpha value from it before adding the new alpha value
-        if len(color) == 9:
-            color = color[:-2]
-
-        # Add the alpha value to the color value
-        colors[i] = color + _float_to_hex(alpha)
-
-    return colors
-
-
-def _float_to_hex(x: float) -> str:
-    """
-    Convert a float to a hexadecimal value.
-
-    Parameters
-    ----------
-    x
-        The float value to convert.
-
-    Returns
-    -------
-    str
-        The hexadecimal value.
-    """
-
-    # Convert the float to an integer and convert to a hexadecimal value
-    x_hex = hex(int(x * 255)).upper()
-
-    # Remove the leading '0x' from the hexadecimal value
-    x_hex = x_hex[2:]
-
-    # If the hexadecimal value is only one character long, then add a leading '0'
-    if len(x_hex) == 1:
-        x_hex = "0" + x_hex
-
-    return x_hex
-
-
-def _color_name_to_hex(colors: list[str]) -> list[str]:
-    # If any of the colors are in the color_name_dict, then replace them with the
-    # corresponding hexadecimal value
-
-    hex_colors: list[str] = []
-
-    for color in colors:
-        if _is_hex_col([color])[0]:
-            hex_colors.append(color)
-        else:
-            try:
-                hex_colors.append(COLOR_NAME_TO_HEX[color.lower()])
-            except KeyError:
-                raise ValueError(
-                    f"Invalid color name provided ({color}). Please ensure that all colors are valid CSS3 or X11 color names."
-                )
-
-    return hex_colors
-
-
-def _color_name_list() -> list[str]:
-    return list(COLOR_NAME_TO_HEX)
-
-
-def _is_short_hex(color: str) -> bool:
-    import re
-
-    pattern = r"^#[0-9a-fA-F]{3}([0-9a-fA-F])?$"
-    return re.match(pattern, color) is not None
-
-
-def _is_hex_col(colors: list[str]) -> list[bool]:
-    import re
-
-    return [bool(re.match(r"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$", color)) for color in colors]
-
-
-def _is_standard_hex_col(colors: list[str]) -> list[bool]:
-    import re
-
-    return [bool(re.match(r"^#[0-9a-fA-F]{6}$", color)) for color in colors]
-
-
-def _expand_short_hex(hex_color: str) -> str:
-    """
-    Expands a short hexadecimal color value to the full 6-digit hexadecimal color value.
-
-    Args:
-        hex_color (str): The short hexadecimal color value to expand.
-
-    Returns:
-        str: The expanded 6-digit hexadecimal color value.
-    """
-    # If the hex color is not a short hexadecimal color value, return the original value
-    if not _is_short_hex(color=hex_color):
-        return hex_color
-
-    # Get the hex color without the leading '#'
-    hex_color = hex_color[1:]
-
-    # Return the expanded 6-digit hexadecimal color value
-    expanded = "#" + "".join(x * 2 for x in hex_color)
-    return expanded.upper()
 
 
 def _rescale_numeric(

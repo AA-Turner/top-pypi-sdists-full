@@ -122,7 +122,9 @@
 // bit 2048 skips the LUT staging (the per-CTA prologue's cost), bit 4096
 // the running V-norm bound's per-tile max (NI8_VREF builds),
 // bit 1024 skips the consumer's K/V smem
-// fragment loads (stale registers feed the MMAs). Output is garbage; only
+// fragment loads (stale registers feed the MMAs), bit 8192 the block-sparse
+// mask and bit 16384 the block-sparse gather (a list's keys read as one
+// contiguous run). Output is garbage; only
 // the rate is read.
 #ifndef NI8_ABLATE
 #define NI8_ABLATE 0
@@ -204,6 +206,16 @@
 //                 other two. r is indexed by the flat (token, head) row of q.
 #ifndef NI8_RELBIAS
 #define NI8_RELBIAS 0
+#endif
+// NI8_SPARSE - the block-sparse walk (Ni8Params.sp_*): each m-block visits only the KV blocks its
+//              query tokens listed, through ni8_sparse_tiles_kernel's union lists, and masks each
+//              row to its own token's blocks. With NI8_PREDEC the pre-decode kernel decodes only
+//              the blocks some token of the call selected, once, into scratch rows in ascending
+//              block order (ni8_sparse_mark_kernel, ni8_sparse_scan_kernel), and the producer
+//              gathers each listed block's rows from there; V stays in row layout (no NI8_VT),
+//              since a list's blocks are not one contiguous run.
+#ifndef NI8_SPARSE
+#define NI8_SPARSE 0
 #endif
 #define NI8_RB_RANK 16
 
@@ -455,7 +467,8 @@ constexpr int DV = D;                           // O columns per pass (always D:
 // so a 32-key bf16 tile occupies exactly the space of a 64-key s8 tile and
 // the two phases share one ring (lever 13 for the codec loop at no smem cost).
 constexpr int TNF = 32;
-constexpr int K_STAGE = NI8_CODEC_ONLY ? TN * K8_ROW : (TN * K8_ROW > TNF * BF_ROW ? TN * K8_ROW : TNF * BF_ROW);
+// A block-sparse walk never takes a fresh tile (block_sparse_unsupported_reason refuses one).
+constexpr int K_STAGE = (NI8_CODEC_ONLY || NI8_SPARSE) ? TN * K8_ROW : (TN * K8_ROW > TNF * BF_ROW ? TN * K8_ROW : TNF * BF_ROW);
 constexpr int V_STAGE = K_STAGE;
 constexpr int KS_STAGE = TN * 4;                // fp32 K scale per key
 constexpr int VF_STAGE = TN * 4;                // fp32 V norm per key (raw); NI8_FRESH: log2 of it
@@ -501,9 +514,22 @@ constexpr int PRING_STAGE = PRING ? PRING_CODES + TN * 8 : 0;  // K codes, V cod
 // Two m-tiles per warp read their s8 Q A fragments from smem (one k32 step at
 // a time) rather than holding them: the 32 registers they would pin are what
 // the doubled O and S need. Each warp's rows, swizzled by 16-byte chunk ^ row.
-constexpr bool Q_SMEM = MT > 1;
+#ifndef NI8_QSMEM
+#define NI8_QSMEM 0
+#endif
+#ifndef NI8_MINB
+#define NI8_MINB 1
+#endif
+constexpr bool Q_SMEM = MT > 1 || NI8_QSMEM;
+static_assert(!NI8_QSMEM || !NI8_QINK, "Q in smem reads the quantised Q scratch");
 constexpr int SMEM_Q = Q_SMEM ? TM * D : 0;
-constexpr int SMEM_BYTES = SMEM_MAIN + SMEM_QPAIR + SMEM_XMAX + SMEM_XP + SMEM_XL + PRING * PRING_STAGE + SMEM_Q;
+// The in-loop block-sparse walk stages each tile's visibility words (sp_kmask, one per key at
+// sp_mw 1) and its whole-tile word (sp_tfull) into smem when it resolves the tile's pages, three
+// tiles ahead, so the consumer's mask reads shared memory, not global: four slots, tile j in
+// slot j % 4.
+constexpr int SPK_WORDS = TN + 4;
+constexpr int SMEM_SPK = (NI8_SPARSE && !NI8_PREDEC) ? 4 * SPK_WORDS * 4 : 0;
+constexpr int SMEM_BYTES = SMEM_MAIN + SMEM_QPAIR + SMEM_XMAX + SMEM_XP + SMEM_XL + PRING * PRING_STAGE + SMEM_Q + SMEM_SPK;
 // The build arch's opt-in SMEM per block (tkv/kernels/_smem_budget.py passes
 // it with the -gencode archs; absent, the 99 KB tier every arch can launch).
 #ifndef TKV_SMEM_OPTIN
@@ -539,6 +565,9 @@ static_assert(!NI8_RELBIAS || !(NI8_SOFTCAP || NI8_ALIBI || NI8_FRESH),
 static_assert(!NI8_FRESH || !(NI8_SOFTCAP || NI8_ALIBI),
               "the fresh-quantized build folds the V scale into the score before any score modifier");
 static_assert(TN % 32 == 0, "codec P.V walks the keys in k32 steps");
+constexpr bool SPARSE = NI8_SPARSE;
+static_assert(!SPARSE || !(NI8_FRESH || NI8_RING || NI8_PAIR || NI8_ALIBI || NI8_RELBIAS || NI8_PERSIST),
+              "the block-sparse walk is an in-loop codec build with no position-dependent score modifier");
 static_assert(TNF == 32 && TN % TNF == 0 && NT_SF <= NT_S, "fresh tiles are 32 keys inside the codec ring");
 static_assert(TN * K8_ROW <= V_STAGE, "codec s8 V must fit its stage");
 static_assert(D / 32 == 8 || D / 32 == 4, "Q quantiser lane width");
@@ -711,7 +740,37 @@ struct Ni8Params {
   // 1: `sink` is per token, (total_q, Hq), indexed by the flat (token, head) row of q;
   // 0: per head, (Hq,).
   int sink_tok;
+  // Block-sparse walk (ni8_sparse_tiles_kernel), null sp_cnt for a dense one. An m-block's slot
+  // ni8_sparse_slot lists the logical KV blocks of sp_bs keys its query tokens selected,
+  // ascending; the walk visits only their keys, and row r sees a listed key when its token's bit
+  // (token - the m-block's first token) is set in the block's sp_mw mask words and the causal or
+  // window bound admits the key's logical position.
+  const int* __restrict__ sp_cnt;            // (slots,)
+  const int* __restrict__ sp_idx;            // (slots, sp_cap)
+  // Per walked key, the m-block's tokens that see it: (slots, sp_cap, sp_bs, sp_mw).
+  const uint32_t* __restrict__ sp_kmask;
+  // Per slot, bit j set when every token of the m-block sees every key of walk tile j, so the
+  // tile needs no mask: (slots, sp_tfw).
+  const uint32_t* __restrict__ sp_tfull;
+  int sp_tfw;
+  int sp_cap;
+  int sp_bs;
+  int sp_mw;
+  // NI8_SPARSE && NI8_PREDEC: the call's selected blocks per sequence, ascending (sp_upage,
+  // (B, sp_ucap); sp_ucnt of them), decoded to scratch row (b, i * sp_bs + key); sp_cidx is
+  // each list entry's i.
+  const int* __restrict__ sp_cidx;           // (slots, sp_cap)
+  const int* __restrict__ sp_upage;          // (B, sp_ucap)
+  const int* __restrict__ sp_ucnt;           // (B,)
+  int sp_ucap;
 };
+
+// The block-sparse slot of m-block mb of sequence b: the m-block-coordinate base of the sequence
+// (ni8_m_block_coord's, relative to cu_q[0]) plus mb, so sequences' slots never overlap and a
+// launch over total_q rows of num_seqs sequences needs total_q * gqa / TM + num_seqs + 1 slots.
+__device__ __forceinline__ int ni8_sparse_slot(const int* cu_q, int b, int mb, int gqa) {
+  return (cu_q[b] - cu_q[0]) * gqa / TM + b + mb;
+}
 
 // The first key any query row of a sequence can see: the left window edge of
 // its first query token (the mainloop's lim_lo at row 0), 0 without a window.
@@ -878,7 +937,7 @@ __host__ __device__ constexpr int s8_chunk(int c) { return c ^ ((c >> 3) & 1); }
 // hands lane (g, c) the u8.s8 k32 B fragments of n-tiles t and t + 1 with no
 // byte permute, and each 8-lane phase reads 128 contiguous bytes.
 #ifndef NI8_VT
-#define NI8_VT (NI8_PREDEC && !NI8_FRESH)
+#define NI8_VT (NI8_PREDEC && !NI8_FRESH && !NI8_SPARSE)
 #endif
 __host__ __device__ constexpr int vt_slot_key(int s) { return ((s >> 2) << 1) + (s & 1) + ((s >> 1) & 1) * 8; }
 __host__ __device__ constexpr int vt_row_dim(int row) {  // dim of slab row (t * 2 + h) * 8 + g
@@ -1457,7 +1516,8 @@ __global__ void ni8_quantize_q_kernel(const __nv_bfloat16* __restrict__ q, int8_
 
 // ---------------------------------------------------------------------------
 // vmax pre-pass: per (sequence, KV head) max V norm over the codec keys a
-// query row can see (from ni8_window_lo on).
+// query row can see (from ni8_window_lo on); with ubits, over the blocks of
+// ubb keys that some query selected (ni8_sparse_mark_kernel) only.
 // ---------------------------------------------------------------------------
 __global__ void ni8_vmax_kernel(const uint8_t* __restrict__ kv, const int* __restrict__ block_table,
                                 const int* __restrict__ cu_k, const int* __restrict__ cu_q,
@@ -1465,7 +1525,7 @@ __global__ void ni8_vmax_kernel(const uint8_t* __restrict__ kv, const int* __res
                                 int page_size, int bt_row_stride, long long page_stride, int v_norm_off,
                                 int code_stride, int norm_pull,
                                 float* __restrict__ vmax, const Ni8Params ring, int wsl,
-                                const Ni8Init pool) {
+                                const Ni8Init pool, const uint32_t* __restrict__ ubits, int nbw, int ubb) {
   // A pooled launch's map takes one extra block (the host adds it), hidden
   // behind this latency-bound walk instead of lengthening the Q quantiser.
   if (pool.pool_map != nullptr && blockIdx.x == gridDim.x - 1) {
@@ -1488,6 +1548,7 @@ __global__ void ni8_vmax_kernel(const uint8_t* __restrict__ kv, const int* __res
   // scale, the rest of that tile being masked for every row.
 #pragma unroll 4
   for (int t = win_lo / TN * TN + blockIdx.z * blockDim.x + threadIdx.x; t < n; t += gridDim.z * blockDim.x) {
+    if (ubits && !((__ldg(ubits + (long long)b * nbw + (t / ubb >> 5)) >> ((t / ubb) & 31)) & 1u)) continue;
     const int page = __ldg(bt + t / page_size);
     const long long slot = (long long)page * page_size + (t % page_size);
     const uint8_t* base = kv + (long long)page * page_stride + (t % page_size) * code_stride;
@@ -1511,6 +1572,218 @@ __global__ void ni8_vmax_kernel(const uint8_t* __restrict__ kv, const int* __res
   for (int o = 16; o > 0; o >>= 1) m = fmaxf(m, __shfl_xor_sync(0xffffffffu, m, o));
   if ((threadIdx.x & 31) == 0) atomicMax(reinterpret_cast<int*>(vmax + b * num_kv_heads + kvh), __float_as_int(m));
 }
+
+#if NI8_SPARSE
+// ---------------------------------------------------------------------------
+// The block-sparse walk's per-m-block lists (Ni8Params.sp_*), one block per slot.
+// ids is (total_q, k) logical block ids per query token, -1 or past the
+// sequence's blocks for none, in any order and with repeats allowed; a token
+// row of ids is the q row it belongs to. A slot's list is the union of its
+// tokens' blocks in ascending order, and each listed block carries the bits of
+// the tokens that chose it. The union is a bitmap over the sequence's blocks
+// in dynamic shared memory (2 words per 32 blocks: the bits and their prefix
+// counts), so the host bounds the blocks a sequence holds.
+// ---------------------------------------------------------------------------
+
+// Exclusive prefix popcount of bits[0, nw) into off[0, nw), by the whole block; returns the total.
+__device__ int ni8_bits_prefix(const uint32_t* bits, int nw, int* off) {
+  __shared__ int s_part[256 / 32 + 1];
+  const int per = (nw + blockDim.x - 1) / blockDim.x;
+  const int w0 = min((int)threadIdx.x * per, nw), w1 = min(w0 + per, nw);
+  int run = 0;
+  for (int w = w0; w < w1; ++w) run += __popc(bits[w]);
+  int incl = run;
+#pragma unroll
+  for (int o = 1; o < 32; o <<= 1) {
+    const int v = __shfl_up_sync(0xffffffffu, incl, o);
+    if ((threadIdx.x & 31) >= o) incl += v;
+  }
+  if ((threadIdx.x & 31) == 31) s_part[threadIdx.x >> 5] = incl;
+  __syncthreads();
+  if (threadIdx.x == 0) {
+    int acc = 0;
+    for (int i = 0; i < (int)(blockDim.x >> 5); ++i) {
+      const int v = s_part[i];
+      s_part[i] = acc;
+      acc += v;
+    }
+    s_part[blockDim.x >> 5] = acc;
+  }
+  __syncthreads();
+  int at = s_part[threadIdx.x >> 5] + incl - run;
+  for (int w = w0; w < w1; ++w) {
+    off[w] = at;
+    at += __popc(bits[w]);
+  }
+  const int total = s_part[blockDim.x >> 5];
+  __syncthreads();
+  return total;
+}
+
+// The sequence of q row `row` (absolute, cu_q[0] <= row < cu_q[num_seqs]).
+__device__ __forceinline__ int ni8_seq_of_row(const int* cu_q, int num_seqs, int row) {
+  int lo = 0, hi = num_seqs;
+  while (hi - lo > 1) {
+    const int mid = (lo + hi) >> 1;
+    if (cu_q[mid] <= row) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// Every block some token selected, per sequence: ubits (B, nbw), zeroed by the host. One block
+// per SPARSE_MARK_ROWS q rows ORs them in shared memory first, so the global words see one OR
+// per block and word instead of one per selection.
+constexpr int SPARSE_MARK_ROWS = 8;
+__global__ void __launch_bounds__(256) ni8_sparse_mark_kernel(
+    const int* __restrict__ ids, int k, long long ids_stride, const int* __restrict__ cu_q,
+    const int* __restrict__ cu_k, int num_seqs, int bs, int nbw, uint32_t* __restrict__ ubits) {
+  extern __shared__ uint32_t sp_sm[];
+  int r0 = cu_q[0] + blockIdx.x * SPARSE_MARK_ROWS;
+  const int r_end = min(r0 + SPARSE_MARK_ROWS, cu_q[num_seqs]);
+  if (r0 >= r_end) return;
+  int b = ni8_seq_of_row(cu_q, num_seqs, r0);
+  while (r0 < r_end) {
+    const int r1 = min(r_end, cu_q[b + 1]);
+    const int nb = (cu_k[b + 1] - cu_k[b] + bs - 1) / bs;
+    const int nw = (nb + 31) >> 5;
+    for (int w = threadIdx.x; w < nw; w += blockDim.x) sp_sm[w] = 0u;
+    __syncthreads();
+    for (long long i = threadIdx.x; i < (long long)(r1 - r0) * k; i += blockDim.x) {
+      const int id = __ldg(ids + (long long)(r0 + i / k) * ids_stride + i % k);
+      if (id >= 0 && id < nb) atomicOr(sp_sm + (id >> 5), 1u << (id & 31));
+    }
+    __syncthreads();
+    for (int w = threadIdx.x; w < nw; w += blockDim.x)
+      if (sp_sm[w]) atomicOr(ubits + (long long)b * nbw + w, sp_sm[w]);
+    __syncthreads();
+    r0 = r1;
+    ++b;
+  }
+}
+
+// Per sequence: the marked blocks ascending (upage, (B, ucap)), their count (ucnt) and each
+// word's exclusive prefix count (uoff, (B, nbw)), so a block's place in upage is
+// uoff[w] + popc(ubits[w] below it).
+__global__ void __launch_bounds__(256) ni8_sparse_scan_kernel(
+    const uint32_t* __restrict__ ubits, const int* __restrict__ cu_k, int bs, int nbw, int ucap,
+    int* __restrict__ uoff, int* __restrict__ upage, int* __restrict__ ucnt) {
+  const int b = blockIdx.x;
+  const int nb = (cu_k[b + 1] - cu_k[b] + bs - 1) / bs;
+  const int nw = (nb + 31) >> 5;
+  const uint32_t* bits = ubits + (long long)b * nbw;
+  int* off = uoff + (long long)b * nbw;
+  const int total = ni8_bits_prefix(bits, nw, off);
+  int* out = upage + (long long)b * ucap;
+  for (int w = threadIdx.x; w < nw; w += blockDim.x) {
+    uint32_t m = bits[w];
+    int e = off[w];
+    while (m) {
+      const int bit = __ffs(m) - 1;
+      m &= m - 1;
+      out[e++] = (w << 5) + bit;
+    }
+  }
+  if (threadIdx.x == 0) ucnt[b] = total;
+}
+
+__global__ void __launch_bounds__(256) ni8_sparse_tiles_kernel(
+    const int* __restrict__ ids, int k, long long ids_stride, const int* __restrict__ cu_q,
+    const int* __restrict__ cu_k, int num_seqs, int gqa, int bs, int cap, int mw,
+    int* __restrict__ cnt, int* __restrict__ idx, uint32_t* __restrict__ mask,
+    const uint32_t* __restrict__ ubits, const int* __restrict__ uoff, int nbw, int* __restrict__ cidx,
+    int causal, uint32_t* __restrict__ kmask, uint32_t* __restrict__ tfull, int tfw) {
+  extern __shared__ uint32_t sp_sm[];
+  const int slot = blockIdx.x;
+  int lo = 0, hi = num_seqs;  // invariant: slot base(lo) <= slot < base(hi)
+  while (hi - lo > 1) {
+    const int mid = (lo + hi) >> 1;
+    if (ni8_sparse_slot(cu_q, mid, 0, gqa) <= slot) lo = mid;
+    else hi = mid;
+  }
+  const int b = lo;
+  const int mb = slot - ni8_sparse_slot(cu_q, b, 0, gqa);
+  const int s_q = cu_q[b + 1] - cu_q[b];
+  const int rows = s_q * gqa;
+  if (mb * TM >= rows) {
+    if (threadIdx.x == 0) cnt[slot] = 0;
+    return;
+  }
+  const int t0 = mb * TM / gqa;
+  const int t1 = (min(mb * TM + TM, rows) - 1) / gqa + 1;
+  const int n_tok = t1 - t0;
+  const int nb = (cu_k[b + 1] - cu_k[b] + bs - 1) / bs;
+  const int nw = (nb + 31) >> 5;
+  uint32_t* bits = sp_sm;
+  int* off = reinterpret_cast<int*>(sp_sm + nw);
+  for (int w = threadIdx.x; w < nw; w += blockDim.x) bits[w] = 0u;
+  __syncthreads();
+  const int* row0 = ids + (long long)(cu_q[b] + t0) * ids_stride;
+  for (int i = threadIdx.x; i < n_tok * k; i += blockDim.x) {
+    const int id = __ldg(row0 + (long long)(i / k) * ids_stride + i % k);
+    if (id >= 0 && id < nb) atomicOr(bits + (id >> 5), 1u << (id & 31));
+  }
+  __syncthreads();
+  const int total = ni8_bits_prefix(bits, nw, off);
+  int* const out_idx = idx + (long long)slot * cap;
+  int* const out_cidx = cidx ? cidx + (long long)slot * cap : nullptr;
+  const uint32_t* const ub = ubits ? ubits + (long long)b * nbw : nullptr;
+  const int* const uo = uoff ? uoff + (long long)b * nbw : nullptr;
+  uint32_t* const out_mask = mask + (long long)slot * cap * mw;
+  for (int w = threadIdx.x; w < nw; w += blockDim.x) {
+    uint32_t m = bits[w];
+    int e = off[w];
+    const uint32_t uw = out_cidx ? __ldg(ub + w) : 0u;
+    const int u0 = out_cidx ? __ldg(uo + w) : 0;
+    while (m) {
+      const int bit = __ffs(m) - 1;
+      m &= m - 1;
+      if (out_cidx) out_cidx[e] = u0 + __popc(uw & ((1u << bit) - 1u));
+      out_idx[e++] = (w << 5) + bit;
+    }
+  }
+  for (int i = threadIdx.x; i < total * mw; i += blockDim.x) out_mask[i] = 0u;
+  if (threadIdx.x == 0) cnt[slot] = total;
+  __syncthreads();
+  for (int i = threadIdx.x; i < n_tok * k; i += blockDim.x) {
+    const int id = __ldg(row0 + (long long)(i / k) * ids_stride + i % k);
+    if (id < 0 || id >= nb) continue;
+    const int e = off[id >> 5] + __popc(bits[id >> 5] & ((1u << (id & 31)) - 1u));
+    const int tok = i / k;
+    atomicOr(out_mask + (long long)e * mw + (tok >> 5), 1u << (tok & 31));
+  }
+  __syncthreads();
+  // Per walked key: the tokens that see it -- chose its block, the key exists, and (causal) it
+  // is at or before the token's own position, seq_len - s_q + token.
+  const int seq_len = cu_k[b + 1] - cu_k[b];
+  const int base = seq_len - s_q + t0;
+  uint32_t* const out_k = kmask + (long long)slot * cap * bs * mw;
+  for (int i = threadIdx.x; i < total * bs * mw; i += blockDim.x) {
+    const int w = i % mw, kk = (i / mw) % bs, e = i / (mw * bs);
+    const int key = out_idx[e] * bs + kk;
+    uint32_t m = key < seq_len ? out_mask[(long long)e * mw + w] : 0u;
+    const int lo = causal ? key - base - 32 * w : 0;  // first visible token, relative to the word
+    const int hi = n_tok - 32 * w;                    // tokens past the tile's last
+    if (lo > 0) m = lo >= 32 ? 0u : m & (0xffffffffu << lo);
+    if (hi < 32) m = hi <= 0 ? 0u : m & (0xffffffffu >> (32 - hi));
+    out_k[i] = m;
+  }
+  uint32_t* const out_t = tfull + (long long)slot * tfw;
+  const int walked = total * bs;
+  for (int w = threadIdx.x; w < tfw; w += blockDim.x) out_t[w] = 0u;
+  __syncthreads();
+  if (mw == 1) {
+    // One warp per walk tile: the tile is whole when all its keys' words are every token's.
+    const uint32_t all = n_tok >= 32 ? 0xffffffffu : (1u << n_tok) - 1u;
+    const int lane = threadIdx.x & 31;
+    for (int t = threadIdx.x >> 5; t < walked / TN && t < 32 * tfw; t += blockDim.x >> 5) {
+      bool whole = true;
+      for (int kk = lane; kk < TN; kk += 32) whole &= out_k[t * TN + kk] == all;
+      if (__all_sync(0xffffffffu, whole) && lane == 0) atomicOr(out_t + (t >> 5), 1u << (t & 31));
+    }
+  }
+}
+#endif  // NI8_SPARSE
 
 #if NI8_PREDEC
 // Packed code words of one 32-element group, as the mainloop's producer loads them.
@@ -1620,7 +1893,9 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
   // Keys [kv_lo, hi) of this piece land at scratch rows [0, hi - kv_lo).
   const int kv_lo = p.kv_lo;
   const int hi = min(p.kv_hi > 0 ? p.kv_hi : seq_len, kv_lo + p.pd_keys);
-  const int n_codec = min(p.has_fresh ? min(p.cached_len[b], seq_len) : seq_len, hi);
+  // A block-sparse call decodes its selected blocks (sp_upage), packed in ascending order.
+  const int n_codec = SPARSE ? min(__ldg(p.sp_ucnt + b) * p.sp_bs, p.pd_keys)
+                             : min(p.has_fresh ? min(p.cached_len[b], seq_len) : seq_len, hi);
   // pd_fresh: the hybrid chunk's keys follow the codec keys in the scratch.
   const int n = p.pd_fresh ? min(seq_len, hi) : n_codec;
   const int fresh_off = p.pd_fresh ? p.fresh_off[b] : 0;
@@ -1648,8 +1923,11 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
   for (int t0 = pd_lo + blockIdx.z * KPB; t0 < n; t0 += gridDim.z * KPB) {
     const int t = t0 + threadIdx.x / GROUPS;
     auto vdst = [&](long long row) -> int8_t* {
-      if (NI8_VT) return reinterpret_cast<int8_t*>(&vstage[threadIdx.x / GROUPS][part * GROUP]);
+#if NI8_VT
+      return reinterpret_cast<int8_t*>(&vstage[threadIdx.x / GROUPS][part * GROUP]);
+#else
       return const_cast<int8_t*>(p.pd_v) + row * D + part * GROUP;
+#endif
     };
     auto vswap = [](bool sw) { return NI8_VT ? false : sw; };
     auto one_key = [&]() {
@@ -1685,11 +1963,15 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
         }
         return;
       }
-      const int page = __ldg(bt + t / p.page_size);
-      const long long slot = (long long)page * p.page_size + (t % p.page_size);
+      // A selected block may run past the sequence's last key; those keys are masked.
+      const int lt = SPARSE ? min(__ldg(p.sp_upage + (long long)b * p.sp_ucap + t / p.sp_bs) * p.sp_bs + t % p.sp_bs,
+                                  seq_len - 1)
+                            : t;
+      const int page = __ldg(bt + lt / p.page_size);
+      const long long slot = (long long)page * p.page_size + (lt % p.page_size);
       const uint8_t* base =
-          p.kv + (long long)page * p.page_stride + (t % p.page_size) * p.code_stride;
-      const int nrel = -(t % p.page_size) * p.norm_pull;
+          p.kv + (long long)page * p.page_stride + (lt % p.page_size) * p.code_stride;
+      const int nrel = -(lt % p.page_size) * p.norm_pull;
       const long long row = ((long long)b * p.pd_keys + (t - kv_lo)) * p.num_kv_heads + kvh;
   #if NI8_RING
       // A ring key: its ring row's bytes and scales in the decoded row's place,
@@ -2024,12 +2306,13 @@ __device__ __forceinline__ bool ni8_m_block_coord(const Ni8Params& p, int fm, in
   return j < nmb;
 }
 
-__global__ void __launch_bounds__(NTHREADS, 1) ni8_prefill_kernel(const Ni8Params p) {
+__global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const Ni8Params p) {
   extern __shared__ __align__(128) uint8_t smem[];
   uint8_t* const k_sm = smem;
   uint8_t* const v_sm = smem + STAGES * K_STAGE;
   float* const ks_sm = reinterpret_cast<float*>(smem + STAGES * (K_STAGE + V_STAGE));
   float* const vf_sm = ks_sm + STAGES * TN;
+  uint32_t* const spk_sm = reinterpret_cast<uint32_t*>(smem + SMEM_BYTES - SMEM_SPK);
   uint8_t* const klut_sm = smem + STAGES * (K_STAGE + V_STAGE + KS_STAGE + VF_STAGE + TMX_STAGE);
   uint8_t* const vlut_sm = klut_sm + SMEM_LUT_K;
   float* const iv_sm = reinterpret_cast<float*>(vlut_sm + SMEM_LUT_V);  // NI8_FRESH only (IV_STAGE)
@@ -2188,6 +2471,10 @@ __global__ void __launch_bounds__(NTHREADS, 1) ni8_prefill_kernel(const Ni8Param
   const int fresh_off = has_fresh ? p.fresh_off[b] : 0;
   // Query token t of this sequence sits at KV position (seq_len - s_q) + t.
   const int q_pos0 = seq_len - s_q;
+  // NI8_SPARSE: this m-block's list (its first entry, flat) and the keys it walks.
+  const long long sp_e0 = SPARSE ? (long long)ni8_sparse_slot(p.cu_q, b, mb, G) * p.sp_cap : 0;
+  const int sp_keys = SPARSE ? __ldg(p.sp_cnt + sp_e0 / p.sp_cap) * p.sp_bs : 0;
+  const int sp_tok0 = r0 / G;
 
   const int tid = threadIdx.x;
   const int warp = tid / 32;
@@ -2381,8 +2668,8 @@ __global__ void __launch_bounds__(NTHREADS, 1) ni8_prefill_kernel(const Ni8Param
   const int lo_warp_max = lim_lo(min(r0 + warp * WROWS + WROWS - 1, rows_total - 1));
   // Keys below it are hidden from every row of the warp (a window's first tile).
   const int lo_warp_min = lim_lo(r0 + warp * WROWS);
-  const int n_keys = lim_hi(rmax) + 1;
-  const int n_codec_keys = min(codec_end, n_keys);
+  const int n_keys = SPARSE ? sp_keys : lim_hi(rmax) + 1;
+  const int n_codec_keys = SPARSE ? sp_keys : min(codec_end, n_keys);
   const int n_codec = (n_codec_keys + TN - 1) / TN;
   const int n_fresh = has_fresh ? (max(n_keys - codec_end, 0) + TNF - 1) / TNF : 0;
   // A bounded walk's piece owns codec tiles [kv_lo, kv_hi) / TN; a
@@ -2497,12 +2784,23 @@ __global__ void __launch_bounds__(NTHREADS, 1) ni8_prefill_kernel(const Ni8Param
   auto slot_base = [&](int kg, int& nrel) {
     nrel = 0;
     if (NI8_ABLATE & 256) return kv + (long long)kg * p.total_bytes;
+    // A listed block may run past the sequence's last key; those keys are masked.
+    if (SPARSE && !(NI8_ABLATE & 16384)) kg = min(__ldg(p.sp_idx + sp_e0 + kg / p.sp_bs) * p.sp_bs + kg % p.sp_bs, seq_len - 1);
     const int page = __ldg(bt + kg / p.page_size);
     const int e = kg % p.page_size;
     nrel = -e * p.norm_pull;
     return kv + (long long)page * p.page_stride + e * p.code_stride;
   };
   auto prefetch_pages = [&](int j) {
+    if (SMEM_SPK && p.sp_mw == 1) {
+      // Tile j's visibility words and whole-tile word into slot j % 4 (landed by the barrier
+      // that opens tile j - 2; keys past the walk read a valid word, masked by key_end).
+      uint32_t* const slot = spk_sm + (j & 3) * SPK_WORDS;
+      if (threadIdx.x < TN)
+        cp_async_4(smem_u32(slot + threadIdx.x), p.sp_kmask + sp_e0 * p.sp_bs + min(j * TN + (int)threadIdx.x, n_codec_keys - 1));
+      else if (threadIdx.x == TN)
+        cp_async_4(smem_u32(slot + TN), p.sp_tfull + (sp_e0 / p.sp_cap) * p.sp_tfw + (j >> 5));
+    }
     if (NI8_ABLATE & 16) return;
 #pragma unroll
     for (int ps = 0; ps < PASSES; ++ps) {
@@ -2665,10 +2963,14 @@ __global__ void __launch_bounds__(NTHREADS, 1) ni8_prefill_kernel(const Ni8Param
     // Every tile but the walk's last lies wholly inside the codec keys and the
     // scratch: its rows sit one stride apart from a per-tile (warp-uniform)
     // base, and only the last one needs the per-key clamp.
-    const bool whole = (j + 1) * TN <= n_codec_keys && (j + 1) * TN - p.kv_lo <= p.pd_keys;
+    const bool whole = !SPARSE && (j + 1) * TN <= n_codec_keys && (j + 1) * TN - p.kv_lo <= p.pd_keys;
     const long long row_t = pd_row0 + (long long)(j * TN - p.kv_lo) * p.num_kv_heads;
     auto key_row = [&](int key) {
       if (whole) return row_t + (long long)key * p.num_kv_heads;
+      if (SPARSE) {  // the listed block's packed rows (sp_cidx)
+        const int kg = min(j * TN + key, n_codec_keys - 1);
+        return pd_row0 + (long long)(__ldg(p.sp_cidx + sp_e0 + kg / p.sp_bs) * p.sp_bs + kg % p.sp_bs) * p.num_kv_heads;
+      }
       const int kg = min(min(j * TN + key, n_codec_keys - 1) - p.kv_lo, p.pd_keys - 1);  // a valid row, never garbage
       return pd_row0 + (long long)kg * p.num_kv_heads;
     };
@@ -3056,9 +3358,33 @@ __global__ void __launch_bounds__(NTHREADS, 1) ni8_prefill_kernel(const Ni8Param
     const int key_end = fresh ? n_keys : n_codec_keys;  // exclusive, keys past it are masked
     const int tn_cur = fresh ? TNF : TN;
     const bool anc_tile = has_anc && (key0 + tn_cur) > block_lo;
-    const bool need_mask = (key0 + tn_cur - 1) > lim_warp_min || key0 < lo_warp_max || (key0 + tn_cur) > key_end || anc_tile;
-    if (need_mask) {
+    const bool need_mask = SPARSE ? !(NI8_ABLATE & 8192) && !((__ldg(p.sp_tfull + (sp_e0 / p.sp_cap) * p.sp_tfw + (key0 / TN >> 5)) >> ((key0 / TN) & 31)) & 1u)
+                                  : ((key0 + tn_cur - 1) > lim_warp_min || key0 < lo_warp_max || (key0 + tn_cur) > key_end || anc_tile);
+    if (SPARSE && need_mask && p.sp_mw == 1) {
+      // One visibility word per key, shared by every row this thread holds.
+#pragma unroll
+      for (int nt = 0; nt < NT_S; ++nt) {
+        const int key = key0 + nt * 8 + 2 * c;
+        const uint32_t* wk = p.sp_kmask + sp_e0 * p.sp_bs + key;
+        const uint2 w = key + 1 < key_end ? __ldg(reinterpret_cast<const uint2*>(wk))
+                                          : make_uint2(key < key_end ? __ldg(wk) : 0u, 0u);
+#pragma unroll
+        for (int mt = 0; mt < MT; ++mt) {
+          float (&sc)[NT_S][4] = sc_m[mt];
+          const int bg = node_r[2 * mt] - sp_tok0, bg8 = node_r[2 * mt + 1] - sp_tok0;
+          if (!((w.x >> bg) & 1u)) sc[nt][0] = -1e30f;
+          if (!((w.y >> bg) & 1u)) sc[nt][1] = -1e30f;
+          if (!((w.x >> bg8) & 1u)) sc[nt][2] = -1e30f;
+          if (!((w.y >> bg8) & 1u)) sc[nt][3] = -1e30f;
+        }
+      }
+    } else if (need_mask) {
       auto hidden = [&](int key, int lim, int lo, int node) {
+        if (SPARSE) {  // the key's visibility word (ni8_sparse_tiles_kernel)
+          if (key >= key_end) return true;
+          const int bit = node - sp_tok0;
+          return ((__ldg(p.sp_kmask + (sp_e0 * p.sp_bs + key) * p.sp_mw + (bit >> 5)) >> (bit & 31)) & 1u) == 0u;
+        }
         if (key > lim || key < lo || key >= key_end) return true;
         if (anc_tile && key >= block_lo) {
           const int kidx = key - block_lo;
@@ -3576,9 +3902,37 @@ __global__ void __launch_bounds__(NTHREADS, 1) ni8_prefill_kernel(const Ni8Param
     const int key_end = fresh ? n_keys : n_codec_keys;  // exclusive, keys past it are masked
     const int tn_cur = fresh ? TNF : TN;
     const bool anc_tile = has_anc && (key0 + tn_cur) > block_lo;
-    const bool need_mask = (key0 + tn_cur - 1) > lim_warp_min || key0 < lo_warp_max || (key0 + tn_cur) > key_end || anc_tile;
-    if (need_mask) {
+    const uint32_t* const spk = spk_sm + (j & 3) * SPK_WORDS;  // SMEM_SPK: this tile's staged words
+    const bool spk_on = SMEM_SPK && p.sp_mw == 1;
+    const bool need_mask = SPARSE ? !(NI8_ABLATE & 8192) && !(((spk_on ? spk[TN] : __ldg(p.sp_tfull + (sp_e0 / p.sp_cap) * p.sp_tfw + (key0 / TN >> 5))) >> ((key0 / TN) & 31)) & 1u)
+                                  : ((key0 + tn_cur - 1) > lim_warp_min || key0 < lo_warp_max || (key0 + tn_cur) > key_end || anc_tile);
+    if (SPARSE && need_mask && p.sp_mw == 1) {
+      // One visibility word per key, shared by every row this thread holds.
+      const int bg = node_g - sp_tok0, bg8 = node_g8 - sp_tok0;
+#pragma unroll
+      for (int nt = 0; nt < NT_S; ++nt) {
+        const int key = key0 + nt * 8 + 2 * c;
+        uint2 w;
+        if (spk_on) {
+          w = *reinterpret_cast<const uint2*>(spk + nt * 8 + 2 * c);
+          if (key + 1 >= key_end) w = make_uint2(key < key_end ? w.x : 0u, 0u);
+        } else {
+          const uint32_t* wk = p.sp_kmask + sp_e0 * p.sp_bs + key;
+          w = key + 1 < key_end ? __ldg(reinterpret_cast<const uint2*>(wk))
+                                : make_uint2(key < key_end ? __ldg(wk) : 0u, 0u);
+        }
+        if (!((w.x >> bg) & 1u)) sc[nt][0] = -1e30f;
+        if (!((w.y >> bg) & 1u)) sc[nt][1] = -1e30f;
+        if (!((w.x >> bg8) & 1u)) sc[nt][2] = -1e30f;
+        if (!((w.y >> bg8) & 1u)) sc[nt][3] = -1e30f;
+      }
+    } else if (need_mask) {
       auto hidden = [&](int key, int lim, int lo, int node) {
+        if (SPARSE) {  // the key's visibility word (ni8_sparse_tiles_kernel)
+          if (key >= key_end) return true;
+          const int bit = node - sp_tok0;
+          return ((__ldg(p.sp_kmask + (sp_e0 * p.sp_bs + key) * p.sp_mw + (bit >> 5)) >> (bit & 31)) & 1u) == 0u;
+        }
         if (key > lim || key < lo || key >= key_end) return true;
         if (anc_tile && key >= block_lo) {
           const int kidx = key - block_lo;
@@ -4651,7 +5005,8 @@ void ni8_prefill_forward(torch::Tensor q, torch::Tensor q_i8, torch::Tensor q_sc
                          c10::optional<torch::Tensor> alibi_slopes, c10::optional<torch::Tensor> rel_r,
                          c10::optional<torch::Tensor> rel_p, c10::optional<torch::Tensor> norm_q,
     c10::optional<torch::Tensor> norm_k, double norm_eps, c10::optional<torch::Tensor> rope_cos,
-    c10::optional<torch::Tensor> rope_sin, int64_t mb_part, int64_t pool_splits) {
+    c10::optional<torch::Tensor> rope_sin, int64_t mb_part, int64_t pool_splits,
+    c10::optional<torch::Tensor> sp_ids, int64_t sp_bs) {
   ni8_host::prefill_forward(ni8_in_process_variant(), q, q_i8, q_scale, kv_cache, block_table, cu_q,
                             cu_k, k_lut, v_lut, k_tab, v_tab, k_unit, v_unit, vmax, fresh_k, fresh_v,
                             cached_len, fresh_off, out, lse, num_kv_heads, k_packed_off,
@@ -4660,7 +5015,7 @@ void ni8_prefill_forward(torch::Tensor q, torch::Tensor q_i8, torch::Tensor q_sc
                             lse_accum, prof, tile_counter, max_seqlen_k_bound, pd_scratch,
                             fresh_s8, kv_lo, kv_hi, carry, phases, ring_q, ring_s, ring_tag,
                             ring_w, ring_entries, ring_idx, softcap, alibi_slopes, rel_r, rel_p, norm_q, norm_k, norm_eps,
-                            rope_cos, rope_sin, mb_part, pool_splits);
+                            rope_cos, rope_sin, mb_part, pool_splits, sp_ids, sp_bs);
 }
 
 int64_t ni8_prefill_ctas_per_sm(int64_t device) {

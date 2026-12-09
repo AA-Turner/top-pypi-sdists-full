@@ -6,6 +6,7 @@ import base64
 import json
 from datetime import datetime
 
+from render.client.errors import RenderError
 from render.workflows._models.step import (
     Payload,
     StepAttempt,
@@ -21,6 +22,15 @@ def encode(value: object) -> str:
 
 def decode(value: str) -> object:
     return json.loads(value)
+
+
+def task_result(value: object) -> object:
+    """A task's return value, from the one-item list its callback sent."""
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) != 1:
+        raise RenderError(f"unexpected task result: {value!r}")
+    return value[0]
 
 
 def to_wire(value: str) -> str:

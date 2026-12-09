@@ -19,6 +19,11 @@ class DeviceStatusHistorySchema(UniversalBaseModel):
     The device's status now, or null if it never reported
     """
 
+    first_reported_at: typing.Optional[dt.datetime] = pydantic.Field(default=None)
+    """
+    When the device first reported, or null if that is not inside the range
+    """
+
     statuses: typing.List[DeviceStatusSchema] = pydantic.Field()
     """
     Status periods in the range, oldest first

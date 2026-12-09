@@ -8,7 +8,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
-from ...models.site_word_press import SiteWordPress
+from ...models.site_word_press_core_update_job import SiteWordPressCoreUpdateJob
 from ...types import Response
 
 
@@ -26,9 +26,11 @@ def _get_kwargs(
     return _kwargs
 
 
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Error | SiteWordPress | None:
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Error | SiteWordPressCoreUpdateJob | None:
     if response.status_code == 202:
-        response_202 = SiteWordPress.from_dict(response.json())
+        response_202 = SiteWordPressCoreUpdateJob.from_dict(response.json())
 
         return response_202
 
@@ -75,7 +77,7 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[Error | SiteWordPress]:
+) -> Response[Error | SiteWordPressCoreUpdateJob]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -88,14 +90,13 @@ def sync_detailed(
     site_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Error | SiteWordPress]:
+) -> Response[Error | SiteWordPressCoreUpdateJob]:
     """Update WordPress core on a site.
 
-     Asks the vendor to update WordPress itself. `202` and not `200`: the platform acknowledges and
-    updates afterwards, so the state in the body is the install as it reads **now** and usually still
-    shows the old version. Returning `200` with a version the site is not running is exactly the lie
-    this status exists to avoid — the client re-reads `getSiteWordPress` rather than trusting the body
-    as final.
+     Starts a background job (restore point, then the core update). `202` and not `200`: the body is the
+    job state (`running`); poll `getSiteWordPressCoreUpdate` until `done`. Returning `200` with a
+    version the site is not running is exactly the lie this status exists to avoid — the client re-reads
+    `getSiteWordPress` rather than trusting the body as final.
 
     Refused `422` before the vendor is called when the package type does not carry `wp_updates`, or when
     WordPress is not installed. `404` for a site with no vendor hosting package. Requires `sites.view`
@@ -110,7 +111,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | SiteWordPress]
+        Response[Error | SiteWordPressCoreUpdateJob]
     """
 
     kwargs = _get_kwargs(
@@ -128,14 +129,13 @@ def sync(
     site_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Error | SiteWordPress | None:
+) -> Error | SiteWordPressCoreUpdateJob | None:
     """Update WordPress core on a site.
 
-     Asks the vendor to update WordPress itself. `202` and not `200`: the platform acknowledges and
-    updates afterwards, so the state in the body is the install as it reads **now** and usually still
-    shows the old version. Returning `200` with a version the site is not running is exactly the lie
-    this status exists to avoid — the client re-reads `getSiteWordPress` rather than trusting the body
-    as final.
+     Starts a background job (restore point, then the core update). `202` and not `200`: the body is the
+    job state (`running`); poll `getSiteWordPressCoreUpdate` until `done`. Returning `200` with a
+    version the site is not running is exactly the lie this status exists to avoid — the client re-reads
+    `getSiteWordPress` rather than trusting the body as final.
 
     Refused `422` before the vendor is called when the package type does not carry `wp_updates`, or when
     WordPress is not installed. `404` for a site with no vendor hosting package. Requires `sites.view`
@@ -150,7 +150,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | SiteWordPress
+        Error | SiteWordPressCoreUpdateJob
     """
 
     return sync_detailed(
@@ -163,14 +163,13 @@ async def asyncio_detailed(
     site_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Error | SiteWordPress]:
+) -> Response[Error | SiteWordPressCoreUpdateJob]:
     """Update WordPress core on a site.
 
-     Asks the vendor to update WordPress itself. `202` and not `200`: the platform acknowledges and
-    updates afterwards, so the state in the body is the install as it reads **now** and usually still
-    shows the old version. Returning `200` with a version the site is not running is exactly the lie
-    this status exists to avoid — the client re-reads `getSiteWordPress` rather than trusting the body
-    as final.
+     Starts a background job (restore point, then the core update). `202` and not `200`: the body is the
+    job state (`running`); poll `getSiteWordPressCoreUpdate` until `done`. Returning `200` with a
+    version the site is not running is exactly the lie this status exists to avoid — the client re-reads
+    `getSiteWordPress` rather than trusting the body as final.
 
     Refused `422` before the vendor is called when the package type does not carry `wp_updates`, or when
     WordPress is not installed. `404` for a site with no vendor hosting package. Requires `sites.view`
@@ -185,7 +184,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | SiteWordPress]
+        Response[Error | SiteWordPressCoreUpdateJob]
     """
 
     kwargs = _get_kwargs(
@@ -201,14 +200,13 @@ async def asyncio(
     site_id: UUID,
     *,
     client: AuthenticatedClient | Client,
-) -> Error | SiteWordPress | None:
+) -> Error | SiteWordPressCoreUpdateJob | None:
     """Update WordPress core on a site.
 
-     Asks the vendor to update WordPress itself. `202` and not `200`: the platform acknowledges and
-    updates afterwards, so the state in the body is the install as it reads **now** and usually still
-    shows the old version. Returning `200` with a version the site is not running is exactly the lie
-    this status exists to avoid — the client re-reads `getSiteWordPress` rather than trusting the body
-    as final.
+     Starts a background job (restore point, then the core update). `202` and not `200`: the body is the
+    job state (`running`); poll `getSiteWordPressCoreUpdate` until `done`. Returning `200` with a
+    version the site is not running is exactly the lie this status exists to avoid — the client re-reads
+    `getSiteWordPress` rather than trusting the body as final.
 
     Refused `422` before the vendor is called when the package type does not carry `wp_updates`, or when
     WordPress is not installed. `404` for a site with no vendor hosting package. Requires `sites.view`
@@ -223,7 +221,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | SiteWordPress
+        Error | SiteWordPressCoreUpdateJob
     """
 
     return (

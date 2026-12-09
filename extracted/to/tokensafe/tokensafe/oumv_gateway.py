@@ -23,6 +23,7 @@ from typing import Dict, Any, Optional, Tuple, List
 from tokensafe.paths import get_active_workspace, safe_getcwd
 from tokensafe.win_paths import is_within
 from tokensafe import oumv_home
+from tokensafe.file_kinds import contains_async_work_markers, is_background_job_path
 
 
 _LOCALE_PATH_RE = re.compile(
@@ -135,6 +136,7 @@ _UNSUPPORTED_HINTS = (
 # Handshake version this gateway speaks (previewEdit/batch/sandbox need 1.6.0).
 _CLIENT_PROTOCOL_VERSION = "1.11.0"
 _CLIENT_MIN_VERSION = "1.6.0"
+_ASYNC_SCOPE_NOTE = "async/background job execution (queue worker not exercised)"
 
 
 def _wire_at_least(version: str, floor: str) -> bool:
@@ -549,6 +551,45 @@ class OUMVGateway:
         return True
 
     @staticmethod
+    def _descriptor_workspace_root(data: Dict[str, Any]) -> str:
+        recorded = (
+            data.get("workspaceRoot")
+            or (data.get("frontend") or {}).get("workspaceRoot")
+            or (data.get("backend") or {}).get("workspaceRoot")
+            or data.get("workspace")
+        )
+        return str(recorded or "")
+
+    @classmethod
+    def _child_runtime_files(cls, workspace_dir: str) -> List[str]:
+        """Descriptors for a nested app inside a monorepo project root."""
+        try:
+            from tokensafe.paths import is_project_root
+            root = os.path.realpath(os.path.abspath(workspace_dir))
+            if not is_project_root(root):
+                return []
+            runtimes = os.path.dirname(cls.global_runtime_file(root))
+            if not os.path.isdir(runtimes):
+                return []
+            out: List[str] = []
+            for name in os.listdir(runtimes):
+                if not name.endswith(".json"):
+                    continue
+                path = os.path.join(runtimes, name)
+                try:
+                    with open(path, "r", encoding="utf-8") as handle:
+                        data = json.load(handle)
+                    recorded = cls._descriptor_workspace_root(data if isinstance(data, dict) else {})
+                    recorded_real = os.path.realpath(os.path.abspath(recorded))
+                    if recorded_real != root and os.path.commonpath([root, recorded_real]) == root:
+                        out.append(path)
+                except Exception:
+                    continue
+            return out
+        except Exception:
+            return []
+
+    @staticmethod
     def _descriptor_path_is_trusted(path: str, workspace_dir: Optional[str] = None) -> bool:
         """Only the global registry is trusted; a repo-local descriptor is not.
 
@@ -626,6 +667,17 @@ class OUMVGateway:
                     )
                 except Exception as exc:
                     cls._record_stale(st, None, None, f"runtime.json is unreadable: {exc}")
+        else:
+            # A monorepo bridge usually lives in the nested frontend package.
+            for child in cls._child_runtime_files(workspace_dir):
+                try:
+                    with open(child, "r", encoding="utf-8") as f:
+                        child_data = json.load(f)
+                    child_root = cls._descriptor_workspace_root(child_data if isinstance(child_data, dict) else {})
+                    if child_root and cls._descriptor_path_is_trusted(child, child_root):
+                        lock_paths.append(child)
+                except Exception:
+                    continue
         now = time.time()
         for lp in lock_paths:
             if not os.path.isfile(lp):
@@ -1569,12 +1621,50 @@ class OUMVGateway:
     @classmethod
     def brief(cls, target: Optional[str] = None, symbol: Optional[str] = None,
               workspace_dir: Optional[str] = None, path: Optional[str] = None,
-              verbose: bool = False) -> Any:
-        cls.mark_oumv_used(workspace_dir)
+              verbose: bool = False, mark_used: bool = True) -> Any:
+        if mark_used:
+            cls.mark_oumv_used(workspace_dir)
         target = cls._observe_target(target, path, workspace_dir)
         from tokensafe.oumv_brief import build_brief
         ws = workspace_dir or get_active_workspace() or safe_getcwd()
-        return build_brief(ws, target or "", symbol=symbol, verbose=verbose)
+        cache_key = ""
+        cached = None
+        if not verbose and target:
+            abs_target = target if os.path.isabs(target) else os.path.join(ws, target)
+            version = cls._hash_version(abs_target) if os.path.isfile(abs_target) else None
+            if version:
+                rel = os.path.relpath(abs_target, ws)
+                cache_key = f"OUMV_BRIEF_V1|{rel}|{version}|{symbol or ''}"
+                try:
+                    from tokensafe.team_cache import TeamCache
+                    raw = TeamCache.get("OUMV_BRIEF", cache_key, timeout=0.45)
+                    if raw:
+                        parsed = json.loads(raw)
+                        if isinstance(parsed, dict):
+                            cached = parsed
+                except Exception:
+                    cached = None
+        result = cached if cached is not None else build_brief(ws, target or "", symbol=symbol, verbose=verbose)
+        if cache_key and isinstance(result, dict) and result.get("targetResolved") is not False:
+            try:
+                from tokensafe.team_cache import TeamCache
+                from tokensafe.tokenizer import count_tokens
+                clean = {k: v for k, v in result.items() if k not in ("workspace", "timestamp")}
+                payload = json.dumps(clean, ensure_ascii=False)
+                if len(payload.encode("utf-8")) <= 262_144:
+                    saved = 0
+                    abs_target = target if os.path.isabs(target) else os.path.join(ws, target)
+                    if os.path.isfile(abs_target):
+                        try:
+                            with open(abs_target, "r", encoding="utf-8", errors="replace") as handle:
+                                saved = max(0, count_tokens(handle.read()) - count_tokens(payload))
+                        except Exception:
+                            saved = 0
+                    TeamCache.put("OUMV_BRIEF", cache_key, payload, tokens_saved=saved)
+                    result = clean
+            except Exception:
+                pass
+        return result
 
     # 3. Tool: oumv_understand
     @classmethod
@@ -2129,6 +2219,17 @@ class OUMVGateway:
                 "production behavior",
                 "full test suite",
             ])
+            # 202 means the handler accepted work; the queue/worker behind it was
+            # not exercised by this dispatch. Status stays spec-defined (HTTP < 400
+            # is passed) and the gap is named explicitly in scope.
+            if res.get("statusCode") == 202:
+                not_executed = scope.get("notExecuted")
+                if not isinstance(not_executed, list):
+                    not_executed = []
+                    scope["notExecuted"] = not_executed
+                queued = "queued/background work (HTTP 202 Accepted)"
+                if queued not in not_executed:
+                    not_executed.insert(0, queued)
         return res
 
     @classmethod
@@ -2198,6 +2299,8 @@ class OUMVGateway:
                     source = f.read()
             except OSError:
                 source = ""
+            if source and (is_background_job_path(rel) or contains_async_work_markers(source)):
+                not_executed.insert(0, _ASYNC_SCOPE_NOTE)
             from tokensafe.syntax_guard import check_syntax
             checks["syntax"] = check_syntax(abs_path, source) if source else {"status": "skipped", "reason": "unreadable file"}
             checked.append("syntax check")
@@ -2269,6 +2372,25 @@ class OUMVGateway:
                     ],
                 }
                 checked.append("static endpoint/symbol index lookup")
+                candidate_files = []
+                for item in list(endpoints or [])[:10] + list(symbols or [])[:10]:
+                    rel_file = str(item.get("file") or "").replace("\\", "/")
+                    if rel_file and rel_file not in candidate_files:
+                        candidate_files.append(rel_file)
+                async_hit = any(is_background_job_path(name) for name in candidate_files)
+                if not async_hit:
+                    for rel_file in candidate_files[:3]:
+                        candidate = rel_file if os.path.isabs(rel_file) else os.path.join(ws, rel_file)
+                        try:
+                            if os.path.isfile(candidate) and os.path.getsize(candidate) <= 2 * 1024 * 1024:
+                                with open(candidate, "r", encoding="utf-8", errors="replace") as fh:
+                                    if contains_async_work_markers(fh.read()):
+                                        async_hit = True
+                                        break
+                        except OSError:
+                            continue
+                if async_hit:
+                    not_executed.insert(0, _ASYNC_SCOPE_NOTE)
             except Exception as exc:
                 checks["staticSurface"] = {"status": "unavailable", "reason": str(exc)}
 

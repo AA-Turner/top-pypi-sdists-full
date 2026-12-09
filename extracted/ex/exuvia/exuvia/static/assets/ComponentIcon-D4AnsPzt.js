@@ -1,1 +1,0 @@
-import{j as t,Q as c}from"./index-Cu2M0uEb.js";import{n as a}from"./Avatar-CXLpmdI7.js";function p({content:n,...o}){return n!==void 0?n:t.jsx(f,{...o})}function f({slot:n,state:o,fallback:i,color:e}){const{icon:r,variant:s,size:u}=a(n,o,i);return r==null?null:t.jsx(c,{icon:r,variant:s,size:u,color:e})}export{p as C};

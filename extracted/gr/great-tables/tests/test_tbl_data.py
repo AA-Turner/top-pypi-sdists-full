@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Any, Callable, TypeVar
 from zoneinfo import ZoneInfo
 
+import narwhals.stable.v2 as nw
 import numpy as np
 import pandas as pd
 import polars as pl
@@ -12,7 +13,7 @@ import pyarrow.compute as pc
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from great_tables import GT, loc
+from great_tables import GT, from_column, loc, style
 from great_tables._tbl_data import (
     Agnostic,
     DataFrameLike,
@@ -30,7 +31,6 @@ from great_tables._tbl_data import (
     _validate_selector_list,
     cast_frame_to_string,
     copy_data,
-    copy_frame,
     create_empty_frame,
     eval_aggregate,
     eval_select,
@@ -49,6 +49,7 @@ from great_tables._tbl_data import (
 )
 from great_tables._tbl_data_align import classify_dtype_for_alignment
 from great_tables._utils_render_html import create_body_component_h
+from tests.conftest import frame_constructors, narwhals_frame_constructors
 from tests.utils import (
     Backend,
     DataFrameConstructor,
@@ -57,6 +58,7 @@ from tests.utils import (
     assert_frame_equal,
     cast_to_categorical,
     native_backend,
+    older_than,
 )
 
 params_pl_container_dtypes = [
@@ -65,6 +67,10 @@ params_pl_container_dtypes = [
 ]
 
 pandas_ge_v3 = _re_version(pd.__version__) >= (3, 0, 0)
+
+with_narwhals_constructors = pytest.mark.parametrize(
+    "frame_constructor", [*frame_constructors, *narwhals_frame_constructors]
+)
 
 FrameT = TypeVar("FrameT", bound=DataFrameLike)
 
@@ -110,6 +116,7 @@ IS_NA_SCALARS: dict[str, Any] = {
 params_set_cells_values: list[dict[int, str | None]] = [
     {1: "x"},
     {2: "z", 0: "x", 1: "y"},
+    {2: "z", 0: "x"},
     {0: None, 2: "z"},
     {},
 ]
@@ -128,9 +135,11 @@ def _is_na_or_error(df: Any, x: Any) -> bool | str:
 
 def _describe(value: Any) -> str:
     # Type name and `str()` hold across library versions, unlike reprs. numpy 2 names its bool
-    # scalar "bool", so numpy types get a prefix to tell them from Python's.
-    prefix = "np." if isinstance(value, np.generic) else ""
-    return f"{prefix}{type(value).__name__}: {value}"
+    # scalar "bool" (numpy 1: "bool_"), so numpy types get a prefix to tell them from Python's.
+    name = type(value).__name__
+    if isinstance(value, np.generic):
+        name = f"np.{name.removesuffix('_')}"
+    return f"{name}: {value}"
 
 
 def _describe_column(
@@ -205,16 +214,19 @@ def ser(series_constructor: SeriesConstructor) -> SeriesLike:
     return series_constructor([1.0, 2.0, None])
 
 
+@with_narwhals_constructors
 def test_get_column_names(df: DataFrameLike):
     expected = ["col1", "col2", "col3"]
     assert get_column_names(df) == expected
 
 
+@with_narwhals_constructors
 def test_get_column_names_empty_frame(frame_constructor: DataFrameConstructor):
     assert get_column_names(frame_constructor({"x": []})) == ["x"]
 
 
 @pytest.mark.parametrize("data, expected", [({"x": [1, 2, 3]}, 3), ({"x": []}, 0)])
+@with_narwhals_constructors
 def test_n_rows(frame_constructor: DataFrameConstructor, data: DataLike, expected: int):
     assert n_rows(frame_constructor(data)) == expected
 
@@ -405,7 +417,12 @@ def test_is_numeric_dtype_parameterized_dtypes(make_frame: Callable[[], DataFram
     [
         pytest.param(lambda: pa.table({"x": pa.array([1], pa.uint8())}), id="pyarrow-uint8"),
         pytest.param(
-            lambda: pa.table({"x": pa.array([1.5], pa.float16())}), id="pyarrow-halffloat"
+            lambda: pa.table({"x": pa.array([1.5], pa.float16())}),
+            id="pyarrow-halffloat",
+            marks=pytest.mark.skipif(
+                older_than("pyarrow", "21.0.0"),
+                reason="pyarrow < 21 can't build a float16 array from Python floats",
+            ),
         ),
         pytest.param(lambda: pl.DataFrame({"x": [1]}, schema={"x": pl.UInt64}), id="polars-uint64"),
         pytest.param(lambda: pd.DataFrame({"x": [1.5]}, dtype="float32"), id="pandas-float32"),
@@ -481,12 +498,25 @@ def test_get_cell_offset_index(offset_index_df: pd.DataFrame):
     assert _column_cells(offset_index_df, "col2") == ["a", "b", "c"]
 
 
-def test_get_cell_container_dtypes(df_container_dtypes: pl.DataFrame):
+@pytest.mark.parametrize("wrap", [pytest.param(lambda df: df, id="native"), nw.from_native])
+def test_get_cell_container_dtypes(df_container_dtypes: pl.DataFrame, wrap: Callable[[Any], Any]):
     "Checks that container dtype entries in polars dfs are returned as lists"
-    assert isinstance(_get_cell(df_container_dtypes, 0, "col2"), list)
-    assert _get_cell(df_container_dtypes, 2, "col2") is None
+    df = wrap(df_container_dtypes)
+
+    assert _get_cell(df, 0, "col2") == [1, 2, 3]
+    assert _get_cell(df, 2, "col2") is None
 
 
+@pytest.mark.parametrize("wrap", [pytest.param(lambda df: df, id="native"), nw.from_native])
+def test_get_cell_pandas_object_cell_kept(wrap: Callable[[Any], Any]):
+    # Only list and array cells become lists; a pandas object cell keeps its object
+    cell = pd.Series([1, 2])
+    df = wrap(pd.DataFrame({"x": pd.Series([cell, None], dtype=object)}))
+
+    assert _get_cell(df, 0, "x") is cell
+
+
+@with_narwhals_constructors
 def test_set_cell(df: DataFrameLike, frame_constructor: DataFrameConstructor):
     expected_data = {"col1": [1, 2, 3], "col2": ["a", "x", "c"], "col3": [4.0, 5.0, 6.0]}
     expected = frame_constructor(expected_data)
@@ -496,6 +526,16 @@ def test_set_cell(df: DataFrameLike, frame_constructor: DataFrameConstructor):
         # Some implementations do in-place modifications
         new_df = df
     assert_frame_equal(new_df, expected)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(5, "5"), (1.5, "1.5"), (True, "true"), (math.nan, "NaN")]
+)
+def test_set_cell_polars_casts_to_string(value: Any, expected: str):
+    # e.g. a NaN that a formatter passed through
+    res = _set_cells_with_set_cell(pl.DataFrame({"x": ["a", "b"]}), "x", {1: value})
+
+    assert res["x"].to_list() == ["a", expected]
 
 
 def _set_cells_with_set_cell(df: FrameT, column: str, values: dict[int, Any]) -> FrameT:
@@ -525,6 +565,35 @@ def test_set_cells(df: DataFrameLike, values: dict[int, str | None]):
     assert [None if is_na(res, cell) else cell for cell in cells] == [
         values.get(i) for i in range(3)
     ]
+
+
+@pytest.mark.parametrize(
+    "frame_constructor",
+    [
+        constructor
+        for constructor in [*frame_constructors, *narwhals_frame_constructors]
+        # (pandas sets strings in place)
+        if not constructor.__name__.startswith("pandas_")
+    ],
+)
+def test_set_cells_returns_a_new_frame(df: DataFrameLike):
+    res = _set_cells(df, "col2", {2: "z", 0: "x"})
+
+    assert _column_cells(res, "col2") == ["x", "b", "z"]
+    assert _column_cells(df, "col2") == ["a", "b", "c"]
+
+
+def test_set_cells_rows_formatted_out_of_order(frame_constructor: DataFrameConstructor):
+    # A later formatter covers an earlier row, so the formatted rows come unsorted (Polars before
+    # 1.37 can't `scatter()` to unsorted rows)
+    gt = (
+        GT(frame_constructor({"x": ["a", "b", "c"]}))
+        .fmt(str.upper, columns="x", rows=[2])
+        .fmt(str.upper, columns="x", rows=[0])
+    )
+    body = gt._render_formats("html")._body.body
+
+    assert _column_cells(body, "x") == ["A", "b", "C"]
 
 
 @pytest.mark.parametrize("values", params_set_cells_values)
@@ -730,6 +799,12 @@ def test_group_splits_null_keys(
 ):
     df = frame_constructor({"g": keys})
     if categorical:
+        if (
+            keys == [None, None]
+            and native_backend(df) == "polars"
+            and older_than("polars", "1.20.0")
+        ):
+            pytest.skip("polars < 1.20 can't cast a Null column to Categorical")
         df = cast_to_categorical(df, "g", ordered=False)
 
     assert group_splits(df, "g") == expected
@@ -808,12 +883,11 @@ def test_group_splits_offset_index(offset_index_df: pd.DataFrame):
     assert group_splits(offset_index_df, "col2") == {"a": [0], "b": [1], "c": [2]}
 
 
-def test_validate_selector_list_strict_raises():
-    with pytest.raises(TypeError) as exc_info:
-        _validate_selector_list([pl.col("a")])
+def test_validate_selector_list_accepts_exprs_and_rejects_other_entries():
+    _validate_selector_list([pl.selectors.by_name("a"), pl.col("a")])
 
-    msg = "entry 0 is a polars Expr, which is only supported for polars versions >= 0.20.30."
-    assert msg in str(exc_info.value.args[0])
+    with pytest.raises(TypeError, match="entry 1 is type: <class 'str'>"):
+        _validate_selector_list([pl.col("a"), "a"])
 
 
 @pytest.mark.parametrize("row_count", [3, 0])
@@ -985,6 +1059,9 @@ def test_cast_frame_to_string_list_col(frame_constructor: DataFrameConstructor):
 def test_cast_frame_to_string_dtype_matrix(matrix_df: DataFrameLike, snapshot: SnapshotAssertion):
     # Only body cells still missing at render time get these strings; unformatted cells already
     # hold `str()` of their value
+    if native_backend(matrix_df) == "polars" and older_than("polars", "1.14.0"):
+        pytest.skip("polars < 1.14 casts time-zone-aware datetimes to strings without the offset")
+
     res = cast_frame_to_string(matrix_df)
 
     assert snapshot == {col: to_list(res[col]) for col in get_column_names(res)}
@@ -997,6 +1074,21 @@ def test_cast_frame_to_string_nan(
     df = frame_constructor({"x": [1.5, math.nan, None]})
 
     assert snapshot == to_list(cast_frame_to_string(df)["x"])
+
+
+def test_cast_frame_to_string_pyarrow_dictionary_col():
+    # a decoded dictionary gets the same spelling as a plain column of its value type
+    df = pa.table(
+        {
+            "f": pa.array([1.5, math.nan, -0.0, None]).dictionary_encode(),
+            "b": pa.array([True, False, None, True]).dictionary_encode(),
+        }
+    )
+
+    assert cast_frame_to_string(df).to_pydict() == {
+        "f": ["1.5", "NaN", "0", None],
+        "b": ["True", "False", None, "True"],
+    }
 
 
 def test_cast_frame_to_string_pyarrow_struct_col():
@@ -1027,24 +1119,39 @@ def test_is_na_agnostic(snapshot: SnapshotAssertion):
 def test_values_handed_to_user_callables(
     frame_constructor: DataFrameConstructor, snapshot: SnapshotAssertion
 ):
-    # `fmt()` functions get the backend's own scalars, missing ones included (pandas NaN, NaT and
-    # NA, polars and pyarrow None); changing them breaks user code, e.g. `x < 100` raises on None.
-    # `data_color()` hands a missing value to `fn` as None on every backend
+    # Callbacks get the backend's own scalars (NumPy ones on pandas) and a missing value as None,
+    # float NaN included on polars and pyarrow, where NaN is a value rather than a null
     data = {
         "int": [1, None],
         "float": [1.5, None],
+        "float_nan": [1.5, float("nan")],
         "str": ["a", None],
         "datetime": [datetime(2024, 1, 1, 12, 30), None],
     }
     gt = GT(frame_constructor(data))
 
-    result: dict[str, dict[str, list[str]]] = {"fmt": {}, "data_color": {}, "text_transform": {}}
+    result: dict[str, dict[str, list[str]]] = {
+        "fmt": {},
+        "sub_values": {},
+        "from_column": {},
+        "data_color": {},
+        "text_transform": {},
+    }
     for col in data:
         fmt_args: list[Any] = []
+        sub_values_args: list[Any] = []
+        from_column_args: list[Any] = []
         color_args: list[Any] = []
         text_args: list[Any] = []
 
         gt.fmt(_recorder(fmt_args, lambda x: ""), columns=col).as_raw_html()
+        gt.sub_values(
+            columns=col, fn=_recorder(sub_values_args, lambda x: False), replacement=""
+        ).as_raw_html()
+        gt.tab_style(
+            style.fill(color=from_column(col, fn=_recorder(from_column_args, lambda x: "red"))),
+            loc.body(columns=col),
+        ).as_raw_html()
         gt.data_color(
             columns=col, fn=_recorder(color_args, lambda xs: [None] * len(xs))
         ).as_raw_html()
@@ -1054,7 +1161,9 @@ def test_values_handed_to_user_callables(
         [column_values] = color_args
         assert type(column_values) is list
 
-        result["fmt"][col] = _describe_column(col, fmt_args, frame_constructor)
+        result["fmt"][col] = [_describe(value) for value in fmt_args]
+        result["sub_values"][col] = [_describe(value) for value in sub_values_args]
+        result["from_column"][col] = [_describe(value) for value in from_column_args]
         result["data_color"][col] = [_describe(value) for value in column_values]
         # `text_transform()` gets the rendered text of non-missing cells
         result["text_transform"][col] = [_describe(arg) for arg in text_args]
@@ -1077,29 +1186,52 @@ def test_frame_rendering(df: DataFrameLike, snapshot):
     assert create_body_component_h(gt._build_data("html")) == snapshot
 
 
-@pytest.mark.parametrize("copy", [copy_data, copy_frame])
-def test_copy_keeps_dtypes(
-    matrix_df: DataFrameLike, copy: Callable[[DataFrameLike], DataFrameLike]
-):
-    if copy is copy_frame and isinstance(matrix_df, pa.Table):
-        # pa.array() can't rebuild a chunked list column holding a null.
-        # NOTE: GT never calls copy_frame()
-        with pytest.raises(TypeError):
-            copy_frame(matrix_df)
-        matrix_df = matrix_df.drop_columns("list")
+@with_narwhals_constructors
+def test_copy_keeps_dtypes(matrix_df: DataFrameLike):
+    res = copy_data(matrix_df)
 
-    res = copy(matrix_df)
-
-    assert res is not matrix_df
     assert_frame_equal(res, matrix_df)
+    native_res = nw.to_native(res, pass_through=True)
+    native_df = nw.to_native(matrix_df, pass_through=True)
+    if isinstance(native_df, pa.Table):
+        # (Including a categorical's order, and the schema's metadata. A table is immutable, so
+        # the copy may be the table itself)
+        assert native_res.schema.equals(native_df.schema, check_metadata=True)
+    else:
+        assert native_res is not native_df
 
 
-@pytest.mark.parametrize("copy", [copy_data, copy_frame])
-def test_copy_is_independent(df: DataFrameLike, copy: Callable[[DataFrameLike], DataFrameLike]):
-    # GT sets formatted cells on a copy of the body, in place for pandas and polars
+def test_copy_data_keeps_pyarrow_schema():
+    # A table in more than one chunk, whose schema has metadata and a column that can't be null
+    schema = pa.schema(
+        [
+            pa.field("x", pa.dictionary(pa.int8(), pa.string(), ordered=True), nullable=False),
+            pa.field("y", pa.list_(pa.int64())),
+        ],
+        metadata={"source": "test"},
+    )
+    batch = pa.record_batch(
+        [
+            pa.array(["b", "a"]).dictionary_encode().cast(schema.field("x").type),
+            pa.array([[1], None]),
+        ],
+        schema=schema,
+    )
+    table = pa.Table.from_batches([batch, batch])
+
+    res = copy_data(table)
+
+    assert res.equals(table, check_metadata=True)
+    assert res.schema.field("x").type.ordered
+    assert not res.schema.field("x").nullable
+    assert res.column("y").to_pylist() == [[1], None, [1], None]
+
+
+def test_copy_is_independent(df: DataFrameLike):
+    # GT sets some cells on a copy of the body, in place for pandas and polars
     body = create_empty_frame(df)
 
-    _set_cells(copy(body), "col2", {0: "x"})
+    _set_cell(copy_data(body), 0, "col2", "x")
 
     assert all(is_na(body, cell) for cell in _column_cells(body, "col2"))
 
@@ -1263,10 +1395,66 @@ def test_eval_transform_polars_multiple_columns_raises():
         eval_transform(df, pl.col("a", "b") > 1)
 
 
-def test_is_na_singledispatch_fallback_raises():
+def test_is_na_singledispatch_fallback():
+    # A frame type with no registration (e.g. modin) still counts pandas' NA and NaT as missing
     fallback = is_na.dispatch(object)
+    values = [None, math.nan, np.float64("nan"), pd.NA, pd.NaT, 1, "", np.array([math.nan])]
+
+    assert [fallback(object(), x) for x in values] == [True] * 5 + [False] * 3
+
+
+def test_validate_frame_singledispatch_fallback(df: DataFrameLike):
+    # A frame type with no registration (e.g. modin) is accepted as is, if Narwhals accepts it
+    assert validate_frame.dispatch(object)(df) is df
+
+
+def test_validate_frame_singledispatch_fallback_dupe_cols():
+    df = pd.DataFrame([[1, 2, 3]], columns=["x", "x", "y"])
+
+    with pytest.raises(ValueError, match="Column names must be unique"):
+        validate_frame.dispatch(object)(df)
+
+
+def test_get_cell_singledispatch_fallback(df: DataFrameLike):
+    assert _get_cell.dispatch(object)(df, 1, "col2") == "b"
+
+
+def test_set_cell_singledispatch_fallback(df: DataFrameLike):
+    res = _set_cell.dispatch(object)(df, 1, "col2", "x")
+
+    assert type(res) is type(df)
+    assert _column_cells(res, "col2") == ["a", "x", "c"]
+    assert _column_cells(df, "col2") == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize(
+    "generic",
+    [
+        copy_data,
+        get_column_names,
+        n_rows,
+        pytest.param(lambda data: _get_cell(data, 0, "x"), id="_get_cell"),
+        pytest.param(lambda data: _set_cell(data, 0, "x", "v"), id="_set_cell"),
+        pytest.param(lambda data: _set_cells(data, "x", {0: "v"}), id="_set_cells"),
+    ],
+)
+def test_singledispatch_fallback_unsupported_type_raises(generic: Callable[[Any], Any]):
+    # (The fallbacks re-dispatch on the Narwhals-wrapped input, so this also guards against
+    # infinite recursion)
+    with pytest.raises(NotImplementedError, match="Unsupported data type"):
+        generic(object())
+
+
+def test_gt_unsupported_type_raises():
     with pytest.raises(NotImplementedError, match="Unsupported type"):
-        fallback("not_a_dataframe", None)
+        GT(object())  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("frame_constructor", narwhals_frame_constructors)
+def test_gt_narwhals_frame_raises(frame_constructor: DataFrameConstructor):
+    # Rendering a Narwhals frame isn't supported yet, so GT() must refuse it upfront
+    with pytest.raises(NotImplementedError, match="Unsupported type"):
+        GT(frame_constructor({"x": [1]}))
 
 
 def test_eval_select_singledispatch_fallback_raises():
@@ -1302,15 +1490,32 @@ _TOKYO = ZoneInfo("Asia/Tokyo")
     "vals, dtype",
     [
         ([1, 2], pl.Int64),
-        ([1, 2.5], pl.Float64),
+        pytest.param(
+            [1, 2.5],
+            pl.Float64,
+            marks=pytest.mark.skipif(
+                older_than("polars", "1.0.0"), reason="polars < 1 infers Object for ints and floats"
+            ),
+        ),
         ([1.0, float("nan")], pl.Float64),
         ([1.5, None], pl.Float64),
-        ([2**64], pl.Int128),
+        pytest.param(
+            [2**64],
+            getattr(pl, "Int128", None),
+            marks=pytest.mark.skipif(older_than("polars", "1.18.0"), reason="needs pl.Int128"),
+        ),
         (["a", None], pl.String),
         ([date(2000, 2, 29)], pl.Date),
         ([datetime(2000, 2, 29, 23, 30)], pl.Datetime("us")),
         ([datetime(2000, 2, 29, 23, 30, tzinfo=timezone.utc)], pl.Datetime("us", "UTC")),
-        ([datetime(2000, 2, 29, 23, 30, tzinfo=_NEW_YORK)], pl.Datetime("us", "America/New_York")),
+        pytest.param(
+            [datetime(2000, 2, 29, 23, 30, tzinfo=_NEW_YORK)],
+            pl.Datetime("us", "America/New_York"),
+            marks=pytest.mark.skipif(
+                older_than("polars", "1.22.0"),
+                reason="polars < 1.22 infers Object for datetimes in a named time zone",
+            ),
+        ),
         ([time(14, 35)], pl.Time),
     ],
 )

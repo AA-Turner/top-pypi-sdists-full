@@ -700,6 +700,46 @@ def deprecation_warning_allow_abbrev(parser, arg_string: str, option_string: str
     )
 
 
+def deprecation_warning_class_path_change_kept_init_args(parser, prev_val, value) -> None:
+    """Warns when a class_path change kept init_args, if v5.0.0 would give something else, i.e. not the defaults."""
+    defaults = flat_init_args(parser.get_defaults(skip_validation=True))
+    given = flat_init_args(value.get("init_args"))
+    kept = {
+        k: v
+        for k, v in flat_init_args(prev_val.init_args).items()
+        if not any(k == g or k.startswith(f"{g}.") for g in given)  # what value gives is not kept
+        and defaults.get(k, v is None) != v
+    }
+    if not kept:
+        return
+    deprecation_warning(
+        "prior_init_args",
+        f"Changing class_path from {prev_val['class_path']!r} to {value['class_path']!r} kept init_args that "
+        f"differ from the defaults of the new class: {kept}. From v5.0.0, changing the class_path discards the "
+        "init_args given before. To keep them, give prior_init_args: keep next to the class_path, or "
+        "--option:keep in the command line. To already get the v5.0.0 behavior, give prior_init_args: discard.",
+        stacklevel=stacklevel_outside_parsing(),
+    )
+
+
+def flat_init_args(value, prefix: str = "", is_args: bool = True) -> dict:
+    """The leaves of init args without the init_args parts of nested ones, e.g. nested.x for nested.init_args.x.
+
+    Plain dicts are leaves, since parsing replaces them as a whole, except for subclass specs given as dicts.
+    """
+    is_spec = isinstance(value, dict) and (is_args or "class_path" in value or "init_args" in value)
+    if not (isinstance(value, Namespace) or is_spec) or not value:
+        return {prefix[:-1]: value} if prefix else {}
+    items = value.items(branches=True, nested=False) if isinstance(value, Namespace) else value.items()
+    flat: dict = {}
+    for key, val in items:
+        if key == "init_args":
+            flat.update(flat_init_args(val, prefix))
+        else:
+            flat.update(flat_init_args(val, f"{prefix}{key}.", is_args=False))
+    return flat
+
+
 def stacklevel_outside_parsing() -> int:
     """Returns the stacklevel, relative to the caller, of the first frame outside jsonargparse and argparse."""
     internal = (os.path.dirname(__file__) + os.sep, argparse.__file__)
@@ -837,7 +877,8 @@ class ParserDeprecations:
 
     @deprecated("""
         ``ArgumentParser.merge_config`` was deprecated in v4.50.0 and will be
-        removed in v5.0.0. There is no replacement since this is for internal use.
+        removed in v5.0.0. Instead use ``parser.parse_object(a, namespace=b,
+        defaults=False, env=False)``, which also validates the result.
     """)
     def merge_config(self, cfg_from: Namespace, cfg_to: Namespace) -> Namespace:
         from ._util import merge_config
@@ -1161,15 +1202,12 @@ instantiate_subclass_spec_in_any_message = """
 """
 
 
-def unset_instantiate_subclass_spec_in_any() -> bool:
-    """Value used for the ``instantiate_subclass_spec_in_any`` setting when it is unset.
+def deprecation_warning_instantiate_subclass_spec_in_any() -> None:
+    """Warns when instantiating a subclass spec because ``instantiate_subclass_spec_in_any`` is unset.
 
-    Remove in v5.0.0, changing the default of the setting from ``None`` to
-    ``False``, and thus making ``_typehints.instantiate_subclass_spec_in_any``
-    only get the setting.
+    Remove in v5.0.0, changing the default of the setting from ``None`` to ``False``.
     """
     deprecation_warning("instantiate_subclass_spec_in_any", instantiate_subclass_spec_in_any_message)
-    return True
 
 
 def import_paths_not_enforced(path: str, message: str) -> None:
@@ -1187,6 +1225,43 @@ def import_paths_not_enforced(path: str, message: str) -> None:
         import_path_denylist and/or import_path_allowlist.
         """,
     )
+
+
+unset_in_signature_message = (
+    "jsonargparse.Unset is only intended for checking whether a parsed value was not given, so using it as a "
+    "type or default is deprecated and from v5.0.0 it will fail. Signatures should make sense without "
+    "jsonargparse, so for a sentinel define one of your own, e.g. UNSET for x: int | UnsetType = UNSET."
+)
+
+
+def deprecation_warning_unset_in_signature() -> None:
+    """Warns when Unset is used as a type or default.
+
+    Remove in v5.0.0, where this raises ValueError.
+    """
+    deprecation_warning("unset_in_signature", unset_in_signature_message, stacklevel=stacklevel_outside_parsing())
+
+
+unset_import_paths = {"jsonargparse.Unset", "jsonargparse._common.Unset"}
+
+
+def unset_import_path_deprecation(path: str) -> bool:
+    """Warns when a config value is an import path of Unset, which only signatures that use Unset could dump.
+
+    Returns True for such a path when the denylist is not enforced, so that the denylist warning, which suggests an
+    allowlist that doesn't accept jsonargparse paths, is not given. Remove in v5.0.0, where such signatures fail.
+    """
+    from ._common import get_parsing_setting
+
+    if path not in unset_import_paths or get_parsing_setting("import_paths_enforced"):
+        return False
+    deprecation_warning(
+        "unset_import_path",
+        f"Config value '{path}' is deprecated and from v5.0.0 it will fail. It is dumped only by signatures "
+        "that use jsonargparse.Unset, which is deprecated. Removing the entry gives the default instead.",
+        stacklevel=stacklevel_outside_parsing(),
+    )
+    return True
 
 
 def renamed_parameter_warning(renames: dict[str, str], stacklevel: int = 1):

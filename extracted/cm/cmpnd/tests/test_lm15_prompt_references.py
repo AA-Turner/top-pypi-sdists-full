@@ -8,8 +8,8 @@ such a DSPy hands them, in the shapes ``tests/lm15_prompts/`` recorded. The SDK
 serializes every hook value before it compares or stores it, so a dict here is
 what the SDK sees from the dataclasses.
 
-Every stored body is resolved with the test resolver in ``tests/_resolve_refs.py``,
-which mirrors serve's.
+Every stored body is resolved with the SDK's resolver,
+``cmpnd.resolve_references``.
 """
 
 from __future__ import annotations
@@ -27,7 +27,8 @@ import dspy
 from dspy.utils import dummies
 
 from cmpnd import configuration, context, models, references
-from tests import _resolve_refs, _traced_run
+from cmpnd import resolve_references as _resolve_refs
+from tests import _traced_run
 
 
 @pytest.fixture(autouse=True)

@@ -18,7 +18,7 @@ from . import PROCESS_OPERATIONS, main
 
 NOT_INSTALLED_EXIT_CODE = 3
 """How a helper run exits when the sandbox has no whole helper. The helper itself exits only
-with 0, 1, 2 (a usage error) or 128 plus a signal number."""
+with 0, 1, 2 (a usage error), `COMMAND_NOT_STARTED_EXIT_CODE` or 128 plus a signal number."""
 
 NOT_INSTALLED_MESSAGE = "sandbox helper is not installed"
 """What such a run writes on stderr, with the install directory and the reason."""

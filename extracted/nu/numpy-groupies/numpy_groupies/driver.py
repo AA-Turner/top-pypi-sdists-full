@@ -1,10 +1,16 @@
-"""The driver of the numpy based backends, and the aliases resolving numpy
+"""The driver of the numpy implementation, and the aliases resolving numpy
 functions to the names of the package.
 
-One call for all the numpy based backends: input validation, resolution of
-the operation and output dtype, the answer and its shape. What differs per
-backend is its table of operations and the nan lengths - which the caller
-feeds in.
+One call for a backend whose operations take validated input: input
+validation, resolution of the operation and output dtype, the answer and its
+shape.  What differs per backend is its table of operations, which the caller
+feeds in - the numpy implementation, and the comparison backends of the
+benchmarks (pandas, polars, the ufuncs).  The numba backend does not come
+through here: its operations validate themselves, so that a plain call of one
+dimension reaches the compiled driver without the general validation
+(``npg_numba.dispatching``).  What the two share is in modules of their own - the
+validation and the shape of the answer in ``inputs``, the dtypes in
+``dtypes``, the fill values in ``fills``.
 """
 
 from collections.abc import Callable, Sequence
@@ -13,13 +19,15 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import check_dtype, is_temporal_input, object_nan_mask
+from numpy_groupies.dtypes import check_dtype, is_temporal_input, object_nan_mask, widen_strings
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
+    check_fill_kind,
+    check_fill_value,
     resolve_fill_value,
 )
-from numpy_groupies.functions import func_argument_default
-from numpy_groupies.inputs import check_nton_shape, input_validation
+from numpy_groupies.functions import answers_one_per_item, answers_position, func_argument_default
+from numpy_groupies.inputs import position_marker, shape_answer, validate_input
 from numpy_groupies.registry import (
     Registry,
     get_aliasing,
@@ -28,12 +36,11 @@ from numpy_groupies.registry import (
 )
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
 from numpy_groupies.validation import (
-    check_fill_kind,
-    check_fill_value,
     check_topk_input,
     check_topk_k,
     check_topk_shape,
     is_scalar_input,
+    is_string_dtype,
 )
 
 _alias_numpy: dict[str | Callable[..., object], str] = {
@@ -90,18 +97,19 @@ def _drop_nans(
     funcname: str,
     a: AValue,
     group_idx: npt.NDArray[np.integer],
-    kwargs: dict[str, Any],
-    len_counts_values: bool,
 ) -> tuple[AValue, npt.NDArray[np.integer]]:
     """The input of a known nan function without its nan values.
-    The cumulative variants keep every row, the rest drops the nans.
+    The cumulative variants and the arg reductions keep every row, the rest
+    drops the nans.
     """
     if is_scalar_input(a):
         raise ValueError("nan-version not supported for scalar input.")
-    if "arg" in funcname:
-        kwargs["_nansqueeze"] = True
+    if answers_position(funcname) or answers_one_per_item(funcname):
+        # the operation handles the nans itself: the positions are the ones
+        # of the input as it was given, and a running value has every row
         return a, group_idx
-    if "cum" in funcname:
+    if is_string_dtype(getattr(a, "dtype", None)):
+        # a string is no missing value
         return a, group_idx
     if getattr(getattr(a, "dtype", None), "kind", None) == "O":
         # numpy's isnan knows no object dtype: the question is asked of every
@@ -109,13 +117,15 @@ def _drop_nans(
         good = ~object_nan_mask(cast("npt.NDArray[np.object_]", a))
     else:
         good = ~np.isnan(a)
-    if "len" not in funcname or len_counts_values:
+    if funcname != "nanlen":
+        # the count of the values that are no nan reads no value: the labels
+        # of them are all it counts
         # a scalar a raised a branch above, only columns remain
         a = cast("npt.NDArray[np.generic]", a)[good]
     return a, group_idx[good]
 
 
-def _aggregate_wrap(
+def aggregate_with(
     dispatch: Registry,
     group_idx: npt.NDArray[np.integer],
     a: AValue,
@@ -127,7 +137,6 @@ def _aggregate_wrap(
     dtype: npt.DTypeLike | None = None,
     axis: int | None = None,
     out: AResult | None = None,
-    len_counts_values: bool = False,
     **kwargs: Any,
 ) -> AResult:
     """The answer of one call of a numpy based backend."""
@@ -137,7 +146,7 @@ def _aggregate_wrap(
         raise NotImplementedError("out= is only supported by the numba implementation")
 
     # the name the function resolves to; the aliases are the ones of numpy
-    iv = input_validation(
+    validated = validate_input(
         group_idx,
         a,
         size=size,
@@ -145,7 +154,7 @@ def _aggregate_wrap(
         axis=axis,
         func_name=resolve_name(func, aliasing),
     )
-    group_idx, a, flat_size, ndim_idx, size, unravel_shape = iv
+    group_idx, a, flat_size, ndim_idx = validated[:4]
 
     if group_idx.dtype == np.dtype("uint64"):
         # Force conversion to signed int, to avoid issues with bincount etc later
@@ -170,16 +179,21 @@ def _aggregate_wrap(
     # temporal dtypes run on their int64 ticks; only the package's own
     # functions go through the temporal op, not a caller's callable
     if temporal_op is not None and is_temporal_input(a):
-        ret, fill_value = temporal_op(
+        marker = position_marker(validated, fill_value)
+        ret, answered_fill = temporal_op(
             group_idx,
             a,
             flat_size,
-            fill_value,
+            marker,
             dtype,
             order=order,
             axis=axis,
             **kwargs,
         )
+        if marker is fill_value:
+            # the fill value as the temporal operation read it - where the
+            # mark of the positions stood in for it, it stays the caller's
+            fill_value = answered_fill
     elif not isinstance(funcname, str):
         # a caller's callable: the requested dtype is the one it gets; the
         # fill assumes a floating result without one, so a nan default does
@@ -189,8 +203,9 @@ def _aggregate_wrap(
     else:
         # a known function: the nan variants drop the nans of the input first
         if funcname.startswith("nan"):
-            a, group_idx = _drop_nans(funcname, a, group_idx, kwargs, len_counts_values)
+            a, group_idx = _drop_nans(funcname, a, group_idx)
 
+        a = widen_strings(a, funcname, fill_value, dtype)
         # the overflow guess needs the (nan-filtered) input length;
         # flat_size counts output groups and can be much smaller
         dtype = check_dtype(dtype, funcname, a, len(group_idx))
@@ -199,24 +214,9 @@ def _aggregate_wrap(
         check_fill_kind(fill_value, getattr(a, "dtype", None))
         fill_value = resolve_fill_value(funcname, fill_value, dtype)
         check_fill_value(fill_value, dtype, func=funcname)
-        ret = op(group_idx, a, flat_size, fill_value=fill_value, dtype=dtype, **kwargs)
+        ret = op(group_idx, a, flat_size, fill_value=position_marker(validated, fill_value), dtype=dtype, **kwargs)
 
-    # deal with ndimensional indexing
-    if ndim_idx > 1:
-        if unravel_shape is not None:
-            # a negative fill_value cannot, and should not, be unraveled
-            mask = ret == fill_value
-            ret[mask] = 0
-            # the axis is not None whenever the shape to unravel to is known
-            assert axis is not None
-            ret = cast(
-                "AResult",
-                np.unravel_index(cast("npt.NDArray[np.integer]", ret), unravel_shape)[axis],
-            )
-            ret[mask] = cast("AScalar", fill_value)
-        check_nton_shape(ret, size, funcname)
-        return cast(AResult, ret.reshape(size, order=order))
-    if funcname == "topk":
+    if ndim_idx <= 1 and funcname == "topk":
         # shape is (size, k), not one-out-per-in
         check_topk_shape(ret, flat_size, kwargs["k"])
-    return cast(AResult, ret)
+    return shape_answer(ret, validated, fill_value, order, axis, funcname)

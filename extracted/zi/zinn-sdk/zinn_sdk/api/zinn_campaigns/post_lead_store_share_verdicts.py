@@ -100,8 +100,11 @@ def sync_detailed(
     address is checked once: `lookup` answers every FRESH verdict (checked in the last 90 days;
     ZeroBounce `unknown` only for 1 day), `report` writes new ones back (newest wins; a late batch never
     replaces a newer check). The report is applied BEFORE the lookup. A `bounced` contact event turns
-    the verdict into `invalid`/`bounced`. Hashes are `sha256(lower(trim(address)))`; no address ever
-    travels here. At most 5000 per list.
+    the verdict into `invalid`/`bounced`. Every address on the ONE suppression list is answered too
+    (`suppressed: true`, never stale, beats any verdict): a bounce as `invalid`/`bounced`, any other
+    reason (complaint, opt-out, reply, erasure) as `do_not_mail`/`<reason>`, so no project pays to check
+    it again. Hashes are `sha256(lower(trim(address)))`; no address ever travels here. At most 5000 per
+    list.
 
     Args:
         project (PostLeadStoreShareVerdictsProject):
@@ -146,8 +149,11 @@ def sync(
     address is checked once: `lookup` answers every FRESH verdict (checked in the last 90 days;
     ZeroBounce `unknown` only for 1 day), `report` writes new ones back (newest wins; a late batch never
     replaces a newer check). The report is applied BEFORE the lookup. A `bounced` contact event turns
-    the verdict into `invalid`/`bounced`. Hashes are `sha256(lower(trim(address)))`; no address ever
-    travels here. At most 5000 per list.
+    the verdict into `invalid`/`bounced`. Every address on the ONE suppression list is answered too
+    (`suppressed: true`, never stale, beats any verdict): a bounce as `invalid`/`bounced`, any other
+    reason (complaint, opt-out, reply, erasure) as `do_not_mail`/`<reason>`, so no project pays to check
+    it again. Hashes are `sha256(lower(trim(address)))`; no address ever travels here. At most 5000 per
+    list.
 
     Args:
         project (PostLeadStoreShareVerdictsProject):
@@ -187,8 +193,11 @@ async def asyncio_detailed(
     address is checked once: `lookup` answers every FRESH verdict (checked in the last 90 days;
     ZeroBounce `unknown` only for 1 day), `report` writes new ones back (newest wins; a late batch never
     replaces a newer check). The report is applied BEFORE the lookup. A `bounced` contact event turns
-    the verdict into `invalid`/`bounced`. Hashes are `sha256(lower(trim(address)))`; no address ever
-    travels here. At most 5000 per list.
+    the verdict into `invalid`/`bounced`. Every address on the ONE suppression list is answered too
+    (`suppressed: true`, never stale, beats any verdict): a bounce as `invalid`/`bounced`, any other
+    reason (complaint, opt-out, reply, erasure) as `do_not_mail`/`<reason>`, so no project pays to check
+    it again. Hashes are `sha256(lower(trim(address)))`; no address ever travels here. At most 5000 per
+    list.
 
     Args:
         project (PostLeadStoreShareVerdictsProject):
@@ -231,8 +240,11 @@ async def asyncio(
     address is checked once: `lookup` answers every FRESH verdict (checked in the last 90 days;
     ZeroBounce `unknown` only for 1 day), `report` writes new ones back (newest wins; a late batch never
     replaces a newer check). The report is applied BEFORE the lookup. A `bounced` contact event turns
-    the verdict into `invalid`/`bounced`. Hashes are `sha256(lower(trim(address)))`; no address ever
-    travels here. At most 5000 per list.
+    the verdict into `invalid`/`bounced`. Every address on the ONE suppression list is answered too
+    (`suppressed: true`, never stale, beats any verdict): a bounce as `invalid`/`bounced`, any other
+    reason (complaint, opt-out, reply, erasure) as `do_not_mail`/`<reason>`, so no project pays to check
+    it again. Hashes are `sha256(lower(trim(address)))`; no address ever travels here. At most 5000 per
+    list.
 
     Args:
         project (PostLeadStoreShareVerdictsProject):

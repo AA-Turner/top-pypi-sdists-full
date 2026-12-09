@@ -6,6 +6,7 @@ from typing import Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 
+from ..models.set_site_mode_request_layout_item import SetSiteModeRequestLayoutItem
 from ..models.set_site_mode_request_mode import SetSiteModeRequestMode
 from ..types import UNSET, Unset
 
@@ -30,6 +31,9 @@ class SetSiteModeRequest:
             decoded (the page makes no outside request). SVG and mismatched bytes are a 422. Empty = no logo.
         launch_at (datetime.datetime | None | Unset): Coming soon only. The page shows a live countdown to this time
             (within two years); a 422 on maintenance.
+        layout (list[SetSiteModeRequestLayoutItem] | Unset): The order of the page's blocks, top to bottom; empty (the
+            design's own order) or each of logo, headline, message, countdown and signup exactly once. A block with nothing
+            to show is not drawn. Anything else is a 400.
         capture_signups (bool | Unset): Coming soon only: show an e-mail sign-up form on the page. A visitor's address
             is stored for your own list only when they tick the consent box (never ticked for them). Read the list with
             `listSiteModeSignups`; false turns the form off at once and keeps the list. Default: False.
@@ -45,6 +49,7 @@ class SetSiteModeRequest:
     accent_colour: str | Unset = UNSET
     logo: str | Unset = UNSET
     launch_at: datetime.datetime | None | Unset = UNSET
+    layout: list[SetSiteModeRequestLayoutItem] | Unset = UNSET
     capture_signups: bool | Unset = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -76,6 +81,13 @@ class SetSiteModeRequest:
         else:
             launch_at = self.launch_at
 
+        layout: list[str] | Unset = UNSET
+        if not isinstance(self.layout, Unset):
+            layout = []
+            for layout_item_data in self.layout:
+                layout_item = layout_item_data.value
+                layout.append(layout_item)
+
         capture_signups = self.capture_signups
 
         field_dict: dict[str, Any] = {}
@@ -103,6 +115,8 @@ class SetSiteModeRequest:
             field_dict["logo"] = logo
         if launch_at is not UNSET:
             field_dict["launch_at"] = launch_at
+        if layout is not UNSET:
+            field_dict["layout"] = layout
         if capture_signups is not UNSET:
             field_dict["capture_signups"] = capture_signups
 
@@ -146,6 +160,15 @@ class SetSiteModeRequest:
 
         launch_at = _parse_launch_at(d.pop("launch_at", UNSET))
 
+        _layout = d.pop("layout", UNSET)
+        layout: list[SetSiteModeRequestLayoutItem] | Unset = UNSET
+        if _layout is not UNSET:
+            layout = []
+            for layout_item_data in _layout:
+                layout_item = SetSiteModeRequestLayoutItem(layout_item_data)
+
+                layout.append(layout_item)
+
         capture_signups = d.pop("capture_signups", UNSET)
 
         set_site_mode_request = cls(
@@ -159,6 +182,7 @@ class SetSiteModeRequest:
             accent_colour=accent_colour,
             logo=logo,
             launch_at=launch_at,
+            layout=layout,
             capture_signups=capture_signups,
         )
 

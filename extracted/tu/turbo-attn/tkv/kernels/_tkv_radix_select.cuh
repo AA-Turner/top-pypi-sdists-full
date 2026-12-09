@@ -340,9 +340,11 @@ __device__ __forceinline__ void sweep_scan(Shared& sh)
 // An entry above the threshold is always taken and one at it while fewer
 // than `need` came before it, so with gt and eq the counts of each before
 // an entry, its rank is gt + min(eq, need): one scan of both counts a sweep.
+// `carry_gt` / `carry_eq`: the selected entries before entry 0 that sort above
+// the threshold's prefix / on it, when the entries are one span of a longer row.
 template <class EntryAt, class Emit>
 __device__ int emit_index_order(EntryAt entry_at, int n, const Threshold& th, Shared& sh,
-                                Emit emit)
+                                Emit emit, int carry_gt = 0, int carry_eq = 0)
 {
     if (th.n_sel == 0) {
         return 0;
@@ -351,8 +353,6 @@ __device__ int emit_index_order(EntryAt entry_at, int n, const Threshold& th, Sh
     const int warp = threadIdx.x >> 5;
     const unsigned int below = (1u << lane) - 1u;
     const unsigned int ph = th.prefix >> th.shift;
-    int carry_gt = 0;
-    int carry_eq = 0;
     for (int sweep = 0; sweep < n && (carry_gt < th.cnt_gt || carry_eq < th.need);
          sweep += TQ_TOPK_SWEEP) {
         typename EntryAt::Raw raw[TQ_TOPK_RUN];

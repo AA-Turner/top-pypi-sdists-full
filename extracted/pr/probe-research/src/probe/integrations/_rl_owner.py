@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import atexit
-import contextlib
 import json
 import logging
 import os
@@ -22,6 +21,7 @@ from probe.sdk import errors
 from probe.foundation.safe_warn import safe_warn as _diagnostics
 from probe.sdk.agent_session import ComposedName
 from probe.sdk.run.losses import HeldLosses, LossKind
+from probe.sdk.client import LOCAL_RUN_PREFIX
 from probe.sdk.settings.settings import LAUNCH_ID_ENV
 from probe.sdk.settings.settings import env_run_id as _env_run_id
 
@@ -97,7 +97,6 @@ def open_run(
     resume_from: str | None = None,
     should_stamp_checkpoints: bool = False,
     guard: HookGuard | None = None,
-    can_wait_for_probe: bool = False,
 ) -> tuple[Any, bool]:
     """The run an adapter writes to and whether it opened it (so finishes it). A run the script opened
     with `probe.init()` is adopted; a launcher's (`PROBE_RUN_ID`) is joined. Otherwise a new run, keyed
@@ -110,9 +109,8 @@ def open_run(
     whose sent name and adapter name are both none or a library default (a ComposedName) gets a key nobody else
     has, so it is never filed as a retry of someone else's run. TRL keys its runs itself (`trl/run_key.py`) and opts out.
     ``guard``: the adapter's `HookGuard`, bound to the run so its failures count on `run.losses`.
-    ``can_wait_for_probe``: the adapter's workers join a run whose create waits in the outbox (`local:<key>`, T9.8;
-    TRL's hand-off). Off, a run Probe cannot create now raises as before, and the adapter switches itself off: Ray
-    workers need a run token only Probe mints (PR5), and a deferred driver run would get nothing from them."""
+    A run Probe cannot create now opens deferred (`local:<key>`, T9.8): its create waits in the outbox, and a resume
+    or a fresh start lands as a retry of the run (E7). Its Ray workers get their token once it lands (`build_worker_env`)."""
     import probe
 
     active = probe.active_run()
@@ -157,10 +155,7 @@ def open_run(
     # Only a run this adapter creates is born `rl`; an adopted or joined one is someone's choice to keep
     # (the server marks it `rl` on its first sample batch when nobody declared a type).
     kwargs.setdefault("run_type", RunType.RL.value)
-    from probe.sdk.delivery.offline import refuse_deferred_create
-
-    with contextlib.nullcontext() if can_wait_for_probe else refuse_deferred_create():
-        run = probe.init(**{key: value for key, value in kwargs.items() if value is not None})
+    run = probe.init(**{key: value for key, value in kwargs.items() if value is not None})
     OPENED_RUNS.add(str(run.id))
     if is_minted:
         # An offline run's handle carries no external_id. A minted key cannot collide when `probe sync` delivers
@@ -363,6 +358,12 @@ def release_worker_leases(run: Any, status: str, *, seconds: float = WORKER_RELE
         return 0
     run_id = str(getattr(run, "id", ""))
     launch_id = LAUNCH_IDS.get(run_id)
+    if run_id.startswith(LOCAL_RUN_PREFIX):
+        from probe.sdk.delivery.offline.worker_token import end_token_publish
+
+        # A deferred launch (E9): its token leaves Ray's KV now, and its workers that exited before it arrived are
+        # named on the run's losses, which its close then reports.
+        end_token_publish(run, launch_id)
     lease = getattr(run, "_lease", None)
     leased = getattr(run, "_leased", None)
     client = getattr(run, "_client", None)
@@ -376,7 +377,10 @@ def release_worker_leases(run: Any, status: str, *, seconds: float = WORKER_RELE
             "session_id": str(lease.get("session_id") or getattr(run, "session_id", "") or "") or None}
     try:
         with deadline_scope(time.monotonic() + max(seconds, 0.0)):
-            answer = client.release_launch(run_id, launch_id, body)
+            # Through the outbox (A19), as a writer's own release (`run/closing/lease.py`): a 5xx or no answer queues
+            # it behind the run's data, and the server's answer once it lands ends the run.
+            answer = client.write("POST", f"/v1/runs/{run_id}/launches/{launch_id}/release", body, sync=True,
+                                  strict=False, raise_permanent=True, admitted=True)
     except errors.ConflictError:
         logger.debug("probe: a newer attempt owns run %s; its leases are not this job's to end", run_id)
         return 0
@@ -387,6 +391,10 @@ def release_worker_leases(run: Any, status: str, *, seconds: float = WORKER_RELE
     except Exception as exc:  # noqa: BLE001 -- the server's lease sweep still ends the run
         logger.warning("probe: releasing this job's workers on run %s failed (%s: %s); the server ends the run "
                        "once their leases expire, in a few minutes", run_id, type(exc).__name__, exc)
+        return 0
+    if answer is None:
+        logger.warning("probe: Probe did not answer the release of this job's workers on run %s; it is queued and "
+                       "sent once Probe answers", run_id)
         return 0
     answer = answer if isinstance(answer, Mapping) else {}
     if left := int(answer.get("left") or 0):
@@ -437,7 +445,8 @@ def build_worker_env(run: Any, environ: Mapping[str, str], *, worker_token_env: 
     (`get_launch_id`: their leases carry it, so `release_worker_leases` ends theirs only), the server, and a
     credential that can write this one run only (``worker_token_env`` when set, the launcher's own when it is
     already a run token, else a minted one). A Ray runtime env shows in Ray's dashboard, so the researcher's own
-    token never goes there: no run token, no worker credential (workers then warn and record nothing)."""
+    token never goes there: no run token, no worker credential (workers then warn and record nothing). A run
+    waiting for Probe (`local:<key>`) has no token yet: its workers take it from Ray's KV once it lands (E9)."""
     run_id = getattr(run, "id", None)
     if not run_id or getattr(run, "disabled", False):
         return {}
@@ -449,8 +458,15 @@ def build_worker_env(run: Any, environ: Mapping[str, str], *, worker_token_env: 
     base_url = getattr(getattr(client, "settings", None), "base_url", None)
     if base_url:
         env["PROBE_BASE_URL"] = str(base_url)
-    token = (environ.get(worker_token_env) or _get_run_scoped_token(environ)
-             or _mint_run_token(client, str(run_id), worker_token_env))
+    token = environ.get(worker_token_env) or _get_run_scoped_token(environ)
+    if not token and str(run_id).startswith(LOCAL_RUN_PREFIX):
+        from probe.sdk.delivery.offline import start_token_publish
+
+        # Deferred (T9.8): no token can exist before the create lands. The workers queue with none, and take this
+        # run's token from Ray's KV once the driver mints it (E9).
+        start_token_publish(run, env[LAUNCH_ID_ENV], worker_token_env)
+        return env
+    token = token or _mint_run_token(client, str(run_id), worker_token_env)
     if token:
         env["PROBE_TOKEN"] = token
     return env
@@ -467,15 +483,19 @@ def _get_run_scoped_token(environ: Mapping[str, str]) -> str | None:
 
 
 def _mint_run_token(client: Any, run_id: str, worker_token_env: str) -> str | None:
-    """A `probe_run_` token for this run (`POST /v1/runs/{id}/tokens`); None, warned, when the server or
-    the credential cannot mint one (a project-bound token cannot: set ``worker_token_env``)."""
+    """A `probe_run_` token for this run (`POST /v1/runs/{id}/tokens`), a 5xx or lost reply retried inside init's
+    patience (A18; never queued, D9); None, warned, when the server or the credential cannot mint one (a
+    project-bound token cannot: set ``worker_token_env``)."""
+    from probe.sdk.delivery.transport.deadlines import patience
+    from probe.sdk.settings.settings import init_timeout_seconds
+
     try:
-        minted = client.mint_run_token(run_id)
+        with patience(init_timeout_seconds()):
+            minted = client.mint_run_token(run_id)
     except Exception as exc:  # noqa: BLE001 -- fail closed: workers get no credential, never ours
-        logger.warning(
-            "Probe could not mint a run token for the Ray workers (%s: %s); they will record nothing. "
-            "Set %s to a credential they may carry.", type(exc).__name__, exc, worker_token_env,
-        )
+        from probe.sdk.delivery.offline.worker_token import MINT_REFUSED
+
+        logger.warning(MINT_REFUSED, type(exc).__name__, exc, worker_token_env)
         return None
     token = minted.get("token") if isinstance(minted, dict) else None
     return token if isinstance(token, str) and token else None

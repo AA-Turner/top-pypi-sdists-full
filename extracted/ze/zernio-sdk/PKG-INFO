@@ -1,7 +1,7 @@
 Metadata-Version: 2.5
 Name: zernio-sdk
-Version: 1.5.33
-Summary: The official Python library for the Zernio API
+Version: 1.5.79
+Summary: The official Python library for the Zernio API: marketing infrastructure for agents (posting, inbox, ads, analytics, SMS/WhatsApp/calls, conversions)
 Project-URL: Homepage, https://zernio.com
 Project-URL: Documentation, https://docs.zernio.com
 Project-URL: Repository, https://github.com/zernio-dev/zernio-python
@@ -10,7 +10,7 @@ Project-URL: Changelog, https://docs.zernio.com/changelog
 Author-email: Zernio <hello@zernio.com>
 License: Apache-2.0
 License-File: LICENSE
-Keywords: api,bluesky,facebook,instagram,late,linkedin,pinterest,reddit,scheduling,sdk,snapchat,social-media,telegram,threads,tiktok,twitter,x,youtube,zernio
+Keywords: ads,ai-agents,analytics,api,bluesky,conversions,facebook,inbox,instagram,late,linkedin,marketing,mcp,messaging,pinterest,reddit,scheduling,sdk,sms,snapchat,social-media,telegram,threads,tiktok,twitter,whatsapp,x,youtube,zernio
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: Apache Software License
@@ -66,13 +66,14 @@ Description-Content-Type: text/markdown
 <p align="center">
   <a href="https://pypi.org/project/zernio-sdk/"><img src="https://img.shields.io/pypi/v/zernio-sdk.svg" alt="PyPI version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
+  <a href="https://glama.ai/mcp/servers/zernio-dev/zernio-python"><img src="https://glama.ai/mcp/servers/zernio-dev/zernio-python/badges/score.svg" alt="zernio-dev/zernio-python MCP server"></a>
 </p>
 
 <p align="center">
-  <strong>One API to post everywhere. 16 platforms, zero headaches.</strong>
+  <strong>Marketing infrastructure for agents.</strong>
 </p>
 
-The official Python SDK for the [Zernio API](https://zernio.com) — schedule and publish social media posts across Instagram, TikTok, YouTube, LinkedIn, X/Twitter, Facebook, Pinterest, Threads, Bluesky, Reddit, Snapchat, Telegram, WhatsApp, and Google Business Profile with a single integration.
+The official Python SDK for the [Zernio API](https://zernio.com). Zernio is marketing infrastructure for agents: posting, DMs and comments inbox, ads, analytics, SMS/WhatsApp/calls and conversions, through one API and MCP.
 
 ## Installation
 
@@ -1020,7 +1021,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `ad_insights.create_ad_insights_report()` | Submit async insights report |
 | `ad_insights.get_ad_analytics()` | Get ad analytics |
 | `ad_insights.get_ad_insights_report()` | Poll an async insights report run |
-| `ad_insights.get_ads_search_terms()` | Google Ads search terms report |
+| `ad_insights.get_ads_search_terms()` | Search terms report |
 | `ad_insights.get_campaign_analytics()` | Get campaign analytics |
 | `ad_insights.get_tik_tok_smart_plus_material_report()` | Per-creative performance inside TikTok Smart+ ads |
 | `ad_insights.generate_keyword_historical_metrics()` | Get historical keyword metrics |
@@ -2264,7 +2265,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 
 ## MCP Server (Claude Desktop)
 
-The SDK includes a Model Context Protocol (MCP) server for integration with Claude Desktop. See [MCP documentation](https://docs.zernio.com/resources/mcp) for setup instructions.
+The SDK includes a Model Context Protocol (MCP) server for integration with Claude Desktop. See [MCP documentation](https://docs.zernio.com/mcp/setup) for setup instructions.
 
 ```bash
 pip install zernio-sdk[mcp]
@@ -2276,6 +2277,12 @@ Hosted endpoints:
 |-----|--------|
 | `https://mcp.zernio.com/mcp` | The v1 API tools |
 | `https://mcp.zernio.com/v2/mcp` | The v2 API: pinned tools plus `search_operations` / `call_operation` (available from December 7, 2026) |
+
+### Try it on Glama
+
+[![zernio-dev/zernio-python MCP server](https://glama.ai/mcp/servers/zernio-dev/zernio-python/badges/card.svg)](https://glama.ai/mcp/servers/zernio-dev/zernio-python)
+
+Browse its tools, see its score and test it in the browser.
 
 ## Requirements
 

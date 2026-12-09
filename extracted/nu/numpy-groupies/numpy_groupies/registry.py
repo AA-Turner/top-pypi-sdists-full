@@ -1,62 +1,30 @@
 """Names, aliases and single-lookup dispatch for the functions of the package.
 
-Properties live in ``numpy_groupies.functions``; the default sentinel and its
+The names and their properties come from ``numpy_groupies.functions``; the default sentinel and its
 resolution in ``numpy_groupies.fills``.  This module must not import numpy:
 the pure python implementation loads before numpy is known to be available.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeAlias, cast
+
+from numpy_groupies.functions import FUNCTIONS, default_fill_values
 
 if TYPE_CHECKING:
     from numpy_groupies.typing import AScalar
 
 
-# fmt: off
-funcs_common = [
-    "sum",
-    "prod",
-    "first",
-    "last",
-    "len",
-    "nunique",
-    "mean",
-    "median",
-    "quantile",
-    "percentile",
-    "trapezoid",
-    "var",
-    "std",
-    "skew",
-    "kurt",
-    "all",
-    "any",
-    "allnan",
-    "anynan",
-    "max",
-    "min",
-    "argmax",
-    "argmin",
-    "sort",
-    "array",
-    "topk",
-    "mode",
-    "sumofsquares",
-    "cumsum",
-    "cumprod",
-    "cummax",
-    "cummin",
-]
+# the names of the functions, as the table of the package lists them
+funcs_common = list(FUNCTIONS)
 
-
-funcs_no_separate_nan = frozenset(["sort", "array", "allnan", "anynan", "topk", "mode"])
-
+funcs_no_separate_nan = frozenset(name for name, spec in FUNCTIONS.items() if not spec.nan_variant)
 
 funcs_collecting = frozenset(["array"])
 
 
+# fmt: off
 FuncName: TypeAlias = Literal[
     "add",
     "all",
@@ -213,6 +181,19 @@ def resolve_name(func: Any, aliasing: Mapping[str | Callable[..., object], str] 
     return aliasing.get(func) if can_name_a_function(func) else None
 
 
+def fill_value_key(func: str | Callable[..., AScalar]) -> str:
+    """Map a function (name, alias or callable) onto a ``default_fill_values`` key."""
+    name = resolve_name(func)
+    if name is None:
+        # a custom callable is keyed by its __name__ (often absent: a lambda,
+        # a bound method)
+        name = getattr(func, "__name__", "")
+    if name not in default_fill_values and str(name).startswith("nan"):
+        # nan-variants fill like their plain counterparts
+        name = name[3:]
+    return name
+
+
 def function_names() -> list[str]:
     """All function names: plain ones and their nan variants (functions without
     a separate nan variant appear once).
@@ -220,6 +201,22 @@ def function_names() -> list[str]:
     names = list(funcs_common)
     names += ["nan" + name for name in funcs_common if name not in funcs_no_separate_nan]
     return names
+
+
+def merge_tables(families: Sequence[Any], table: str) -> dict[str, Any]:
+    """The tables of the families of a backend in one, by the name of the function.
+
+    Every family module names its operations in a table of the given name. A
+    function belongs to one family: a name that two of them register is
+    refused instead of letting the later one win.
+    """
+    merged: dict[str, Any] = {}
+    for family in families:
+        for name, operation in getattr(family, table, {}).items():
+            if name in merged:
+                raise ValueError(f"The function {name!r} is registered twice, the second time in {family.__name__}")
+            merged[name] = operation
+    return merged
 
 
 def missing_impl_error(name: str | Callable[..., AScalar]) -> Exception:

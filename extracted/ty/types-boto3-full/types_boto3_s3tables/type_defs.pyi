@@ -41,6 +41,7 @@ from .literals import (
     MigrationTypeType,
     PartitionDateSourceType,
     PayloadFormatType,
+    ReplicationMetricsStatusType,
     ReplicationStatusType,
     SSEAlgorithmType,
     StorageClassType,
@@ -198,6 +199,7 @@ __all__ = (
     "ReplicationDestinationStatusModelTypeDef",
     "ReplicationDestinationTypeDef",
     "ReplicationInformationTypeDef",
+    "ReplicationMetricsTypeDef",
     "ReportOverviewTypeDef",
     "ResponseMetadataTypeDef",
     "S3BucketDestinationTypeDef",
@@ -637,8 +639,8 @@ class RenameTableRequestTypeDef(TypedDict):
     newName: NotRequired[str]
     versionToken: NotRequired[str]
 
-class ReplicationDestinationTypeDef(TypedDict):
-    destinationTableBucketARN: str
+class ReplicationMetricsTypeDef(TypedDict):
+    status: ReplicationMetricsStatusType
 
 class StorageLensAwsOrgTypeDef(TypedDict):
     arn: NotRequired[str]
@@ -973,17 +975,9 @@ class MigrationOutputOverviewTypeDef(TypedDict):
 class TargetObjectKeyFormatTypeDef(TypedDict):
     partitionedPrefix: PartitionedPrefixTypeDef
 
-class TableBucketReplicationRuleOutputTypeDef(TypedDict):
-    destinations: list[ReplicationDestinationTypeDef]
-
-class TableBucketReplicationRuleTypeDef(TypedDict):
-    destinations: Sequence[ReplicationDestinationTypeDef]
-
-class TableReplicationRuleOutputTypeDef(TypedDict):
-    destinations: list[ReplicationDestinationTypeDef]
-
-class TableReplicationRuleTypeDef(TypedDict):
-    destinations: Sequence[ReplicationDestinationTypeDef]
+class ReplicationDestinationTypeDef(TypedDict):
+    destinationTableBucketARN: str
+    metrics: NotRequired[ReplicationMetricsTypeDef]
 
 class TableRecordExpirationConfigurationValueTypeDef(TypedDict):
     status: NotRequired[TableRecordExpirationStatusType]
@@ -1068,21 +1062,17 @@ class LoggingEnabledTypeDef(TypedDict):
     targetPrefix: str
     targetObjectKeyFormat: TargetObjectKeyFormatTypeDef
 
-class TableBucketReplicationConfigurationOutputTypeDef(TypedDict):
-    role: str
-    rules: list[TableBucketReplicationRuleOutputTypeDef]
+class TableBucketReplicationRuleOutputTypeDef(TypedDict):
+    destinations: list[ReplicationDestinationTypeDef]
 
-class TableBucketReplicationConfigurationTypeDef(TypedDict):
-    role: str
-    rules: Sequence[TableBucketReplicationRuleTypeDef]
+class TableBucketReplicationRuleTypeDef(TypedDict):
+    destinations: Sequence[ReplicationDestinationTypeDef]
 
-class TableReplicationConfigurationOutputTypeDef(TypedDict):
-    role: str
-    rules: list[TableReplicationRuleOutputTypeDef]
+class TableReplicationRuleOutputTypeDef(TypedDict):
+    destinations: list[ReplicationDestinationTypeDef]
 
-class TableReplicationConfigurationTypeDef(TypedDict):
-    role: str
-    rules: Sequence[TableReplicationRuleTypeDef]
+class TableReplicationRuleTypeDef(TypedDict):
+    destinations: Sequence[ReplicationDestinationTypeDef]
 
 class GetTableRecordExpirationConfigurationResponseTypeDef(TypedDict):
     configuration: TableRecordExpirationConfigurationValueTypeDef
@@ -1191,23 +1181,21 @@ class StartTableMigrationRequestTypeDef(TypedDict):
 class TableBucketLoggingStatusTypeDef(TypedDict):
     loggingEnabled: NotRequired[LoggingEnabledTypeDef]
 
-class GetTableBucketReplicationResponseTypeDef(TypedDict):
-    versionToken: str
-    configuration: TableBucketReplicationConfigurationOutputTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
+class TableBucketReplicationConfigurationOutputTypeDef(TypedDict):
+    role: str
+    rules: list[TableBucketReplicationRuleOutputTypeDef]
 
-TableBucketReplicationConfigurationUnionTypeDef = Union[
-    TableBucketReplicationConfigurationTypeDef, TableBucketReplicationConfigurationOutputTypeDef
-]
+class TableBucketReplicationConfigurationTypeDef(TypedDict):
+    role: str
+    rules: Sequence[TableBucketReplicationRuleTypeDef]
 
-class GetTableReplicationResponseTypeDef(TypedDict):
-    versionToken: str
-    configuration: TableReplicationConfigurationOutputTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
+class TableReplicationConfigurationOutputTypeDef(TypedDict):
+    role: str
+    rules: list[TableReplicationRuleOutputTypeDef]
 
-TableReplicationConfigurationUnionTypeDef = Union[
-    TableReplicationConfigurationTypeDef, TableReplicationConfigurationOutputTypeDef
-]
+class TableReplicationConfigurationTypeDef(TypedDict):
+    role: str
+    rules: Sequence[TableReplicationRuleTypeDef]
 
 class GetStorageLensConfigurationResponseTypeDef(TypedDict):
     storageLensConfiguration: StorageLensConfigurationOutputTypeDef
@@ -1238,6 +1226,29 @@ class PutTableBucketLoggingRequestTypeDef(TypedDict):
     tableBucketARN: str
     tableBucketLoggingStatus: TableBucketLoggingStatusTypeDef
 
+class GetTableBucketReplicationResponseTypeDef(TypedDict):
+    versionToken: str
+    configuration: TableBucketReplicationConfigurationOutputTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+TableBucketReplicationConfigurationUnionTypeDef = Union[
+    TableBucketReplicationConfigurationTypeDef, TableBucketReplicationConfigurationOutputTypeDef
+]
+
+class GetTableReplicationResponseTypeDef(TypedDict):
+    versionToken: str
+    configuration: TableReplicationConfigurationOutputTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+TableReplicationConfigurationUnionTypeDef = Union[
+    TableReplicationConfigurationTypeDef, TableReplicationConfigurationOutputTypeDef
+]
+
+class PutStorageLensConfigurationRequestTypeDef(TypedDict):
+    storageLensId: str
+    storageLensConfiguration: StorageLensConfigurationUnionTypeDef
+    tags: NotRequired[Mapping[str, str]]
+
 class PutTableBucketReplicationRequestTypeDef(TypedDict):
     tableBucketARN: str
     configuration: TableBucketReplicationConfigurationUnionTypeDef
@@ -1247,8 +1258,3 @@ class PutTableReplicationRequestTypeDef(TypedDict):
     tableArn: str
     configuration: TableReplicationConfigurationUnionTypeDef
     versionToken: NotRequired[str]
-
-class PutStorageLensConfigurationRequestTypeDef(TypedDict):
-    storageLensId: str
-    storageLensConfiguration: StorageLensConfigurationUnionTypeDef
-    tags: NotRequired[Mapping[str, str]]

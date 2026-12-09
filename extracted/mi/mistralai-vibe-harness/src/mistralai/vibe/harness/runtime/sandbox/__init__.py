@@ -28,8 +28,10 @@ from .definitions import (
     SandboxExecution,
     SandboxPartialResultsReader,
     SandboxPausing,
+    SandboxProcessReset,
     SandboxProvisioningStepStage,
     SandboxReplacementReason,
+    SandboxUnnamedSignalExit,
 )
 from .execution import (
     IN_PROCESS_SANDBOX_EXECUTION,
@@ -208,6 +210,7 @@ __all__ = [
     "SandboxPartialResultsReader",
     "SandboxPausing",
     "SandboxPort",
+    "SandboxProcessReset",
     "SandboxProcessTransport",
     "SandboxProvisioningError",
     "SandboxProvisioningIdentity",
@@ -224,6 +227,7 @@ __all__ = [
     "SandboxSetupScriptFailedError",
     "SandboxTools",
     "SandboxTransportSettings",
+    "SandboxUnnamedSignalExit",
     "SandboxWriteFilesRequest",
     "SandboxWriteFilesResult",
     "UnprovisionedSandbox",

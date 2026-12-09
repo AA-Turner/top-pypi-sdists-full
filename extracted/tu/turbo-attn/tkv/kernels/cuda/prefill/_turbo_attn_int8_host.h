@@ -92,7 +92,8 @@ inline void prefill_forward(
     c10::optional<torch::Tensor> alibi_slopes, c10::optional<torch::Tensor> rel_r,
     c10::optional<torch::Tensor> rel_p, c10::optional<torch::Tensor> norm_q,
     c10::optional<torch::Tensor> norm_k, double norm_eps, c10::optional<torch::Tensor> rope_cos,
-    c10::optional<torch::Tensor> rope_sin, int64_t mb_part, int64_t pool_splits)
+    c10::optional<torch::Tensor> rope_sin, int64_t mb_part, int64_t pool_splits,
+    c10::optional<torch::Tensor> sp_ids, int64_t sp_bs)
 {
     const Ni8Meta& m = v.m;
     const int D = m.d, TN = m.tn, TM = m.tm, TNF = m.tnf;
@@ -310,10 +311,13 @@ inline void prefill_forward(
     pd_keys -= kv_lo;
     if (kv_hi > 0) pd_keys = std::min<int64_t>(pd_keys, kv_hi - kv_lo);
     pd_keys = std::max<int64_t>(pd_keys, 1);
+    // A block-sparse call packs its selected blocks, at most every block of the longest sequence.
+    const int64_t sp_nb = m.sparse ? (std::max<int64_t>(max_seqlen_k_bound, 1) + sp_bs - 1) / std::max<int64_t>(sp_bs, 1) : 0;
+    if (m.sparse && m.predec) pd_keys = sp_nb * sp_bs;
     // NI8_VT (the codec pre-decoded build): V is (sequence, KV head)-major in
     // 32-key slabs, so every region is carved for whole 64-key tiles per head;
     // rows past pd_keys are that tile padding (predec_scratch.predec_tile_keys).
-    const bool vt = m.predec && !fresh_build;
+    const bool vt = m.predec && !fresh_build && !m.sparse;
     const int64_t pd_vpad = vt ? (pd_keys + 63) / 64 * 64 : 0;
     const int64_t pd_rows = fresh_build ? fresh_k->size(0) * num_kv_heads
                                         : (int64_t)B * (vt ? pd_vpad : pd_keys) * num_kv_heads;
@@ -402,6 +406,21 @@ inline void prefill_forward(
         launch(v, kNi8QuantizeQ, dim3(blocks), dim3(threads), 0, stream, (const void*)q.data_ptr(),
                q_i8.data_ptr<int8_t>(), q_scale.data_ptr<float>(), rows, scale_log2e, ring_prm, init);
     }
+    // Block-sparse: the blocks any token selected, per sequence. They bound the vmax walk of the
+    // in-loop build and pack the pre-decoded build's rows.
+    torch::Tensor sp_ubits;
+    const int sp_nbw = (int)((sp_nb + 31) / 32);
+    if (m.sparse && sp_ids.has_value() && (phases & 6)) {
+        TORCH_CHECK(sp_ids->is_cuda() && sp_ids->dtype() == torch::kInt32 && sp_ids->dim() == 2 && sp_ids->stride(1) == 1 && sp_ids->size(0) >= total_q,
+                    "sp_ids must be (total_q, k) int32 cuda with unit column stride, one row per q row");
+        sp_ubits = torch::zeros({(int64_t)B * sp_nbw}, cu_q.options().dtype(torch::kInt32));
+        const size_t msmem = (size_t)sp_nbw * 4;
+        if (msmem > 48 * 1024) cudaFuncSetAttribute(v.k.k[kNi8SparseMark], cudaFuncAttributeMaxDynamicSharedMemorySize, (int)msmem);
+        launch(v, kNi8SparseMark, dim3((unsigned)std::max<int64_t>(1, (total_q + 7) / 8)), dim3(256), msmem, stream,
+               (const int*)sp_ids->data_ptr<int>(), (int)sp_ids->size(1), (long long)sp_ids->stride(0),
+               (const int*)cu_q.data_ptr<int>(), (const int*)cu_k.data_ptr<int>(), B, (int)sp_bs, sp_nbw,
+               reinterpret_cast<uint32_t*>(sp_ubits.data_ptr<int>()));
+    }
     if (vmax_runs) {
         // z slices sized to the host-known key bound (the block table's
         // width): enough chains in flight to hide the page -> norm latency.
@@ -413,7 +432,9 @@ inline void prefill_forward(
                (const int*)(has_fresh ? cached_len->data_ptr<int>() : nullptr), has_fresh ? 1 : 0,
                (int)num_kv_heads, (int)kv_cache.size(1), (int)block_table.stride(0),
                (long long)page_stride, (int)v_norm_off, (int)code_stride, norm_pull,
-               vmax.data_ptr<float>(), ring_prm, (int)window_left, pool_init);
+               vmax.data_ptr<float>(), ring_prm, (int)window_left, pool_init,
+               sp_ubits.defined() ? reinterpret_cast<const uint32_t*>(sp_ubits.data_ptr<int>()) : nullptr,
+               sp_nbw, (int)std::max<int64_t>(sp_bs, 1));
     }
     Ni8HostParams prm{};
     prm.q_bf16 = q.data_ptr();
@@ -498,7 +519,7 @@ inline void prefill_forward(
     // s8 fresh diagonal: the pre-decode kernel reads the hybrid chunk (it
     // keeps has_fresh), and the mainloop walks every key as a codec tile.
     prm.pd_fresh = pd_fresh ? 1 : 0;
-    if (m.predec && (phases & 2)) {
+    auto launch_predecode = [&]() {
         // z slices sized like the vmax pass. A fresh build's pass reads bf16
         // rows at full bandwidth only with the SMs filled, so its slices come
         // from the grid instead: about one wave of 8 blocks per SM, never
@@ -525,7 +546,8 @@ inline void prefill_forward(
         prm.num_seqs = B;
         launch(v, kNi8Predecode, dim3((unsigned)B + qx, (unsigned)num_kv_heads, zslices), dim3(256), 0,
                stream, prm);
-    }
+    };
+    if (m.predec && (phases & 2) && !m.sparse) launch_predecode();
     if (pd_fresh) prm.has_fresh = 0;
     // Sync-free grid bound: it reads tensor SHAPES only, so the grid is fixed
     // at graph capture (tests/kernels/test_int8_prefill_grid_bound.py).
@@ -569,6 +591,79 @@ inline void prefill_forward(
     dim3 grid(mb_launch * (unsigned)prm.splits_launch, (unsigned)num_kv_heads,
               m.seqgrid ? (unsigned)B : 1u);
     if (m.persist && !m.pair) grid = dim3((unsigned)std::min(prm.n_items, v.sm_count.load()), 1, 1);
+    // Block-sparse walk: the per-m-block union lists of sp_ids, built on device ahead of the
+    // mainloop. A slot's list holds at most its tokens' ids and at most the longest
+    // sequence's blocks; the union bitmap of one sequence's blocks sits in shared memory.
+    torch::Tensor sp_cnt, sp_idx, sp_mask, sp_kmask, sp_tfull, sp_cidx, sp_uoff, sp_upage, sp_ucnt;
+    TORCH_CHECK(sp_ids.has_value() == (m.sparse != 0), m.sparse ? "a block-sparse build needs sp_ids" : "sp_ids needs a block-sparse build");
+    if (m.sparse) {
+        TORCH_CHECK(sp_ids->is_cuda() && sp_ids->dtype() == torch::kInt32 && sp_ids->dim() == 2 && sp_ids->stride(1) == 1 && sp_ids->size(0) >= total_q,
+                    "sp_ids must be (total_q, k) int32 cuda with unit column stride, one row per q row");
+        TORCH_CHECK(sp_bs >= 1, "sp_bs must be >= 1");
+        TORCH_CHECK(!has_fresh && window_left < 0 && window_right < 0 && !ancestor_mask.has_value() && carry == 0 && kv_lo == 0 && kv_hi <= 0 && mb_part == 0 && pool_splits == 0,
+                    "the block-sparse walk reads every key from the cache in one unwindowed, unpieced, unpooled launch");
+        TORCH_CHECK(max_seqlen_k_bound > 0, "the block-sparse walk sizes its lists from max_seqlen_k_bound");
+        const int G = prm.gqa;
+        const int64_t k = sp_ids->size(1);
+        const int64_t slots = (int64_t)total_q * G / TM + B + 1;
+        const int64_t tok_max = (TM - 1) / G + 2;
+        const int mw = (int)((tok_max + 31) / 32);
+        const int64_t nb_max = sp_nb;
+        const int64_t cap_raw = std::max<int64_t>(1, std::min<int64_t>(std::min<int64_t>(tok_max, total_q) * k, nb_max));
+        // Even, so each slot's visibility words start 8-byte aligned (the mainloop reads key pairs).
+        const int64_t cap = (cap_raw + 1) / 2 * 2;
+        const size_t smem = (size_t)2 * ((nb_max + 31) / 32) * 4;
+        int optin = 0, dev = 0;
+        cudaGetDevice(&dev);
+        cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev);
+        TORCH_CHECK(smem + 64 <= (size_t)optin, "the block-sparse union bitmap of ", nb_max, " blocks needs ", smem, " bytes of shared memory; the device allows ", optin);
+        auto opt = cu_q.options().dtype(torch::kInt32);
+        sp_cnt = torch::empty({slots}, opt);
+        sp_idx = torch::empty({slots * cap}, opt);
+        sp_mask = torch::empty({slots * cap * mw}, opt);
+        sp_kmask = torch::empty({slots * cap * sp_bs * mw}, opt);
+        const int tfw = (int)((cap * sp_bs / m.tn + 31) / 32 + 1);
+        sp_tfull = torch::empty({slots * tfw}, opt);
+        if (smem > 48 * 1024) cudaFuncSetAttribute(v.k.k[kNi8SparseTiles], cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem);
+        // Pre-decoded: every block some token selected is decoded once, packed ascending per
+        // sequence, before the lists that index the packed rows (sp_cidx) are built.
+        const int nbw = sp_nbw;
+        if (m.predec) {
+            TORCH_CHECK((phases & 6) == 6, "a pre-decoded block-sparse call decodes and walks in one launch set");
+            sp_uoff = torch::empty({(int64_t)B * nbw}, opt);
+            sp_upage = torch::empty({(int64_t)B * nb_max}, opt);
+            sp_ucnt = torch::empty({(int64_t)B}, opt);
+            sp_cidx = torch::empty({slots * cap}, opt);
+            launch(v, kNi8SparseScan, dim3((unsigned)B), dim3(256), 0, stream,
+                   reinterpret_cast<const uint32_t*>(sp_ubits.data_ptr<int>()), (const int*)cu_k.data_ptr<int>(),
+                   (int)sp_bs, nbw, (int)nb_max, sp_uoff.data_ptr<int>(), sp_upage.data_ptr<int>(), sp_ucnt.data_ptr<int>());
+            prm.sp_upage = sp_upage.data_ptr<int>();
+            prm.sp_ucnt = sp_ucnt.data_ptr<int>();
+            prm.sp_ucap = (int)nb_max;
+            prm.sp_bs = (int)sp_bs;
+            launch_predecode();
+            prm.sp_cidx = sp_cidx.data_ptr<int>();
+        }
+        if (phases & 4)
+            launch(v, kNi8SparseTiles, dim3((unsigned)slots), dim3(256), smem, stream,
+                   (const int*)sp_ids->data_ptr<int>(), (int)k, (long long)sp_ids->stride(0),
+                   (const int*)cu_q.data_ptr<int>(), (const int*)cu_k.data_ptr<int>(), B, G, (int)sp_bs,
+                   (int)cap, mw, sp_cnt.data_ptr<int>(), sp_idx.data_ptr<int>(),
+                   reinterpret_cast<uint32_t*>(sp_mask.data_ptr<int>()),
+                   m.predec ? reinterpret_cast<const uint32_t*>(sp_ubits.data_ptr<int>()) : nullptr,
+                   m.predec ? (const int*)sp_uoff.data_ptr<int>() : nullptr, nbw,
+                   m.predec ? sp_cidx.data_ptr<int>() : nullptr, causal ? 1 : 0,
+                   reinterpret_cast<uint32_t*>(sp_kmask.data_ptr<int>()),
+                   reinterpret_cast<uint32_t*>(sp_tfull.data_ptr<int>()), tfw);
+        prm.sp_cnt = sp_cnt.data_ptr<int>();
+        prm.sp_idx = sp_idx.data_ptr<int>();
+        prm.sp_kmask = reinterpret_cast<const uint32_t*>(sp_kmask.data_ptr<int>());
+        prm.sp_tfull = reinterpret_cast<const uint32_t*>(sp_tfull.data_ptr<int>());
+        prm.sp_tfw = tfw;
+        prm.sp_cap = (int)cap;
+        prm.sp_bs = (int)sp_bs;
+        prm.sp_mw = mw;
+    }
     const int role = m.pair ? kNi8PrefillPair : kNi8Prefill;
     if (m.pair)
         TORCH_CHECK(!has_fresh && num_splits == 1 && causal && window_left < 0 && window_right < 0 && !sink.has_value() && !ancestor_mask.has_value(), "pair prototype: codec-only causal launch");

@@ -2314,8 +2314,8 @@ namespace numerical {
      *        \p values, as LAPACK's `ztgevc`: for each `(α, β)`, `x` with `(β S − α T) x = 0` and `x_k = 1` by back
      *        substitution (`yᴴ (β S − α T) = 0` forward for a left one), then `basis x` made of unit 2-norm; a diagonal
      *        entry of `β S − α T` below `ε (|β| ‖S‖ + |α| ‖T‖)`, or the smallest normal number, taken as that bound
-     *        (`SMIN`), and `α` and `β` both zero
-     *        (a singular pencil) given the unit vector of its place. The substitutions on the threads, each on its own;
+     *        (`SMIN`), and `α` and `β` both negligible beside `‖S‖` and `‖T‖` (a singular pencil: below the smallest
+     *        normal number to 1) given the unit vector of its place. The substitutions on the threads, each on its own;
      *        the basis applied to their nonzero parts by one product.
      * \return The vectors as columns.
      */
@@ -2337,12 +2337,35 @@ namespace numerical {
       }
       buffer<C> solved(n * n, C {}); // column k the substitution's x: rows 0 … k for a right vector, k … n − 1 a left
       parallel_for(n, n * n / 2, [&](std::size_t k) {
-                     const C alpha {values[k].first};
-                     const C beta  {values[k].second};
-                     C*      x     {solved.data() + k}; // x[i] at x + i n
+                     C  alpha {values[k].first};
+                     C  beta  {values[k].second};
+                     C* x     {solved.data() + k}; // x[i] at x + i n
                      x[k * n] = C {1.0};
-                     if (std::abs(alpha) <= std::numeric_limits<double>::min() && std::abs(beta) <= std::numeric_limits<double>::min()) {
+                     // a singular pencil where α is negligible beside ‖S‖ and β beside ‖T‖ (below the smallest normal
+                     // number to 1, ztgevc's SAFMIN of its pencil scaled near 1): S and T at A's and B's scale, an
+                     // absolute SAFMIN took the eigenvalue 0 of β 1e-310 beside a T of 1e-300 for a singular pencil,
+                     // and its vector for the unit one of its place
+                     const auto negligible = [](double value, double norm) {
+                                               return value == 0.0 || std::ilogb(value) - std::ilogb(norm) < std::numeric_limits<double>::min_exponent - 1; // value ≤ norm
+                                             };
+                     if (negligible(std::abs(alpha), s_norm) && negligible(std::abs(beta), t_norm)) {
                        return;
+                     }
+                     // (α, β) brought, by a power of 2, to where the larger of |β| ‖S‖ and |α| ‖T‖ is near 1, as ztgevc
+                     // scales them (its ACOEF and BCOEF), up as well as down: an eigenvalue of the pencil is the pair up
+                     // to a factor, and each entry of β S − α T, each pivot and SMIN take the same power of 2, so x is
+                     // the same to the bit where nothing overflowed or underflowed. Unscaled, β S passed the doubles
+                     // (β 3.8e115 beside S's 1.3e226: ∞, then NaN in the vector); scaled down only, α T fell below them
+                     // (β 0 and α 1.4e-163 beside T's 7.5e-184 and 2.1e-188: every entry 0, and the vector the unit one
+                     // of its place, 2.8e-5 off the pencil's). The pair kept finite, at most 2¹⁰²² by its larger part.
+                     const auto exponent = [](double value, double norm) {
+                                             return value == 0.0 || norm == 0.0 ? std::numeric_limits<int>::min() : std::ilogb(value) + std::ilogb(norm);
+                                           };
+                     int scale {std::max(exponent(std::abs(beta), s_norm), exponent(std::abs(alpha), t_norm))};
+                     if (scale != std::numeric_limits<int>::min()) {
+                       scale = std::max(scale, std::ilogb(std::max(std::abs(alpha), std::abs(beta))) - (std::numeric_limits<double>::max_exponent - 2));
+                       alpha = C {std::ldexp(alpha.real(), -scale), std::ldexp(alpha.imag(), -scale)};
+                       beta  = C {std::ldexp(beta.real(), -scale), std::ldexp(beta.imag(), -scale)};
                      }
                      // ztgevc's SMIN, at least the smallest normal number: of a zero S or T (`A` or `B` zero) it was 0, and
                      // each zero pivot divided 0 by 0
@@ -2407,8 +2430,9 @@ namespace numerical {
    *        `scipy.linalg.eig(a, b)`: for each eigenvalue `(α, β)` in the diagonals' order, `x` with `(β S − α T) x = 0`
    *        and `x_k = 1` by back substitution (`yᴴ (β S − α T) = 0` forward for a left one), then `Z x` (`Q y`) made of
    *        unit 2-norm, as SciPy normalises `ggev`'s; a diagonal entry of `β S − α T` below `ε (|β| ‖S‖ + |α| ‖T‖)` taken
-   *        as that bound (`ztgevc`'s `SMIN`, at least the smallest normal number), and an eigenvalue with `α` and `β` both zero (a singular pencil) given the
-   *        unit vector of its place, as `ztgevc` gives it.
+   *        as that bound (`ztgevc`'s `SMIN`, at least the smallest normal number), and an eigenvalue with `α` and `β`
+   *        both negligible beside `‖S‖` and `‖T‖` (a singular pencil) given the unit vector of its place, as `ztgevc`
+   *        gives it.
    * \return The vectors as columns.
    */
   [[nodiscard]] inline matrix<std::complex<double>> generalized_eigenvectors(const generalized_schur& d,
@@ -3005,11 +3029,17 @@ namespace numerical {
 
     /*!
      * \brief The residual at \p x of the continuous equation without `E` (the Hamiltonian's), relative to its terms:
-     *        `‖Res(X)‖₁ / (2 ‖A‖₁ ‖X‖₁ + ‖Bᴴ X + Sᴴ‖₁ ‖R⁻¹(Bᴴ X + Sᴴ)‖₁ + ‖Q‖₁)` (\ref continuous_residual); infinite
-     *        where it is not finite.
+     *        `‖Res(X)‖₁ / (2 ‖A‖₁ ‖X‖₁ + ‖K‖₁ ‖R⁻¹ K‖₁ + ‖Q‖₁)` for `K = Bᴴ X + Sᴴ` (\ref continuous_residual); with
+     *        \p rounding, the quadratic term at least `2 ‖X‖₁ ‖B R⁻¹ K‖₁`, what `X`'s rounding moves it by. Infinite
+     *        where it is not finite. Where `Bᴴ X` cancels (`B` of 1e6 beside an `R` of 6e-5 and a `Q` of 4e9: `‖Bᴴ X‖`
+     *        near 1e-14 of `‖B‖ ‖X‖`), `X` a unit in its last place off moves the residual far past `‖K‖ ‖R⁻¹ K‖`: the
+     *        first measure takes an answer at 1e-17 of its terms for 0.1, the second does not; the first prefers the
+     *        pencil's answer where the Hamiltonian's lost digits by forming `G` (at 6e-15 of its terms by the second,
+     *        the pencil's at 2e-17).
      */
     [[nodiscard]] inline double continuous_backward_error(const riccati_terms&                terms,
-                                                          const matrix<std::complex<double>>& x)
+                                                          const matrix<std::complex<double>>& x,
+                                                          bool                                rounding = false)
     {
       using C = std::complex<double>;
       matrix<C>       closed;
@@ -3018,8 +3048,11 @@ namespace numerical {
       if (terms.s != nullptr) {
         coupling = coupling + adjoint_of(*terms.s);
       }
-      const double size  {(2.0 * norm_one(terms.a) * norm_one(x)) + (norm_one(coupling) * norm_one(solve(terms.r, coupling))) + norm_one(terms.q)};
-      const double error {norm_one(residual) / size};
+      const matrix<C> gain      {solve(terms.r, coupling)};
+      const double    quadratic {rounding ? std::max(norm_one(coupling) * norm_one(gain), 2.0 * norm_one(x) * norm_one(terms.b * gain))
+                                              : norm_one(coupling) * norm_one(gain)};
+      const double    size      {(2.0 * norm_one(terms.a) * norm_one(x)) + quadratic + norm_one(terms.q)};
+      const double    error     {norm_one(residual) / size};
       return std::isfinite(error) ? error : std::numeric_limits<double>::infinity();
     }
 
@@ -3281,13 +3314,59 @@ namespace numerical {
       }
       // the Hamiltonian's G = B R⁻¹ Bᴴ, formed, loses what the pencil keeps (a Q of 10⁹ beside a B of rank one, its
       // residual at 10⁻⁵ where the pencil's is at 10⁻⁹): past 64 m ε of its terms, the pencil's answer instead
-      if (hamiltonian) {
-        matrix<std::complex<double>> fast {newton_refined(terms, matrix<std::complex<double>> {as_complex(hamiltonian_riccati(a, b, q, r, s, balanced))})};
-        if (continuous_backward_error(terms, fast) <= 64.0 * static_cast<double>(m) * std::numeric_limits<double>::epsilon()) {
-          return answer_like(std::move(fast), a);
+      // and where the Hamiltonian's Schur form refuses (a basis not Hermitian to its test, a U₁₁ singular to its), the
+      // pencil's, which decides as SciPy's: G formed, a 2 × 2 with B of 9e6, R of 3e2 and Q of 3e7 had its eigenvalues
+      // "too close to the imaginary axis" where the pencil's answer is at 3e-17. Where the pencil's basis fails its
+      // test in turn, the Hamiltonian's answer if within 64 m ε of its terms counted with X's rounding.
+      const double tolerance {64.0 * static_cast<double>(m) * std::numeric_limits<double>::epsilon()};
+      const auto   solved = [&]<typename U>(const riccati_operands<U>& operands) {
+                              std::optional<matrix<std::complex<double>>> fast;
+                              if (hamiltonian) {
+                                try {
+                                  fast.emplace(newton_refined(terms, matrix<std::complex<double>> {
+              as_complex(hamiltonian_riccati(operands.a, operands.b, operands.q, operands.r, operands.s, balanced))}));
+                                }
+                                catch (const convergence_error&) {     // NOLINT(bugprone-empty-catch): the pencil's answer below decides
+                                }
+                                catch (const singular_matrix_error&) { // NOLINT(bugprone-empty-catch): the pencil's answer below decides
+                                }
+                                if (fast && continuous_backward_error(terms, *fast) <= tolerance) {
+                                  return std::move(*fast);
+                                }
+                                if (fast && !(continuous_backward_error(terms, *fast, true) <= tolerance)) {
+                                  fast.reset(); // kept for a pencil's refusal only where X's rounding accounts for its residual
+                                }
+                              }
+                              try {
+                                return newton_refined(terms, matrix<std::complex<double>> {as_complex(riccati(operands, true, balanced))});
+                              }
+                              // the pencil's basis failing its symmetry test or its count, the Hamiltonian's answer if X's
+                              // rounding accounts for its residual; a U₁₁ singular (no finite solution) stands
+                              catch (const convergence_error&) {
+                                if (fast) {
+                                  return std::move(*fast);
+                                }
+                                throw;
+                              }
+                            };
+      if constexpr (std::is_same_v<T, double>) {
+        // a real equation whose real Schur forms both refuse, in complex arithmetic: where G = B R⁻¹ Bᴴ dwarfs A, the
+        // pencil's largest eigenvalues come out of the real double shifts infinite or on the wrong side (of a 28 × 28
+        // with G of 1e26, 15 to 17 of 56 infinite from reference LAPACK's dgges and dgges3, as from ours), and the
+        // complex forms may keep them: a 3 × 3 with B of 6e9, R of 1e3 and Q of 1.5e9, refused in real arithmetic, at
+        // 3e-14 of its terms so (SciPy's 1e-13)
+        try {
+          return answer_like(solved(riccati_operands<T> {a, b, q, r, e, s}), a);
         }
+        catch (const convergence_error&) {     // NOLINT(bugprone-empty-catch): the complex forms below decide
+        }
+        catch (const singular_matrix_error&) { // NOLINT(bugprone-empty-catch): the complex forms below decide
+        }
+        return answer_like(solved(terms), a);
       }
-      return answer_like(newton_refined(terms, matrix<std::complex<double>> {as_complex(riccati(riccati_operands<T> {a, b, q, r, e, s}, true, balanced))}), a);
+      else {
+        return answer_like(solved(riccati_operands<T> {a, b, q, r, e, s}), a);
+      }
     }
   } // namespace detail
 

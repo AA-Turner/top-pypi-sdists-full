@@ -30,6 +30,8 @@ class ChatMessage:
         body (str):
         citations (list[ChatMessageCitationsItem]): For an assistant turn, the pages it answered from.
         at (datetime.datetime):
+        translation (str | Unset): A visitor's words in the team's language (`team_language`) when chat translation is
+            on and it has been translated, else empty.
         note (ChatMessageNoteType0 | None | Unset): For a system line written from the chat catalogue (a hand-over, an
             operator joining): its key and placeholder values, so each operator's dashboard shows it in their own language.
             `body` holds the same line in the conversation's (visitor's) language. Null on every other turn.
@@ -41,6 +43,7 @@ class ChatMessage:
     body: str
     citations: list[ChatMessageCitationsItem]
     at: datetime.datetime
+    translation: str | Unset = UNSET
     note: ChatMessageNoteType0 | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -62,6 +65,8 @@ class ChatMessage:
 
         at = self.at.isoformat()
 
+        translation = self.translation
+
         note: dict[str, Any] | None | Unset
         if isinstance(self.note, Unset):
             note = UNSET
@@ -82,6 +87,8 @@ class ChatMessage:
                 "at": at,
             }
         )
+        if translation is not UNSET:
+            field_dict["translation"] = translation
         if note is not UNSET:
             field_dict["note"] = note
 
@@ -110,6 +117,8 @@ class ChatMessage:
 
         at = datetime.datetime.fromisoformat(d.pop("at"))
 
+        translation = d.pop("translation", UNSET)
+
         def _parse_note(data: object) -> ChatMessageNoteType0 | None | Unset:
             if data is None:
                 return data
@@ -134,6 +143,7 @@ class ChatMessage:
             body=body,
             citations=citations,
             at=at,
+            translation=translation,
             note=note,
         )
 

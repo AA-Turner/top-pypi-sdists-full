@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Mapping, Protocol
+from typing import Any, Mapping, Protocol, Sequence
 
 from .settings import DEFAULT_COUNT_PRICE
 
@@ -25,6 +25,27 @@ def native_image_upload_supported() -> bool:
     except ImportError:
         return False
     return getattr(caducus_x, "NATIVE_IMAGE_UPLOAD_SUPPORTED", False) is True
+
+
+def thread_supported() -> bool:
+    """Whether the installed Caducus release can post an ordered thread of posts, each with its own pictures, and report each confirmed post (PPY-3a265b).
+    Caducus 0.7.0 posts ordered X threads and says so with THREAD_SUPPORTED; a release without it (0.6.0 and earlier) leaves this False."""
+    try:
+        from caducus.notify.channels import x as caducus_x
+    except ImportError:
+        return False
+    return getattr(caducus_x, "THREAD_SUPPORTED", False) is True
+
+
+def capabilities() -> dict[str, bool]:
+    """What the Caducus installed in THIS process can send, as the X status reports it. The sender is the deployed backend, so a caller (the CLI, an MCP tool, the console) asks the
+    backend through ``announcementsXStatus`` and never answers from the Caducus on its own machine, which may be absent (it is in the ``notify`` extra)."""
+    return {"articleThreads": thread_supported(), "nativeImageUpload": native_image_upload_supported()}
+
+
+def reported(connection: Mapping[str, Any], capability: str) -> bool:
+    """Whether the backend's X status says the sender has ``capability``. A status that does not say (a backend that predates the field) is not proof, so it is False."""
+    return ((connection or {}).get("capabilities") or {}).get(capability) is True
 
 
 KIND = "story.announce"
@@ -59,18 +80,32 @@ class DeliveryView:
     attempts: int = 0
     withdrawn_by: str | None = None
     withdrawn_at: str | None = None
+    #: A thread: the ids of the posts of this event that X confirmed, in order (the first is the lead). Empty for a single post.
+    posts: tuple[str, ...] = ()
+    #: A thread: X's answer for the next post was ambiguous, so Caducus stopped and posted nothing more.
+    ambiguous: bool = False
 
 
 def view_of(item: Mapping[str, Any]) -> DeliveryView:
     """A Caducus delivery-log item as a view."""
     return DeliveryView(status=str(item["status"]), post_id=item.get("providerMessageId"), cost=item.get("cost"), reason=item.get("reason"),
-                        attempts=int(item.get("attempts") or 0), withdrawn_by=item.get("withdrawnBy"), withdrawn_at=item.get("withdrawnAt"))
+                        attempts=int(item.get("attempts") or 0), withdrawn_by=item.get("withdrawnBy"), withdrawn_at=item.get("withdrawnAt"),
+                        posts=tuple(str(post) for post in item.get("threadPosts") or ()), ambiguous=item.get("threadAmbiguous") is True)
 
 
 class Broadcaster(Protocol):
     def submit(self, *, account_id: str, event_id: str, text: str, url: str,
                image: Mapping[str, Any] | None = None, image_required: bool = False) -> None:
         """Hand text and an optional verified image descriptor to Caducus; image bytes never travel in the event."""
+        ...
+
+    def submit_thread(self, *, account_id: str, event_id: str, posts: Sequence[Mapping[str, Any]], url: str, after: Sequence[str] = ()) -> None:
+        """Hand Caducus an ordered thread: ``posts`` are ``{"text", "media"}`` (``media`` is the verified description of one picture and its alt text, or None), the last carries ``url``;
+        ``after`` are the ids of the posts an earlier attempt confirmed, which Caducus continues after and never posts again. Raises ``ChannelNotAvailable`` when Caducus cannot post one."""
+        ...
+
+    def supports_threads(self) -> bool:
+        """Whether this channel can post a thread at all (the installed Caducus release has the capability)."""
         ...
 
     def delivery(self, event_id: str) -> DeliveryView | None:

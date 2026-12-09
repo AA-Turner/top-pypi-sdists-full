@@ -8,13 +8,22 @@ fhempy update, restart or crash.
 
 import asyncio
 import ctypes
+import functools
+import hashlib
 import os
+import re
 import signal
 import subprocess
 import sys
 import threading
+import time
 
 PR_SET_PDEATHSIG = 1
+
+
+@functools.cache
+def _libc():
+    return ctypes.CDLL(None, use_errno=True)
 
 
 def _terminate_with_parent(parent_pid):
@@ -25,8 +34,7 @@ def _terminate_with_parent(parent_pid):
         # thread which started the child blocks or ignores it
         signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGTERM])
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
-        libc = ctypes.CDLL(None, use_errno=True)
-        libc.prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+        _libc().prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
         # fhempy exited before prctl, the kernel doesn't send the signal then
         if os.getppid() != parent_pid:
             os.kill(os.getpid(), signal.SIGTERM)
@@ -37,6 +45,41 @@ def _terminate_with_parent(parent_pid):
 def log_path(name):
     """Log file for the output of a child process, e.g. .fhempy/log/z2m.log"""
     return os.path.join(os.getcwd(), ".fhempy", "log", name + ".log")
+
+
+# last lines of crashed processes by log file: the same crash again is logged
+# in one line
+_LAST_CRASH = {}
+
+
+def _without_numbers(lines):
+    # the end of the output of this crash, timestamps and pids differ
+    return [re.sub(r"\d+", "", line) for line in lines[-3:]]
+
+
+class RestartBackoff:
+    """Delay before a crashed process is started again: it doubles while the
+    process keeps crashing right after the start (e.g. a missing USB stick),
+    so a crash loop doesn't use the CPU of a Raspberry Pi all the time."""
+
+    def __init__(self, first=10, maximum=600, stable=300):
+        self.first = first
+        self.maximum = maximum
+        self.stable = stable
+        self._delay = first
+        self._started = None
+
+    def started(self):
+        self._started = time.monotonic()
+
+    def next_delay(self):
+        if self._started is not None and time.monotonic() - self._started >= (
+            self.stable
+        ):
+            self._delay = self.first
+        delay = self._delay
+        self._delay = min(self._delay * 2, self.maximum)
+        return delay
 
 
 class OutputLog:
@@ -122,11 +165,79 @@ class OutputLog:
         if self.capture:
             self._copy(proc)
         returncode = proc.wait()
-        if returncode != 0 and not self.stopping and self.logger is not None:
-            self.logger.error(
-                f"Process exited with code {returncode}, last lines of "
-                f"{self.path}:\n" + "\n".join(self.tail())
+        if returncode == 0 or self.stopping or self.logger is None:
+            return
+        tail = self.tail()
+        same = _LAST_CRASH.get(self.path) == _without_numbers(tail)
+        _LAST_CRASH[self.path] = _without_numbers(tail)
+        if same:
+            self.logger.warning(
+                f"Process exited again with code {returncode}, same output as "
+                f"before, see {self.path}"
             )
+            return
+        self.logger.error(
+            f"Process exited with code {returncode}, last lines of "
+            f"{self.path}:\n" + "\n".join(tail)
+        )
+
+
+def _pid_file(args):
+    """file which remembers the process of these arguments over restarts"""
+    if isinstance(args, (str, bytes, os.PathLike)):
+        args = [args]
+    key = "\0".join(os.fsdecode(a) for a in args)
+    name = hashlib.sha256(key.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    return os.path.join(os.getcwd(), ".fhempy", "run", name + ".pid")
+
+
+def _start_time(pid):
+    """start time of the process in clock ticks, None if it doesn't run"""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            stat = f.read()
+    except OSError:
+        return None
+    # the name in brackets can contain spaces
+    fields = stat[stat.rfind(b")") + 2 :].split()
+    if fields[0] == b"Z":
+        return None
+    return fields[19].decode()
+
+
+def _kill_leftover(path):
+    """A program which still runs from the last fhempy process: fhempy was
+    killed (e.g. out of memory), the kernel sent SIGTERM to the program
+    (PR_SET_PDEATHSIG), but it hangs in its shutdown. It would keep its port
+    and memory and run twice after the new start."""
+    try:
+        with open(path) as f:
+            pid, started = f.read().split()
+        pid = int(pid)
+    except (OSError, ValueError):
+        return
+    if pid == os.getpid() or _start_time(pid) != started:
+        # gone, or the number belongs to another process meanwhile
+        return
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _remember(path, pid):
+    started = _start_time(pid)
+    if started is None:
+        return
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(f"{pid} {started}")
+    except OSError:
+        pass
 
 
 def start(args, output_log=None, **kwargs):
@@ -134,7 +245,12 @@ def start(args, output_log=None, **kwargs):
 
     With output_log (OutputLog) a crash is reported in the fhempy log and with
     output_log.capture stdout and stderr go to its log file."""
+    pid_file = _pid_file(args) if sys.platform == "linux" else None
+    if pid_file is not None:
+        _kill_leftover(pid_file)
     if sys.platform == "linux":
+        # loaded before the fork: the child must not load libraries
+        _libc()
         kwargs.setdefault("preexec_fn", _terminate_with_parent(os.getpid()))
     if os.name == "posix":
         kwargs.setdefault("start_new_session", True)
@@ -142,9 +258,19 @@ def start(args, output_log=None, **kwargs):
         kwargs["stdout"] = subprocess.PIPE
         kwargs["stderr"] = subprocess.STDOUT
     proc = subprocess.Popen(args, **kwargs)
+    if pid_file is not None:
+        _remember(pid_file, proc.pid)
     if output_log is not None:
         output_log.attach(proc)
     return proc
+
+
+async def start_async(args, output_log=None, **kwargs):
+    """start() in a thread: the fork of the big fhempy process takes more than
+    a second on a slow Raspberry Pi and must not block the event loop."""
+    return await asyncio.get_running_loop().run_in_executor(
+        None, functools.partial(start, args, output_log=output_log, **kwargs)
+    )
 
 
 def _signal_process_group(proc, sig):

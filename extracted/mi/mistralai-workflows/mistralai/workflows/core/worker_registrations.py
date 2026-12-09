@@ -28,8 +28,10 @@ def build_worker_registrations(
 
 
 def set_worker_registrations(registrations: Mapping[str, WorkflowRegistrationRef]) -> None:
-    _worker_registrations.clear()
-    _worker_registrations.update(registrations)
+    # Rebind instead of clearing in place: activity threads and span processors read the
+    # map while the heartbeat refreshes it, and must never see it empty in between.
+    global _worker_registrations
+    _worker_registrations = dict(registrations)
 
 
 def get_workflow_registration_ref(workflow_name: str) -> WorkflowRegistrationRef | None:

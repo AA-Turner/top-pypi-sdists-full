@@ -76,6 +76,8 @@ class TrackTokensParamsTypedDict(TypedDict):
     r"""Unix timestamp in milliseconds to use for the usage event. Defaults to the current time."""
     overage_behavior: NotRequired[TrackTokensOverageBehavior]
     r"""How to handle usage that exceeds the available balance. \"cap\" (default) deducts only what fits, stopping at zero. \"overflow\" deducts the full value: the balance can go negative and usage limits do not clamp the deduction, though spend limits still apply."""
+    deduct: NotRequired[bool]
+    r"""Defaults to true. Set to false to record the usage event without deducting from any balance: it shows in analytics and the events list, and nothing is charged. Use it for backfills, internal usage, or bring-your-own-key usage."""
     async_: NotRequired[bool]
     r"""Defaults to true: the event is queued and the response is a 202 with balance: null. Set to false to apply the usage before responding with a 200 and the updated balance."""
 
@@ -126,6 +128,9 @@ class TrackTokensParams(BaseModel):
     overage_behavior: Optional[TrackTokensOverageBehavior] = None
     r"""How to handle usage that exceeds the available balance. \"cap\" (default) deducts only what fits, stopping at zero. \"overflow\" deducts the full value: the balance can go negative and usage limits do not clamp the deduction, though spend limits still apply."""
 
+    deduct: Optional[bool] = None
+    r"""Defaults to true. Set to false to record the usage event without deducting from any balance: it shows in analytics and the events list, and nothing is charged. Use it for backfills, internal usage, or bring-your-own-key usage."""
+
     async_: Annotated[Optional[bool], pydantic.Field(alias="async")] = None
     r"""Defaults to true: the event is queued and the response is a 202 with balance: null. Set to false to apply the usage before responding with a 200 and the updated balance."""
 
@@ -144,6 +149,7 @@ class TrackTokensParams(BaseModel):
                 "properties",
                 "timestamp",
                 "overage_behavior",
+                "deduct",
                 "async",
             ]
         )

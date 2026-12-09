@@ -339,6 +339,34 @@ def test_lazy_init_with_pre_resolved_connection(mock_boto3_clients, mock_interna
     assert mgr.workgroup_name == "pre-resolved-wg"
 
 
+def test_lazy_init_uses_connection_region_over_domain_region(mock_internal_utils):
+    """Ensure Athena and STS clients target the connection's Region when it differs from the domain's."""
+    connection = MagicMock()
+    connection.data.workgroup_name = "wg"
+    connection.physical_endpoints = [MagicMock(aws_region="eu-west-2")]
+
+    with patch("boto3.client") as mock_boto_client:
+        mgr = AthenaSparkSessionManager(connection=connection)
+        mgr._lazy_init()
+
+    regions = {call.args[0]: call.kwargs["region_name"] for call in mock_boto_client.call_args_list}
+    assert regions == {"athena": "eu-west-2", "sts": "eu-west-2"}
+
+
+def test_lazy_init_falls_back_to_domain_region_without_endpoint_region(mock_internal_utils):
+    """Ensure clients use the domain Region when the connection has no physical endpoint Region."""
+    connection = MagicMock()
+    connection.data.workgroup_name = "wg"
+    connection.physical_endpoints = []
+
+    with patch("boto3.client") as mock_boto_client:
+        mgr = AthenaSparkSessionManager(connection=connection)
+        mgr._lazy_init()
+
+    regions = {call.args[0]: call.kwargs["region_name"] for call in mock_boto_client.call_args_list}
+    assert regions == {"athena": "us-west-2", "sts": "us-west-2"}
+
+
 def test_lazy_init_default_connection(mock_boto3_clients, mock_internal_utils):
     """Ensure _lazy_init resolves default SPARK_CONNECT connection when no name or id."""
     _, mock_project = mock_internal_utils

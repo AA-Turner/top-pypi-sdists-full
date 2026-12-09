@@ -6,10 +6,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import ClassVar, Literal, Protocol, runtime_checkable
 
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 
 from ....core import protocol as core_protocol
 from ...errors import ToolNameCollisionError
+from ...logging import bound_log_ids
 from ...model import RuntimeModel
 from ..callables import CapabilityCallableAdapter
 from ..identifiers import normalize_core_tool_identifier, normalize_source_identifier
@@ -22,6 +23,7 @@ from ..mcp_annotations import (
     parse_mcp_tool_ui_metadata,
 )
 from ..models import (
+    DECLARED_TOOLS_NOT_FOUND,
     TOOL_SCHEMA_NOT_OBJECT,
     CapabilityBindingReference,
     CapabilityInvocation,
@@ -210,17 +212,19 @@ class _McpToolCallableAdapter(CapabilityCallableAdapter):
                 )
             )
         try:
-            result = await self._host.call_tool(
-                McpToolCallRequest(
-                    action_id=invocation.action_id,
-                    turn_id=invocation.turn_id,
-                    call_id=invocation.call_id,
-                    source=self._source,
-                    remote_tool_name=self._remote_tool_name,
-                    arguments=dict(invocation.arguments),
-                    mcp_app=self._mcp_app,
+            # The host's lines about this call, such as the content it replaced, name the tool.
+            with bound_log_ids(tool=invocation.tool.qualified_name):
+                result = await self._host.call_tool(
+                    McpToolCallRequest(
+                        action_id=invocation.action_id,
+                        turn_id=invocation.turn_id,
+                        call_id=invocation.call_id,
+                        source=self._source,
+                        remote_tool_name=self._remote_tool_name,
+                        arguments=dict(invocation.arguments),
+                        mcp_app=self._mcp_app,
+                    )
                 )
-            )
         except asyncio.CancelledError:
             raise
         except McpCredentialUnavailableError as error:
@@ -287,9 +291,9 @@ type McpSourceListing = McpToolCatalog | Exception
 
 class SavedMcpToolCatalog(McpToolCatalog):
     """A listed source's catalog as its snapshot saved it, which holds only the tools the
-    Runtime kept, with the notice for the tools it left out, if any."""
+    Runtime kept, with the notices for the tools it left out or could not find, if any."""
 
-    left_out_notice: CapabilitySourceNotice | None = None
+    left_out_notices: list[CapabilitySourceNotice] = Field(default_factory=list)
 
 
 class McpSourceStillUnavailableError(Exception):
@@ -354,12 +358,23 @@ async def prepare_mcp_sources(
             _record_failed_source(source, notice, snapshots, notices)
             continue
         disabled = set(source.disabled_tools)
-        enabled = [tool for tool in catalog.tools if tool.name not in disabled]
+        only = source.enabled_tools if isinstance(source, McpHostSourceConfiguration) else None
+        enabled = [
+            tool
+            for tool in catalog.tools
+            if tool.name not in disabled and (only is None or tool.name in only)
+        ]
         available = [tool for tool in enabled if not type_is_not_object(tool.input_schema)]
+        saved = isinstance(result, SavedMcpToolCatalog)
         if dropped := [tool.name for tool in enabled if type_is_not_object(tool.input_schema)]:
             notices.append(_dropped_tools_notice(source, dropped))
-        elif isinstance(result, SavedMcpToolCatalog) and result.left_out_notice is not None:
-            notices.append(result.left_out_notice)
+        elif saved:
+            notices.extend(result.left_out_notices)
+        # A saved catalog holds only the tools that mounted, so only a fresh one tells which
+        # declared tools the source lacks; either notice may come with the other.
+        listed = {tool.name for tool in catalog.tools}
+        if not saved and (missing := [name for name in only or () if name not in listed]):
+            notices.append(_declared_tools_not_found_notice(source, missing))
         snapshots.append(
             McpSourceSnapshot(source=source, tools=available, instructions=catalog.instructions)
         )
@@ -470,15 +485,15 @@ def known_mcp_listings(
     for snapshot in snapshots:
         source_id = snapshot.source.id
         if isinstance(snapshot, McpSourceSnapshot):
-            notice = notices_by_source.get(source_id)
             listings[source_id] = SavedMcpToolCatalog(
                 tools=snapshot.tools,
                 instructions=snapshot.instructions,
-                left_out_notice=(
+                left_out_notices=[
                     notice
-                    if notice is not None and notice.reason == TOOL_SCHEMA_NOT_OBJECT
-                    else None
-                ),
+                    for notice in notices
+                    if notice.source_id == source_id
+                    and notice.reason in (TOOL_SCHEMA_NOT_OBJECT, DECLARED_TOOLS_NOT_FOUND)
+                ],
             )
         elif source_id in relisted:
             listings[source_id] = relisted[source_id]
@@ -630,6 +645,25 @@ def _dropped_tools_notice(
         public_message=message,
         context_message=f"{message} You cannot call {rest}; the other {source.name} tools work.",
         reason=TOOL_SCHEMA_NOT_OBJECT,
+    )
+
+
+def _declared_tools_not_found_notice(
+    source: McpSourceConfiguration, tool_names: Sequence[str]
+) -> CapabilitySourceNotice:
+    """Name the tools a source should mount that its catalog does not list, so a plugin skill that
+    needs them does not fail unexplained."""
+
+    names = ", ".join(f"{name!r}" for name in tool_names)
+    message = f"{source.name} does not list the tools {names} that a plugin of this session needs."
+    return CapabilitySourceNotice(
+        source_id=source.id,
+        public_message=message,
+        context_message=(
+            f"{message} You cannot call them: tell the user the plugin may need an update. "
+            f"The other {source.name} tools it declares work."
+        ),
+        reason=DECLARED_TOOLS_NOT_FOUND,
     )
 
 

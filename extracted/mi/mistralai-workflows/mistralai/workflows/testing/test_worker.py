@@ -22,11 +22,17 @@ from mistralai.workflows.core._events.event_activities import (
 )
 from mistralai.workflows.core._events.event_interceptor import EventInterceptor
 from mistralai.workflows.core._registration.registration_activity import _register_execution
-from mistralai.workflows.core._registration.search_key_ingestion import _delete_search_keys, _upsert_search_keys
+from mistralai.workflows.core._registration.search_key_ingestion import (
+    _delete_search_keys,
+    _delete_search_keys_strict,
+    _upsert_search_keys,
+    _upsert_search_keys_strict,
+)
 from mistralai.workflows.core.activity import activity
 from mistralai.workflows.core.config.config import AppConfig, resolve_worker_config
 from mistralai.workflows.core.definition._workflow_preparation import prepare_workflows
 from mistralai.workflows.core.dependencies.dependency_injector import DependencyInjector
+from mistralai.workflows.core.execution.child_spend_denial import _child_spend_denial
 from mistralai.workflows.core.execution.concurrency._execute_activities_in_batch import execute_activity_in_batch
 from mistralai.workflows.core.execution.sticky_session.get_sticky_worker_session import (
     GET_STICKY_WORKER_SESSION_ACTIVITY_NAME,
@@ -60,8 +66,11 @@ def get_internal_activities() -> list[Callable]:
         _persist_task_span_context,
         _record_workflow_run_config,
         _register_execution,
+        _child_spend_denial,
         _upsert_search_keys,
         _delete_search_keys,
+        _upsert_search_keys_strict,
+        _delete_search_keys_strict,
         execute_activity_in_batch,
     ]
 

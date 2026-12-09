@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: componentize-py
-Version: 0.25.1
+Version: 0.26.0
 License-File: LICENSE
 Summary: Tool to package Python applications as WebAssembly components
 Keywords: webassembly,wasm,component
@@ -53,12 +53,15 @@ world, you can generate them using the `bindings` subcommand:
 componentize-py -d hello.wit -w hello bindings hello_guest
 ```
 
-Then, use the `hello` module produced by the command above to write your app:
+Then, use the bindings produced by the command above (a `wit` package inside
+`hello_guest`) to write your app:
 
 ```shell
 cat >app.py <<EOF
-import wit_world
-class WitWorld(wit_world.WitWorld):
+import wit
+
+@wit.guest
+class Hello(wit.WorldExports):
     def hello(self) -> str:
         return "Hello, World!"
 EOF
@@ -70,34 +73,41 @@ And finally generate the component:
 componentize-py -d hello.wit -w hello componentize --stub-wasi app -o app.wasm
 ```
 
-To test it, you can install `wasmtime-py` and use it to generate host-side
-bindings for the component:
-
-> [!NOTE]
-> Due to compatibility issues with `wasmtime-py` versions beyond 38.x, **this example** requires version 38.0.0 or earlier: `pip install "wasmtime==38.0.0"`
+An exact, versioned world can also be loaded from a WebAssembly package
+registry:
 
 ```shell
-pip install wasmtime==38.0.0
-python3 -m wasmtime.bindgen app.wasm --out-dir hello_host
+componentize-py -w wasi:cli/command@0.2.0 bindings wasi_cli
 ```
 
-Now we can write a simple host app using those bindings:
+Use `--registry-config PATH` to merge a standard `wasm-pkg` configuration file
+with the global configuration. Use `--no-default-registries` to start with an
+empty configuration before loading that file. Registry loading is lazy, and a
+matching local WIT definition takes precedence. Remote world references must
+use the exact `namespace:package/world@version` form.
+
+To test it, you can install `wasmtime-py` and write a simple host app which uses
+it to load and run our component:
 
 ```shell
+pip install wasmtime==48.0.0
 cat >host.py <<EOF
-from hello_host import Root
 from wasmtime import Config, Engine, Store
+from wasmtime.component import Component, Linker
 
 config = Config()
 config.cache = True
 engine = Engine(config)
 store = Store(engine)
-hello = Root(store)
-print(f"component says: {hello.hello(store)}")
+component = Component.from_file(engine, "app.wasm")
+linker = Linker(engine)
+instance = linker.instantiate(store, component)
+hello = instance.get_func(store, "hello")
+print(f"component says: {hello(store)}")
 EOF
 ```
 
-And finally run it:
+And then run it:
 
 ```shell
  $ python3 host.py

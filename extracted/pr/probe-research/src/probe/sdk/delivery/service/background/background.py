@@ -197,7 +197,8 @@ class BackgroundHost:
     def drain(self, request: dict) -> dict:
         """`outbox.drain`: this service's own drain of `request["dir"]` (plan D8), a child on this
         service's interpreter. Its environment: the caller's settings and credentials (D11), else
-        a key held for that credential queue (`credentials.hold`); never written anywhere."""
+        a key held for that credential queue (`credentials.hold`), never written by the service; a
+        drain of a queue whose key is in neither takes the one the queue keeps (D6.2, `use_kept_key`)."""
         # Here, not at the top: the service's start path imports nothing past the stdlib and itself.
         from probe.analytics import WORKER_SURFACE_ENV, ProductSurface
 

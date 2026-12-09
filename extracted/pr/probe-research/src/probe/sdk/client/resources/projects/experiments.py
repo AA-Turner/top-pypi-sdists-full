@@ -129,7 +129,8 @@ class ExperimentsMixin:
         authored_by: str | None = None,
         stage: str | None = None,
         is_hidden: bool | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """Create an experiment in a project. Raises ``ConflictError`` if the slug is taken.
 
         ``POST /v1/projects/{project_id}/experiments``. The question is REQUIRED
@@ -160,7 +161,10 @@ class ExperimentsMixin:
 
         ``is_hidden=True`` creates it hidden from the dashboard's lists, with its runs
         (``update_experiment(is_hidden=False)`` shows it again). A 409 never changes the
-        existing experiment's flag."""
+        existing experiment's flag.
+
+        ``can_queue``: a send Probe did not answer is queued (`Client.write`) and None returned, and the
+        document's PATCH queued right behind it, addressed by the slug (outbox T9.13)."""
         if not question:
             raise errors.ValidationError(
                 f"an experiment needs a question: what do you expect {slug} to show?"
@@ -176,21 +180,27 @@ class ExperimentsMixin:
         # See create_project: omitted, never the slug. Same reason.
         if name:
             body["name"] = name
-        stage = self._get_stage_to_send(stage)
+        stage = self._get_stage_to_send(stage, can_be_unknown=can_queue)
         if stage is not None:
             body["stage"] = stage
         if is_hidden is not None:
             body["hidden"] = bool(is_hidden)
         _put_authorship(body, authored_by)
-        row = _from_experiment_api(
-            post_keyed(
+        if can_queue:
+            written = self.write("POST", f"/v1/projects/{project_id}/experiments", body)
+            if written is None:
+                if document is not None:
+                    self._queue_experiment_document(slug, document, authored_by)
+                return None
+        else:
+            written = post_keyed(
                 self,
                 f"/v1/projects/{project_id}/experiments",
                 lambda idempotent: self.transport.post(
                     f"/v1/projects/{project_id}/experiments", body, idempotent=idempotent
                 ),
             )
-        )
+        row = _from_experiment_api(written)
         if document is not None:
             try:
                 row["document"] = self._write_experiment_document(
@@ -208,6 +218,19 @@ class ExperimentsMixin:
                 ) from exc
         return row
 
+    def _queue_experiment_document(self, slug: str, document: str, authored_by: str | None) -> None:
+        """Queue a kept create's document PATCH behind it, bound to that create (`ops/awaited.py`): placed on what
+        the create made, never on another experiment holding the slug; set aside with it if it is refused. A
+        create that was not kept takes its document with it (outbox T9.13)."""
+        from ....delivery.ops.awaited import EXPERIMENT, find_queued_create
+        from ....routes import UNPLACED_PROJECT
+
+        if find_queued_create(self.journal, slug, EXPERIMENT) is None:
+            return
+        body: dict[str, Any] = {"document": document}
+        _put_authorship(body, authored_by)
+        self.write("PATCH", f"/v1/projects/{UNPLACED_PROJECT}/experiments/{slug}", body)
+
     def fork_experiment(
         self,
         source: str,
@@ -217,7 +240,8 @@ class ExperimentsMixin:
         name: str | None = None,
         project_id: str | None = None,
         authored_by: str | None = None,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """Fork an experiment: a new experiment of the same project that starts
         where ``source`` is (``POST /v1/projects/{P}/experiments/{E}/fork``).
 
@@ -229,7 +253,8 @@ class ExperimentsMixin:
         changes on the source side -- then the fork keeps its own copy of what it
         had. The answer is the new experiment plus ``fork`` (what was copied and
         the link's id). ``question`` is the fork's own: what it tries that the
-        source did not. A taken slug raises ``ConflictError``, as a create does."""
+        source did not. A taken slug raises ``ConflictError``, as a create does. ``can_queue``: as
+        :meth:`create_experiment`'s; a source Probe did not place is queued as typed (`_on_experiment`)."""
         if not question or not question.strip():
             raise errors.ValidationError(
                 f"a fork needs its own question: what does {slug} try that the source did not?"
@@ -239,6 +264,12 @@ class ExperimentsMixin:
             body["name"] = name
         _put_authorship(body, authored_by)
         try:
+            if can_queue:
+                written = self._on_experiment(
+                    lambda p, e: self.write("POST", f"/v1/projects/{p}/experiments/{e}/fork", body),
+                    source, project_id, can_queue=True,
+                )
+                return None if written is None else _from_experiment_api(written)
             return _from_experiment_api(
                 self._on_experiment(
                     lambda p, e: self.transport.post(
@@ -321,8 +352,11 @@ class ExperimentsMixin:
         A slug an experiment had before a rename (``legacy_slug``) resolves too,
         after every live slug, as it does on the server. ``strict`` is accepted
         for callers of the old signature; there is no unfiltered listing left
-        for it to guard against."""
+        for it to guard against. A slug whose create this outbox holds is never read (`refuse_held_slug`)."""
+        from ....delivery.ops.awaited import EXPERIMENT, refuse_held_slug
+
         del strict
+        refuse_held_slug(self, slug, EXPERIMENT)
         if project_id:
             try:
                 row = self.transport.get(f"/v1/projects/{project_id}/experiments/{slug}")

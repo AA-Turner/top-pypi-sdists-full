@@ -78,6 +78,10 @@ class DiscardCounts:
         if op.get("kind") == "upload":
             self.uploads += 1
             self.bytes += _status_count(upload.get("size_bytes"))
+        elif op.get("kind") == "catalog_host":  # a hosted dataset's copies (T9.22): one op, every file
+            host = op.get("host") if isinstance(op.get("host"), dict) else {}
+            files = host.get("files") if isinstance(host.get("files"), list) else []
+            self.bytes += sum(_status_count(f.get("size_bytes")) for f in files if isinstance(f, dict))
         try:
             if _is_run_close(op):
                 self.run_closes += 1
@@ -260,14 +264,18 @@ class DiscardsMixin:
         forever). Returns how many moved (`discard_failed_counts` says what)."""
         return self.discard_failed_counts(op_id).writes
 
-    def discard_failed_counts(self, op_id: str | None = None) -> DiscardCounts:
+    def discard_failed_counts(self, op_id: str | None = None, *, should_set_aside_waiters: bool = True
+                              ) -> DiscardCounts:
         """`discard_failed`, returning what moved (`DiscardCounts`). A credential queue's go to
-        the root's ``discarded/``, which no cleanup deletes."""
+        the root's ``discarded/``, which no cleanup deletes. Without ``should_set_aside_waiters``
+        the writes waiting for a moved create are left as they are: it was made another way
+        (`awaited.settle_made_create`)."""
         counts = DiscardCounts()
         for child in self.namespaces()[1:]:
-            counts.merge(child.discard_failed_counts(op_id))
+            counts.merge(child.discard_failed_counts(op_id, should_set_aside_waiters=should_set_aside_waiters))
         target = self._discard_dir()
         moved = 0
+        gone: list[dict] = []
         with file_lock(self.append_lock):
             if self.failed_dir.exists():
                 target.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -282,6 +290,13 @@ class DiscardsMixin:
                     os.replace(path, target / path.name)
                     counts.add(op)
                     moved += 1
+                    if isinstance(op, dict):
+                        gone.append(op)
+            if gone and should_set_aside_waiters:
+                # A discarded create's waiting writes are set aside with it (L-f), never held for it.
+                from probe.sdk.delivery.ops.awaited import set_aside_waiters
+
+                set_aside_waiters(self, gone)
             if moved:
                 fsync_directory(target)
                 fsync_directory(self.failed_dir)
@@ -295,7 +310,8 @@ class DiscardsMixin:
         """Move to ``discarded/`` the dead letters whose stored refusal is final by itself: a write
         a newer attempt of its run superseded (a past write epoch; a run's epoch only grows), or
         one whose run is in the trash. Every queue's ``failed/`` and ``multipart/failed/`` (a dead
-        multipart upload's bytes went when it was dead-lettered). No network: the rescuer runs
+        multipart upload's bytes went when it was dead-lettered, unless it waits for its run's create: then
+        they go 7 days after staging, `staging.gc_staging`). No network: the rescuer runs
         it unasked. A close a takeover set aside stays. Returns what moved (`DiscardCounts`)."""
         return self._drop_letters(is_final_letter, folders=_DEAD_LETTER_FOLDERS)
 
@@ -365,6 +381,7 @@ class DiscardsMixin:
             return
         target = self._discard_dir()
         moved = 0
+        gone: list[dict] = []
         with file_lock(self.append_lock):
             target.mkdir(parents=True, exist_ok=True, mode=0o700)
             for path, error in doomed.items():
@@ -374,6 +391,11 @@ class DiscardsMixin:
                 os.replace(path, target / path.name)
                 counts.add(op)
                 moved += 1
+                gone.append(op)
+            if gone:
+                from probe.sdk.delivery.ops.awaited import set_aside_waiters
+
+                set_aside_waiters(self, gone)  # as a person's discard does (L-f)
             if moved:
                 fsync_directory(target)
                 fsync_directory(folder)
@@ -412,7 +434,10 @@ class DiscardsMixin:
                 state = self.delivery_state(correlation)
                 if state["state"] not in waiting:
                     return state
-                op = self._read_record(self.intents_dir / f"{key}.json")["op"]
+                intent = self._read_intent(self.intents_dir / f"{key}.json")
+                if intent is None:
+                    return state  # gone meanwhile, or naming a file outside the queue: nothing of ours to set aside
+                op = intent["op"]
                 filename = op["queue_filename"]
                 target = self.dir / "discarded"
                 with file_lock(self.append_lock):

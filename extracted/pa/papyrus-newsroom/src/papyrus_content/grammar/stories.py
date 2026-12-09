@@ -16,7 +16,7 @@ VERBS: tuple[Verb, ...] = (
          "Read the current version of a Story: its editorial metadata, linked References and Concepts, rating signals and schedule. --version N reads the text of saved version N instead. "
          "--bucket day, week or none sets the rolling window the signals are counted in. The version-id and revision it prints are what the write commands must quote.",
          ("papyrus stories show story-1", "papyrus stories show story-1 --version 3", "papyrus stories show story-1 --bucket week"), positionals=(ID,)),
-    Verb("stories:versions", "stories", "list-versions", "Discover", "List a Story's saved versions without their text.",
+    Verb("stories:list-versions", "stories", "list-versions", "Discover", "List a Story's saved versions without their text.",
          "List every saved version of a Story: who saved it, when, why and where the Story stood, without the text. Read one version's text with stories show --version N.",
          ("papyrus stories list-versions story-1",), positionals=(ID,)),
     Verb("stories:list-localizations", "stories", "list-localizations", "Discover", "List a Story's translations, one row for each enabled language.",
@@ -29,7 +29,7 @@ VERBS: tuple[Verb, ...] = (
          "--reference is the id of the Reference the Story is based on; it is linked as based_on. --with-assignment also opens a reporting assignment for it; if that fails the Story and its reference stay and the answer says so. "
          "--type is checked against the site's types where the site's projection.json can be read (run from the site checkout or set PAPYRUS_SITE_STATIC_DIR). Prints the new Story's id, version-id and revision, then the next step.",
          ('papyrus stories create --title "School board votes on budget" --section news --reference ref-1', 'papyrus stories create --title "Council vote" --with-assignment')),
-    Verb("stories:save-draft", "stories", "save-revision", "Write & Edit", "Save a new version of a Story's text.",
+    Verb("stories:save-revision", "stories", "save-revision", "Write & Edit", "Save a new version of a Story's text.",
          "Save a new immutable version of a Story. --version-id is the current version-id that stories show printed; if the Story has changed since, the save is refused as a stale revision, so read the Story again and retry. --reason says why the text changed. Give the Markdown in the tool's body field rather than the command line. --front-matter replaces the YAML front matter. A Story whose text has pictures cannot be revised this way.",
          ('papyrus stories save-revision story-1 --version-id v-3 --reason "Tighten the opening"',), positionals=(ID,), flags=REV_FLAGS, body="body"),
     Verb("stories:save-revision-from-files", "stories", "save-revision-from-files", "Write & Edit", "Save a new version of a Story from a body file and a folder of pictures.",
@@ -43,7 +43,7 @@ VERBS: tuple[Verb, ...] = (
          f"Save a new version that changes only the fields given (at least one): --title, --subtitle and --blurb go in the front matter; --slug is lowercase words joined by hyphens and must be free in the section; --section is an id, slug or name; --type is the Story type. "
          f"A published Story gets a new draft: its address moves only when that draft is published. {STALE}",
          ('papyrus stories update story-1 --version-id v-3 --revision \'["2026-12-07T10:00:00Z",null]\' --slug school-board-budget',), positionals=(ID,), flags=REV_FLAGS),
-    Verb("stories:set-stars", "stories", "set-rating", "Write & Edit", "Rate a Story from 1 to 5 stars.",
+    Verb("stories:set-rating", "stories", "set-rating", "Write & Edit", "Rate a Story from 1 to 5 stars.",
          f"Set a Story's star rating, recorded as the person you are signed in as. --dry-run checks the version and revision and says what would change without writing. --agent NAME records which agent made the rating ({{person}} via cli (NAME)). {STALE} A rating is removed with stories clear-rating.",
          ("papyrus stories set-rating story-1 --version-id v-3 --revision '[\"2026-12-07T10:00:00Z\",null]' --stars 3", "papyrus stories set-rating story-1 --version-id v-3 --revision '[\"2026-12-07T10:00:00Z\",null]' --stars 4 --agent Claude --dry-run"),
          positionals=(ID,), flags={**REV_FLAGS, "agentLabel": "agent"}),
@@ -55,9 +55,9 @@ VERBS: tuple[Verb, ...] = (
          "Asking again refreshes the request to the newest published text. A Story that is not published, or a language the site does not translate into, is refused. Follow it with stories list-localizations.",
          ("papyrus stories localize story-1 --language es-419",), positionals=(ID,)),
     # --- Checklist & Links ----------------------------------------------------------------------------------------------------------------------
-    Verb("stories:evidence", "stories", "list-evidence", "Checklist & Links", "List the evidence linked to a Story.",
+    Verb("stories:list-evidence", "stories", "list-evidence", "Checklist & Links", "List the evidence linked to a Story.",
          f"List the evidence linked to a Story. {PAGE_HELP}", ("papyrus stories list-evidence story-1 --limit 20",), positionals=(ID,)),
-    Verb("stories:next", "stories", "next-steps", "Checklist & Links", "Show where a Story stands in its procedure and what is next.",
+    Verb("stories:next-steps", "stories", "next-steps", "Checklist & Links", "Show where a Story stands in its procedure and what is next.",
          "Show each step of the procedure with its state, the next step, and under suggest the exact command that does each step still to do. A value only you know (a reason, the stars, your findings) is listed under needs and is not guessed. --verbose adds each step's role and status.",
          ("papyrus stories next-steps story-1", "papyrus stories next-steps story-1 --verbose"), positionals=(ID,)),
     Verb("stories:complete-step", "stories", "complete-step", "Checklist & Links", "Mark one step of a Story's checklist.",
@@ -92,10 +92,14 @@ VERBS: tuple[Verb, ...] = (
     Verb("stories:request-publish", "stories", "request-publish", "Publish & Lifecycle", "Ask a person to approve publishing a Story.",
          f"Request a person's approval to publish the Story. Nothing is published until that person approves. {VERSION_NOTE}",
          ("papyrus stories request-publish story-1 --version-id v-3",), positionals=(ID,), flags=VER_FLAGS),
-    Verb("stories:publish", "stories", "publish", "Publish & Lifecycle", "Publish a Story's current version once a person has approved it.",
+    Verb("stories:publish", "stories", "publish", "Publish & Lifecycle", "Publish a Story’s current version under the site’s approval rules.",
          f"Publish the current version. Where the site needs a person's approval, the approval is checked first: a command line or an agent never approves its own publish, so the answer is approval-required with the request to make (stories request-publish). "
-         f"The data is saved at once and the pages are built in the background. {VERSION_NOTE}",
+         f"Use --public-correction to publish a dated correction of the previous public version, optionally with --public-evidence-url and --public-evidence-label. The data is saved at once and the pages are built in the background. {VERSION_NOTE}",
          ("papyrus stories publish story-1 --version-id v-3",), positionals=(ID,), flags=VER_FLAGS),
+    Verb("stories:suppress-history", "stories", "suppress-history", "Publish & Lifecycle", "Withhold all snapshots preceding a dated correction.",
+         "A signed-in editor can withhold earlier versions throughout the public history and optionally a reused image by its source SHA-256. "
+         "Repeat the same request to check whether the edge cache has completed invalidation.",
+         ("papyrus stories suppress-history story-1 --correction-id <correction-id>",), positionals=(ID,)),
     Verb("stories:unpublish", "stories", "unpublish", "Publish & Lifecycle", "Take a published Story's page down.",
          "Take the published version's page down and have the site project the pages away; every version stays and the Story can be published again. --version-id is the version that is published now (stories list-versions shows it); --reason says why and is recorded. Removing a Story from the site for good is stories retire or stories delete.",
          ('papyrus stories unpublish story-1 --version-id v-3 --reason "Correction pending"',), positionals=(ID,), flags=VER_FLAGS),

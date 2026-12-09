@@ -27,6 +27,8 @@ from ._chat_widgets_site import (
 )
 from ._composer_complete_site import (
     PROMPT,
+    RECAP,
+    add_recap,
     caret,
     file_menu,
     focused,
@@ -100,20 +102,19 @@ def test_a_command_picked_before_text_runs_and_leaves_the_text(
     model: Model,  # noqa: F811  (the fixture)
 ) -> None:
     open_app(page, site.url)
+    add_recap(page)
     prompt = page.locator(PROMPT)
-    type_in(page, "/rev please focus on auth")
+    type_in(page, "/rec please focus on auth")
     page.keyboard.press("Home")
     for _ in range(4):
         page.keyboard.press("ArrowRight")
-    expect(labels(slash_menu(page))).to_have_text(["/review"])
+    expect(labels(slash_menu(page))).to_have_text(["/recap"])
     page.keyboard.press("Enter")
     no_menu(page)
-    # /review ran: its prompt went, and only it.
+    # /recap ran: its prompt went, and only it.
     sent = page.locator("#transcript .lv-turn.lv-user .lv-body")
     expect(sent).to_have_count(1)
-    expect(sent).to_contain_text(
-        "Review the current workspace's uncommitted code changes"
-    )
+    expect(sent).to_contain_text(RECAP)
     expect(sent).not_to_contain_text("please focus on auth")
     # The text after the name stays, for the next message; the caret at its
     # start, the focus in the composer.
@@ -123,7 +124,7 @@ def test_a_command_picked_before_text_runs_and_leaves_the_text(
     idle(page)
     expect(prompt).to_have_value("please focus on auth")
     expect(page.locator("#send")).to_be_enabled()
-    # It is the draft of the chat /review started, not of the next new chat.
+    # It is the draft of the chat /recap started, not of the next new chat.
     sid = wait_for_session(page)
     page.wait_for_function(
         "key => JSON.parse(localStorage.getItem(key) || '{}').text"
@@ -131,10 +132,10 @@ def test_a_command_picked_before_text_runs_and_leaves_the_text(
         arg=f"lovia-draft:{sid}",
     )
     page.keyboard.press("Control+Shift+O")
-    expect(page.locator("#transcript")).not_to_contain_text("Review the current")
+    expect(page.locator("#transcript")).not_to_contain_text(RECAP)
     expect(prompt).to_have_value("")
     page.locator(f'#sessions-list [data-id="{sid}"] .lv-session-main').click()
-    expect(page.locator("#transcript")).to_contain_text("Review the current")
+    expect(page.locator("#transcript")).to_contain_text(RECAP)
     expect(prompt).to_have_value("please focus on auth")
 
 

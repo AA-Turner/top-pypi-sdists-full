@@ -16,7 +16,8 @@ from ...capabilities.plugins.dynamic import (
     DynamicCapabilityResult,
     validate_dynamic_capability_request,
 )
-from ..mcp_results import unreadable_content_note
+from ...logging import bound_log_ids
+from ..mcp_results import ReplacedContentKind, log_replaced_content, unreadable_content_note
 
 DYNAMIC_CAPABILITY_ACTIVITY_NAME = "harness_dynamic_capability"
 DYNAMIC_CAPABILITY_ACTIVITY_TIMEOUT = timedelta(minutes=10)
@@ -35,21 +36,33 @@ async def execute_dynamic_capability(
     execution_request = validate_dynamic_capability_request(request)
     if not isinstance(execution_request, DynamicCapabilityExecutionRequest):
         return DynamicCapabilityResult(result=execution_request)
-    result = await executor.invoke_dynamic_capability(execution_request)
-    return DynamicCapabilityResult(result=cap_tool_call_result(without_binary_content(result)))
+    invocation = execution_request.invocation
+    with bound_log_ids(
+        turn_id=invocation.turn_id,
+        action_id=invocation.action_id,
+        tool=invocation.tool.qualified_name,
+    ):
+        result = await executor.invoke_dynamic_capability(execution_request)
+        return DynamicCapabilityResult(result=cap_tool_call_result(without_binary_content(result)))
 
 
 def without_binary_content(result: McpToolCallResult) -> McpToolCallResult:
-    """Replace each image and binary resource with a short note the model reads.
+    """Replace each image and binary resource with a short note the model reads, and log it.
 
     Each later model call carries the whole conversation in its activity input, so images
     a Session gathers would soon pass Temporal's 2 MB payload limit and fail every retry of
     the Workflow task. Text, resource links and text resources are kept.
     """
 
-    if not any(_is_binary(block) for block in result.content):
+    kinds = [_binary_kind(block) for block in result.content]
+    if not any(kinds):
         return result
-    content = [_binary_note(block) if _is_binary(block) else block for block in result.content]
+    log_replaced_content("image", kinds.count("image"))
+    log_replaced_content("binary_resource", kinds.count("binary_resource"))
+    content = [
+        block if kind is None else _binary_note(block)
+        for block, kind in zip(result.content, kinds, strict=True)
+    ]
     return result.model_copy(update={"content": content})
 
 
@@ -110,12 +123,14 @@ def _without_structured_content(result: McpToolCallResult) -> McpToolCallResult:
     return slim
 
 
-def _is_binary(block: core_protocol.ContentBlock) -> bool:
+def _binary_kind(block: core_protocol.ContentBlock) -> ReplacedContentKind | None:
     if isinstance(block, core_protocol.ImageContentBlock):
-        return True
-    return isinstance(block, core_protocol.EmbeddedResourceContentBlock) and isinstance(
+        return "image"
+    if isinstance(block, core_protocol.EmbeddedResourceContentBlock) and isinstance(
         block.resource, core_protocol.BlobResourceContents
-    )
+    ):
+        return "binary_resource"
+    return None
 
 
 def _binary_note(block: core_protocol.ContentBlock) -> core_protocol.TextContentBlock:

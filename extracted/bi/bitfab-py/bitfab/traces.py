@@ -15,6 +15,7 @@ from bitfab.assertion_status import (
 )
 from bitfab.categories import CategorySummary
 from bitfab.http import HttpClient
+from bitfab.properties import PropertyKind
 from bitfab.replay import TokenUsage
 from bitfab.warn_once import warn_once
 
@@ -36,6 +37,48 @@ AssertionEvidenceSpanType = Literal[
 
 ASSERTIONS_PATH = "/api/sdk/traces/assertions"
 SEARCH_PATH = "/api/sdk/traces/search"
+PROPERTY_VALUES_PATH = "/api/sdk/traces/propertyValues"
+
+
+class PropertyValueInput(TypedDict):
+    """One property value to save on a trace.
+
+    ``name`` names a property the trace's trace function already has (define
+    it with ``client.properties.save``); an unknown name is refused with a 400.
+    ``value`` is a finite number for a ``"metric"`` and one of the property's
+    options for a ``"classification"``. ``None`` removes the trace's value.
+    """
+
+    name: str
+    value: float | str | None
+
+
+class TracePropertyValuesUpdate(TypedDict):
+    """The property values to save on one trace, as one entry of ``save_property_values_all``."""
+
+    traceId: str
+    values: list[PropertyValueInput]
+
+
+class TracePropertyValue(TypedDict):
+    """A property value saved on a trace.
+
+    ``value`` is a number for a ``"metric"`` and one of ``options`` for a
+    ``"classification"``. ``options`` is the property's full list of options,
+    empty for a metric. ``traceFunctionKey`` is the trace function that defines
+    the property. A value belongs to the trace it was saved on, so a replay of
+    that trace does not carry it. Bitfab's judges read a trace's values.
+    """
+
+    traceId: str
+    propertyId: str
+    traceFunctionKey: str
+    name: str
+    kind: PropertyKind
+    value: float | str
+    options: list[str]
+    source: Literal["external"]
+    updatedAt: str
 
 
 class TraceSearchEntry(TypedDict):
@@ -48,6 +91,7 @@ class TraceSearchEntry(TypedDict):
     experimentId: str | None
     durationMs: int | None
     tokens: TokenUsage | None
+    propertyValues: list[TracePropertyValue]
 
 
 class TraceSearchResult(TypedDict):
@@ -657,6 +701,10 @@ def _trace_assertions_path(trace_id: str, suffix: str = "") -> str:
     return f"/api/sdk/traces/{quote(trace_id, safe='')}/assertions{suffix}"
 
 
+def _trace_property_values_path(trace_id: str) -> str:
+    return f"/api/sdk/traces/{quote(trace_id, safe='')}/propertyValues"
+
+
 def _trace_scenario_path(trace_id: str) -> str:
     return f"/api/sdk/traces/{quote(trace_id, safe='')}/scenario"
 
@@ -904,6 +952,50 @@ class TracesClient:
             {"assertionIds": assertion_ids},
         )
         return result["archived"]
+
+    def get_property_values(self, trace_id: str) -> list[TracePropertyValue]:
+        """Read every property value saved on one trace.
+
+        A value saved on the trace a replay came from is not returned for the
+        replay: each trace carries only its own values.
+        """
+        result = self._http_client.get(_trace_property_values_path(trace_id))
+        return list(result["values"])
+
+    def save_property_values(
+        self, trace_id: str, values: list[PropertyValueInput]
+    ) -> list[TracePropertyValue]:
+        """Save property values on one trace. Works like ``save_property_values_all`` for a single trace.
+
+        Each entry names a property the trace's trace function already has and
+        the value to record, where ``None`` removes the trace's value.
+        """
+        return self.save_property_values_all([{"traceId": trace_id, "values": values}])
+
+    def save_property_values_all(
+        self, updates: list[TracePropertyValuesUpdate]
+    ) -> list[TracePropertyValue]:
+        """Save property values on several traces in one request.
+
+        Each update carries one trace's id and the values to record on it, each
+        name at most once per trace. Every name must be a property the trace's
+        trace function already has (define it with ``client.properties.save``);
+        an unknown name is refused with a 400. A metric takes a finite number, a
+        classification one of its options, and ``None`` removes the trace's
+        value. A name not sent keeps its value.
+
+        A request carries 1 to 500 traces, 1 to 50 values per trace, and 1000
+        values in all. It saves everything or nothing: one refused entry raises
+        ``requests.HTTPError`` and saves none of them. An empty list sends
+        nothing and returns an empty list.
+
+        Returns every value now on the traces in the request, after the save,
+        including ones this request did not touch.
+        """
+        if not updates:
+            return []
+        result = self._http_client.request(PROPERTY_VALUES_PATH, {"updates": updates})
+        return list(result["values"])
 
     def get_scenario(self, trace_id: str) -> Scenario:
         """Read the scenario built from a trace, in any creation state.

@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import time
 import uuid
 from typing import AsyncIterator, Iterable, List, Optional
@@ -117,23 +118,52 @@ class AsyncBoat(BoatApi):
         that hold the key, in place of a sandbox that waits or an unclear refusal.
         """
         original = self.api_client.call_api
-        key = {"on": None}
 
-        async def key_is_on(url: str, header_params) -> bool:
-            # Asked one time. The first creates of a burst can each ask: the answer is the same.
-            if key["on"] is None:
-                auth = {k: v for k, v in (header_params or {}).items() if k.lower() == "authorization"}
-                answer = await original("GET", url.split("/api/")[0] + "/api/boat/account/key", header_params=auth)
-                try:
-                    status = json.loads(await answer.read() or b"{}")
-                except ValueError:
-                    status = {}
-                # An API key that cannot read the account gets 403. Then the refusals of the API still apply.
-                key["on"] = answer.status == 200 and isinstance(status, dict) and status.get("enabled") is True
-            return key["on"]
+        async def read_json(url: str, path: str, header_params, what: str):
+            auth = {k: v for k, v in (header_params or {}).items() if k.lower() == "authorization"}
+            answer = await original("GET", url.split("/api/")[0] + path, header_params=auth)
+            raw = await answer.read()
+            # A status that cannot be read is not "off": the start is refused, never left to wait
+            # for keys (#2687 F3).
+            if answer.status != 200:
+                raise ApiException(status=answer.status, reason=f"could not read {what}; nothing was started")
+            try:
+                read = json.loads(raw or b"{}")
+            except ValueError:
+                raise ApiException(status=502, reason=f"{what} is not JSON; nothing was started")
+            return read if isinstance(read, dict) else {}
+
+        seen_on = set()
+
+        async def key_is_on(url: str, header_params, body) -> bool:
+            """Whether a key locks THIS start: a resume or fork, its sandbox's keyLocked; a create,
+            the key boat will lock it to (?for=create, with the org the create names: its body,
+            else X-Boat-Org). Only "on" is remembered, per read: a key can go on at any time."""
+            from urllib.parse import quote, urlencode
+            existing = re.search(r"/(sandboxes|boxes)/([^/?]+)/(resume|fork)$", url.split("?")[0])
+            if existing:
+                path = f"/api/boat/sandboxes/{quote(existing.group(2))}?include=keyLocked"
+            else:
+                parsed = json.loads(body) if isinstance(body, (str, bytes)) and body else body if isinstance(body, dict) else {}
+                named = next((v for v in (parsed.get("org"), parsed.get("teamId")) if isinstance(v, str) and v.strip()), None) if isinstance(parsed, dict) else None
+                org = named or next((v for k, v in (header_params or {}).items() if k.lower() == "x-boat-org" and v), None)
+                path = "/api/boat/account/key?" + urlencode({**({"org": org} if org else {}), "for": "create"})
+            if path in seen_on:
+                return True
+            if existing:
+                read = await read_json(url, path, header_params, f"sandbox {existing.group(2)}")
+                sandbox = read.get("box") or read.get("sandbox") or read
+                on = sandbox.get("keyLocked") if isinstance(sandbox, dict) else None
+                if not isinstance(on, bool):
+                    raise ApiException(status=502, reason=f"boat did not say whether a key locks sandbox {existing.group(2)}; nothing was started")
+            else:
+                on = (await read_json(url, path, header_params, "the customer key status")).get("enabled") is True
+            if on:
+                seen_on.add(path)
+            return on
 
         async def call_api(method, url, header_params=None, body=None, post_params=None, _request_timeout=None):
-            if _shared.starts_a_machine(method, url) and await key_is_on(url, header_params):
+            if _shared.starts_a_machine(method, url) and await key_is_on(url, header_params, body):
                 raise ApiException(status=428, reason=_shared.NO_CUSTOMER_KEY)
             response = await original(method, url, header_params=header_params, body=body, post_params=post_params, _request_timeout=_request_timeout)
             if response.status in (409, 428):

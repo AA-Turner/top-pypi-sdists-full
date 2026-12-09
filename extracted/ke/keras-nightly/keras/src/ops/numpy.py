@@ -1496,7 +1496,25 @@ def kaiser(x, beta):
             f"Kaiser operation does not support symbolic tensors. "
             f"Received input x = {x} of type {type(x)}"
         )
-    return backend.ops.numpy.kaiser(x, beta)
+    return _kaiser(x, beta)
+
+
+def _kaiser(x, beta):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "kaiser"
+    ):
+        return backend.ops.numpy.kaiser(x, beta)
+    dtype = config.floatx()
+    compute_dtype = result_type(dtype, "float32")
+    x = backend.ops.cast(x, "int32") if backend.ops.is_tensor(x) else int(x)
+    beta = backend.ops.cast(beta, compute_dtype)
+    n = backend.ops.numpy.arange(x, dtype=compute_dtype)
+    x_minus_1 = backend.ops.cast(x - 1, compute_dtype)
+    ratio = (2 * n - x_minus_1) / backend.ops.numpy.maximum(x_minus_1, 1.0)
+    window = _i0(
+        beta * backend.ops.numpy.sqrt(1.0 - backend.ops.numpy.square(ratio))
+    ) / _i0(beta)
+    return backend.ops.cast(window, dtype)
 
 
 class Bincount(Operation):
@@ -3397,7 +3415,8 @@ def _empty_like(x, dtype=None):
         backend.ops.numpy, "empty_like"
     ):
         return backend.ops.numpy.empty_like(x, dtype=dtype)
-    return backend.ops.numpy.zeros_like(x, dtype=dtype)
+    x = backend.ops.convert_to_tensor(x)
+    return backend.ops.numpy.empty(backend.ops.shape(x), dtype=dtype or x.dtype)
 
 
 class Equal(ElementwiseBinaryOperation):
@@ -4485,7 +4504,7 @@ class IsIn(Operation):
         self.invert = invert
 
     def call(self, x1, x2):
-        return backend.ops.numpy.isin(
+        return _isin(
             x1, x2, assume_unique=self.assume_unique, invert=self.invert
         )
 
@@ -4529,9 +4548,26 @@ def isin(x1, x2, assume_unique=False, invert=False):
         return IsIn(assume_unique=assume_unique, invert=invert).symbolic_call(
             x1, x2
         )
-    return backend.ops.numpy.isin(
-        x1, x2, assume_unique=assume_unique, invert=invert
+    return _isin(x1, x2, assume_unique=assume_unique, invert=invert)
+
+
+def _isin(x1, x2, assume_unique=False, invert=False):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isin"
+    ):
+        return backend.ops.numpy.isin(
+            x1, x2, assume_unique=assume_unique, invert=invert
+        )
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    x2 = backend.ops.numpy.reshape(x2, [-1])
+    result = backend.ops.numpy.any(
+        backend.ops.numpy.equal(backend.ops.numpy.expand_dims(x1, -1), x2),
+        axis=-1,
     )
+    if invert:
+        return backend.ops.numpy.logical_not(result)
+    return result
 
 
 class Isinf(ElementwiseUnaryOperation):
@@ -4574,8 +4610,20 @@ def isnan(x):
     return backend.ops.numpy.isnan(x)
 
 
+def _isneginf(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isneginf"
+    ):
+        return backend.ops.numpy.isneginf(x)
+    x = backend.ops.convert_to_tensor(x)
+    if not is_float_dtype(x.dtype):
+        return backend.ops.numpy.zeros_like(x, dtype="bool")
+    neg_inf = backend.ops.cast(float("-inf"), x.dtype)
+    return backend.ops.numpy.equal(x, neg_inf)
+
+
 class Isneginf(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.isneginf
+    call_fn = _isneginf
     output_dtype = "bool"
 
 
@@ -4591,11 +4639,23 @@ def isneginf(x):
     """
     if any_symbolic_tensors((x,)):
         return Isneginf().symbolic_call(x)
-    return backend.ops.numpy.isneginf(x)
+    return _isneginf(x)
+
+
+def _isposinf(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isposinf"
+    ):
+        return backend.ops.numpy.isposinf(x)
+    x = backend.ops.convert_to_tensor(x)
+    if not is_float_dtype(x.dtype):
+        return backend.ops.numpy.zeros_like(x, dtype="bool")
+    pos_inf = backend.ops.cast(float("inf"), x.dtype)
+    return backend.ops.numpy.equal(x, pos_inf)
 
 
 class Isposinf(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.isposinf
+    call_fn = _isposinf
     output_dtype = "bool"
 
 
@@ -4611,11 +4671,22 @@ def isposinf(x):
     """
     if any_symbolic_tensors((x,)):
         return Isposinf().symbolic_call(x)
-    return backend.ops.numpy.isposinf(x)
+    return _isposinf(x)
+
+
+def _isreal(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isreal"
+    ):
+        return backend.ops.numpy.isreal(x)
+    x = backend.ops.convert_to_tensor(x)
+    if "complex" in standardize_dtype(x.dtype):
+        return backend.ops.numpy.equal(backend.ops.numpy.imag(x), 0)
+    return backend.ops.numpy.ones_like(x, dtype="bool")
 
 
 class Isreal(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.isreal
+    call_fn = _isreal
     output_dtype = "bool"
 
 
@@ -4637,7 +4708,7 @@ def isreal(x):
     """
     if any_symbolic_tensors((x,)):
         return Isreal().symbolic_call(x)
-    return backend.ops.numpy.isreal(x)
+    return _isreal(x)
 
 
 class Kron(Operation):

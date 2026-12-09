@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-laminar
-Version: 1.20.1
+Version: 1.20.2
 Summary: Meta-repository for airflow-laminar tools
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-laminar
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-laminar
@@ -18,7 +18,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Requires-Python: >=3.11
-Requires-Dist: airflow-balancer<0.8,>=0.7.13
+Requires-Dist: airflow-balancer<0.9,>=0.7.13
 Requires-Dist: airflow-common<0.8,>=0.7.10
 Requires-Dist: airflow-config<1.14,>=1.13.0
 Requires-Dist: airflow-cron<0.2,>=0.1.2

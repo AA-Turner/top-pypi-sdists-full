@@ -100,6 +100,7 @@ class TestCreateSandboxResponse(unittest.TestCase):
                     access = 'owner', 
                     holds_creator_logins = True, 
                     visibility = 'shared', 
+                    key_locked = True, 
                     cost = boat_sdk.models.sandbox_cost.Sandbox_cost(
                         since = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                         seconds = 56, 
@@ -178,6 +179,7 @@ class TestCreateSandboxResponse(unittest.TestCase):
                         access = 'owner', 
                         holds_creator_logins = True, 
                         visibility = 'shared', 
+                        key_locked = True, 
                         cost = boat_sdk.models.sandbox_cost.Sandbox_cost(
                             since = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                             seconds = 56, 
@@ -267,6 +269,7 @@ class TestCreateSandboxResponse(unittest.TestCase):
                     access = 'owner', 
                     holds_creator_logins = True, 
                     visibility = 'shared', 
+                    key_locked = True, 
                     cost = boat_sdk.models.sandbox_cost.Sandbox_cost(
                         since = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                         seconds = 56, 

@@ -5,7 +5,7 @@ use crate::config::CodeLang;
 use crate::format::Format;
 use crate::parser::{Region, RegionOrigin, SpannedRegion};
 use crate::sentence::SentenceSplitter;
-use crate::sentence::unicode::atomic_inline_spans;
+use crate::sentence::unicode::atomic_inline_spans_in_format;
 
 /// Configuration for the reflow engine.
 pub struct ReflowConfig<'a> {
@@ -273,9 +273,21 @@ fn reflow_prose(
         // marker on the previous sentence.
         glue_md_continuation_block_markers(&mut sentences);
     }
+    if config.format == Format::Typst {
+        // A sentence that starts a heading, list, code call, or line
+        // comment would be reread as structure on the next pass.
+        glue_typst_attached_lines(&mut sentences);
+    }
+    if config.format == Format::AsciiDoc {
+        glue_adoc_attached_lines(&mut sentences);
+    }
     let nsent = sentences.len();
     for (i, sentence) in sentences.iter().enumerate() {
-        if config.max_width > 0 || config.clause_breaks {
+        // A Typst comment or hash expression owns its newline. Wrapping
+        // after it would be a new region on the next parse.
+        let typst_closed = config.format == Format::Typst
+            && crate::parser::typst::typst_line_owns_its_newline(sentence);
+        if !typst_closed && (config.max_width > 0 || config.clause_breaks) {
             let layout = WrapLayout {
                 initial_column: if i == 0 { hanging } else { 0 },
                 first_indent: if i == 0 { "" } else { hang.as_str() },
@@ -294,7 +306,7 @@ fn reflow_prose(
                 output.push_str(&hang);
             }
             if hanging > 0 {
-                output.push_str(&hang_internal_newlines(sentence, &hang));
+                output.push_str(&hang_internal_newlines(sentence, &hang, config.format));
             } else {
                 output.push_str(sentence);
             }
@@ -320,6 +332,14 @@ fn reflow_prose(
         // tight punctuation structures — those continue the same line.
         let suppress = match regions.get(idx + 1) {
             Some(Region::Structure(s)) if suppress_prose_trailing_newline(s) => true,
+            // A hard break at end of file has no line terminator, so the
+            // structure is `"  "` or `"\"` rather than `"  \n"` / `"\\\n"`.
+            // Do not insert a newline before those bytes.
+            Some(Region::Structure(s))
+                if config.format == Format::Markdown && markdown_eof_hard_break(s) =>
+            {
+                true
+            }
             Some(Region::Structure(s))
                 if s.trim_start().starts_with('%') && text.ends_with([' ', '\t']) =>
             {
@@ -365,6 +385,7 @@ pub fn wrap_with_clause_breaks(sentence: &str, max_width: usize) -> String {
 }
 
 /// Wrap one sentence with no hanging indent (pandoc AST reflow).
+#[cfg_attr(not(feature = "pandoc"), allow(dead_code))]
 pub(crate) fn wrap_sentence_plain(
     sentence: &str,
     max_width: usize,
@@ -410,8 +431,8 @@ fn wrap_prose(
 /// Whitespace words with links, images, inline code, autolinks, math, and
 /// Org `[[...]]` kept whole (internal spaces do not split). Adjacent
 /// non-space text glues to a token so `foo[a](b)bar` is one word.
-fn split_atomic_words(text: &str) -> Vec<&str> {
-    let spans = atomic_inline_spans(text);
+fn split_atomic_words(text: &str, format: Format) -> Vec<&str> {
+    let spans = atomic_inline_spans_in_format(text, Some(format));
     let mut words = Vec::new();
     let mut buf_start: Option<usize> = None;
     let mut buf_end = 0usize;
@@ -507,12 +528,14 @@ fn thematic_or_setext_token(text: &str) -> bool {
     }
     // Spaced CM 4.1 prefix (`_ _ _ extra`) so wrap does not start an HR.
     let mut toks = text.split_whitespace();
-    if let (Some(a), Some(b), Some(c)) = (toks.next(), toks.next(), toks.next()) {
-        if a.len() == 1 && a == b && b == c {
-            let ch = a.as_bytes()[0];
-            if matches!(ch, b'-' | b'*' | b'_') {
-                return true;
-            }
+    if let (Some(a), Some(b), Some(c)) = (toks.next(), toks.next(), toks.next())
+        && a.len() == 1
+        && a == b
+        && b == c
+    {
+        let ch = a.as_bytes()[0];
+        if matches!(ch, b'-' | b'*' | b'_') {
+            return true;
         }
     }
     md_thematic_break(text)
@@ -632,10 +655,10 @@ fn md_html_opener(text: &str) -> bool {
 /// True when a wrap-created backslash on `word` would break an inline
 /// token (autolink, link, image, code, math, Org link). Prefer skip-cut.
 fn escape_would_corrupt_inline(word: &str) -> bool {
-    if let Some(rest) = word.strip_prefix('<') {
-        if md_autolink_after_lt(rest) {
-            return true;
-        }
+    if let Some(rest) = word.strip_prefix('<')
+        && md_autolink_after_lt(rest)
+    {
+        return true;
     }
     (word.starts_with('[') && word.contains("]("))
         || word.starts_with("![")
@@ -654,6 +677,8 @@ fn line_opens_block(format: Format, line: &str) -> bool {
         Format::Org => org_opens_block(line),
         Format::Latex => latex_opens_block(line),
         Format::Rst => rst_opens_block(line),
+        Format::Typst => crate::parser::typst::typst_line_opens_block(line),
+        Format::AsciiDoc => crate::parser::asciidoc::adoc_line_opens_block(line),
     }
 }
 
@@ -804,10 +829,10 @@ fn latex_opens_block(line: &str) -> bool {
     {
         return true;
     }
-    if let Some(after) = t.strip_prefix("\\item") {
-        if !after.starts_with(|c: char| c.is_ascii_alphabetic()) {
-            return true;
-        }
+    if let Some(after) = t.strip_prefix("\\item")
+        && !after.starts_with(|c: char| c.is_ascii_alphabetic())
+    {
+        return true;
     }
     const CMDS: &[&str] = &[
         "\\part",
@@ -990,6 +1015,53 @@ fn md_same_line_ol_opener(text: &str) -> bool {
         && bytes.get(i + 1).is_some_and(|b| !b.is_ascii_whitespace())
 }
 
+/// Keep an AsciiDoc block opener on the sentence before it.
+///
+/// A later sentence that begins with a heading, list, admonition, or
+/// delimiter would be reread as structure. The first sentence stays.
+fn glue_adoc_attached_lines(sentences: &mut Vec<String>) {
+    let mut i = 1usize;
+    while i < sentences.len() {
+        let trimmed = sentences[i].trim_start();
+        if !crate::parser::asciidoc::adoc_line_opens_block(trimmed) {
+            i += 1;
+            continue;
+        }
+        let extra = sentences.remove(i).trim().to_string();
+        let prev = sentences[i - 1].trim_end().to_string();
+        sentences[i - 1] = if prev.is_empty() {
+            extra
+        } else {
+            format!("{prev} {extra}")
+        };
+    }
+}
+
+/// Keep a Typst block opener on the sentence before it.
+///
+/// A later sentence that begins with `=`, `- `, `#`, or `//` is reread as
+/// a heading, list item, code line, or comment. The first sentence of the
+/// paragraph is left alone.
+fn glue_typst_attached_lines(sentences: &mut Vec<String>) {
+    let mut i = 1usize;
+    while i < sentences.len() {
+        let trimmed = sentences[i].trim_start();
+        let prev_owns_newline =
+            crate::parser::typst::typst_line_owns_its_newline(&sentences[i - 1]);
+        if !prev_owns_newline && !crate::parser::typst::typst_line_opens_block(trimmed) {
+            i += 1;
+            continue;
+        }
+        let extra = sentences.remove(i).trim().to_string();
+        let prev = sentences[i - 1].trim_end().to_string();
+        sentences[i - 1] = if prev.is_empty() {
+            extra
+        } else {
+            format!("{prev} {extra}")
+        };
+    }
+}
+
 /// Move a leading block marker off a continuation sentence and onto the
 /// previous one. The first sentence of the paragraph is left alone.
 fn glue_md_continuation_block_markers(sentences: &mut Vec<String>) {
@@ -1121,7 +1193,7 @@ fn emit_wrapped_line(
 /// followed by whitespace. A sentence with no such mark stays one line.
 /// Hang and interrupt handling match the `max_width` wrap path.
 fn break_at_clause_punct(text: &str, format: Format, layout: WrapLayout<'_>) -> Vec<String> {
-    let words = split_atomic_words(text);
+    let words = split_atomic_words(text, format);
     if words.is_empty() {
         return Vec::new();
     }
@@ -1165,7 +1237,7 @@ fn wrap_atomic_words(
     format: Format,
     layout: WrapLayout<'_>,
 ) -> Vec<String> {
-    let words = split_atomic_words(text);
+    let words = split_atomic_words(text, format);
     if words.is_empty() {
         return Vec::new();
     }
@@ -1234,7 +1306,7 @@ fn wrap_atomic_words(
 /// abbreviation/delimiter merge then keeps that as one sentence, so
 /// splice would otherwise emit the continuation flush-left
 /// (GitHub #129, #130, #131, #143).
-fn hang_internal_newlines(text: &str, hang: &str) -> String {
+fn hang_internal_newlines(text: &str, hang: &str, format: Format) -> String {
     if hang.is_empty() || !text.contains('\n') {
         return text.to_string();
     }
@@ -1242,7 +1314,11 @@ fn hang_internal_newlines(text: &str, hang: &str) -> String {
     let bytes = text.as_bytes();
     for (i, c) in text.char_indices() {
         out.push(c);
-        if c == '\n' && i + 1 < bytes.len() {
+        // A newline inside a Typst raw span is raw text. Hanging spaces
+        // would change what the raw contains.
+        let raw_newline =
+            format == Format::Typst && crate::parser::typst::typst_byte_in_raw(text, i);
+        if c == '\n' && i + 1 < bytes.len() && !raw_newline {
             out.push_str(hang);
         }
     }
@@ -1263,8 +1339,12 @@ fn hanging_prefix(s: &str) -> String {
         return s.to_string();
     }
     // RST list continuation paragraphs emit the hang spaces as Structure.
+    // Typst content blocks do the same with the body's leading indent.
     if !s.is_empty() && !s.contains('\n') && s.bytes().all(|b| b == b' ') {
         return s.to_string();
+    }
+    if crate::parser::typst::typst_term_marker_len(s) == Some(s.len()) {
+        return " ".repeat(s.chars().count());
     }
     let width = hanging_indent_width(s);
     if width > 0 {
@@ -1352,6 +1432,14 @@ fn hanging_indent_width(s: &str) -> usize {
     if crate::parser::markdown::md_definition_list_marker_len(s) == Some(s.len()) {
         return s.chars().count();
     }
+    // AsciiDoc lists (`** `, `. `, `<1> `), checklists, definition
+    // markers (`term:: `), and admonitions (`NOTE: `) hang at the marker.
+    // `* ` and `- ` also match the generic bullet arm below.
+    if crate::parser::asciidoc::adoc_list_marker_len(s) == Some(s.len())
+        || crate::parser::asciidoc::adoc_admonition_marker_len(s) == Some(s.len())
+    {
+        return s.chars().count();
+    }
     // Parser markers are `core` plus one or more trailing spaces; leading
     // indent is part of the hang so nested `   - ` continues at column 5.
     // Extra spaces after `*` (`*  Candidate:`) stay in the hang so a
@@ -1395,8 +1483,26 @@ fn is_latex_item_core(core: &str) -> bool {
 
 /// Hard-break Structure payloads: Markdown two-or-more spaces plus
 /// newline, Markdown `\\\n`, or Org `\\\\[ \t]*$` plus the terminator.
+/// Markdown hard break that ends the file, with no `\n` or `\r\n` yet.
+///
+/// `hard_break_rel` still classifies two trailing spaces or an odd
+/// trailing backslash, and the span stops at EOF. `"  \n"` and `"\\\n"`
+/// stay on [`is_hard_break_structure`].
+fn markdown_eof_hard_break(s: &str) -> bool {
+    if s.contains('\n') || s.contains('\r') {
+        return false;
+    }
+    if s == "\\" {
+        return true;
+    }
+    s.len() >= 2 && s.bytes().all(|b| b == b' ')
+}
+
 fn is_hard_break_structure(s: &str) -> bool {
     if crate::parser::org::is_org_line_break_structure(s) {
+        return true;
+    }
+    if is_asciidoc_hard_break(s) {
         return true;
     }
     let Some(body) = s.strip_suffix('\n') else {
@@ -1406,6 +1512,14 @@ fn is_hard_break_structure(s: &str) -> bool {
         return true;
     }
     body.len() >= 2 && body.bytes().all(|b| b == b' ')
+}
+
+/// AsciiDoc keeps a trailing ` +` on the line. The prose rewrite must not
+/// insert a newline in front of that structure.
+fn is_asciidoc_hard_break(s: &str) -> bool {
+    let body = s.strip_suffix('\n').unwrap_or(s);
+    let body = body.strip_suffix('\r').unwrap_or(body);
+    body == " +" || body == "\t+"
 }
 
 fn suppress_prose_trailing_newline(s: &str) -> bool {
@@ -1428,10 +1542,7 @@ fn suppress_prose_trailing_newline(s: &str) -> bool {
     }
     // Inline code island: single-line `...` (optional trailing space already trimmed).
     let code = t.trim_end_matches(' ');
-    if code.starts_with('`') && code.ends_with('`') && code.len() >= 2 && !code.contains('\n') {
-        return true;
-    }
-    false
+    code.starts_with('`') && code.ends_with('`') && code.len() >= 2 && !code.contains('\n')
 }
 
 #[cfg(test)]
@@ -1443,6 +1554,25 @@ mod tests {
         let regions = vec![Region::Prose(input.to_string())];
         let config = ReflowConfig::default();
         reflow(&regions, &UnicodeSentenceSplitter::new(), &config)
+    }
+
+    #[test]
+    fn the_typst_doc_comment_is_not_attached_to_asciidoc() {
+        let src = include_str!("reflow.rs");
+        let adoc = src
+            .find("fn glue_adoc_attached_lines")
+            .expect("asciidoc glue");
+        let before = &src[..adoc];
+        let block_start = before.rfind("\n\n").map(|i| i + 2).unwrap_or(0);
+        let comment = before[block_start..].trim();
+        assert!(
+            !comment.contains("Typst"),
+            "the Typst rustdoc is attached to the AsciiDoc function:\n{comment}"
+        );
+        assert!(
+            comment.contains("AsciiDoc"),
+            "the AsciiDoc function should document itself, got {comment}"
+        );
     }
 
     #[test]

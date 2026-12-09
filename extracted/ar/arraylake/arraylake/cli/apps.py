@@ -238,7 +238,10 @@ def deploy(
     ),
     scopes: str | None = typer.Option(
         None,
-        help="What the app's pages may do as the viewer: **read:data** or **read:data,write:data**. A new app defaults to **read:data**.",
+        help="What the app's pages may do as the viewer, comma separated: **read:data** (always), **write:data** "
+        "(commits to repos the viewer can write) and **run:compute** (runs zax queries on the org's service, "
+        "which use its compute credits), e.g. **read:data,run:compute**. OAuth apps only. A new app defaults to "
+        "**read:data**.",
     ),
     thumbnail: Path | None = typer.Option(
         None,
@@ -324,10 +327,9 @@ def deploy(
                 rich_console.print(f"[bold]Anyone can read these repos through this app[/bold]: {escape(repos)}")
             for line in describe_virtual_prefixes(result.get("virtual_prefixes_readable_by_anyone") or []):
                 rich_console.print(escape(line))
-        elif link := result.get("web_url") or result["url"]:
-            # The app's page in the web app, where people open and share it (servers before it
-            # existed give only the app's own address).
-            rich_console.print(f"[bold]{link}[/bold]")
+        elif result["url"]:
+            # Where people open and share it.
+            rich_console.print(f"[bold]{result['url']}[/bold]")
         else:
             rich_console.print(f"Preview it with `al apps preview {org}/{app_name} {directory}` (this API serves no apps)")
 
@@ -344,7 +346,7 @@ def _apps_table(title: str, apps: list[dict[str, Any]]) -> Table:
     for a in apps:
         table.add_row(
             a["name"],
-            a.get("web_url") or a.get("url") or "",
+            a.get("url") or "",
             a.get("kind", "oauth"),
             a["visibility"],
             ",".join(a["scopes"]),

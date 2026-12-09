@@ -5,6 +5,8 @@
 #include "ampl/environment_c.h"
 #include "ampl/ampl_c.h"
 
+#include <stdexcept>
+
 namespace ampl {
 
 /**
@@ -17,6 +19,15 @@ class Environment {
  private:
   AMPL_ENVIRONMENT *impl_;
 
+  // Throws if AMPL_EnvironmentCreate could not read the process environment
+  // completely, instead of continuing with a partial copy.
+  void init(int createResult) {
+    if (createResult != 0) {
+      if (impl_) AMPL_EnvironmentFree(&impl_);
+      throw std::runtime_error("Unable to read the process environment.");
+    }
+  }
+
  public:
   /**
    * \rst
@@ -24,7 +35,7 @@ class Environment {
    * \endrst
    */
   Environment() {
-    AMPL_EnvironmentCreate(&impl_, "", "");
+    init(AMPL_EnvironmentCreate(&impl_, "", ""));
   }
 
   /**
@@ -59,7 +70,8 @@ class Environment {
    */
   explicit Environment(fmt::CStringRef binaryDirectory,
                        fmt::CStringRef binaryName = "") {
-    AMPL_EnvironmentCreate(&impl_, binaryDirectory.c_str(), binaryName.c_str());
+    init(AMPL_EnvironmentCreate(&impl_, binaryDirectory.c_str(),
+                                binaryName.c_str()));
   }
 
   /**

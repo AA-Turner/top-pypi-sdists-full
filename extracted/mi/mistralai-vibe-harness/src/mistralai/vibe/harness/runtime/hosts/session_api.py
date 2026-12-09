@@ -2,6 +2,9 @@
 
 import functools
 from collections.abc import Mapping
+from dataclasses import dataclass
+from types import TracebackType
+from typing import Any, Final, Self
 
 import httpx
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationError
@@ -20,6 +23,63 @@ from ..session.commands import SessionCommandResult
 logger = get_logger(__name__)
 
 _COMMAND_RESULT_ADAPTER: TypeAdapter[SessionCommandResult] = TypeAdapter(SessionCommandResult)
+
+
+@dataclass(frozen=True)
+class SessionControlPlaneProcedure:
+    """A procedure of the Session control plane, posted to ``{procedure root}/{name}``.
+
+    Each procedure is a module-level constant of the code that sends it, as ``START_SESSION``
+    and ``SEND_COMMAND`` below, and ``SessionControlPlaneClient.post_procedure`` is the only
+    way to send one.
+    """
+
+    name: str
+
+
+START_SESSION: Final = SessionControlPlaneProcedure("start_session")
+SEND_COMMAND: Final = SessionControlPlaneProcedure("send_command")
+
+
+class SessionControlPlaneClient:
+    """An HTTP client on a Session control plane's procedure root, such as
+    ``https://api.example/v2/agents/session-control-plane``. Its one send is ``post_procedure``.
+    """
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        timeout: float,
+        headers: Mapping[str, str] | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._http = httpx.AsyncClient(
+            base_url=base_url.rstrip("/"),
+            headers=headers,
+            timeout=timeout,
+            verify=build_ssl_context(),
+            transport=transport,
+        )
+
+    async def __aenter__(self) -> Self:
+        await self._http.__aenter__()
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        await self._http.__aexit__(exc_type, exc, traceback)
+
+    async def post_procedure(
+        self, procedure: SessionControlPlaneProcedure, **kwargs: Any
+    ) -> httpx.Response:
+        """Post ``procedure``; ``kwargs`` go to ``httpx.AsyncClient.post``."""
+
+        return await self._http.post(f"/{procedure.name}", **kwargs)
 
 
 class _ProcedureError(BaseModel):
@@ -153,28 +213,28 @@ class HttpSessionControlPlane:
 
     async def start_session(self, request: ChildSessionStartRequest) -> StartSessionResult:
         return StartSessionResult.model_validate(
-            await self._post("start_session", request), extra="ignore"
+            await self._post(START_SESSION, request), extra="ignore"
         )
 
     async def send_command(self, request: SendSessionCommandRequest) -> SessionCommandResult:
         return _COMMAND_RESULT_ADAPTER.validate_python(
-            await self._post("send_command", request), extra="ignore"
+            await self._post(SEND_COMMAND, request), extra="ignore"
         )
 
-    async def _post(self, procedure: str, request: BaseModel) -> object:
+    async def _post(self, procedure: SessionControlPlaneProcedure, request: BaseModel) -> object:
         if isinstance(request, StartSessionRequest):
             request = project_start_session_request(request)
-        async with httpx.AsyncClient(
-            base_url=self._base_url, headers=self._headers, timeout=60, verify=build_ssl_context()
+        async with SessionControlPlaneClient(
+            base_url=self._base_url, headers=self._headers, timeout=60
         ) as client:
-            response = await client.post(f"/{procedure}", json=procedure_body(request))
+            response = await client.post_procedure(procedure, json=procedure_body(request))
         if 400 <= response.status_code < 500:
             try:
                 error = _ErrorResponse.model_validate(response.json()).detail
             except ValueError:
                 # Not a procedure error, such as a request validation error. Its
                 # reason, without echoed request values, says what was wrong.
-                message = f"Session API rejected {procedure} (HTTP {response.status_code})"
+                message = f"Session API rejected {procedure.name} (HTTP {response.status_code})"
                 if detail := provider_error_detail(response.text):
                     message = f"{message}: {detail}"
                 raise SessionControlPlaneError(

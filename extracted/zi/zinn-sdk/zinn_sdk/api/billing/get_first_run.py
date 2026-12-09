@@ -95,7 +95,10 @@ def sync_detailed(
     call (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up
     `?product=` key) adds the product the person signed up for when they hold nothing yet. `reminders`
     says whether the Overview home card and the trial banner may show for this organization (BRIEF 28:
-    internal organizations only until switched on).
+    internal organizations only until switched on). A site or server collaborator of this organization
+    (lent one site or one server) gets an empty answer (`data` empty, `all_done` true, `reminders`
+    false, no conversion id): they never buy for the organization, so they are never shown its trial or
+    plans.
 
     Args:
         org_id (UUID | Unset):
@@ -140,7 +143,10 @@ def sync(
     call (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up
     `?product=` key) adds the product the person signed up for when they hold nothing yet. `reminders`
     says whether the Overview home card and the trial banner may show for this organization (BRIEF 28:
-    internal organizations only until switched on).
+    internal organizations only until switched on). A site or server collaborator of this organization
+    (lent one site or one server) gets an empty answer (`data` empty, `all_done` true, `reminders`
+    false, no conversion id): they never buy for the organization, so they are never shown its trial or
+    plans.
 
     Args:
         org_id (UUID | Unset):
@@ -180,7 +186,10 @@ async def asyncio_detailed(
     call (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up
     `?product=` key) adds the product the person signed up for when they hold nothing yet. `reminders`
     says whether the Overview home card and the trial banner may show for this organization (BRIEF 28:
-    internal organizations only until switched on).
+    internal organizations only until switched on). A site or server collaborator of this organization
+    (lent one site or one server) gets an empty answer (`data` empty, `all_done` true, `reminders`
+    false, no conversion id): they never buy for the organization, so they are never shown its trial or
+    plans.
 
     Args:
         org_id (UUID | Unset):
@@ -223,7 +232,10 @@ async def asyncio(
     call (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up
     `?product=` key) adds the product the person signed up for when they hold nothing yet. `reminders`
     says whether the Overview home card and the trial banner may show for this organization (BRIEF 28:
-    internal organizations only until switched on).
+    internal organizations only until switched on). A site or server collaborator of this organization
+    (lent one site or one server) gets an empty answer (`data` empty, `all_done` true, `reminders`
+    false, no conversion id): they never buy for the organization, so they are never shown its trial or
+    plans.
 
     Args:
         org_id (UUID | Unset):

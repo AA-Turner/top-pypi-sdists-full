@@ -62,11 +62,11 @@ def _trim_incomplete_tag(text: str, *tags: str) -> str:
     return text
 
 
-def _json(value: Any, *, compact: bool = False) -> str:
+def _json(value: Any, *, compact: bool = False, sort_keys: bool = False) -> str:
     return json.dumps(
         value,
         ensure_ascii=False,
-        sort_keys=True,
+        sort_keys=sort_keys,
         allow_nan=False,
         **({"separators": (",", ":")} if compact else {}),
     )
@@ -192,7 +192,7 @@ def _tool_calls(tool_calls: list[ToolCall], rejected: str = "") -> str:
                     _open("json", type="object") + _json(arguments) + _close("json")
                 )
                 arguments = {}
-            for key, value in sorted(arguments.items()):
+            for key, value in arguments.items():
                 parts.append(
                     _open("argument", key=key, type=_value_type(value))
                     + (value if isinstance(value, str) else _json(value))
@@ -393,7 +393,7 @@ def _controls(tool_choice, response_format, response_schema) -> str:
                     schema = schema.get("schema", schema.get("json_schema", schema))
             content += (
                 "\nThe JSON data must match the following schema:\n```json\n"
-                + _json(schema, compact=True)
+                + _json(schema, compact=True, sort_keys=True)
                 + "\n```"
             )
         add("response-format", content)
@@ -433,7 +433,7 @@ class KimiK3Renderer(Renderer):
             parts.append(
                 _open("message", role="system", type="tool-declare")
                 + "# Tools\nHere are the available tools, described in JSONSchema.\n\n```json\n"
-                + _json(declared, compact=True)
+                + _json(declared, compact=True, sort_keys=True)
                 + "\n```"
                 + _close("message")
                 + END_OF_MESSAGE
@@ -484,7 +484,7 @@ class KimiK3Renderer(Renderer):
                 header = _open("message", role="system", type="tool-declare")
                 body = (
                     "## New Tools Available\nThe system dynamically extends the toolset via lazy-loading.\nYou have access to all existing and extended tools.\nHere are the specs for the extended tools.\n\n```json\n"
-                    + _json(message["tools"], compact=True)
+                    + _json(message["tools"], compact=True, sort_keys=True)
                     + "\n```"
                 )
             if role == "assistant":

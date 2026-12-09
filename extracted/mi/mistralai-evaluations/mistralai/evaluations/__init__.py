@@ -37,6 +37,15 @@ from mistralai.evaluations.api_models import (
     ScoreRequest,
     SystemRequest,
 )
+from mistralai.evaluations.callbacks import (
+    EvaluationCallback,
+    OptimizationStart,
+    RecordResult,
+    RunEnd,
+    RunStart,
+    Trial,
+    TrialInfo,
+)
 from mistralai.evaluations.comparison import (
     ComparabilityCheck,
     ComparedCandidate,
@@ -113,6 +122,7 @@ from mistralai.evaluations.optimization import (
     Tunable,
     TunableSystem,
 )
+from mistralai.evaluations.redaction import Redaction
 from mistralai.evaluations.run_metrics import Direction
 from mistralai.evaluations.statistic import Statistic, StatisticSpec
 from mistralai.evaluations.statistics import (
@@ -158,6 +168,13 @@ __all__ = [
     "RunScoreRequest",
     "ScoreRequest",
     "SystemRequest",
+    "EvaluationCallback",
+    "OptimizationStart",
+    "RecordResult",
+    "RunEnd",
+    "RunStart",
+    "Trial",
+    "TrialInfo",
     "ComparabilityCheck",
     "ComparedCandidate",
     "ComparedRecordEvaluator",
@@ -205,6 +222,7 @@ __all__ = [
     "RecordMetadataContext",
     "RecordMetadataFunction",
     "RecordRange",
+    "Redaction",
     "MetadataInput",
     "Score",
     "TaskFunction",

@@ -1,12 +1,13 @@
 import ctypes
-import os
 from ctypes import POINTER
-from typing import List, Sequence, Union
+from typing import List, Optional, Sequence, Union
 
 import numpy as np
 import numpy.typing as npt
 
 from ._c_api import (
+    VESIN_OUTPUT_TOO_SMALL,
+    VESIN_SUCCESS,
     VesinAutoAlgorithm,
     VesinBruteForce,
     VesinCellList,
@@ -65,6 +66,25 @@ def _device_from_array(array):
         return VesinDevice(VesinCPU, 0)
 
 
+def _stream_from_array(array):
+    """
+    Get the stream vesin should use for data in ``array``, i.e. the current
+    stream of the corresponding library for this device, or ``None`` on CPU.
+
+    :param array: numpy array, cupy array or torch tensor
+    :return: the stream as an integer, or ``None``
+    """
+    if HAS_CUPY and isinstance(array, cp.ndarray):
+        with array.device:
+            stream = cp.cuda.get_current_stream().ptr
+    elif HAS_TORCH and isinstance(array, torch.Tensor) and array.device.type == "cuda":
+        stream = torch.cuda.current_stream(array.device).cuda_stream
+    else:
+        return None
+
+    return stream if stream != 0 else None
+
+
 class NeighborList:
     """
     A neighbor list calculator.
@@ -76,8 +96,10 @@ class NeighborList:
         cutoff: float,
         full_list: bool,
         sorted: bool = False,
-        algorithm: str = "auto",
+        padded_to: Optional[int] = None,
+        fixed_n_pairs: Optional[int] = None,
         skin: float = 0.0,
+        algorithm: str = "auto",
         n_threads: int = 0,
     ):
         """
@@ -89,18 +111,56 @@ class NeighborList:
             second point index (``j``) and shifts in the list of pairs is unspecified.
         :param algorithm: algorithm to use when computing the neighbor list. One of
             ``"auto"``, ``"brute_force"``, or ``"cell_list"``.
-        :param skin: skin size for Verlet caching. A positive value enables
-            caching the neighbor list until any atom moves farther than
-            ``skin/2`` from its reference coordinates.
-        :param n_threads: number of CPU threads to use. Must be 0 or a positive
-            integer. If set to 0, Vesin uses ``OMP_NUM_THREADS`` when set to a
-            positive integer, and otherwise the number of available CPU cores.
+        :param padded_to: pad full lists so every point has exactly this many outgoing
+            pairs, using ``(i, -1)`` pseudo-pairs with zero shift, distance and vector.
+            Computing the list fails if a point has more neighbors than this, unless
+            ``"n"`` is part of the requested ``quantities`` in :py:meth:`compute`. If
+            set to ``None``, no padding is applied.
+        :param fixed_n_pairs: pad the neighbor list to exactly this many pairs in total,
+            adding ``(-1, -1)`` pseudo-pairs with zero shift, distance and vector after
+            the actual pairs. Computing the list fails if there are more pairs than
+            this, unless ``"n"`` is part of the requested ``quantities`` in
+            :py:meth:`compute`. This can not be used together with ``padded_to``.
+        :param skin: skin size for Verlet caching. A positive value enables caching the
+            neighbor list until any atom moves farther than ``skin/2`` from its
+            reference coordinates. A negative value sets the skin to an unspecified
+            fraction of the cutoff that is optimal for the current implementation. Zero
+            disables caching (the default).
+        :param n_threads: number of CPU threads to use. Must be 0 or a positive integer.
+            If set to 0, Vesin uses ``OMP_NUM_THREADS`` when set to a positive integer,
+            and otherwise the number of available CPU cores.
         """
         self._lib = get_library()
         self.cutoff = float(cutoff)
         self.full_list = bool(full_list)
         self.sorted = bool(sorted)
         self.skin = float(skin)
+
+        self._padded_to = 0
+        if padded_to is not None:
+            padded_to = int(padded_to)
+            if padded_to <= 0:
+                raise ValueError(
+                    f"`padded_to` must be positive or None, got {padded_to}"
+                )
+            self._padded_to = padded_to
+
+            if not self.full_list:
+                raise ValueError("`padded_to != None` requires `full_list = true`")
+
+        self._fixed_n_pairs = 0
+        if fixed_n_pairs is not None:
+            fixed_n_pairs = int(fixed_n_pairs)
+            if fixed_n_pairs <= 0:
+                raise ValueError(
+                    f"`fixed_n_pairs` must be positive or None, got {fixed_n_pairs}"
+                )
+
+            if padded_to is not None:
+                raise ValueError(
+                    "`padded_to` and `fixed_n_pairs` can not be used together"
+                )
+            self._fixed_n_pairs = fixed_n_pairs
 
         self.algorithm = algorithm
         self.n_threads = int(n_threads)
@@ -112,6 +172,20 @@ class NeighborList:
     def __del__(self):
         if hasattr(self, "_lib") and hasattr(self, "_neighbors"):
             self._lib.vesin_free(self._neighbors)
+
+    @property
+    def padded_to(self) -> Optional[int]:
+        """Number of outgoing pairs each point is padded to, or ``None``."""
+        if self._padded_to == 0:
+            return None
+        return self._padded_to
+
+    @property
+    def fixed_n_pairs(self) -> Optional[int]:
+        """Total number of pairs the neighbor list is padded to, or ``None``."""
+        if self._fixed_n_pairs == 0:
+            return None
+        return self._fixed_n_pairs
 
     @property
     def algorithm(self) -> str:
@@ -144,7 +218,7 @@ class NeighborList:
         copy=True,
     ) -> List[np.ndarray]:
         """
-        Compute the neighbor list for the system defined by ``positions``, ``box``, and
+        Compute the neighbor list for the system defined by ``points``, ``box``, and
         ``periodic``; returning the requested ``quantities``.
 
         ``quantities`` can contain any combination of the following values:
@@ -155,11 +229,23 @@ class NeighborList:
         - ``"S"`` to get the periodic shift of the pair
         - ``"d"`` to get the distance between points in the pair
         - ``"D"`` to get the distance vector between points in the pair
+        - ``"n"`` to get the number of pairs in the neighbor list. If either
+          ``fixed_n_pairs`` or ``padded_to`` are set and result in a capacity that is
+          too small, the returned value of ``"n"`` is the required total capacity to
+          hold all pairs, and all other outputs are filled with pseudo-pairs ``(-1,
+          -1)`` and zero shifts, distances and vectors.
 
-        :param points: positions of all points in the system (this can be anything that
-            can be converted to a numpy or cupy array)
-        :param box: bounding box of the system (this can be anything that can be
-            converted to a numpy or cupy array)
+        The type of ``points`` decides where the calculation runs and the type of the
+        outputs. With a numpy array (or anything that can be converted to one), the
+        calculation runs on CPU and returns numpy arrays. With a cupy array or a torch
+        tensor, the calculation runs on the device of ``points`` (CPU or CUDA) and
+        returns arrays of the same type. CUDA calculations run on the current cupy or
+        torch stream for this device.
+
+        :param points: positions of all points in the system (this can be a cupy array,
+            a torch tensor, or anything that can be converted to a numpy array)
+        :param box: bounding box of the system, as a 3x3 matrix. This should be on the
+            same device as ``points``.
         :param periodic: should we use periodic boundary conditions? This can be a
             single boolean to enable/disable periodic boundary conditions in all
             directions, or a sequence of three booleans (one for each direction).
@@ -169,7 +255,8 @@ class NeighborList:
             view inside this class, and will be invalidated whenever this class is
             garbage collected or used to run a new calculation.
 
-        :return: tuple of arrays as indicated by ``quantities``.
+        :return: tuple of arrays as indicated by ``quantities``. The indexes of the
+            points (``"i"``, ``"j"`` and ``"P"``) are ``int64`` arrays.
         """
         use_cupy = HAS_CUPY and isinstance(points, cp.ndarray)
         use_torch = HAS_TORCH and isinstance(points, torch.Tensor)
@@ -179,6 +266,7 @@ class NeighborList:
             as_array_fn = _cupy_asarray
             to_dtype_fn = _cupy_to_dtype
             float64_dtype = cp.float64
+            int64_dtype = cp.int64
             bool_dtype = cp.bool_
             empty_array_fn = _cupy_empty
             ptr_to_array_fn = _ptr_to_cupy
@@ -188,6 +276,7 @@ class NeighborList:
             as_array_fn = _torch_asarray
             to_dtype_fn = _torch_to_dtype
             float64_dtype = torch.float64
+            int64_dtype = torch.int64
             bool_dtype = torch.bool
             empty_array_fn = _torch_empty
             ptr_to_array_fn = _ptr_to_torch
@@ -198,6 +287,7 @@ class NeighborList:
             as_array_fn = _numpy_asarray
             to_dtype_fn = _numpy_to_dtype
             float64_dtype = np.float64
+            int64_dtype = np.int64
             bool_dtype = np.bool_
             empty_array_fn = _numpy_empty
             ptr_to_array_fn = _ptr_to_numpy
@@ -213,6 +303,7 @@ class NeighborList:
         options.algorithm = self._c_algorithm
         options.skin = self.skin
         options.n_threads = self.n_threads
+        options.padded_to = self._padded_to
 
         if isinstance(periodic, (bool, np.bool_)):
             periodic = np.array([periodic, periodic, periodic], dtype=np.bool_)
@@ -275,28 +366,89 @@ class NeighborList:
                     ctypes.sizeof(self._neighbors),
                 )
 
+        # With padding or a fixed number of pairs, the maximal number of pairs is known
+        # before the calculation, so vesin can write directly in arrays allocated
+        # here.
+        n_points = points.shape[0]
+        if options.padded_to > 0:
+            capacity = n_points * options.padded_to
+        else:
+            capacity = self._fixed_n_pairs
+        pre_allocated = capacity > 0
+        options.pre_allocated_outputs = pre_allocated
+        if pre_allocated:
+
+            def allocate(name, shape, dtype):
+                array = empty_array_fn(shape, dtype=dtype, device_like=points)
+                array, ptr = get_ptr_fn(array, dtype)
+                field_type = dict(VesinNeighborList._fields_)[name]
+                setattr(self._neighbors, name, ctypes.cast(ptr, field_type))
+                return array
+
+            # vesin stores pairs as `size_t`, and we return them as `int64` views
+            # of the same memory (without copying the data). This makes the
+            # `SIZE_MAX` index of padding pseudo-pairs read as -1.
+            pairs = allocate("pairs", (capacity, 2), ctypes.c_size_t)
+            pairs = pairs.view(int64_dtype)
+            shifts = distances = vectors = None
+            if options.return_shifts:
+                shifts = allocate("shifts", (capacity, 3), ctypes.c_int32)
+            if options.return_distances:
+                distances = allocate("distances", (capacity,), ctypes.c_double)
+            if options.return_vectors:
+                vectors = allocate("vectors", (capacity, 3), ctypes.c_double)
+            self._neighbors.length = capacity
+
         error_message = ctypes.c_char_p()
         status = self._lib.vesin_neighbors(
             points_ptr,
-            points.shape[0],
+            n_points,
             box_ptr,
             periodic_ptr,
             device,
+            _stream_from_array(points),
             options,
             ctypes.byref(self._neighbors),
             error_message,
         )
 
-        if status != 0:
+        # when the caller asks for the number of pairs, too small outputs are not an
+        # error, they can look at the number of pairs to detect it
+        too_small = status == VESIN_OUTPUT_TOO_SMALL and "n" in quantities
+        if status != VESIN_SUCCESS and not too_small:
             raise RuntimeError(error_message.value.decode("utf8"))
 
-        # Create arrays for the output data
+        # Create arrays for the output data. If the outputs are too small, this is
+        # the number of pairs they should be able to hold.
         n_pairs = self._neighbors.length
 
-        if n_pairs == 0:
+        if pre_allocated:
+            # vesin only wrote the first `n_pairs` pairs (or none of them if the
+            # outputs are too small), the remaining ones are filled with `(-1, -1)`
+            # pseudo-pairs and zero shifts, distances and vectors. With `padded_to`,
+            # vesin wrote all the pairs, and there is nothing to do here.
+            n_written = 0 if too_small else n_pairs
+            pairs[n_written:] = -1
+            if shifts is not None:
+                shifts[n_written:] = 0
+            if distances is not None:
+                distances[n_written:] = 0.0
+            if vectors is not None:
+                vectors[n_written:] = 0.0
+
+            if distances is not None:
+                distances = to_dtype_fn(distances, output_float_dtype)
+            if vectors is not None:
+                vectors = to_dtype_fn(vectors, output_float_dtype)
+
+            # these arrays are owned by the caller, there is no need to copy
+            # them. We still copy the `i`/`j` columns below to make them
+            # contiguous.
+            copy_owned = False
+        elif n_pairs == 0:
             # Empty results -- use initial_dtype for floating-point arrays so
             # the caller gets the same dtype they passed in.
-            pairs = empty_array_fn((0, 2), dtype=ctypes.c_size_t, device_like=points)
+            pairs = empty_array_fn((0, 2), dtype=int64_dtype, device_like=points)
             shifts = empty_array_fn((0, 3), dtype=ctypes.c_int32, device_like=points)
             distances = empty_array_fn(
                 (0,), dtype=output_float_dtype, device_like=points
@@ -304,14 +456,17 @@ class NeighborList:
             vectors = empty_array_fn(
                 (0, 3), dtype=output_float_dtype, device_like=points
             )
+            copy_owned = copy
         else:
+            copy_owned = copy
+            # same as above, view the `size_t` pairs as `int64` without copying
             pairs = ptr_to_array_fn(
                 self._neighbors.pairs,
                 shape=(n_pairs, 2),
                 dtype=ctypes.c_size_t,
                 owner=self._neighbors,
                 device=self._neighbors.device,
-            )
+            ).view(int64_dtype)
             if "S" in quantities:
                 shifts = ptr_to_array_fn(
                     self._neighbors.shifts,
@@ -342,9 +497,13 @@ class NeighborList:
         # assemble output
 
         data = []
+        if "n" in quantities:
+            n_pairs_array = empty_array_fn((), dtype=int64_dtype, device_like=points)
+            n_pairs_array[...] = n_pairs
+
         for quantity in quantities:
             if quantity == "P":
-                if copy:
+                if copy_owned:
                     data.append(copy_array_fn(pairs))
                 else:
                     data.append(pairs)
@@ -362,22 +521,25 @@ class NeighborList:
                     data.append(pairs[:, 1])
 
             elif quantity == "S":
-                if copy:
+                if copy_owned:
                     data.append(copy_array_fn(shifts))
                 else:
                     data.append(shifts)
 
             elif quantity == "d":
-                if copy:
+                if copy_owned:
                     data.append(copy_array_fn(distances))
                 else:
                     data.append(distances)
 
             elif quantity == "D":
-                if copy:
+                if copy_owned:
                     data.append(copy_array_fn(vectors))
                 else:
                     data.append(vectors)
+
+            elif quantity == "n":
+                data.append(n_pairs_array)
 
             else:
                 raise ValueError(f"unexpected character in `quantities`: {quantity}")
@@ -434,7 +596,8 @@ def _cupy_to_dtype(array: "cp.ndarray", dtype) -> "cp.ndarray":
 
 
 def _cupy_empty(shape, dtype, device_like) -> "cp.ndarray":
-    return cp.empty(shape, dtype=dtype)
+    with device_like.device:
+        return cp.empty(shape, dtype=dtype)
 
 
 def _cupy_get_ptr(array: "cp.ndarray", dtype) -> ("cp.ndarray", POINTER):
@@ -481,69 +644,34 @@ def _torch_get_ptr(array: "torch.Tensor", dtype) -> ("torch.Tensor", POINTER):
     return array, ctypes.cast(ctypes.c_void_p(array.data_ptr()), POINTER(dtype))
 
 
-def _list_shared_libraries():
+class _CudaArrayInterface:
     """
-    Return a list of paths to shared libraries loaded by the current process.
+    Minimal ``__cuda_array_interface__`` producer, used to hand a device pointer
+    owned by vesin to another library without copying the data.
+
+    This object keeps ``owner`` alive, and a consumer that imports the interface
+    keeps this object alive in turn (``torch.as_tensor`` holds a reference to
+    the producer), so the memory stays valid for as long as the array built from
+    it -- with the same caveat as everywhere else here, that the next call to
+    ``compute()`` may reallocate the underlying buffers.
     """
-    lib = get_library()
 
-    # First call to get the number of libraries
-    # We pass a count of 0, so vesin_list_libraries returns the total count
-    # without copying anything. We still need to pass a valid pointer for
-    # libraries, so we use a small dummy array.
-    count = ctypes.c_size_t(0)
-    dummy_libs = (ctypes.c_char_p * 1)()
-    lib.vesin_list_libraries(dummy_libs, ctypes.byref(count))
+    def __init__(self, ptr, shape, dtype, owner):
+        self._owner = owner
 
-    if count.value == 0:
-        return []
+        address = ctypes.cast(ptr, ctypes.c_void_p).value
+        assert address is not None, "can not share a NULL device pointer"
 
-    # Second call to actually get the libraries
-    libraries = (ctypes.c_char_p * count.value)()
-    lib.vesin_list_libraries(libraries, ctypes.byref(count))
-
-    result = []
-    for i in range(count.value):
-        path = libraries[i]
-        if path:
-            result.append(path.decode("utf-8"))
-
-    return result
-
-
-CUDART = None
-
-
-def _get_cudart():
-    global CUDART
-    if CUDART is not None:
-        return CUDART
-
-    loaded = _list_shared_libraries()
-
-    last_err = None
-    for lib in loaded:
-        if os.path.basename(lib).find("cudart") != -1:
-            try:
-                CUDART = ctypes.CDLL(lib)
-            except Exception as e:
-                last_err = e
-                continue
-
-    if CUDART is None:
-        raise RuntimeError(
-            "Could not find cudart library, how are you running vesin on CUDA without "
-            f"it? Searched the following libraries:\n{' '.join(loaded)}"
-        ) from last_err
-
-    CUDART.cudaMemcpy.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-        ctypes.c_size_t,
-        ctypes.c_int,
-    ]
-    CUDART.cudaMemcpy.restype = ctypes.c_int
-    return CUDART
+        self.__cuda_array_interface__ = {
+            "shape": tuple(shape),
+            "typestr": np.dtype(dtype).str,
+            "data": (address, False),
+            # our output arrays are always C-contiguous
+            "strides": None,
+            # vesin launches its kernels on the legacy default stream (1)
+            "stream": 1,
+            "version": 3,
+        }
 
 
 def _ptr_to_torch(ptr, shape, dtype, owner, device):
@@ -555,26 +683,13 @@ def _ptr_to_torch(ptr, shape, dtype, owner, device):
         array = _ptr_to_numpy(ptr, shape, dtype, owner, device)
         return torch.from_numpy(array)
     elif device.type == VesinCUDA:
-        if HAS_CUPY:
-            cupy_array = _ptr_to_cupy(ptr, shape, dtype, owner, device)
-            return torch.as_tensor(cupy_array)
-        else:
-            cudart = _get_cudart()
+        # torch ignores the "stream" field in the cuda array interface, so we explicitly
+        # synchronize if the code is using a non-default stream.
+        current = torch.cuda.current_stream(device.device_id)
+        default = torch.cuda.default_stream(device.device_id)
+        if current != default:
+            current.wait_stream(default)
 
-            # TODO: we could try using from_dlpack to avoid a copy
-            device = torch.device(f"cuda:{device.device_id}")
-            tensor = torch.empty(size=shape, dtype=TORCH_DTYPES[dtype], device=device)
-            tensor_ptr = ctypes.c_void_p(tensor.data_ptr())
-            status = cudart.cudaMemcpy(
-                tensor_ptr,
-                ptr,
-                tensor.nbytes,
-                2,  # cudaMemcpyDeviceToDevice
-            )
-            if status != 0:
-                raise RuntimeError(
-                    f"cudaMemcpy failed when creating torch tensor (code {status})"
-                )
-            return tensor
+        return torch.as_tensor(_CudaArrayInterface(ptr, shape, dtype, owner))
     else:
         raise RuntimeError("Unknown device for torch tensor")

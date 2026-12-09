@@ -220,6 +220,12 @@ class _LiveUpdateBatcher:
         try:
             if send_unsent:
                 await self.send_unsent()
+            else:
+                self._unsent.clear()
+                # A send in flight finishes first, so it cannot reach clients after what the
+                # caller sends next, such as the call's result.
+                async with self._lock:
+                    pass
         finally:
             # Also on cancellation: no send may finish after the call ends.
             self.stopped = True

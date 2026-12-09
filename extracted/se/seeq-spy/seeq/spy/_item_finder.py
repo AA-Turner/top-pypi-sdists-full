@@ -15,8 +15,8 @@ from seeq.spy._status import Status
 if TYPE_CHECKING:
     # The ItemFinder models do not exist in the older SDKs. Every runtime use imports them inside functions, which are
     # guarded by _compatibility checks. The `from __future__ import annotations` also keeps the type hints below lazy.
-    from seeq.sdk.models import (AncestorFilterInputV1, ItemFinderSearchesInputV1, ItemSearchPreviewV1,
-                                 PropertyFilterInputV1, PropertyInputV1, PropertySearchV1,
+    from seeq.sdk.models import (AncestorFilterInputV1, FixedListSearchV1, ItemFinderSearchesInputV1,
+                                 ItemSearchPreviewV1, PropertyFilterInputV1, PropertyInputV1, PropertySearchV1,
                                  TablePropertyFilterInputV1)
 
 
@@ -355,6 +355,7 @@ class ItemFinderQueryBuilder:
         self.include_properties = include_properties
         self.include_all_properties = include_all_properties
         self.property_searches: List[PropertySearchV1] = list()
+        self.fixed_list_searches: List[FixedListSearchV1] = list()
 
     def add_item_search(self, *, types: Sequence[str], predicates: Optional[List[PropertyFilterInputV1]] = None,
                         ancestor_id: Optional[str] = None,
@@ -396,16 +397,30 @@ class ItemFinderQueryBuilder:
 
         return self
 
+    def add_fixed_list(self, item_ids: Sequence[str], *, is_include: bool = True,
+                       search_order: Optional[int] = None) -> ItemFinderQueryBuilder:
+        """
+        Adds a search for exactly the listed IDs, returned in the order given. It applies no type, archived or
+        unsearchable filter. IDs that do not exist or are not readable are left out of the results.
+        """
+        from seeq.sdk.models import FixedListSearchV1
+
+        if not item_ids:
+            raise SPyValueError('At least one item ID must be specified for an ItemFinder fixed list search')
+
+        self.fixed_list_searches.append(FixedListSearchV1(item_ids=list(item_ids), is_include=is_include,
+                                                          search_order=search_order))
+        return self
+
     def build(self, continuation_token: Optional[str] = None) -> ItemFinderSearchesInputV1:
         from seeq.sdk.models import ItemFinderSearchesInputV1
 
-        if not self.property_searches:
+        if not self.property_searches and not self.fixed_list_searches:
             raise SPyValueError('An ItemFinder search requires at least one include search')
 
-        # A FixedListSearchV1 is the other kind of include an ItemFinder search can carry. Nothing in SPy builds
-        # one yet, so this does not either; see the TODO on CRAB-66331 in SearchByIDHelper for when that changes.
         return ItemFinderSearchesInputV1(
             property_searches=self.property_searches,
+            fixed_list_searches=self.fixed_list_searches or None,
             include_properties=self.include_properties,
             include_all_properties=self.include_all_properties,
             limit=self.limit,

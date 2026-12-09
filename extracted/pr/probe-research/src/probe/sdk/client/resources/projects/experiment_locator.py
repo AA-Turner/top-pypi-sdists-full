@@ -36,6 +36,19 @@ def _moved_away(exc: errors.RosError) -> bool:
     )
 
 
+def _get_unplaced_home(experiment_id: str, exc: errors.RosError) -> tuple[str, str]:
+    """``(UNPLACED_PROJECT, the experiment as typed)`` for a write whose experiment Probe did not look up
+    (outbox T9.13, D4): queued so, the drain places it (`_placed`). A refusal, or a `name:` (only a search
+    finds one), raises ``exc``."""
+    from ....delivery.sender.resend_rule import is_queueable
+    from ....reads.ref_syntax import split_selector
+
+    bare, how = split_selector(str(experiment_id))
+    if not is_queueable(exc) or how == "name" or not bare:
+        raise exc
+    return UNPLACED_PROJECT, bare
+
+
 def _experiment_pages(transport: Any, project_id: str, *, missing_ok: bool = True) -> list[dict]:
     """One project's experiments through the experiment API, every page
     (offset paged, newest first, :data:`_EXPERIMENT_PAGE_MAX` a page). With
@@ -164,7 +177,11 @@ class ExperimentLocatorMixin:
 
         ``GET /v1/scopes?slug=``. 404 when nothing the caller can see holds it,
         410 with the trash notice when the holder is in the trash. Raises
-        ``CapabilityUnavailable`` against a server that predates the route."""
+        ``CapabilityUnavailable`` against a server that predates the route. A slug whose create this outbox holds
+        is never read (`refuse_held_slug`)."""
+        from ....delivery.ops.awaited import SCOPE, refuse_held_slug
+
+        refuse_held_slug(self, slug, SCOPE)
         try:
             return self.transport.get("/v1/scopes", params={"slug": slug})
         except errors.NotFoundError as exc:
@@ -303,6 +320,7 @@ class ExperimentLocatorMixin:
         project_id: str | None = None,
         *,
         journaled: bool = False,
+        can_queue: bool = False,
     ) -> Any:
         """``call(project, experiment)`` on an experiment's child route.
 
@@ -321,13 +339,20 @@ class ExperimentLocatorMixin:
         sent (:meth:`_journals`). It is queued under the experiment alone
         (``/v1/projects/~/experiments/{E}/...``) and placed when it drains, so
         queueing needs no network and survives a move. Only for an experiment
-        uuid: a slug has to be placed now to be named at all."""
+        uuid: a slug has to be placed now to be named at all.
+
+        ``can_queue=True``: a place Probe did not answer is left to the drain the same way, for the experiment
+        as typed (`_get_unplaced_home`), and ``call`` makes the write (outbox T9.13)."""
         if journaled and _is_uuid(str(experiment_id)):
             return call(UNPLACED_PROJECT, str(experiment_id))
+        if can_queue and project_id == UNPLACED_PROJECT:
+            return call(UNPLACED_PROJECT, str(experiment_id))  # not looked up: queued, placed by the drain (T9.13)
         supplied = bool(project_id)
         try:
             project, experiment, cached = self._experiment_home(experiment_id, project_id)
         except errors.RosError as exc:
+            if can_queue and not (supplied and _moved_away(exc)):
+                return call(*_get_unplaced_home(experiment_id, exc))
             # A slug looked up under a supplied project that does not hold it.
             if not (supplied and _moved_away(exc)):
                 raise

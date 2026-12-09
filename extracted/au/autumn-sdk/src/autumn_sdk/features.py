@@ -17,6 +17,7 @@ class Features(BaseSDK):
         feature_id: str,
         consumable: Optional[bool] = None,
         combine: Optional[models.CreateFeatureCombineRequest] = None,
+        monetary_credits: Optional[bool] = None,
         display: Optional[
             Union[
                 models.CreateFeatureDisplayRequestBody,
@@ -57,6 +58,7 @@ class Features(BaseSDK):
         :param feature_id: The ID of the feature to create.
         :param consumable: Whether this feature is consumable. A consumable feature is one that periodically resets and is consumed rather than allocated (like credits, API requests, etc.). Applicable only for 'metered' features.
         :param combine: How grants of this feature from several plans combine. 'sum' (default) adds them up. 'max' or 'min' keeps only the highest or lowest grant among plan items with no price; priced items always add on top. Metered and credit system features only.
+        :param monetary_credits: Credit systems only. When true, a credit is money: invoices show every feature's usage at its list price (credits × the plan's price per credit), then one 'Credits applied' line for what the included balance covered. When false or omitted, credits are units and only overage is billed, on one line.
         :param display: Singular and plural display names for the feature in your user interface.
         :param credit_schema: A schema that maps metered feature IDs to flat or graduated credit costs. For classic credit systems only — AI credit systems use model_markups instead.
         :param model_markups: Per-model markup overrides for AI credit systems. Maps model IDs to their markup configuration.
@@ -83,6 +85,7 @@ class Features(BaseSDK):
             type=type_,
             consumable=consumable,
             combine=combine,
+            monetary_credits=monetary_credits,
             display=utils.get_pydantic_model(
                 display, Optional[models.CreateFeatureDisplayRequestBody]
             ),
@@ -174,6 +177,7 @@ class Features(BaseSDK):
         feature_id: str,
         consumable: Optional[bool] = None,
         combine: Optional[models.CreateFeatureCombineRequest] = None,
+        monetary_credits: Optional[bool] = None,
         display: Optional[
             Union[
                 models.CreateFeatureDisplayRequestBody,
@@ -214,6 +218,7 @@ class Features(BaseSDK):
         :param feature_id: The ID of the feature to create.
         :param consumable: Whether this feature is consumable. A consumable feature is one that periodically resets and is consumed rather than allocated (like credits, API requests, etc.). Applicable only for 'metered' features.
         :param combine: How grants of this feature from several plans combine. 'sum' (default) adds them up. 'max' or 'min' keeps only the highest or lowest grant among plan items with no price; priced items always add on top. Metered and credit system features only.
+        :param monetary_credits: Credit systems only. When true, a credit is money: invoices show every feature's usage at its list price (credits × the plan's price per credit), then one 'Credits applied' line for what the included balance covered. When false or omitted, credits are units and only overage is billed, on one line.
         :param display: Singular and plural display names for the feature in your user interface.
         :param credit_schema: A schema that maps metered feature IDs to flat or graduated credit costs. For classic credit systems only — AI credit systems use model_markups instead.
         :param model_markups: Per-model markup overrides for AI credit systems. Maps model IDs to their markup configuration.
@@ -240,6 +245,7 @@ class Features(BaseSDK):
             type=type_,
             consumable=consumable,
             combine=combine,
+            monetary_credits=monetary_credits,
             display=utils.get_pydantic_model(
                 display, Optional[models.CreateFeatureDisplayRequestBody]
             ),
@@ -697,6 +703,7 @@ class Features(BaseSDK):
         type_: Optional[models.UpdateFeatureTypeRequestBody] = None,
         consumable: Optional[bool] = None,
         combine: Optional[models.UpdateFeatureCombineRequest] = None,
+        monetary_credits: Optional[bool] = None,
         display: Optional[
             Union[
                 models.UpdateFeatureDisplayRequestBody,
@@ -739,6 +746,7 @@ class Features(BaseSDK):
         :param type: The type of the feature. 'single_use' features are consumed, like API calls, tokens, or messages. 'continuous_use' features are allocated, like seats, workspaces, or projects. 'credit_system' features are schemas that unify multiple 'single_use' features into a single credit system.
         :param consumable: Whether this feature is consumable. A consumable feature is one that periodically resets and is consumed rather than allocated (like credits, API requests, etc.). Applicable only for 'metered' features.
         :param combine: How grants of this feature from several plans combine. 'sum' (default) adds them up. 'max' or 'min' keeps only the highest or lowest grant among plan items with no price; priced items always add on top. Metered and credit system features only.
+        :param monetary_credits: Credit systems only. When true, a credit is money: invoices show every feature's usage at its list price (credits × the plan's price per credit), then one 'Credits applied' line for what the included balance covered. When false or omitted, credits are units and only overage is billed, on one line.
         :param display: Singular and plural display names for the feature in your user interface.
         :param credit_schema: A schema that maps metered feature IDs to flat or graduated credit costs. For classic credit systems only — AI credit systems use model_markups instead.
         :param model_markups: Per-model markup overrides for AI credit systems. Maps model IDs to their markup configuration.
@@ -767,6 +775,7 @@ class Features(BaseSDK):
             type=type_,
             consumable=consumable,
             combine=combine,
+            monetary_credits=monetary_credits,
             display=utils.get_pydantic_model(
                 display, Optional[models.UpdateFeatureDisplayRequestBody]
             ),
@@ -860,6 +869,7 @@ class Features(BaseSDK):
         type_: Optional[models.UpdateFeatureTypeRequestBody] = None,
         consumable: Optional[bool] = None,
         combine: Optional[models.UpdateFeatureCombineRequest] = None,
+        monetary_credits: Optional[bool] = None,
         display: Optional[
             Union[
                 models.UpdateFeatureDisplayRequestBody,
@@ -902,6 +912,7 @@ class Features(BaseSDK):
         :param type: The type of the feature. 'single_use' features are consumed, like API calls, tokens, or messages. 'continuous_use' features are allocated, like seats, workspaces, or projects. 'credit_system' features are schemas that unify multiple 'single_use' features into a single credit system.
         :param consumable: Whether this feature is consumable. A consumable feature is one that periodically resets and is consumed rather than allocated (like credits, API requests, etc.). Applicable only for 'metered' features.
         :param combine: How grants of this feature from several plans combine. 'sum' (default) adds them up. 'max' or 'min' keeps only the highest or lowest grant among plan items with no price; priced items always add on top. Metered and credit system features only.
+        :param monetary_credits: Credit systems only. When true, a credit is money: invoices show every feature's usage at its list price (credits × the plan's price per credit), then one 'Credits applied' line for what the included balance covered. When false or omitted, credits are units and only overage is billed, on one line.
         :param display: Singular and plural display names for the feature in your user interface.
         :param credit_schema: A schema that maps metered feature IDs to flat or graduated credit costs. For classic credit systems only — AI credit systems use model_markups instead.
         :param model_markups: Per-model markup overrides for AI credit systems. Maps model IDs to their markup configuration.
@@ -930,6 +941,7 @@ class Features(BaseSDK):
             type=type_,
             consumable=consumable,
             combine=combine,
+            monetary_credits=monetary_credits,
             display=utils.get_pydantic_model(
                 display, Optional[models.UpdateFeatureDisplayRequestBody]
             ),

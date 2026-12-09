@@ -14,7 +14,7 @@
 """  # noqa: E501
 
 
-__version__ = "1.16.1"
+__version__ = "1.16.2"
 
 # Define package exports
 __all__ = [
@@ -122,6 +122,7 @@ __all__ = [
     "DeletionOperationResponse",
     "DesktopRequest",
     "DesktopResponse",
+    "DisableCustomerKeyRequest",
     "EnvironmentItemChangeResponse",
     "EnvironmentNetworkPolicy",
     "ErrorEnvelope",
@@ -414,6 +415,7 @@ from boat_sdk.models.deletion_operation_list_response import DeletionOperationLi
 from boat_sdk.models.deletion_operation_response import DeletionOperationResponse as DeletionOperationResponse
 from boat_sdk.models.desktop_request import DesktopRequest as DesktopRequest
 from boat_sdk.models.desktop_response import DesktopResponse as DesktopResponse
+from boat_sdk.models.disable_customer_key_request import DisableCustomerKeyRequest as DisableCustomerKeyRequest
 from boat_sdk.models.environment_item_change_response import EnvironmentItemChangeResponse as EnvironmentItemChangeResponse
 from boat_sdk.models.environment_network_policy import EnvironmentNetworkPolicy as EnvironmentNetworkPolicy
 from boat_sdk.models.error_envelope import ErrorEnvelope as ErrorEnvelope

@@ -609,6 +609,28 @@ class RuntimeSessionState(RuntimeModel):
             raise ValueError("pending source acknowledgement has no command receipt")
         return self
 
+    def has_work_to_resume(self) -> bool:
+        """Whether a restore would carry work on: a pending Action, command, input, delivery,
+        outbox, child, child operation or process."""
+        from ..agents.child_operations.state import has_pending_child_operations
+
+        return bool(
+            self.pending_actions
+            or self.pending_command is not None
+            or self.pending_source_receipt_keys
+            or self.event_outbox
+            or self.pending_result_turns
+            or self.turns_to_drive
+            or self.pending_session_commands
+            or self.abandonment_outbox
+            or self.pending_capability_context_messages
+            or self.pending_inputs
+            or self.children
+            or self.process_records
+            or self.abandoned_process_starts
+            or has_pending_child_operations(self)
+        )
+
     def without_model_input(self) -> Self:
         """This state for a checkpoint that another process or Workflow run restores.
 

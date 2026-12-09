@@ -42,6 +42,7 @@ SyncWebhooksEvent = Literal[
     "customer.threshold_reached",
     "balances.usage_alert_triggered",
     "balances.limit_reached",
+    "balances.limit_restored",
     "billing.auto_topup_failed",
     "billing.auto_topup_succeeded",
     "billing.updated",

@@ -27,19 +27,12 @@ SOFTWARE.
 
 /* Globals */
 
-int route_state;
-uint64_t route_context;
-
 char **entitydefs;
 
 PyObject *NOARGS;
 PyObject *definitions;
 
 static PyObject *ParserError;
-
-/* Forward declarations */
-
-static int load_exceptions(void);
 
 /*
     Create a new tokenizer object.
@@ -134,7 +127,7 @@ load_tokenizer_text(TokenizerInput *text, PyObject *input)
     Build a list of tokens from a string of wikicode and return it.
 */
 static PyObject *
-Tokenizer_tokenize(Tokenizer *self, PyObject *args)
+tokenize_input(Tokenizer *self, PyObject *args)
 {
     PyObject *input, *tokens;
     unsigned long long context = 0;
@@ -176,9 +169,6 @@ Tokenizer_tokenize(Tokenizer *self, PyObject *args)
         if (PyErr_Occurred()) {
             return NULL;
         }
-        if (!ParserError && load_exceptions() < 0) {
-            return NULL;
-        }
         if (BAD_ROUTE) {
             RESET_ROUTE();
             PyErr_SetString(ParserError, "C tokenizer exited with BAD_ROUTE");
@@ -190,6 +180,36 @@ Tokenizer_tokenize(Tokenizer *self, PyObject *args)
         }
         return NULL;
     }
+    return tokens;
+}
+
+/*
+    Tokenize, refusing to run while another call is using this tokenizer.
+
+    All parse state lives in the tokenizer, so two threads tokenizing with one
+    instance at the same time would corrupt it. Using an instance from different
+    threads one after another is fine.
+*/
+static PyObject *
+Tokenizer_tokenize(Tokenizer *self, PyObject *args)
+{
+    PyObject *tokens;
+    int busy;
+
+    Py_BEGIN_CRITICAL_SECTION(self);
+    busy = self->busy;
+    self->busy = 1;
+    Py_END_CRITICAL_SECTION();
+    if (busy) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "CTokenizer is already in use by another thread; "
+                        "create a separate tokenizer for each thread");
+        return NULL;
+    }
+    tokens = tokenize_input(self, args);
+    Py_BEGIN_CRITICAL_SECTION(self);
+    self->busy = 0;
+    Py_END_CRITICAL_SECTION();
     return tokens;
 }
 
@@ -236,22 +256,12 @@ load_entities(void)
 static int
 load_tokens(void)
 {
-    PyObject *tempmod, *tokens;
-    PyObject *globals = PyEval_GetGlobals(), *locals = PyEval_GetLocals(),
-             *fromlist = PyList_New(1), *modname = PyUnicode_FromString("tokens");
-    char *name = "mwparserfromhell.parser";
+    PyObject *tokens;
 
-    if (!fromlist || !modname) {
+    tokens = PyImport_ImportModule("mwparserfromhell.parser.tokens");
+    if (!tokens) {
         return -1;
     }
-    PyList_SET_ITEM(fromlist, 0, modname);
-    tempmod = PyImport_ImportModuleLevel(name, globals, locals, fromlist, 0);
-    Py_DECREF(fromlist);
-    if (!tempmod) {
-        return -1;
-    }
-    tokens = PyObject_GetAttrString(tempmod, "tokens");
-    Py_DECREF(tempmod);
     load_tokens_from_module(tokens);
     Py_DECREF(tokens);
     return 0;
@@ -260,46 +270,27 @@ load_tokens(void)
 static int
 load_defs(void)
 {
-    PyObject *tempmod;
-    PyObject *globals = PyEval_GetGlobals(), *locals = PyEval_GetLocals(),
-             *fromlist = PyList_New(1), *modname = PyUnicode_FromString("definitions");
-    char *name = "mwparserfromhell";
-
-    if (!fromlist || !modname) {
+    definitions = PyImport_ImportModule("mwparserfromhell.definitions");
+    if (!definitions) {
         return -1;
     }
-    PyList_SET_ITEM(fromlist, 0, modname);
-    tempmod = PyImport_ImportModuleLevel(name, globals, locals, fromlist, 0);
-    Py_DECREF(fromlist);
-    if (!tempmod) {
-        return -1;
-    }
-    definitions = PyObject_GetAttrString(tempmod, "definitions");
-    Py_DECREF(tempmod);
     return 0;
 }
 
 static int
 load_exceptions(void)
 {
-    PyObject *tempmod, *parsermod;
-    PyObject *globals = PyEval_GetGlobals(), *locals = PyEval_GetLocals(),
-             *fromlist = PyList_New(1), *modname = PyUnicode_FromString("parser");
-    char *name = "mwparserfromhell";
+    PyObject *errmod;
 
-    if (!fromlist || !modname) {
+    errmod = PyImport_ImportModule("mwparserfromhell.parser.errors");
+    if (!errmod) {
         return -1;
     }
-    PyList_SET_ITEM(fromlist, 0, modname);
-    tempmod = PyImport_ImportModuleLevel(name, globals, locals, fromlist, 0);
-    Py_DECREF(fromlist);
-    if (!tempmod) {
+    ParserError = PyObject_GetAttrString(errmod, "ParserError");
+    Py_DECREF(errmod);
+    if (!ParserError) {
         return -1;
     }
-    parsermod = PyObject_GetAttrString(tempmod, "parser");
-    Py_DECREF(tempmod);
-    ParserError = PyObject_GetAttrString(parsermod, "ParserError");
-    Py_DECREF(parsermod);
     return 0;
 }
 
@@ -316,12 +307,16 @@ PyInit__tokenizer(void)
     if (!module) {
         return NULL;
     }
+#ifdef Py_GIL_DISABLED
+    PyUnstable_Module_SetGIL(module, Py_MOD_GIL_NOT_USED);
+#endif
     Py_INCREF(&TokenizerType);
     PyModule_AddObject(module, "CTokenizer", (PyObject *) &TokenizerType);
     Py_INCREF(Py_True);
     PyDict_SetItemString(TokenizerType.tp_dict, "USES_C", Py_True);
     NOARGS = PyTuple_New(0);
-    if (!NOARGS || load_entities() || load_tokens() || load_defs()) {
+    if (!NOARGS || load_entities() || load_tokens() || load_defs() ||
+        load_exceptions()) {
         return NULL;
     }
     return module;

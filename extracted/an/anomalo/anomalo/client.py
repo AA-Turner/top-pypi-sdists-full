@@ -218,8 +218,49 @@ class Client:
     def get_all_organizations(self):
         return self._api_call("organizations")
 
-    def create_organization(self, name: str):
-        return self._api_call("deployment/organization", method="POST", name=name)
+    def create_organization(
+        self,
+        name: str,
+        report_storage: dict[str, Any] | None = None,
+        query_cache_storage: dict[str, Any] | None = None,
+        skip_storage_check: bool = False,
+    ) -> Any:
+        kwargs: dict[str, Any] = {"name": name}
+        if report_storage is not None:
+            kwargs["report_storage"] = report_storage
+        if query_cache_storage is not None:
+            kwargs["query_cache_storage"] = query_cache_storage
+        if skip_storage_check:
+            kwargs["skip_storage_check"] = True
+        return self._api_call("deployment/organization", method="POST", **kwargs)
+
+    def get_organization_storage(self, organization_id: int) -> Any:
+        return self._api_call(f"deployment/organization/{organization_id}/storage")
+
+    def update_organization_storage(
+        self,
+        organization_id: int,
+        report_storage: dict[str, Any] | NotSet | None = NOT_SET,
+        query_cache_storage: dict[str, Any] | NotSet | None = NOT_SET,
+        skip_storage_check: bool = False,
+    ) -> Any:
+        """Set or clear an organization's report and query cache storage.
+
+        Omit a connection to leave it unchanged; pass None to clear it; pass a
+        dict to set only the fields it carries.
+        """
+        kwargs: dict[str, Any] = {}
+        if report_storage is not NOT_SET:
+            kwargs["report_storage"] = report_storage
+        if query_cache_storage is not NOT_SET:
+            kwargs["query_cache_storage"] = query_cache_storage
+        if skip_storage_check:
+            kwargs["skip_storage_check"] = True
+        return self._api_call(
+            f"deployment/organization/{organization_id}/storage",
+            method="PATCH",
+            **kwargs,
+        )
 
     def list_warehouses(self):
         return self._api_call("list_warehouses")

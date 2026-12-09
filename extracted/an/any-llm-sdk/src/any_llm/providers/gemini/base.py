@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from google import genai
 
     from any_llm.types.batch import Batch, BatchResult
+    from any_llm.types.completion import EmbeddingInputs
     from any_llm.types.model import Model
 
 REASONING_EFFORT_TO_THINKING_BUDGETS = {
@@ -237,6 +238,11 @@ class GoogleProvider(AnyLLM):
 
         if isinstance(http_options, types.HttpOptions) and http_options.timeout is None:
             http_options.timeout = timeout_ms
+
+    @override
+    def _owned_clients(self) -> list[object]:
+        # genai.Client.close() closes only the sync transport; requests go through the async one on .aio.
+        return [self.client.aio, self.client]
 
     @override
     def _apply_max_retries(self, max_retries: int, client_kwargs: dict[str, Any]) -> None:
@@ -423,7 +429,7 @@ class GoogleProvider(AnyLLM):
     async def _aembedding(
         self,
         model: str,
-        inputs: str | list[str],
+        inputs: EmbeddingInputs,
         **kwargs: Any,
     ) -> CreateEmbeddingResponse:
         encoding_format = pop_encoding_format(kwargs, self.PROVIDER_NAME)

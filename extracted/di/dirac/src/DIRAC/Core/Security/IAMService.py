@@ -16,7 +16,7 @@ def convert_dn(inStr):
 
 
 class IAMService:
-    def __init__(self, access_token, vo=None, forceNickname=False):
+    def __init__(self, access_token, vo=None, forceNickname=False, idProviderKeyname="IdProvider"):
         """c'tor
 
         :param str access_token: the token used to talk to IAM, with the scim:read property
@@ -40,9 +40,9 @@ class IAMService:
 
         self.iam_url = None
 
-        id_provider = gConfig.getValue(f"/Registry/VO/{self.vo}/IdProvider")
+        id_provider = gConfig.getValue(f"/Registry/VO/{self.vo}/{idProviderKeyname}")
         if not id_provider:
-            raise ValueError(f"/Registry/VO/{self.vo}/IdProvider not found")
+            raise ValueError(f"/Registry/VO/{self.vo}/{idProviderKeyname} not found")
         result = gConfig.getOptionsDict(f"/Resources/IdProviders/{id_provider}")
         if result["OK"]:
             self.iam_url = result["Value"]["issuer"]
@@ -96,9 +96,7 @@ class IAMService:
         """Convert an IAM entry into the voms style, i.e. DN based"""
         converted_output = {}
 
-        certificates = iam_user["urn:indigo-dc:scim:schemas:IndigoUser"]["certificates"]
-
-        for cert in certificates:
+        for cert in iam_user["urn:indigo-dc:scim:schemas:IndigoUser"].get("certificates", []):
             cert_dict = {}
             dn = convert_dn(cert["subjectDn"])
             ca = convert_dn(cert["issuerDn"])
@@ -149,6 +147,9 @@ class IAMService:
 
             cert_dict["Roles"] = roles
             converted_output[dn] = cert_dict
+        if not converted_output:
+            iam_user_name = iam_user.get("userName", "unknown")
+            self.log.info(f"No certificate found for {iam_user_name}")
         return converted_output
 
     @staticmethod
@@ -194,7 +195,8 @@ class IAMService:
             except Exception as e:
                 errors.append(f"{user['name']} {e!r}")
                 self.log.error("Could not convert", f"{user['name']} {e!r}")
-        self.log.error("There were in total", f"{len(errors)} errors")
+        if errors:
+            self.log.error("There were in total", f"{len(errors)} errors")
         self.userDict = dict(users)
         result = S_OK({"Users": users, "Errors": errors})
         return result

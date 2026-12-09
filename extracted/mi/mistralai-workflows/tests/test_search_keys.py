@@ -9,12 +9,13 @@ from unittest import mock
 import pytest
 from pydantic import BaseModel, Field
 
+from mistralai.workflows import workflow
 from mistralai.workflows.core._registration import search_keys as search_keys_module
 from mistralai.workflows.core._registration.search_keys import (
     extract_search_key_metadata,
     validate_search_key_paths,
 )
-from mistralai.workflows.core.config.config import MAX_SEARCH_KEY_CHARS, MAX_SEARCH_KEY_VALUE_CHARS
+from mistralai.workflows.core.config.config import MAX_SEARCH_KEY_CHARS, MAX_SEARCH_KEY_VALUE_CHARS, MAX_SEARCH_KEYS
 from mistralai.workflows.exceptions import WorkflowsException
 
 
@@ -234,6 +235,44 @@ class TestValidateSearchKeyPaths:
         assert "'does_not_exist' is not present in the workflow's input" in message
         assert "is not a field of Customer" in message
         assert "leaf must be a scalar" in message
+
+
+def _tier_key(payload: ReportPayload) -> dict[str, int]:
+    return {"tier": payload.customer.tier}
+
+
+class _NotABuilder:
+    pass
+
+
+def _define_report_workflow(search_keys: list[Any]) -> None:
+    class ReportWorkflow:
+        @workflow.entrypoint
+        async def run(self, payload: ReportPayload) -> None:
+            return None
+
+    workflow.define(name="test-search-key-definition", search_keys=search_keys)(ReportWorkflow)
+
+
+class TestDefineSearchKeys:
+    @pytest.mark.parametrize(
+        ("search_keys", "message"),
+        [
+            pytest.param(["id", 3], "dot paths or key builders, got int", id="neither_path_nor_builder"),
+            pytest.param(
+                ["id", *[_tier_key] * MAX_SEARCH_KEYS], f"at most {MAX_SEARCH_KEYS} search_keys", id="over_cap"
+            ),
+            pytest.param(["missing", _tier_key], "'missing' is not present", id="bad_dot_path_next_to_builder"),
+            pytest.param(["id", _NotABuilder], "dot paths or key builders, got type", id="class_is_not_a_builder"),
+        ],
+    )
+    def test_rejects_invalid_entries(self, search_keys: list[Any], message: str) -> None:
+        with pytest.raises(WorkflowsException, match=message):
+            _define_report_workflow(search_keys)
+
+    def test_accepts_entries_up_to_the_cap(self) -> None:
+        builders = [(lambda payload, i=i: {f"key{i}": i}) for i in range(MAX_SEARCH_KEYS - 1)]
+        _define_report_workflow(["id", *builders])
 
 
 class TestExtractSearchKeyMetadata:

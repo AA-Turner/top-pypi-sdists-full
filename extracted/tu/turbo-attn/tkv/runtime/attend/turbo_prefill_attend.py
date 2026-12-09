@@ -113,6 +113,7 @@ class TurboPrefillAttend:
         fresh_off: torch.Tensor | None = None,
         ancestor_mask: torch.Tensor | None = None,
         decode_rows=None,
+        block_sparse=None,
     ) -> bool:
         "Run paged-cache prefill attention or first-chunk bypass attention."
         core = self._core
@@ -307,7 +308,10 @@ class TurboPrefillAttend:
             # None on every chain shape, which keeps those launches on
             # the kernel's ``has_ancestor_mask=False`` constexpr variant.
             ancestor_mask=ancestor_mask,
-            ring=self._launch_ring(attn_metadata, num_actual_tokens, seq_lens, fresh_key),
+            ring=None
+            if block_sparse is not None
+            else self._launch_ring(attn_metadata, num_actual_tokens, seq_lens, fresh_key),
+            block_sparse=block_sparse,
             out=out_rows if out_rows.is_contiguous() and out_rows.dtype == q_all.dtype else None,
         )
         if out_buf.data_ptr() != out_rows.data_ptr() or out_buf.shape != out_rows.shape:

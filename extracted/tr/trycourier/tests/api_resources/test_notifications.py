@@ -32,7 +32,7 @@ class TestNotifications:
             notification={
                 "brand": {"id": "bnd_01kx4mrd0pfzw8wt7pn7p2fzag"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Welcome Email",
@@ -71,8 +71,9 @@ class TestNotifications:
                                     "loop": "loop",
                                     "ref": "ref",
                                     "align": "left",
-                                    "bold": "bold",
-                                    "color": "color",
+                                    "background_color": "background_color",
+                                    "border_color": "border_color",
+                                    "border_size": "border_size",
                                     "content": "Hello {{data.name}}.",
                                     "elements": [
                                         {
@@ -94,7 +95,6 @@ class TestNotifications:
                                     ],
                                     "font_size": "font_size",
                                     "format": "markdown",
-                                    "italic": "italic",
                                     "line_height": "line_height",
                                     "locales": {
                                         "foo": {
@@ -106,9 +106,8 @@ class TestNotifications:
                                             "title": "title",
                                         }
                                     },
-                                    "strikethrough": "strikethrough",
+                                    "padding": "padding",
                                     "text_style": "text",
-                                    "underline": "underline",
                                     "type": "text",
                                 },
                             ],
@@ -146,7 +145,7 @@ class TestNotifications:
             },
             state="DRAFT",
             idempotency_key="order-ORD-456-user-123",
-            x_idempotency_expiration="1785312000",
+            x_idempotency_expiration="604800",
         )
         assert_matches_type(NotificationTemplateResponse, notification, path=["response"])
 
@@ -157,7 +156,7 @@ class TestNotifications:
             notification={
                 "brand": {"id": "bnd_01kx4mrd0pfzw8wt7pn7p2fzag"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Welcome Email",
@@ -179,7 +178,7 @@ class TestNotifications:
             notification={
                 "brand": {"id": "bnd_01kx4mrd0pfzw8wt7pn7p2fzag"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Welcome Email",
@@ -259,6 +258,7 @@ class TestNotifications:
         notification = client.notifications.list(
             cursor="cursor",
             event_id="event_id",
+            limit=1,
             notes=True,
             tags="tags",
         )
@@ -449,7 +449,7 @@ class TestNotifications:
             id="id",
             version="v321669910225",
             idempotency_key="order-ORD-456-user-123",
-            x_idempotency_expiration="1785312000",
+            x_idempotency_expiration="604800",
         )
         assert notification is None
 
@@ -493,7 +493,7 @@ class TestNotifications:
         notification = client.notifications.put_content(
             id="id",
             content={
-                "elements": [{}],
+                "elements": [{"type": "channel"}],
                 "version": "2022-01-01",
             },
         )
@@ -526,8 +526,9 @@ class TestNotifications:
                                 "loop": "loop",
                                 "ref": "ref",
                                 "align": "left",
-                                "bold": "bold",
-                                "color": "color",
+                                "background_color": "background_color",
+                                "border_color": "border_color",
+                                "border_size": "border_size",
                                 "content": "Hello {{data.name}}.",
                                 "elements": [
                                     {
@@ -549,7 +550,6 @@ class TestNotifications:
                                 ],
                                 "font_size": "font_size",
                                 "format": "markdown",
-                                "italic": "italic",
                                 "line_height": "line_height",
                                 "locales": {
                                     "foo": {
@@ -561,9 +561,8 @@ class TestNotifications:
                                         "title": "title",
                                     }
                                 },
-                                "strikethrough": "strikethrough",
+                                "padding": "padding",
                                 "text_style": "text",
-                                "underline": "underline",
                                 "type": "text",
                             },
                         ],
@@ -597,7 +596,7 @@ class TestNotifications:
         response = client.notifications.with_raw_response.put_content(
             id="id",
             content={
-                "elements": [{}],
+                "elements": [{"type": "channel"}],
                 "version": "2022-01-01",
             },
         )
@@ -613,7 +612,7 @@ class TestNotifications:
         with client.notifications.with_streaming_response.put_content(
             id="id",
             content={
-                "elements": [{}],
+                "elements": [{"type": "channel"}],
                 "version": "2022-01-01",
             },
         ) as response:
@@ -632,7 +631,7 @@ class TestNotifications:
             client.notifications.with_raw_response.put_content(
                 id="",
                 content={
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
             )
@@ -805,7 +804,7 @@ class TestNotifications:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Updated Name",
@@ -845,8 +844,9 @@ class TestNotifications:
                                     "loop": "loop",
                                     "ref": "ref",
                                     "align": "left",
-                                    "bold": "bold",
-                                    "color": "color",
+                                    "background_color": "background_color",
+                                    "border_color": "border_color",
+                                    "border_size": "border_size",
                                     "content": "Updated content.",
                                     "elements": [
                                         {
@@ -868,7 +868,6 @@ class TestNotifications:
                                     ],
                                     "font_size": "font_size",
                                     "format": "markdown",
-                                    "italic": "italic",
                                     "line_height": "line_height",
                                     "locales": {
                                         "foo": {
@@ -880,9 +879,8 @@ class TestNotifications:
                                             "title": "title",
                                         }
                                     },
-                                    "strikethrough": "strikethrough",
+                                    "padding": "padding",
                                     "text_style": "text",
-                                    "underline": "underline",
                                     "type": "text",
                                 },
                             ],
@@ -930,7 +928,7 @@ class TestNotifications:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Updated Name",
@@ -953,7 +951,7 @@ class TestNotifications:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Updated Name",
@@ -979,7 +977,7 @@ class TestNotifications:
                 notification={
                     "brand": {"id": "id"},
                     "content": {
-                        "elements": [{}],
+                        "elements": [{"type": "channel"}],
                         "version": "2022-01-01",
                     },
                     "name": "Updated Name",
@@ -1053,7 +1051,7 @@ class TestAsyncNotifications:
             notification={
                 "brand": {"id": "bnd_01kx4mrd0pfzw8wt7pn7p2fzag"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Welcome Email",
@@ -1092,8 +1090,9 @@ class TestAsyncNotifications:
                                     "loop": "loop",
                                     "ref": "ref",
                                     "align": "left",
-                                    "bold": "bold",
-                                    "color": "color",
+                                    "background_color": "background_color",
+                                    "border_color": "border_color",
+                                    "border_size": "border_size",
                                     "content": "Hello {{data.name}}.",
                                     "elements": [
                                         {
@@ -1115,7 +1114,6 @@ class TestAsyncNotifications:
                                     ],
                                     "font_size": "font_size",
                                     "format": "markdown",
-                                    "italic": "italic",
                                     "line_height": "line_height",
                                     "locales": {
                                         "foo": {
@@ -1127,9 +1125,8 @@ class TestAsyncNotifications:
                                             "title": "title",
                                         }
                                     },
-                                    "strikethrough": "strikethrough",
+                                    "padding": "padding",
                                     "text_style": "text",
-                                    "underline": "underline",
                                     "type": "text",
                                 },
                             ],
@@ -1167,7 +1164,7 @@ class TestAsyncNotifications:
             },
             state="DRAFT",
             idempotency_key="order-ORD-456-user-123",
-            x_idempotency_expiration="1785312000",
+            x_idempotency_expiration="604800",
         )
         assert_matches_type(NotificationTemplateResponse, notification, path=["response"])
 
@@ -1178,7 +1175,7 @@ class TestAsyncNotifications:
             notification={
                 "brand": {"id": "bnd_01kx4mrd0pfzw8wt7pn7p2fzag"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Welcome Email",
@@ -1200,7 +1197,7 @@ class TestAsyncNotifications:
             notification={
                 "brand": {"id": "bnd_01kx4mrd0pfzw8wt7pn7p2fzag"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Welcome Email",
@@ -1280,6 +1277,7 @@ class TestAsyncNotifications:
         notification = await async_client.notifications.list(
             cursor="cursor",
             event_id="event_id",
+            limit=1,
             notes=True,
             tags="tags",
         )
@@ -1470,7 +1468,7 @@ class TestAsyncNotifications:
             id="id",
             version="v321669910225",
             idempotency_key="order-ORD-456-user-123",
-            x_idempotency_expiration="1785312000",
+            x_idempotency_expiration="604800",
         )
         assert notification is None
 
@@ -1514,7 +1512,7 @@ class TestAsyncNotifications:
         notification = await async_client.notifications.put_content(
             id="id",
             content={
-                "elements": [{}],
+                "elements": [{"type": "channel"}],
                 "version": "2022-01-01",
             },
         )
@@ -1547,8 +1545,9 @@ class TestAsyncNotifications:
                                 "loop": "loop",
                                 "ref": "ref",
                                 "align": "left",
-                                "bold": "bold",
-                                "color": "color",
+                                "background_color": "background_color",
+                                "border_color": "border_color",
+                                "border_size": "border_size",
                                 "content": "Hello {{data.name}}.",
                                 "elements": [
                                     {
@@ -1570,7 +1569,6 @@ class TestAsyncNotifications:
                                 ],
                                 "font_size": "font_size",
                                 "format": "markdown",
-                                "italic": "italic",
                                 "line_height": "line_height",
                                 "locales": {
                                     "foo": {
@@ -1582,9 +1580,8 @@ class TestAsyncNotifications:
                                         "title": "title",
                                     }
                                 },
-                                "strikethrough": "strikethrough",
+                                "padding": "padding",
                                 "text_style": "text",
-                                "underline": "underline",
                                 "type": "text",
                             },
                         ],
@@ -1618,7 +1615,7 @@ class TestAsyncNotifications:
         response = await async_client.notifications.with_raw_response.put_content(
             id="id",
             content={
-                "elements": [{}],
+                "elements": [{"type": "channel"}],
                 "version": "2022-01-01",
             },
         )
@@ -1634,7 +1631,7 @@ class TestAsyncNotifications:
         async with async_client.notifications.with_streaming_response.put_content(
             id="id",
             content={
-                "elements": [{}],
+                "elements": [{"type": "channel"}],
                 "version": "2022-01-01",
             },
         ) as response:
@@ -1653,7 +1650,7 @@ class TestAsyncNotifications:
             await async_client.notifications.with_raw_response.put_content(
                 id="",
                 content={
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
             )
@@ -1826,7 +1823,7 @@ class TestAsyncNotifications:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Updated Name",
@@ -1866,8 +1863,9 @@ class TestAsyncNotifications:
                                     "loop": "loop",
                                     "ref": "ref",
                                     "align": "left",
-                                    "bold": "bold",
-                                    "color": "color",
+                                    "background_color": "background_color",
+                                    "border_color": "border_color",
+                                    "border_size": "border_size",
                                     "content": "Updated content.",
                                     "elements": [
                                         {
@@ -1889,7 +1887,6 @@ class TestAsyncNotifications:
                                     ],
                                     "font_size": "font_size",
                                     "format": "markdown",
-                                    "italic": "italic",
                                     "line_height": "line_height",
                                     "locales": {
                                         "foo": {
@@ -1901,9 +1898,8 @@ class TestAsyncNotifications:
                                             "title": "title",
                                         }
                                     },
-                                    "strikethrough": "strikethrough",
+                                    "padding": "padding",
                                     "text_style": "text",
-                                    "underline": "underline",
                                     "type": "text",
                                 },
                             ],
@@ -1951,7 +1947,7 @@ class TestAsyncNotifications:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Updated Name",
@@ -1974,7 +1970,7 @@ class TestAsyncNotifications:
             notification={
                 "brand": {"id": "id"},
                 "content": {
-                    "elements": [{}],
+                    "elements": [{"type": "channel"}],
                     "version": "2022-01-01",
                 },
                 "name": "Updated Name",
@@ -2000,7 +1996,7 @@ class TestAsyncNotifications:
                 notification={
                     "brand": {"id": "id"},
                     "content": {
-                        "elements": [{}],
+                        "elements": [{"type": "channel"}],
                         "version": "2022-01-01",
                     },
                     "name": "Updated Name",

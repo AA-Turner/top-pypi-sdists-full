@@ -123,6 +123,54 @@ class _State(enum.Enum):
     DISPOSING = 'DISPOSING'
 
 
+_HOST_HEAP_SIZE = SDK_POLICY['hostHeapSize']
+_BYTES_PER_MB = 1024 * 1024
+
+
+def validate_host_heap_size_mb(host_heap_size_mb: Optional[int]) -> None:
+    if host_heap_size_mb is None:
+        return
+    minimum, maximum = _HOST_HEAP_SIZE['minMb'], _HOST_HEAP_SIZE['maxMb']
+    if (
+        isinstance(host_heap_size_mb, bool)
+        or not isinstance(host_heap_size_mb, int)
+        or not minimum <= host_heap_size_mb <= maximum
+    ):
+        raise SuperDocError(
+            f'host_heap_size_mb must be an integer from {minimum} to {maximum}.',
+            code='INVALID_ARGUMENT',
+            details={'hostHeapSizeMb': host_heap_size_mb},
+        )
+
+
+def _names_variable(key: str, name: str, windows: bool) -> bool:
+    return key.upper() == name.upper() if windows else key == name
+
+
+def _variable_value(source: Dict[str, str], name: str, windows: bool) -> Optional[str]:
+    return next((value for key, value in source.items() if _names_variable(key, name, windows)), None)
+
+
+def build_host_environment(
+    inherited: Dict[str, str],
+    client_env: Dict[str, str],
+    host_heap_size_mb: Optional[int],
+    windows: bool = os.name == 'nt',
+) -> Dict[str, str]:
+    env = {**inherited, **client_env}
+    if host_heap_size_mb is None:
+        return env
+    variable = _HOST_HEAP_SIZE['environmentVariable']
+    value = _variable_value(client_env, variable, windows)
+    if value is None:
+        value = _variable_value(inherited, variable, windows)
+    if value is None:
+        value = str(host_heap_size_mb * _BYTES_PER_MB)
+    env = {key: item for key, item in env.items() if not _names_variable(key, variable, windows)}
+    env[variable] = value
+    return env
+
+
 def _validate_per_open_options(
     operation_id: Any,
     collaboration_auth: Optional[Dict[str, str]],
@@ -263,7 +311,10 @@ class SyncHostTransport:
         watchdog_timeout_ms: int = DEFAULT_WATCHDOG_TIMEOUT_MS,
         default_change_mode: Optional[ChangeMode] = None,
         user: Optional[Dict[str, str]] = None,
+        host_heap_size_mb: Optional[int] = None,
     ) -> None:
+        validate_host_heap_size_mb(host_heap_size_mb)
+        self._host_heap_size_mb = host_heap_size_mb
         self._cli_bin = cli_bin
         self._env = env or {}
         self._startup_timeout_ms = startup_timeout_ms
@@ -418,7 +469,7 @@ class SyncHostTransport:
         """Spawn the host process and perform capability handshake."""
         self._state = _State.CONNECTING
 
-        env = {**os.environ, **self._env}
+        env = build_host_environment(dict(os.environ), self._env, self._host_heap_size_mb)
         self._state_directory = _host_state_directory(env)
         command, prefix_args = resolve_invocation(self._cli_bin)
         args = (
@@ -642,7 +693,10 @@ class AsyncHostTransport:
         stdout_buffer_limit_bytes: int = DEFAULT_STDOUT_BUFFER_LIMIT_BYTES,
         default_change_mode: Optional[ChangeMode] = None,
         user: Optional[Dict[str, str]] = None,
+        host_heap_size_mb: Optional[int] = None,
     ) -> None:
+        validate_host_heap_size_mb(host_heap_size_mb)
+        self._host_heap_size_mb = host_heap_size_mb
         self._cli_bin = cli_bin
         self._env = env or {}
         self._startup_timeout_ms = startup_timeout_ms
@@ -869,7 +923,7 @@ class AsyncHostTransport:
         self._idle_exit = None
         self._state = _State.CONNECTING
 
-        env = {**os.environ, **self._env}
+        env = build_host_environment(dict(os.environ), self._env, self._host_heap_size_mb)
         self._state_directory = _host_state_directory(env)
         command, prefix_args = resolve_invocation(self._cli_bin)
         args = (

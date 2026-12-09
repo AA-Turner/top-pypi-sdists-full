@@ -10,11 +10,15 @@ declare, so it fails if the gate cannot see it.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import textwrap
 from typing import TYPE_CHECKING
 
+import pytest
+
+from doppler.tests._platform import posix_only
 from doppler.tests._repo import repo_root
 
 if TYPE_CHECKING:
@@ -154,6 +158,185 @@ def test_the_primary_follows_the_classifiers(tmp_path: Path) -> None:
     r = _run(tmp_path, ">=3.13", ["3.13", "3.14"], "--primary")
     assert r.returncode == 0, r.stderr
     assert r.stdout == "3.13\n"
+
+
+def test_the_dev_interpreter_is_the_newest_classifier(
+    tmp_path: Path,
+) -> None:
+    """Newest by version, not as text ("3.9" > "3.14" as strings)."""
+    r = _run(tmp_path, ">=3.9", ["3.9", "3.14", "3.10"], "--dev")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "3.14\n"
+
+
+def _seed_venv(tmp_path: Path, version: str) -> Path:
+    """A directory uv would read as a venv built on ``version``."""
+    venv = tmp_path / "venv"
+    venv.mkdir()
+    (venv / "pyvenv.cfg").write_text(
+        f"home = /x\nversion_info = {version}.7\n", encoding="utf-8"
+    )
+    return venv
+
+
+@pytest.mark.parametrize(
+    ("built_on", "kept"),
+    [("3.10", "3.10"), ("3.15", "3.14"), (None, "3.14")],
+    ids=["supported-kept", "unsupported-replaced", "no-venv"],
+)
+def test_the_dev_interpreter_keeps_a_supported_venv(
+    tmp_path: Path, built_on: str | None, kept: str
+) -> None:
+    """Naming any other Python makes uv rebuild the venv, so a supported one
+    stays; an unsupported one (3.15, no pillow wheel: #3049) or none at all
+    gets the newest classifier."""
+    venv = _seed_venv(tmp_path, built_on) if built_on else tmp_path / "none"
+    r = _run(
+        tmp_path,
+        ">=3.9",
+        ["3.9", "3.10", "3.14"],
+        "--dev",
+        "--venv",
+        str(venv),
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == f"{kept}\n"
+
+
+def test_a_stdlib_venv_is_read_too(tmp_path: Path) -> None:
+    """`python -m venv` writes `version =`, not uv's `version_info =`; read
+    as no venv, it would be named 3.14 and rebuilt."""
+    venv = tmp_path / "venv"
+    venv.mkdir()
+    (venv / "pyvenv.cfg").write_text(
+        "home = /x\nversion = 3.10.4\n", encoding="utf-8"
+    )
+    r = _run(
+        tmp_path,
+        ">=3.9",
+        ["3.9", "3.10", "3.14"],
+        "--dev",
+        "--venv",
+        str(venv),
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "3.10\n"
+
+
+def test_a_bare_environment_make_keeps_the_venvs_python(
+    tmp_path: Path,
+) -> None:
+    """doppler#3303's regression: test_make_env_budget.py runs the real
+    Makefile with PATH and HOME only, and the pin then named 3.14 to a CI
+    leg's 3.12 venv, which uv rebuilt under the suite still using it. Here
+    the venv is a seeded one, reached through UV_PROJECT_ENVIRONMENT, and
+    the probe is skipped, so the real venv is never touched."""
+    venv = _seed_venv(tmp_path, "3.9")
+    r = subprocess.run(
+        ["make", "-s", "print-uv-python"],
+        cwd=REPO,
+        env={
+            "PATH": os.environ["PATH"],
+            "HOME": str(tmp_path),
+            "UV_PROJECT_ENVIRONMENT": str(venv),
+            "PYTHON_EXECUTABLE": sys.executable,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "3.9"
+
+
+def _make_uv_python(env_python: str | None) -> str:
+    """What the Makefile hands uv, with UV_PYTHON set or not by the caller."""
+    env = {k: v for k, v in os.environ.items() if k != "UV_PYTHON"}
+    env.pop("MAKEFLAGS", None)
+    # Skips the Makefile's parse-time `uv run` probe, which would otherwise
+    # rebuild this checkout's venv on env_python under the running suite.
+    env["PYTHON_EXECUTABLE"] = sys.executable
+    if env_python is not None:
+        env["UV_PYTHON"] = env_python
+    r = subprocess.run(
+        ["make", "-s", "print-uv-python"],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def test_make_pins_uv_to_the_dev_interpreter() -> None:
+    """doppler#3303: with no UV_PYTHON from the caller, every uv sync in the
+    Makefile builds its venv on the newest classifier, never on whatever
+    newer interpreter the box has (3.15 had no pillow wheel, #3049). Fails
+    if the Makefile's pin is removed: uv's choice then reaches it as ''."""
+    r = subprocess.run(
+        [sys.executable, str(SCRIPT), "--dev", "--venv", str(REPO / ".venv")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r.returncode == 0, r.stderr
+    assert _make_uv_python(None) == r.stdout.strip()
+
+
+@posix_only("execs a #!/bin/sh fake uv; Windows' make finds none to run")
+def test_the_pin_reaches_the_probe_that_creates_the_venv(
+    tmp_path: Path,
+) -> None:
+    """The Makefile's parse-time interpreter probe runs `uv run python`,
+    which CREATES the venv when there is none, so the pin must be set before
+    it and passed to it. A fake uv answers with the UV_PYTHON it was given,
+    and PYTHON_EXECUTABLE reads that back: '/fake/py-' (empty) if the pin is
+    moved below the probe. The real venv is never touched."""
+    fake = tmp_path / "uv"
+    fake.write_text('#!/bin/sh\necho "/fake/py-$UV_PYTHON"\n')
+    fake.chmod(0o755)
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        # JUST_BUILDIT_PYTHON and PYTHON_EXECUTABLE each skip the probe.
+        if k
+        not in (
+            "UV_PYTHON",
+            "PYTHON_EXECUTABLE",
+            "JUST_BUILDIT_PYTHON",
+            "MAKEFLAGS",
+        )
+    }
+    r = subprocess.run(
+        ["make", "-s", "-p", "print-uv-python", f"UV={fake}"],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r.returncode == 0, r.stderr
+    probed = [
+        line.split(":=", 1)[1].strip()
+        for line in r.stdout.splitlines()
+        if line.startswith("PYTHON_EXECUTABLE :=")
+    ]
+    dev = subprocess.run(
+        [sys.executable, str(SCRIPT), "--dev", "--venv", str(REPO / ".venv")],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    assert dev
+    assert probed == [f"/fake/py-{dev}"]
+
+
+def test_a_callers_uv_python_wins() -> None:
+    """CI's legs set UV_PYTHON per leg through setup-uv; the pin must not
+    override it, or every leg would test the newest classifier."""
+    assert _make_uv_python("3.9") == "3.9"
 
 
 # ── release.yml's build lists, both directions (doppler#1964) ───────────────

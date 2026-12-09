@@ -9,7 +9,7 @@ from contextlib import suppress
 from datetime import datetime, time
 from decimal import Decimal
 from functools import singledispatch
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeAlias
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, TypeAlias, TypeGuard, cast
 
 from ._databackend import AbstractBackend
 
@@ -18,6 +18,7 @@ from ._databackend import AbstractBackend
 # or imported directly during type checking.
 
 if TYPE_CHECKING:
+    import narwhals.stable.v2 as nw
     import numpy as np
     import pandas as pd
     import polars as pl
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
     PdDataFrame = pd.DataFrame
     PlDataFrame = pl.DataFrame
     PyArrowTable = pa.Table
+    NwDataFrame = nw.DataFrame[Any]
 
     PlSelectExpr = Selector
     PlExpr = pl.Expr
@@ -40,6 +42,7 @@ if TYPE_CHECKING:
     PlSeries = pl.Series
     PyArrowArray = pa.Array[Any]
     PyArrowChunkedArray = pa.ChunkedArray[Any]
+    NwSeries = nw.Series[Any]
 
     PdNA = pd.NA
     PlNull = pl.Null
@@ -47,8 +50,8 @@ if TYPE_CHECKING:
     NpInteger = np.integer
     NpBool = np.bool_
 
-    DataFrameLike = PdDataFrame | PlDataFrame | PyArrowTable
-    SeriesLike = PdSeries | PlSeries | PyArrowArray | PyArrowChunkedArray
+    DataFrameLike = PdDataFrame | PlDataFrame | PyArrowTable | NwDataFrame
+    SeriesLike = PdSeries | PlSeries | PyArrowArray | PyArrowChunkedArray | NwSeries
     TblData = DataFrameLike
 
 else:
@@ -66,6 +69,9 @@ else:
 
     class PyArrowTable(AbstractBackend):
         _backends: ClassVar = [("pyarrow", "Table")]
+
+    class NwDataFrame(AbstractBackend):
+        _backends: ClassVar = [("narwhals", "DataFrame")]
 
     class PlSelectExpr(AbstractBackend):
         _backends: ClassVar = [
@@ -88,6 +94,9 @@ else:
 
     class PyArrowChunkedArray(AbstractBackend):
         _backends: ClassVar = [("pyarrow", "ChunkedArray")]
+
+    class NwSeries(AbstractBackend):
+        _backends: ClassVar = [("narwhals", "Series")]
 
     class PdNA(AbstractBackend):
         _backends: ClassVar = [("pandas", "NA")]
@@ -112,10 +121,12 @@ else:
     DataFrameLike.register(PdDataFrame)
     DataFrameLike.register(PlDataFrame)
     DataFrameLike.register(PyArrowTable)
+    DataFrameLike.register(NwDataFrame)
     SeriesLike.register(PdSeries)
     SeriesLike.register(PlSeries)
     SeriesLike.register(PyArrowArray)
     SeriesLike.register(PyArrowChunkedArray)
+    SeriesLike.register(NwSeries)
 
     TblData = DataFrameLike
 
@@ -123,8 +134,18 @@ else:
 # utils ----
 
 
-def _raise_not_implemented(data: Any):
-    raise NotImplementedError(f"Unsupported data type: {type(data)}")  # pragma: no cover
+def _raise_not_implemented(data: Any) -> NoReturn:
+    raise NotImplementedError(f"Unsupported data type: {type(data)}")
+
+
+def _to_nw(data: Any) -> NwDataFrame:
+    import narwhals.stable.v2 as nw
+
+    try:
+        return nw.from_native(data, eager_only=True)
+    # Only TypeError means "unsupported": an error from a broken Narwhals plugin must surface
+    except TypeError:
+        _raise_not_implemented(data)
 
 
 def _re_version(raw_version: str) -> tuple[int, int, int]:
@@ -153,46 +174,24 @@ class Agnostic:
 @singledispatch
 def copy_data(data: DataFrameLike) -> DataFrameLike:
     """Copy the stored table data"""
-    _raise_not_implemented(data)  # pragma: no cover
+    return cast("NwDataFrame", copy_data(_to_nw(data))).to_native()
 
 
-@copy_data.register(PdDataFrame)
-def _(data: PdDataFrame):
-    return data.copy()
-
-
-@copy_data.register(PlDataFrame)
-def _(data: PlDataFrame):
+@copy_data.register(NwDataFrame)
+def _(data: NwDataFrame) -> NwDataFrame:
     return data.clone()
-
-
-@copy_data.register(PyArrowTable)
-def _(data: PyArrowTable):
-    import pyarrow as pa
-
-    return pa.table(data)
 
 
 # get_column_names ----
 @singledispatch
 def get_column_names(data: DataFrameLike) -> list[str]:
     """Get a list of column names from the input data table"""
-    _raise_not_implemented(data)  # pragma: no cover
+    return get_column_names(_to_nw(data))
 
 
-@get_column_names.register(PdDataFrame)
-def _(data: PdDataFrame):
-    return data.columns.tolist()
-
-
-@get_column_names.register(PlDataFrame)
-def _(data: PlDataFrame):
+@get_column_names.register(NwDataFrame)
+def _(data: NwDataFrame) -> list[str]:
     return data.columns
-
-
-@get_column_names.register(PyArrowTable)
-def _(data: PyArrowTable):
-    return data.column_names
 
 
 # n_rows ----
@@ -201,18 +200,12 @@ def _(data: PyArrowTable):
 @singledispatch
 def n_rows(data: DataFrameLike) -> int:
     """Get the number of rows from the input data table"""
-    raise _raise_not_implemented(data)  # pragma: no cover
+    return n_rows(_to_nw(data))
 
 
-@n_rows.register(PdDataFrame)
-@n_rows.register(PlDataFrame)
-def _(data: Any) -> int:
+@n_rows.register(NwDataFrame)
+def _(data: NwDataFrame) -> int:
     return len(data)
-
-
-@n_rows.register(PyArrowTable)
-def _(data: PyArrowTable) -> int:
-    return data.num_rows
 
 
 # _get_cell ----
@@ -221,10 +214,23 @@ def _(data: PyArrowTable) -> int:
 @singledispatch
 def _get_cell(data: DataFrameLike, row: int, column: str) -> Any:
     """Get the content from a single cell in the input data table"""
+    return _get_cell(_to_nw(data), row, column)
 
-    _raise_not_implemented(data)  # pragma: no cover
+
+@_get_cell.register(NwDataFrame)
+def _(data: NwDataFrame, row: int, column: str) -> Any:
+    import narwhals.stable.v2 as nw
+
+    value = data.item(row, column)
+
+    # `item()` returns a polars list or array cell as a series (Narwhals' own on older versions)
+    if hasattr(value, "to_list") and isinstance(data[column].dtype, (nw.List, nw.Array)):
+        return value.to_list()
+
+    return value
 
 
+# pandas, polars, pyarrow: native, as wrapping each cell in Narwhals made renders 2-5x slower
 @_get_cell.register(PlDataFrame)
 def _(data: Any, row: int, column: str) -> Any:
     import polars as pl
@@ -257,10 +263,17 @@ def _(data: PyArrowTable, row: int, column: str) -> Any:
 
 
 @singledispatch
-def _set_cell(data: DataFrameLike, row: int, column: str, value: Any):
-    _raise_not_implemented(data)  # pragma: no cover
+def _set_cell(data: DataFrameLike, row: int, column: str, value: Any) -> DataFrameLike | None:
+    """Set one cell, returning a new table (or `None` if the table was modified in place)."""
+    return cast("NwDataFrame", _set_cell(_to_nw(data), row, column, value)).to_native()
 
 
+@_set_cell.register(NwDataFrame)
+def _(data: NwDataFrame, row: int, column: str, value: Any) -> NwDataFrame:
+    return data.with_columns(data[column].scatter(row, value))
+
+
+# pandas: newer Narwhals' scatter raises for a NaN in a "string" column; this sets it missing
 @_set_cell.register(PdDataFrame)
 def _(data, row: int, column: str, value: Any) -> None:
     # TODO: This assumes column names are unique
@@ -269,11 +282,13 @@ def _(data, row: int, column: str, value: Any) -> None:
     data.iloc[row, col_indx] = value
 
 
+# polars: native, as wrapping each cell in Narwhals made renders 2x slower
 @_set_cell.register(PlDataFrame)
 def _(data, row: int, column: str, value: Any) -> None:
     data[row, column] = value
 
 
+# pyarrow: Narwhals' scatter raises for None, which this sets as a null
 @_set_cell.register(PyArrowTable)
 def _(data: PyArrowTable, row: int, column: str, value: Any) -> PyArrowTable:
     import pyarrow as pa
@@ -292,10 +307,32 @@ def _(data: PyArrowTable, row: int, column: str, value: Any) -> PyArrowTable:
 @singledispatch
 def _set_cells(data: DataFrameLike, column: str, values: dict[int, Any]) -> DataFrameLike:
     """
-    Set the cells of one column (a dict of row index to value) and return the table, which is
-    modified in place for pandas and polars, and a new table for PyArrow.
+    Set the cells of one column (a dict of row index to value) and return the table. pandas sets
+    them in place, and so does polars for values that aren't strings.
     """
-    _raise_not_implemented(data)  # pragma: no cover
+    if not values:
+        return data
+
+    if not _are_strings(values):
+        return _set_cells_one_by_one(data, column, values)
+
+    return cast("NwDataFrame", _set_cells(_to_nw(data), column, values)).to_native()
+
+
+@_set_cells.register(NwDataFrame)
+def _(data: NwDataFrame, column: str, values: dict[int, Any]) -> NwDataFrame:
+    import narwhals.stable.v2 as nw
+
+    # shortcut: assumes strings (the base sends other values to `_set_cell()`), so Narwhals input
+    # with other values raises on polars and pyarrow; route them here once GT takes Narwhals frames
+
+    # (Polars before 1.37 raises for indices that aren't sorted, as they aren't when a later
+    # formatter covers earlier rows)
+    rows = sorted(values)
+    new_cells = nw.new_series(
+        column, [values[row] for row in rows], nw.String, backend=data.implementation
+    )
+    return data.with_columns(data[column].scatter(rows, new_cells))
 
 
 def _set_cells_one_by_one(data: DataFrameLike, column: str, values: dict[int, Any]):
@@ -307,12 +344,13 @@ def _set_cells_one_by_one(data: DataFrameLike, column: str, values: dict[int, An
     return data
 
 
-def _are_strings(values: dict[int, Any]) -> bool:
+def _are_strings(values: dict[int, Any]) -> TypeGuard[dict[int, str | None]]:
     # Formatters give strings (or None), which are set in one go; other values are set one at a
     # time, as each backend converts them differently (polars casts them to strings, pandas raises)
     return all(value is None or isinstance(value, str) for value in values.values())
 
 
+# pandas: sets strings in place, as a frame copy per column made 300-column renders 6x slower
 @_set_cells.register(PdDataFrame)
 def _(data, column: str, values: dict[int, Any]):
     col_indx = data.columns.get_loc(column)
@@ -329,21 +367,7 @@ def _(data, column: str, values: dict[int, Any]):
     return data
 
 
-@_set_cells.register(PlDataFrame)
-def _(data, column: str, values: dict[int, Any]):
-    import polars as pl
-
-    col_indx = data.columns.index(column)
-
-    if not values or data.dtypes[col_indx] != pl.String or not _are_strings(values):
-        return _set_cells_one_by_one(data, column, values)
-
-    series = data.to_series(col_indx).clone()
-    series.scatter(list(values), pl.Series(list(values.values()), dtype=pl.String))
-    data.replace_column(col_indx, series)
-    return data
-
-
+# pyarrow: sets non-strings in one rebuild (a NaN as "NaN"); `_set_cell()` rebuilds per value
 @_set_cells.register(PyArrowTable)
 def _(data: PyArrowTable, column: str, values: dict[int, Any]) -> PyArrowTable:
     import pyarrow as pa
@@ -897,12 +921,7 @@ def _(data: PlDataFrame, group_key: str) -> dict[Any, list[int]]:
     # TODO: should ensure row count name isn't already in data
     import polars as pl
 
-    # polars 0.20.4 renamed with_row_count to with_row_index
-    meth_row_number = getattr(data, "with_row_index", None)
-    if not meth_row_number:  # pragma: no cover
-        meth_row_number = data.with_row_count
-
-    groups = meth_row_number("__row_count__").group_by(group_key).agg(pl.col("__row_count__"))
+    groups = data.with_row_index("__row_count__").group_by(group_key).agg(pl.col("__row_count__"))
 
     res = dict(zip(groups[group_key].to_list(), groups["__row_count__"].to_list()))
     return res
@@ -982,14 +1001,10 @@ def _(
     expr: list[str] | PlSelectExpr | Callable[[str], bool],
     strict: bool = True,
 ) -> _NamePos:
-    import polars as pl
     import polars.selectors as cs
     from polars import Expr
 
     from ._utils import OrderedSet
-
-    pl_version = _re_version(pl.__version__)
-    expand_opts = {"strict": False} if pl_version >= (0, 20, 30) else {}
 
     if isinstance(expr, (str, int)):
         expr = [expr]
@@ -1004,7 +1019,7 @@ def _(
         ]
 
         # validate all entries ----
-        _validate_selector_list(all_selectors, **expand_opts)
+        _validate_selector_list(all_selectors)
 
         # this should be equivalent to reducing selectors using an "or" operator,
         # which isn't possible when there are selectors mixed with expressions
@@ -1012,10 +1027,10 @@ def _(
         final_columns = OrderedSet(
             col_name
             for sel in all_selectors
-            for col_name in cs.expand_selector(data, sel, **expand_opts)
+            for col_name in cs.expand_selector(data, sel, strict=False)
         ).as_list()
     elif isinstance(expr, (PlSelectExpr, Expr)):
-        final_columns = cs.expand_selector(data, expr, **expand_opts)
+        final_columns = cs.expand_selector(data, expr, strict=False)
     elif callable(expr):
         final_columns = [col for col in data.columns if expr(col)]
     else:
@@ -1041,18 +1056,12 @@ def _(data: PyArrowTable, expr: list[str] | PlSelectExpr, strict: bool = True) -
     raise NotImplementedError(f"Unsupported selection expr: {expr}")  # pragma: no cover
 
 
-def _validate_selector_list(selectors: list, strict=True):
+def _validate_selector_list(selectors: list) -> None:
     from polars import Expr
     from polars.selectors import is_selector
 
     for ii, sel in enumerate(selectors):
-        if isinstance(sel, Expr):
-            if strict:
-                raise TypeError(
-                    f"Expected a list of selectors, but entry {ii} is a polars Expr, which is only "
-                    "supported for polars versions >= 0.20.30."
-                )
-        elif not is_selector(sel):
+        if not isinstance(sel, Expr) and not is_selector(sel):
             raise TypeError(f"Expected a list of selectors, but entry {ii} is type: {type(sel)}.")
 
 
@@ -1091,51 +1100,22 @@ def _eval_select_from_list(columns: list[str], expr: list[str | int]) -> list[tu
 @singledispatch
 def create_empty_frame(df: DataFrameLike) -> DataFrameLike:
     """Return a DataFrame with the same shape, but all nan string columns"""
-    raise NotImplementedError(f"Unsupported type: {type(df)}")  # pragma: no cover
+    import narwhals.stable.v2 as nw
+
+    # Replacing columns, rather than casting them, works for any dtype (old polars can't cast
+    # Object or Struct columns to strings)
+    frame = _to_nw(df)
+    return frame.with_columns(
+        nw.lit(None, nw.String).alias(col) for col in frame.columns
+    ).to_native()
 
 
 @create_empty_frame.register
 def _(df: PdDataFrame):
     import pandas as pd
 
+    # Keeps the index, and the "string" dtype (pd.NA as missing value) whatever the pandas version
     return pd.DataFrame(pd.NA, index=df.index, columns=df.columns, dtype="string")
-
-
-@create_empty_frame.register
-def _(df: PlDataFrame):
-    import polars as pl
-
-    return df.clear(len(df)).cast(pl.Utf8)
-
-
-@create_empty_frame.register
-def _(df: PyArrowTable):
-    import pyarrow as pa
-
-    return pa.table({col: pa.nulls(df.num_rows, type=pa.string()) for col in df.column_names})
-
-
-@singledispatch
-def copy_frame(df: DataFrameLike) -> DataFrameLike:
-    """Return a copy of the input DataFrame"""
-    raise NotImplementedError(f"Unsupported type: {type(df)}")  # pragma: no cover
-
-
-@copy_frame.register
-def _(df: PdDataFrame):
-    return df.copy()
-
-
-@copy_frame.register
-def _(df: PlDataFrame):
-    return df.clone()
-
-
-@copy_frame.register
-def _(df: PyArrowTable):
-    import pyarrow as pa
-
-    return pa.table({col: pa.array(df.column(col)) for col in df.column_names})
 
 
 # cast_frame_to_string ----
@@ -1196,6 +1176,10 @@ def _(df: PyArrowTable):
     import pyarrow.compute as pc
 
     def _to_string(column: pa.ChunkedArray) -> pa.Array:
+        # decode first, so a dictionary of floats or booleans is spelled like a plain column
+        if pa.types.is_dictionary(column.type):
+            column = _decode_arrow_dictionary(column)
+
         if pa.types.is_boolean(column.type):
             # pyarrow spells booleans "true"/"false"
             return pa.array(pc.if_else(column, pa.scalar("True"), pa.scalar("False")))
@@ -1203,15 +1187,16 @@ def _(df: PyArrowTable):
         if pa.types.is_floating(column.type):
             # adding zero turns -0.0 into 0.0 and leaves every other value alone
             column = pc.add(column, pa.scalar(0.0, type=column.type))
+            # pyarrow spells NaN "nan"; polars and `_set_cells` spell it "NaN"
+            return pa.array(
+                pc.if_else(pc.is_nan(column), pa.scalar("NaN"), column.cast(pa.string()))
+            )
 
         if pa.types.is_nested(column.type):
             # pyarrow can't cast nested values to strings; spell them as Python does
             return pa.array(
                 [None if v is None else str(v) for v in column.to_pylist()], pa.string()
             )
-
-        if pa.types.is_dictionary(column.type):
-            column = _decode_arrow_dictionary(column)
 
         return pa.array(column.cast(pa.string()))
 
@@ -1380,7 +1365,14 @@ def _(
 
 @singledispatch
 def is_na(df: DataFrameLike, x: Any) -> bool:
-    raise NotImplementedError(f"Unsupported type: {type(df)}")
+    from math import isnan
+
+    # Covers pandas-like frames with no registration (e.g. modin) without importing pandas
+    return (
+        x is None
+        or (isinstance(x, float) and isnan(x))
+        or type(x).__name__ in ("NAType", "NaTType")
+    )
 
 
 @is_na.register
@@ -1416,7 +1408,22 @@ def validate_frame(df: DataFrameLike) -> DataFrameLike:
     Note that this is only relevant for pandas, which allows duplicate names
     on DataFrames, and multi-index columns (and probably other things).
     """
-    raise NotImplementedError(f"Unsupported type: {type(df)}")  # pragma: no cover
+    from narwhals.exceptions import DuplicateError
+
+    try:
+        _to_nw(df)
+    except DuplicateError as err:
+        raise ValueError("Column names must be unique.") from err
+    except NotImplementedError:
+        raise NotImplementedError(f"Unsupported type: {type(df)}") from None
+    return df
+
+
+@validate_frame.register
+def _(df: NwDataFrame) -> NoReturn:
+    # shortcut: GT can't render Narwhals frames yet, remove once every generic has a Narwhals
+    # registration
+    raise NotImplementedError(f"Unsupported type: {type(df)}")
 
 
 @validate_frame.register

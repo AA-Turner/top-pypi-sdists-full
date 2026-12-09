@@ -303,6 +303,11 @@ class OpenShellStub(object):
                 request_serializer=openshell__pb2.RevealSecretRequest.SerializeToString,
                 response_deserializer=openshell__pb2.RevealSecretResponse.FromString,
                 _registered_method=True)
+        self.SetSecretRefreshUse = channel.unary_unary(
+                '/openshell.v1.OpenShell/SetSecretRefreshUse',
+                request_serializer=openshell__pb2.SetSecretRefreshUseRequest.SerializeToString,
+                response_deserializer=openshell__pb2.SecretResponse.FromString,
+                _registered_method=True)
         self.GetSandboxConfig = channel.unary_unary(
                 '/openshell.v1.OpenShell/GetSandboxConfig',
                 request_serializer=sandbox__pb2.GetSandboxConfigRequest.SerializeToString,
@@ -905,6 +910,16 @@ class OpenShellServicer(object):
         """Return a workspace secret's plaintext value to a control-plane caller.
         Disabled unless the gateway sets enable_secret_reveal. Only directly
         authenticated mTLS operators may call this method. Every call is audited.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SetSecretRefreshUse(self, request, context):
+        """Replace a workspace secret's allowed token endpoints without reading or
+        rewriting its value. Disabled unless the gateway sets
+        enable_secret_endpoint_updates. Only directly authenticated mTLS operators
+        may call this method. Every call is audited.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -1524,6 +1539,11 @@ def add_OpenShellServicer_to_server(servicer, server):
                     servicer.RevealSecret,
                     request_deserializer=openshell__pb2.RevealSecretRequest.FromString,
                     response_serializer=openshell__pb2.RevealSecretResponse.SerializeToString,
+            ),
+            'SetSecretRefreshUse': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetSecretRefreshUse,
+                    request_deserializer=openshell__pb2.SetSecretRefreshUseRequest.FromString,
+                    response_serializer=openshell__pb2.SecretResponse.SerializeToString,
             ),
             'GetSandboxConfig': grpc.unary_unary_rpc_method_handler(
                     servicer.GetSandboxConfig,
@@ -3159,6 +3179,33 @@ class OpenShell(object):
             _registered_method=True)
 
     @staticmethod
+    def SetSecretRefreshUse(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/openshell.v1.OpenShell/SetSecretRefreshUse',
+            openshell__pb2.SetSecretRefreshUseRequest.SerializeToString,
+            openshell__pb2.SecretResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
     def GetSandboxConfig(request,
             target,
             options=(),
@@ -4294,7 +4341,9 @@ class OpenShell(object):
 
 
 class ServiceDiscoveryStub(object):
-    """Application ingress consumers discover routes independently of sandbox management.
+    """Experimental: application ingress consumers discover routes independently of sandbox
+    management. The installation-report contract requires coordinated gateway,
+    supervisor, and discovery-consumer upgrades; mixed lease/report versions are unsupported.
     """
 
     def __init__(self, channel):
@@ -4316,11 +4365,13 @@ class ServiceDiscoveryStub(object):
 
 
 class ServiceDiscoveryServicer(object):
-    """Application ingress consumers discover routes independently of sandbox management.
+    """Experimental: application ingress consumers discover routes independently of sandbox
+    management. The installation-report contract requires coordinated gateway,
+    supervisor, and discovery-consumer upgrades; mixed lease/report versions are unsupported.
     """
 
     def GetServiceRouteSnapshot(self, request, context):
-        """Read installed, unexpired application routes in one explicit workspace.
+        """Read installed application routes; expires_at is a consumer refresh hint.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -4355,7 +4406,9 @@ def add_ServiceDiscoveryServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class ServiceDiscovery(object):
-    """Application ingress consumers discover routes independently of sandbox management.
+    """Experimental: application ingress consumers discover routes independently of sandbox
+    management. The installation-report contract requires coordinated gateway,
+    supervisor, and discovery-consumer upgrades; mixed lease/report versions are unsupported.
     """
 
     @staticmethod

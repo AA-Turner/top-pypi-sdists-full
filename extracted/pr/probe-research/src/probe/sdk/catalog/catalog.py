@@ -42,10 +42,11 @@ from probe.sdk.catalog.refs import (
     CatalogRefused,
     DatasetRef,
     SourceRef,
+    can_queue_ref,
     check_share,
-    is_moving_ref,
     mixture_parts,
     ref_of,
+    set_event_at,
 )
 from probe.sdk.catalog.server import _warn_failure, could_succeed_later, warn_not_queued
 #: Bound on one small catalog request on the training thread (use, source, catalog probe) and on waiting for a pending ref.
@@ -70,8 +71,9 @@ def _send(client: "Client", path: str, body: dict, *, what: str, queue: bool = T
     """One small catalog write from a training thread, sent within `REQUEST_SECONDS`; a refusal
     warns once, a failure that could still succeed is queued (the SDK's fail-open path).
 
-    ``queue=False`` (a use naming a moving ref, D17): NOT queued, since a replay would resolve
-    the ref later, maybe to a newer version than the run used, yet still read as seen in code."""
+    ``queue=False`` (a use naming a moving checkpoint, source or eval ref, D17): NOT queued, since a
+    replay would resolve the ref later, maybe to a newer version than the run used, yet still read as
+    seen in code. A moving dataset ref queues: its body carries `event_at` (`set_event_at`)."""
     from ..delivery.transport.deadlines import deadline_scope
 
     try:
@@ -291,7 +293,8 @@ class UseResult:
 
     row: dict | None = None
     error: BaseException | None = None
-    #: A moving ref the server could not take now, so not queued: a replay could name a newer version (D17).
+    #: A moving ref (not a dataset's) the server could not take now, so not queued: a replay could name a
+    #: newer version (D17).
     is_unsent_moving: bool = False
 
 
@@ -306,8 +309,9 @@ def use(
     declared_path: str | None = None,
 ) -> dict | None:
     """`POST /v1/runs/{run}/uses`: the run used ``target`` (dataset version, source or checkpoint)
-    for ``role``. The server pins what a bare `dataset:<name>` means NOW, so a later version
-    never rewrites it; for that reason a moving ref is never queued (see `_send`). A `SourceRef`
+    for ``role``. The server pins what a bare `dataset:<name>` means when the use was made (its
+    `event_at`), so a later version never rewrites it, queued or not; any other moving ref is never
+    queued (see `_send`). A `SourceRef`
     not registered (no ``ref``, a ``uri``) goes by its uri: the server finds or registers the
     source in the same request, which a run token may do. ``provenance=DECLARED`` with
     ``declared_path`` (the config line it came from) is a link the training code named in
@@ -353,8 +357,8 @@ def record_use(
         ref = ref_of(target)
         if not ref:
             raise CatalogRefused("no ref to record (a source or dataset that was never registered?)")
-        body = {"target": ref, "roles": [_role(role)], **extra}
-        return _post_use(run._client, f"/v1/runs/{run.id}/uses", body, should_queue=not is_moving_ref(ref))
+        body = set_event_at({"target": ref, "roles": [_role(role)], **extra}, [ref])
+        return _post_use(run._client, f"/v1/runs/{run.id}/uses", body, should_queue=can_queue_ref(ref))
     except Exception as exc:  # noqa: BLE001
         return UseResult(error=exc)
 
@@ -385,12 +389,13 @@ def _post_use(client: "Client", path: str, body: dict, *, should_queue: bool) ->
 
 def use_mixture(run: "Run", parts: Mapping[Any, Any], *, role: str = Role.TRAIN.value) -> dict | None:
     """One `/uses` batch that REPLACES the run's shares for ``role`` (V12): `{ref: share}`, summing
-    to 1. Never raises. A mixture with any moving ref is never queued (see `_send`)."""
+    to 1. Never raises. A mixture with a moving ref other than a dataset's is never queued (see `_send`)."""
     label = "use_mixture"
     try:
         wire = mixture_parts(parts)
-        body = {"mixture": wire, "role": _role(role), "provenance": OBSERVED}
-        queue = not any(is_moving_ref(p["target"]) for p in wire)
+        targets = [p["target"] for p in wire]
+        body = set_event_at({"mixture": wire, "role": _role(role), "provenance": OBSERVED}, targets)
+        queue = all(can_queue_ref(target) for target in targets)
         return _send(run._client, f"/v1/runs/{run.id}/uses", body, what=label, queue=queue)
     except Exception as exc:  # noqa: BLE001
         _warn_failure(exc, label)

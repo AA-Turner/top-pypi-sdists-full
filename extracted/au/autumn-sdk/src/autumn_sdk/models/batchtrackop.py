@@ -64,6 +64,8 @@ class RequestBodyTypedDict(TypedDict):
     r"""Unix timestamp in milliseconds to use for the usage event. Defaults to the current time."""
     overage_behavior: NotRequired[BatchTrackOverageBehavior]
     r"""How to handle usage that exceeds the available balance. \"cap\" (default) deducts only what fits, stopping at zero. \"overflow\" deducts the full value: the balance can go negative and usage limits do not clamp the deduction, though spend limits still apply."""
+    deduct: NotRequired[bool]
+    r"""Defaults to true. Set to false to record the usage event without deducting from any balance: it shows in analytics and the events list, and nothing is charged. Use it for backfills, internal usage, or bring-your-own-key usage."""
 
 
 class RequestBody(BaseModel):
@@ -94,6 +96,9 @@ class RequestBody(BaseModel):
     overage_behavior: Optional[BatchTrackOverageBehavior] = None
     r"""How to handle usage that exceeds the available balance. \"cap\" (default) deducts only what fits, stopping at zero. \"overflow\" deducts the full value: the balance can go negative and usage limits do not clamp the deduction, though spend limits still apply."""
 
+    deduct: Optional[bool] = None
+    r"""Defaults to true. Set to false to record the usage event without deducting from any balance: it shows in analytics and the events list, and nothing is charged. Use it for backfills, internal usage, or bring-your-own-key usage."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -106,6 +111,7 @@ class RequestBody(BaseModel):
                 "idempotency_key",
                 "timestamp",
                 "overage_behavior",
+                "deduct",
             ]
         )
         serialized = handler(self)

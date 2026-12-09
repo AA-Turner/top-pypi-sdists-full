@@ -40,6 +40,7 @@ from .actions.base import reset_control_slots
 from .perception_fault import reset_perception_faults
 from .constants import DEFAULT_TM_PORT, EGO_ROLE_NAME, FIXED_DELTA_SECONDS
 from .debug_markers import DebugMarkers
+from .ego_route import EgoRoute
 from .failure import Failure, FailureCategory, progress_detail
 from .maps.opendrive import install_xodr, map_asset_env_var, map_asset_path
 from .maps.resolver import _short_map_name
@@ -524,11 +525,12 @@ def _judge_metrics(
             metric that read nothing does not pass the run.
         ~autoware_carla_scenario.metric_batch.MetricEvaluationError: Any
             other metric judged raised in every frame evaluated, for the same
-            reason.
+            reason; or the route the route metrics read cannot be placed on
+            the run's map.
     """
     if recorder is None:
         return result
-    from .metric_batch import evaluate_metrics  # noqa: PLC0415
+    from .metric_batch import MetricEvaluationError, evaluate_metrics  # noqa: PLC0415
 
     from .commonroad.session import (  # noqa: PLC0415
         HEAVY_METRICS_ENV,
@@ -589,7 +591,17 @@ def _judge_metrics(
         len(recorder.frames),
         ", ".join(sorted(set(keys))),
     )
-    series = evaluate_metrics(recorder.frames, run_carla_map(world), keys)
+    # The route a route metric reads, placed on the run's map (still loaded)
+    # when it was given in the map frame.
+    route = scenario.reference_route()
+    try:
+        placed = None if route is None else route.resolve()
+    except ValueError as error:
+        raise MetricEvaluationError(
+            f"the reference route of the route metrics cannot be placed on the "
+            f"run's map: {error}"
+        ) from error
+    series = evaluate_metrics(recorder.frames, run_carla_map(world), keys, placed)
     if trajectory is not None:
         _record_metrics(trajectory, recorder.frames, series, judged)
     # The run's end, in the frames' time base: a metric sampled less often
@@ -841,8 +853,7 @@ def _record_run(
     """Record in *coverage* the case the run ran, if it was drawn from the ODD,
     and its outcome: what the merged report assesses the flakiness of and a
     later sweep's flaky search learns from, with openodd's collector (a Rust
-    extension), which the check (docs/typecheck.md) compiles against the
-    coverage model.
+    extension).
 
     A failed run also records when it failed -- ``result.elapsed_seconds``,
     on the simulated clock the collector was started and ticked on -- so the
@@ -999,6 +1010,15 @@ def _ego_markers(ego: "EgoVehicle") -> Optional[DebugMarkers]:
     for the trajectory log; None when the entity fails to say."""
     try:
         return ego.debug_markers()
+    except Exception:  # noqa: BLE001 - must never fail the run
+        return None
+
+
+def _ego_route(ego: "EgoVehicle") -> Optional[EgoRoute]:
+    """The route *ego* drives to its goal on the tick the world has just
+    ticked to, for the trajectory log; None when it has none or fails to say."""
+    try:
+        return ego.mission_route()
     except Exception:  # noqa: BLE001 - must never fail the run
         return None
 
@@ -2334,6 +2354,7 @@ class ScenarioRunner:
                     )
                 trajectory.record(world, clock.simulated)
                 trajectory.record_markers(_ego_markers(ego))
+                trajectory.record_route(_ego_route(ego))
                 # What the run covers: the attributes of the run's ODD, sampled
                 # on every tick and judged against its modules, then the
                 # scenario's own items, declared in setup() with register_cover().
@@ -2398,6 +2419,7 @@ class ScenarioRunner:
                     if t4_recording is not None:
                         t4_recording.record(world)
                     trajectory.record_markers(_ego_markers(ego))
+                    trajectory.record_route(_ego_route(ego))
 
                     # Then the traffic, which reacts to where the ego now is.
                     # See TrafficBackend.tick for what a backend does with this.

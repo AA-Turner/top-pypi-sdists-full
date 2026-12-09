@@ -11,6 +11,7 @@ While a template is built, ``SlotBinder`` puts slots in place of the values
     # {"ormar_p0": "a", "ormar_limit": 5}
 """
 
+import functools
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -24,19 +25,21 @@ from typing import (
 )
 
 import sqlalchemy
-from sqlalchemy.sql import operators
 from sqlalchemy.sql.elements import BindParameter
 from sqlalchemy.sql.sqltypes import TupleType
 
-from ormar.queryset.actions.filter_action import FILTER_OPERATORS
-from ormar.queryset.expressions import expression_params
+from ormar.queryset.actions.filter_action import comparison_bind
 
 if TYPE_CHECKING:  # pragma: no cover
     from ormar.queryset.actions.filter_action import FilterAction
     from ormar.queryset.clause import FilterGroup
 
 
-# fixed slot names of LIMIT and OFFSET; filter values are named ``ormar_p{n}``
+# prefix of the slot names of filter values, ``ormar_p{n}``
+FILTER_SLOT_PREFIX = "ormar_p"
+
+
+# fixed slot names of LIMIT and OFFSET
 LIMIT_SLOT = "ormar_limit"
 
 
@@ -52,21 +55,6 @@ PK_SLOT = "ormar_pk"
 PKS_SLOT = "ormar_pks"
 
 
-# SQLAlchemy operators of ormar's filter operator methods, used to type bound
-# values exactly like a plain ``column <op> value`` comparison would.
-COMPARISON_OPERATORS = {
-    "__eq__": operators.eq,
-    "__ne__": operators.ne,
-    "like": operators.like_op,
-    "ilike": operators.ilike_op,
-    "in_": operators.in_op,
-    "__gt__": operators.gt,
-    "__ge__": operators.ge,
-    "__lt__": operators.lt,
-    "__le__": operators.le,
-}
-
-
 def template_params(
     actions: List["FilterAction"], limit: Optional[int], offset: Optional[int]
 ) -> Dict[str, Any]:
@@ -77,6 +65,7 @@ def template_params(
         Author.objects.filter(name="a", score__gt=5).limit(10)
         # -> {"ormar_p0": "a", "ormar_p1": 5, "ormar_limit": 10}
 
+    Each action collects its own values (see ``FilterAction.slot_params``).
     Actions whose value is written into the SQL text (see
     ``FilterAction.binds_slot``) get no entry, but still use up their index,
     so the names of the other slots do not depend on those values. The offset
@@ -92,16 +81,35 @@ def template_params(
     :return: values per slot name
     :rtype: Dict[str, Any]
     """
-    params = {}
-    for index, action in enumerate(actions):
-        if action.binds_slot():
-            params.update(
-                expression_params(value=action.bound_value(), slot=f"ormar_p{index}")
-            )
+    params = action_params(actions=actions)
     if limit is not None:
         params[LIMIT_SLOT] = limit
     if offset:
         params[OFFSET_SLOT] = offset
+    return params
+
+
+def action_params(
+    actions: List["FilterAction"], prefix: str = FILTER_SLOT_PREFIX
+) -> Dict[str, Any]:
+    """
+    Collect the values filter actions bind, each action's slot named
+    ``{prefix}{n}`` after its position, like ``SlotBinder`` with the same
+    ``prefix`` names them::
+
+        action_params(actions=[name_action, score_action])
+        # -> {"ormar_p0": "a", "ormar_p1": 5}
+
+    :param actions: filter actions in build order
+    :type actions: List[FilterAction]
+    :param prefix: prefix of the slot names
+    :type prefix: str
+    :return: values per slot name
+    :rtype: Dict[str, Any]
+    """
+    params: Dict[str, Any] = {}
+    for index, action in enumerate(actions):
+        params.update(action.slot_params(slot=f"{prefix}{index}"))
     return params
 
 
@@ -179,24 +187,26 @@ class SlotBinder:
     ``OffsetQuery``; without a binder they bind the plain values as before.
     """
 
-    def __init__(self, actions: List["FilterAction"]) -> None:
+    def __init__(
+        self, actions: List["FilterAction"], prefix: str = FILTER_SLOT_PREFIX
+    ) -> None:
         """
         :param actions: filter actions of the queryset in canonical order
         :type actions: List[FilterAction]
+        :param prefix: prefix of the slot names, another one for the
+            conditions of ``When`` (see ``When.slot_prefix``)
+        :type prefix: str
         """
         self.slots = {
-            id(action): f"ormar_p{index}" for index, action in enumerate(actions)
+            id(action): f"{prefix}{index}" for index, action in enumerate(actions)
         }
 
     def bind(self, action: "FilterAction", value: Any) -> BindParameter:
         """
         Return the named bind parameter for a filter action's value.
 
-        The parameter is built the way SQLAlchemy builds the bind of
-        ``column <op> value``: it is compared to the column's type, so the value
-        gets the column's bind processing (dates, JSON, enums and so on), and
-        an ``in`` filter is expanding, so it renders one placeholder per item of
-        the list it is given on each call.
+        The parameter is compared to the column's type (see
+        ``comparison_bind``).
 
         :param action: filter action the value belongs to
         :type action: FilterAction
@@ -205,13 +215,11 @@ class SlotBinder:
         :return: named bind parameter
         :rtype: BindParameter
         """
-        operator = COMPARISON_OPERATORS[FILTER_OPERATORS[action.operator]]
-        return BindParameter(
+        return comparison_bind(
             key=self.slots[id(action)],
             value=value,
-            expanding=action.operator == "in",
-            _compared_to_operator=operator,
-            _compared_to_type=action.column.type,
+            operator=action.operator,
+            compared_type=action.column.type,
         )
 
     def bind_key_in(
@@ -286,10 +294,8 @@ def value_binds(table: sqlalchemy.Table, names: Tuple[str, ...]) -> Dict[Any, An
     :rtype: Dict[Any, Any]
     """
     return {
-        table.c[name]: sqlalchemy.bindparam(
-            key=f"ormar_v{index}", type_=table.c[name].type
-        )
-        for index, name in enumerate(names)
+        table.c[name]: sqlalchemy.bindparam(key=slot, type_=table.c[name].type)
+        for slot, name in zip(value_slots(count=len(names)), names)
     }
 
 
@@ -308,4 +314,20 @@ def value_params(names: Tuple[str, ...], values: Mapping[str, Any]) -> Dict[str,
     :return: values by bind parameter name
     :rtype: Dict[str, Any]
     """
-    return {f"ormar_v{index}": values[name] for index, name in enumerate(names)}
+    return dict(zip(value_slots(count=len(names)), map(values.__getitem__, names)))
+
+
+@functools.lru_cache(maxsize=None)
+def value_slots(count: int) -> Tuple[str, ...]:
+    """
+    Return the bind parameter names of ``count`` written values, built once
+    per count::
+
+        value_slots(count=3)  # -> ("ormar_v0", "ormar_v1", "ormar_v2")
+
+    :param count: number of written columns
+    :type count: int
+    :return: bind parameter names, ``ormar_v{i}``
+    :rtype: Tuple[str, ...]
+    """
+    return tuple(f"ormar_v{index}" for index in range(count))

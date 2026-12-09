@@ -26,6 +26,7 @@ __all__ = (
     "BillingEntityType",
     "BuyerDomainType",
     "ConnectionTestingMethodType",
+    "DocumentFormatType",
     "EinvoiceDeliveryAttachmentTypeType",
     "EinvoiceDeliveryDocumentTypeType",
     "EinvoiceDeliveryStatusType",
@@ -56,6 +57,7 @@ BillTypeType = Literal["ANNIVERSARY", "PURCHASE", "REFUND"]
 BillingEntityType = Literal["AWS", "AWS_MARKETPLACE"]
 BuyerDomainType = Literal["NetworkID"]
 ConnectionTestingMethodType = Literal["PROD_ENV_DOLLAR_TEST", "TEST_ENV_REPLAY_TEST"]
+DocumentFormatType = Literal["CXML_1_2", "UBL_2_1"]
 EinvoiceDeliveryAttachmentTypeType = Literal["INVOICE_PDF", "RFP_PDF"]
 EinvoiceDeliveryDocumentTypeType = Literal[
     "AWS_CLOUD_CREDIT_MEMO",
@@ -80,7 +82,7 @@ ListProcurementPortalPreferencesPaginatorName = Literal["list_procurement_portal
 ListProcurementPortalSuppliersPaginatorName = Literal["list_procurement_portal_suppliers"]
 ListProcurementPortalsPaginatorName = Literal["list_procurement_portals"]
 ProcurementPortalEnvType = Literal["PROD", "TEST"]
-ProcurementPortalNameType = Literal["COUPA", "SAP_BUSINESS_NETWORK", "ZIP"]
+ProcurementPortalNameType = Literal["COUPA", "CUSTOM", "SAP_BUSINESS_NETWORK", "ZIP"]
 ProcurementPortalPreferenceStatusType = Literal[
     "ACTIVE",
     "PENDING_VERIFICATION",
@@ -520,6 +522,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

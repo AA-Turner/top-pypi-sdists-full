@@ -56,10 +56,12 @@ def list(
     )
 
 
-def show(trace_id: str, *, api_key: str | None = None, endpoint: str | None = None) -> dict[str, Any]:
+def show(
+    trace_id: str, *, expand: bool = False, api_key: str | None = None, endpoint: str | None = None
+) -> dict[str, Any]:
     """Deprecated: use ``cmpnd.Client().get_trace(trace_id)``."""
     _warn("show", "get_trace")
-    return _traces.show(trace_id, api_key=api_key, endpoint=endpoint)
+    return _traces.show(trace_id, expand=expand, api_key=api_key, endpoint=endpoint)
 
 
 def _warn(old: str, new: str) -> None:

@@ -27,6 +27,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Collection, Mapping
+from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import Any
 from types import SimpleNamespace
@@ -57,6 +58,7 @@ from ..public_data import clipped, entry_for, hidden_from_public_data, owns_publ
 from ..writers import request_paths_for_key
 import inspect
 
+from . import spimes
 from . import alexa_pages, blocks, card_images, components, forum_pages, home_page_blocks, home_page_lists, includes, knowledge_blocks, newsletter_pages, notifications_pages, page_twin
 from .config import STANDARD_KEYS, CollectionConfig, CustomPage, SectionConfig, StandardSettings, standard_settings_from_mapping
 from .entries import SUMMARY_FIELDS, StandardEntry, apply_floor, build_entries, entry_for_summary, entry_title, first_text, newest_first, order_of, sorted_by
@@ -826,10 +828,19 @@ class StandardMarkusProjector(MarkusSiteProjector):
         twin = md_key(page_key) if self.standard.agents.markdown else None
         return (page_key, twin) if twin else (page_key,)
 
-    def home_page_reader_keys(self) -> frozenset[str]:
-        """The keys of the listing pages whose authored source places a home-page include (``kind="references"`` or ``kind="threads"``).
+    def _list_owners(self) -> list["StandardMarkusProjector"]:
+        """This projector and each language edition: every one of them writes its own pages, paged Reference lists among them (``es/reference-lists/...``)."""
+        self._serving_languages()
+        return [self, *getattr(self, "_editions", {}).values()]
 
-        Only these pages read the home-page snapshot, so only these are rewritten when it changes (``papyrus system pages write-home-page-snapshot``)."""
+    def home_page_reader_keys(self) -> frozenset[str]:
+        """The keys of the listing pages, in every language edition, whose authored source places a home-page include (``kind="references"`` or ``kind="threads"``).
+
+        Only these pages read the home-page snapshot, so only these are rewritten when it changes (``papyrus system pages write-home-page-snapshot``). An
+        edition's pages list the same References, so they change with it: the chunk files it no longer writes are removed in the same run."""
+        return frozenset(key for owner in self._list_owners() for key in owner._own_home_page_reader_keys())
+
+    def _own_home_page_reader_keys(self) -> frozenset[str]:
         keys: set[str] = set()
         for custom in self.standard.pages:
             if custom.source and self._reads_home_page(custom.source, f"pages.{custom.id}"):
@@ -840,7 +851,7 @@ class StandardMarkusProjector(MarkusSiteProjector):
             index = section.index
             if index is not None and (index.references or (index.source and self._reads_home_page(index.source, f"{section.where}.index"))):
                 keys.add(self.policy.listing_key(section.base, 1))
-        keys.update(self.reference_list_keys())   # the files of paged Reference lists change with the snapshot, and there are more or fewer of them
+        keys.update(self._own_reference_list_keys())   # the files of paged Reference lists change with the snapshot, and there are more or fewer of them
         if self._forum() is not None:
             self._home_page.reset()
             for _page_key, thread, _reference in self._public_threads():
@@ -878,27 +889,56 @@ class StandardMarkusProjector(MarkusSiteProjector):
         return lists
 
     def reference_list_keys(self) -> frozenset[str]:
-        """The keys of every file of every paged list (a page and a data file for each chunk), from the snapshot as it is now."""
+        """The keys of every file of every paged list (a page and a data file for each chunk) of every language edition, from the snapshot as it is now."""
+        return frozenset(key for owner in self._list_owners() for key in owner._own_reference_list_keys())
+
+    def _paged_lists(self) -> list[home_page_lists.PagedList]:
         if self.standard.home_page is None or self.standard.home_page.references.paging is None:
-            return frozenset()
+            return []
         self._home_page.reset()
-        keys: set[str] = set()
+        found: list[home_page_lists.PagedList] = []
         for custom in self.standard.pages:
             if not custom.source:
                 continue
-            _text, found = self._page_includes(custom.source, f"pages.{custom.id}")
-            for paged in self._paged_lists_of(custom, found):
-                for chunk in paged.chunks:
-                    page_key = self.policy.listing_key(paged.address.page_base(chunk.name))
-                    keys.add(page_key)
-                    keys.add(self.policy.key(paged.address.data_key(chunk.name)))
-                    if self.standard.agents.markdown:
-                        keys.add(md_key(page_key))
+            _text, includes = self._page_includes(custom.source, f"pages.{custom.id}")
+            found.extend(self._paged_lists_of(custom, includes))
+        return found
+
+    def _own_reference_list_keys(self) -> frozenset[str]:
+        keys: set[str] = set()
+        for paged in self._paged_lists():
+            for chunk in paged.chunks:
+                page_key = self.policy.listing_key(paged.address.page_base(chunk.name))
+                keys.add(page_key)
+                keys.add(self.policy.key(paged.address.data_key(chunk.name)))
+                if self.standard.agents.markdown:
+                    keys.add(md_key(page_key))
         return frozenset(keys)
 
-    def reference_list_prefix(self) -> str:
-        """The object-key prefix every paged-list file is under (``reference-lists/``, below ``urls.basePath``)."""
-        return self.policy.key(f"{home_page_lists.LIST_DIRECTORY}/")
+    def reference_list_prefixes(self) -> tuple[str, ...]:
+        """The object-key prefix every paged-list file is under, one per language edition (``reference-lists/``, ``es/reference-lists/``), below ``urls.basePath``."""
+        return tuple(dict.fromkeys(owner.policy.key(f"{home_page_lists.LIST_DIRECTORY}/") for owner in self._list_owners()))
+
+    def stale_reference_list_files(self, keys: Collection[str]) -> set[str]:
+        """The keys among ``keys`` that are files of a paged list this site still has, in any language edition, and that no chunk of it is written at any more.
+
+        A chunk is named by the Reference that starts it (``home_page/chunks.py``), so a list that changes leaves the files of the chunks that went. Nothing
+        renders them, nothing links to them (the page that did is rewritten with the list), and no redirect is kept for them. A file under a list the site no
+        longer has is not named here: it is not known to be a chunk."""
+        chunk_file = re.compile(r"c[0-9a-f]{10}(\.json|/index\.html|/index\.md)")
+        written = self.reference_list_keys()
+        directories: set[str] = set()
+        for owner in self._list_owners():
+            directories.update(owner.policy.key(paged.address.directory) + "/" for paged in owner._paged_lists())
+        found: set[str] = set()
+        for key in keys:
+            if key in written:
+                continue
+            for candidate in directories:
+                if key.startswith(candidate) and chunk_file.fullmatch(key[len(candidate):]):
+                    found.add(key)
+                    break
+        return found
 
     def _paged_list_for_include(self, attributes: dict, page: StandardPage, source: str) -> home_page_lists.PagedList | None:
         if not home_page_blocks.is_paged(attributes):
@@ -1057,10 +1097,12 @@ class StandardMarkusProjector(MarkusSiteProjector):
         renders when projected also passes the check, and an include the site does not know is refused."""
         return self._fragment(
             text, depth, source, include=lambda attributes: self._preflight_include(attributes, source),
-            implicit_band=item_type in self.standard.wiki.types,
+            implicit_band=item_type in self.standard.wiki.types or spimes.has_story_include(text),
         )
 
     def _preflight_include(self, attributes: dict, source: str) -> str:
+        if spimes.check_include(attributes, source):
+            return ""
         if knowledge_blocks.is_knowledge_block(attributes):
             return knowledge_blocks.render_block(attributes, self._knowledge, source)
         if attributes.get("kind") != "listing":
@@ -1095,12 +1137,29 @@ class StandardMarkusProjector(MarkusSiteProjector):
         text = item.source_text if self.hooks.source is None else self.hooks.source(summary, item.source_text, self._hook_site(site))
         transform = self.hooks.item_transform(summary) if self.hooks.item_transform is not None else None
         is_wiki = wiki.is_wiki_entry(self._entry(summary), self.standard)
+        spime = None
+        if site.load_spime and not is_wiki and not self._is_home_source(summary):
+            language = self.standard.identity.language
+            spime = spimes.SpimePresentation(
+                lambda: site.load_spime(summary), self._convert_text, self._interface_strings.get(language, {}), language,
+                self.standard.identity.date_format, self.standard.identity.date_locale,
+            )
+        def story_include(attributes):
+            if spimes.check_include(attributes, summary.output_path):
+                if spime is None:
+                    return ""
+                if attributes["kind"] == "story-updated":
+                    return spime.updated()
+                expanded = attributes.get("expanded")
+                return spime.render(attributes.get("mode", "detailed"), expanded=None if expanded is None else expanded == "true")
+            return self._item_include(attributes, summary.output_path, site, wiki_page=is_wiki)
+
         self._citation_page_for = self._citation_pages(site, summary)
         try:
             fragment = self._fragment(
                 text, key.count("/"), summary.output_path, transform=transform,
-                include=lambda attributes: self._item_include(attributes, summary.output_path, site, wiki_page=is_wiki),
-                implicit_band=is_wiki,
+                include=story_include,
+                implicit_band=is_wiki or spimes.has_story_include(text),
             )
         finally:
             self._citation_page_for = None
@@ -1128,7 +1187,7 @@ class StandardMarkusProjector(MarkusSiteProjector):
         head = item_share_preview(entry, self.standard, self.policy, opening=lede_of(fragment), body_image=first_image_of(fragment)).head
         crumbs = head.breadcrumbs
         concept_links = () if is_wiki else self._concept_links(site, summary)
-        page = self._page("item", head, site, entry=entry, entries=entries, fragment=fragment, crumbs=crumbs, concept_links=concept_links, related_stories=() if is_wiki else self._related_stories(site, summary), related_references=() if is_wiki else self._related_references(site, summary))
+        page = self._page("item", head, site, entry=entry, entries=entries, fragment=fragment, crumbs=crumbs, spime_presentation=spime, concept_links=concept_links, related_stories=() if is_wiki else self._related_stories(site, summary), related_references=() if is_wiki else self._related_references(site, summary))
         pages = {key: self._render(page)}
         if len(paths) > 1:
             canonical = entry.canonical or self.head.absolute(entry.url)
@@ -1993,6 +2052,18 @@ class StandardMarkusProjector(MarkusSiteProjector):
             return True    # the data files of paged Reference lists go when their chunk does (the pages are .html and owned below)
         return key.endswith(".html") and not key.startswith(("css/", "assets/", "_"))
 
+    @cached_property
+    def _spime_stylesheet(self) -> tuple[bytes, str]:
+        body = (ASSET_DIRECTORY / "papyrus-spime.css").read_bytes()
+        return body, hashlib.sha256(body).hexdigest()[:16]
+
+    def item_assets(self, pages: Mapping[str, bytes]) -> dict[str, bytes]:
+        """Full and one-item publishes install the history stylesheet only where a rendered page links it."""
+        href = f'<link rel="stylesheet" href="{components.esc(self.policy.asset_path(spimes.STYLESHEET))}?v='.encode()
+        if any(href in body for key, body in pages.items() if key.endswith(".html")):
+            return {self.policy.asset_key(spimes.STYLESHEET): self._spime_stylesheet[0]}
+        return {}
+
     def static_files(self) -> dict[str, bytes]:
         files = {**self._static_files, **public_static_files(self._settings.public_data), **plugin_static_files(self._settings.plugins)}
         files = {self.policy.key(key): body for key, body in files.items()}
@@ -2264,6 +2335,9 @@ class StandardMarkusProjector(MarkusSiteProjector):
                 f'data-library="{components.esc(self.policy.asset_path(MERMAID_LIBRARY_PATH))}"></script>\n'
             )
             html_text = html_text.replace("</body>", loader + "</body>", 1)
+        if '<details class="spime"' in html_text or '<span class="spime-updated">' in html_text:
+            href = components.esc(self.policy.asset_path(spimes.STYLESHEET))
+            html_text = html_text.replace("</head>", f'<link rel="stylesheet" href="{href}?v={self._spime_stylesheet[1]}">\n</head>', 1)
         html_text = card_images.use_renditions(html_text, lambda: self._rendition_sources(page), self.policy.asset_root)
         if self.hooks.page_finish is not None:
             html_text = self.hooks.page_finish(html_text, page)

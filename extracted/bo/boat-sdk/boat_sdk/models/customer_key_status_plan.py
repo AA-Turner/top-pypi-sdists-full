@@ -25,7 +25,7 @@ from pydantic_core import to_jsonable_python
 
 class CustomerKeyStatusPlan(BaseModel):
     """
-    Turning a key on needs the $500/month plan or higher (403 customer_key_plan_required otherwise). Unlock, rotation and turning off work on every plan.
+    Turning a key on needs the $500/month plan or higher (403 customer_key_plan_required otherwise). Unlock, rotation, turning off and sending the key that is already on again (a new machine) work on every plan.
     """ # noqa: E501
     allowed: Optional[StrictBool] = None
     required_plan_dollars: Optional[StrictInt] = Field(default=None, alias="requiredPlanDollars")

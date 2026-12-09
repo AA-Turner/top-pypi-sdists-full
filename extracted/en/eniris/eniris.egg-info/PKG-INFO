@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: eniris
-Version: 0.9.5
+Version: 0.9.8
 Summary: Eniris API driver for Python
 Home-page: https://github.com/eniris-international/eniris-api-python-driver
-Download-URL: https://github.com/eniris-international/eniris-api-python-driver/archive/refs/tags/v0.9.5.tar.gz
+Download-URL: https://github.com/eniris-international/eniris-api-python-driver/archive/refs/tags/v0.9.8.tar.gz
 Author: Enris BV
 Author-email: info@eniris.be
 License: MIT

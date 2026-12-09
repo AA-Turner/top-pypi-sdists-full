@@ -171,9 +171,10 @@ def main_inner(global_options: GlobalOptions) -> None:
         "--config-file",
         default="",
         help="""
-            TOML config file. Default: "", meaning {package}/pyproject.toml, if
-            it exists. To refer to a project inside your project, use {package};
-            this matters if you build from an SDist.
+            TOML config file. Default: "", meaning the first one found of
+            {package}/cibuildwheel.toml, {package}/.cibuildwheel.toml and
+            {package}/pyproject.toml. To refer to a project inside your
+            project, use {package}; this matters if you build from an SDist.
         """,
     )
 
@@ -426,6 +427,8 @@ def print_preamble(platform: str, options: Options, identifiers: Sequence[str]) 
 
     print(f"cibuildwheel version {cibuildwheel.__version__}\n")
 
+    print(f"Config file: {options.config_file_path or 'none'}\n")
+
     print("Build options:")
     print(f"  platform: {platform}")
     options_summary = textwrap.indent(options.summary(identifiers), "  ")
@@ -501,6 +504,14 @@ def detect_warnings(*, options: Options) -> Generator[str, None, None]:
 
     build_selector = options.globals.build_selector
     test_selector = options.globals.test_selector
+
+    if EnableGroup.PyodidePrerelease in build_selector.enable:
+        yield (
+            "'pyodide-prerelease' enable is deprecated and will be removed in a future version. "
+            "Pyodide builds for a beta version of CPython are enabled by 'cpython-prerelease' instead. "
+            "It should be removed from tool.cibuildwheel.enable in pyproject.toml "
+            "or CIBW_ENABLE environment variable."
+        )
 
     all_valid_identifiers = [
         config.identifier

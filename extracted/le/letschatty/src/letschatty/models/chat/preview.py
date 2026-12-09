@@ -14,6 +14,8 @@ from typing import List, Optional
 from .time_left import TimeLeft
 from ...models.utils.definitions import Area, AreaTolerante
 from ..utils.types.message_types import MessageType
+from ..utils.types.channel_types import Channel
+from ..channels.channel_of import channel_of
 import json
 import logging
 from enum import StrEnum
@@ -49,7 +51,8 @@ class ChattyAiAgentStatusPreview(BaseModel):
 
 class ClientPreview(BaseModel):
     name: str
-    phone_number: str
+    #: None on Instagram: the person has no phone (Instagram TDD §5).
+    phone_number: Optional[str] = Field(default=None)
     #: Alias de WhatsApp del contacto (`Client.username`) — display-only y mutable.
     #: NO es identidad: la identidad estable es el BSUID (`Client.user_id`), que no
     #: viaja en la preview. Es None en la enorme mayoría de los chats (sólo lo tienen
@@ -65,7 +68,8 @@ class AgentPreview(BaseModel):
 
 class ChatPreview(BaseModel):
     chat_id: StrObjectId
-    account_id: Optional[StrObjectId] = Field(default=None, description="The WhatsApp account of the chat (multi-account): the inbox shows its badge and filters by it")
+    account_id: Optional[StrObjectId] = Field(default=None, description="The account of the chat (multi-account): the inbox shows its badge and filters by it")
+    channel_id: str = Field(description="The chat's `channel_id`. Required: the channel (window, icon) comes from it, never from a default")
     area_status : AreaTolerante
     agent : Optional[AgentPreview] = Field(default=None)
     client : ClientPreview
@@ -83,6 +87,11 @@ class ChatPreview(BaseModel):
     seguimientos_consecutivos: int = Field(default=0)
     ultimo_seguimiento_at: Optional[datetime] = Field(default=None)
     seguimiento_estado: Optional[EstadoDelSeguimiento] = Field(default=None, description="Espejo de Chat.seguimiento_estado para el chip y el filtro de la bandeja. None = activa.")
+    @property
+    def channel(self) -> Channel:
+        """The chat's channel (`channel_of`, the one reader of the prefix): it decides `time_left` and the icon."""
+        return channel_of(self.channel_id)
+
     @property
     def assigned_agent_id(self) -> Optional[StrObjectId]:
         if self.area_status != Area.WITH_AGENT:
@@ -119,9 +128,11 @@ class ChatPreview(BaseModel):
         dump["free_template_window_expire_date"] = free_template_window.isoformat()
         logger.debug(f"self.free_conversation_expire_date: {self.free_conversation_expire_date}")
         logger.debug(f"self.free_template_window_expire_date: {self.free_template_window_expire_date}")
-        dump["time_left"] = TimeLeft.get_time_left(
-            time_left_for_free_conversation_seconds=(free_conversation - datetime.now(tz=ZoneInfo("UTC"))).total_seconds(),
-            time_left_for_free_template_window_seconds=(free_template_window - datetime.now(tz=ZoneInfo("UTC"))).total_seconds()
+        dump["channel"] = self.channel.value
+        dump["time_left"] = TimeLeft.for_channel(
+            self.channel,
+            free_seconds=(free_conversation - datetime.now(tz=ZoneInfo("UTC"))).total_seconds(),
+            ad_seconds=(free_template_window - datetime.now(tz=ZoneInfo("UTC"))).total_seconds(),
         ).model_dump()
         logger.debug(f"dump['time_left']: {dump['time_left']}")
         return dump

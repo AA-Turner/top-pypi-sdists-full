@@ -87,10 +87,15 @@ class PeerRegistry:
     def active(self) -> dict[str, dict[str, Any]]:
         now = time.time()
         with self._lock:
+            parent_instance_id = getattr(self.state, "parent_instance_id", None)
             active_ids = {
                 peer_id for peer_id, peer in self._peers.items()
                 if peer.get("via") is None
-                and now - peer["last_seen"] <= self.ttl
+                and (
+                    (parent_instance_id is not None
+                     and peer.get("instance_id") == parent_instance_id)
+                    or now - peer["last_seen"] <= self.ttl
+                )
             }
             while True:
                 reachable = {
@@ -621,6 +626,34 @@ class PeerRegistry:
             })
         return peers
 
+    def route_probe_peers(self) -> dict[str, dict[str, Any]]:
+        """Return physical and virtual parent nodes used for route probing.
+
+        Internal Generations are execution endpoints, not network nodes. A
+        virtual parent is addressed by its own instance_id; ``via`` selects
+        the owning Bridge Generation only when the connection is opened.
+        """
+        peers = self.direct_peers()
+        with self._lock:
+            peers.update({
+                peer_id: dict(peer)
+                for peer_id, peer in self._peers.items()
+                if peer.get("reverse") or peer.get("bridge_gateway")
+            })
+            peers.update({
+                instance_id: {
+                    **{
+                        key: value for key, value in peer.items()
+                        if key != "owner_instance_id"
+                    },
+                    "via": peer.get("owner_instance_id"),
+                    "scope": "virtual_node",
+                }
+                for instance_id, peer in self._virtual_nodes.items()
+                if peer.get("owner_instance_id") in self._internal_peers
+            })
+        return peers
+
     def open_event_connection(
         self,
         peer_id: str,
@@ -1069,6 +1102,7 @@ class PeerRegistry:
         now = time.time()
         with self._lock:
             monotonic_now = time.monotonic()
+            parent_instance_id = getattr(self.state, "parent_instance_id", None)
             self._liveness_seen = {
                 instance_id: seen
                 for instance_id, seen in self._liveness_seen.items()
@@ -1084,6 +1118,10 @@ class PeerRegistry:
                 peer_id
                 for peer_id, peer in self._peers.items()
                 if peer.get("via") is None
+                and (
+                    parent_instance_id is None
+                    or peer.get("instance_id") != parent_instance_id
+                )
                 and now - peer["last_seen"] > self.ttl
                 and not (
                     self.maintains_full_topology()

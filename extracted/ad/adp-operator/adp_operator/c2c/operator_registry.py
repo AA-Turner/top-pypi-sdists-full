@@ -197,6 +197,11 @@ class OperatorRegistry:
                     "node_id": executor.node_id,
                     "instance_id": getattr(executor, "instance_id", None),
                     "operator_name": executor.operator_name,
+                    "business": (
+                        executor.business_state()
+                        if callable(getattr(executor, "business_state", None))
+                        else None
+                    ),
                     "business_status": executor.get_runtime_info().get(
                         "business_status", "online"
                     ),

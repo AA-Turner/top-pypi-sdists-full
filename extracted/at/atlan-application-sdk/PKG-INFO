@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: atlan-application-sdk
-Version: 3.63.1
+Version: 3.64.0
 Summary: Atlan Application SDK is a Python library for developing applications on the Atlan Platform
 Project-URL: Repository, https://github.com/atlanhq/application-sdk
 Project-URL: Documentation, https://github.com/atlanhq/application-sdk/README.md
@@ -20,7 +20,7 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Requires-Python: <3.15,>=3.11
-Requires-Dist: atlan-application-sdk-api==3.63.1
+Requires-Dist: atlan-application-sdk-api==3.64.0
 Requires-Dist: authlib<2,>=1.9.11
 Requires-Dist: azure-identity>=1.15.0
 Requires-Dist: boto3<2.0.0,>=1.38.6
@@ -71,6 +71,7 @@ Requires-Dist: sqlalchemy[asyncio]<3.0.0,>=2.0.42; extra == 'incremental'
 Provides-Extra: mcp
 Requires-Dist: dnspython>=2.9.2; extra == 'mcp'
 Requires-Dist: fastmcp<5.0.0,>=4.2.3; extra == 'mcp'
+Requires-Dist: httpx2<3.0.0,>=2.18.0; extra == 'mcp'
 Provides-Extra: pandas
 Requires-Dist: pandas<4.0.0,>=2.2.3; extra == 'pandas'
 Requires-Dist: pyarrow<27.0.0,>=23.0.1; extra == 'pandas'
@@ -86,7 +87,7 @@ Requires-Dist: sqlalchemy[asyncio]<3.0.0,>=2.0.42; extra == 'sqlalchemy'
 Provides-Extra: storage
 Requires-Dist: rocksdict<0.4.0,>=0.3.0; extra == 'storage'
 Provides-Extra: tests
-Requires-Dist: httpx2<3.0.0,>=2.16.0; extra == 'tests'
+Requires-Dist: httpx2<3.0.0,>=2.18.0; extra == 'tests'
 Requires-Dist: httpx<1,>=0.29.0; extra == 'tests'
 Requires-Dist: pandera[io]<0.37.0,>=0.36.0; extra == 'tests'
 Requires-Dist: pytest-asyncio<2.0.0,>=1.4.0; extra == 'tests'

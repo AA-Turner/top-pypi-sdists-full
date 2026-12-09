@@ -6,10 +6,10 @@ turn drops the growing trajectory the way the turn's ``Predict`` span does. On
 DSPy 3.4 and earlier the prompt is ``inputs.messages``, a list of chat messages
 the adapter returns as its ``result``. From DSPy 3.5 the adapter returns a typed
 prompt, and the LM call's ``inputs.prompt`` names its ``messages`` and
-``system``. serve resolves the references on read. These tests run real DSPy programs
-under the real callback and resolve what they emit with the test resolver in
-``tests/_resolve_refs.py``, which mirrors serve's; the golden vectors pin both
-sides to one shape.
+``system``. Serve returns the references as stored, and clients resolve them.
+These tests run real DSPy programs under the real callback and resolve what
+they emit with the SDK's resolver, ``cmpnd.resolve_references``; the golden
+vectors pin the emitter and the resolver to one shape.
 """
 
 from __future__ import annotations
@@ -25,9 +25,10 @@ import dspy
 from dspy.utils.dummies import DummyLM
 
 from cmpnd import references
+from cmpnd import resolve_references as _resolve_refs
 from cmpnd.configuration import configure
 from cmpnd.context import clear_context
-from tests import _resolve_refs, _traced_run
+from tests import _span_reference_vectors, _traced_run
 from tests.load.rlm_size_report import interpreter_output
 
 
@@ -64,7 +65,7 @@ def _predict(adapter: Any = None, callback: Any = None) -> list[dict[str, Any]]:
 
 
 def _vector_cases():
-    return [c for c in _resolve_refs.load_vectors() if c.get("sdk_emits")]
+    return [c for c in _span_reference_vectors.load_vectors() if c.get("sdk_emits")]
 
 
 @pytest.mark.parametrize("case", _vector_cases(), ids=lambda c: c["name"])
@@ -78,8 +79,8 @@ def test_the_sdk_emits_every_same_as_in_the_vectors(case):
                     assert references.same_as(ref["span_id"], ref["field"], ref["path"]) == env
 
 
-@pytest.mark.parametrize("case", _resolve_refs.load_vectors(), ids=lambda c: c["name"])
-def test_the_test_resolver_agrees_with_the_vectors(case):
+@pytest.mark.parametrize("case", _span_reference_vectors.load_vectors(), ids=lambda c: c["name"])
+def test_the_resolver_agrees_with_the_vectors(case):
     """The SDK-side resolver the tests below lean on reads the vectors as serve does."""
     got = _resolve_refs.resolved_spans(case["spans"])
     for g, want in zip(got, case["resolved"]):

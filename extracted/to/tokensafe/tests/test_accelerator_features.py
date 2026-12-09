@@ -15,6 +15,7 @@ import shutil
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -162,7 +163,9 @@ class TestAcceleratorFeatures(unittest.TestCase):
         os.remove(os.path.join(self.tmp_dir, "Makefile"))
         with open(os.path.join(self.tmp_dir, "pyproject.toml"), "w", encoding="utf-8") as f:
             f.write("[project]\nname = 'demo'\n")
-        self.assertEqual(detect_verify_command(self.tmp_dir), ["python3", "-m", "pytest", "-q"])
+        with patch("tokensafe.project_commands._python_module_available", return_value=True), \
+                patch("tokensafe.batch_editor._python_module_available", return_value=True):
+            self.assertEqual(detect_verify_command(self.tmp_dir), ["python3", "-m", "pytest", "-q"])
 
     def test_verify_accepts_npx_only_for_locally_installed_binaries(self):
         """`npx <bin>` is how Node projects run their installed test tools.
@@ -298,6 +301,22 @@ class TestAcceleratorFeatures(unittest.TestCase):
             }
         ]
 
+        res = execute_batch_edits(edits=edits, cwd=self.tmp_dir)
+        self.assertFalse(res["success"])
+        self.assertTrue(any("Security Guard" in err.get("error", "") for err in res["failed_files"]))
+
+    def test_batch_editor_public_env_secret_blocked(self):
+        """Public client env prefixes are rejected even for placeholder values."""
+        file_a = os.path.join(self.tmp_dir, "next.config.js")
+        with open(file_a, "w", encoding="utf-8") as f:
+            f.write("// config\n")
+        var_name = "NEXT_PUBLIC_" + "STRIPE_SECRET_KEY"
+        edits = [
+            {
+                "path": "next.config.js",
+                "hunks": [{"target": "// config", "replacement": f"const k = process.env.{var_name}"}],
+            }
+        ]
         res = execute_batch_edits(edits=edits, cwd=self.tmp_dir)
         self.assertFalse(res["success"])
         self.assertTrue(any("Security Guard" in err.get("error", "") for err in res["failed_files"]))

@@ -209,6 +209,13 @@ class FailuresMixin:
                    FIRST_SENT_KEY: sent.sent_at, KEY_EXPIRED_KEY: True})
         if kind == KEYED_HTTP:
             op["idempotency_key"] = sent.key
+        from probe.sdk.delivery.ops.awaited import can_name_scope
+
+        if can_name_scope(path):
+            # As a queued one (T9.13): a create set aside is what later writes naming its slug wait for.
+            from probe.sdk.delivery.ops.awaited import stamp_awaited
+
+            stamp_awaited(self, op)
         letter = make_dead_letter(op, error=error, reason=errors.KEY_NOT_KEPT, exc=exc)
         self._ensure()
         # Bounded as a `log()` append is (`AppendLockBusy`): a wedged lock never hangs a training thread.
@@ -231,6 +238,8 @@ class FailuresMixin:
         )
         moved = 0
         with file_lock(self.append_lock):
+            if waits_for_run is not None and op_id is None and run_ref is None:
+                moved += self._move_back_uploads_waiting_for(waits_for_run)
             for path, op in self._read_dir(self.failed_dir):
                 if op_id is not None and op.get("op_id") != op_id:
                     continue
@@ -243,7 +252,8 @@ class FailuresMixin:
                 if waits_for_run is not None and op.get(WAITS_FOR_RUN_KEY) != waits_for_run:
                     continue
                 if ("first_failed_at" in op or AUTO_RETRY_KEY in op or NOTE_REFUSAL_KEY in op or KEY_EXPIRED_KEY in op
-                        or SETTING_REFUSAL_KEY in op or WAITS_FOR_RUN_KEY in op):
+                        or SETTING_REFUSAL_KEY in op or PAGE_REFUSAL_KEY in op or WAITS_FOR_RUN_KEY in op
+                        or CREATE_DISCARDED_KEY in op or SHAPE_REFUSAL_KEY in op):
                     # A human asked for another try: the transient budget's clock restarts, or an op
                     # dead-lettered by the budget would be dead-lettered again by its first failure.
                     # Its automatic retries' count starts again too, and a note change's refusal is
@@ -252,7 +262,10 @@ class FailuresMixin:
                     op.pop(AUTO_RETRY_KEY, None)
                     op.pop(NOTE_REFUSAL_KEY, None)
                     op.pop(SETTING_REFUSAL_KEY, None)
+                    op.pop(PAGE_REFUSAL_KEY, None)
+                    op.pop(SHAPE_REFUSAL_KEY, None)
                     op.pop(WAITS_FOR_RUN_KEY, None)
+                    op.pop(CREATE_DISCARDED_KEY, None)
                     if op.pop(KEY_EXPIRED_KEY, None):
                         # A person resends a write past its key life: their decision, so its clock restarts.
                         op.pop(FIRST_SENT_KEY, None)
@@ -265,6 +278,22 @@ class FailuresMixin:
                 self._write_status_locked()
                 self._record_dead_letters()
         return moved + children_moved
+
+    def _move_back_uploads_waiting_for(self, waits_for_run: str) -> int:
+        """Big files set aside with ``waits_for_run``'s refused create, back to their own queue with their staged
+        copy (#6897 R2). Under the append lock, as the gc of staged copies reads these letters."""
+        from probe.sdk.artifact.storage_handlers import multipart
+
+        moved = 0
+        for path, op in multipart.list_letters_waiting_for_run(self):
+            if op.get(WAITS_FOR_RUN_KEY) != waits_for_run:
+                continue
+            for key in ("first_failed_at", AUTO_RETRY_KEY, WAITS_FOR_RUN_KEY):
+                op.pop(key, None)
+            write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
+            os.replace(path, multipart.ops_dir(self) / path.name)
+            moved += 1
+        return moved
 
     @property
     def dead_letters_file(self) -> Path:
@@ -337,7 +366,7 @@ class FailuresMixin:
                 self.dead_letters_file.unlink(missing_ok=True)
         except OSError:
             pass
-from probe.sdk.delivery.ops.ops import FIRST_SENT_KEY, KEY_EXPIRED_KEY, KEYED_HTTP, NOTE_REFUSAL_KEY, SETTING_REFUSAL_KEY, WAITS_FOR_RUN_KEY, SentWrite, get_set_aside_text, op_meta  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, FIRST_SENT_KEY, KEY_EXPIRED_KEY, KEYED_HTTP, NOTE_REFUSAL_KEY, PAGE_REFUSAL_KEY, SETTING_REFUSAL_KEY, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY, SentWrite, get_set_aside_text, op_meta  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.dead_letters import UNREPORTED, RefusalReason, make_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.auto_retries import AUTO_RETRY_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import errors, routes  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: starlette-compress
-Version: 3.0.1
+Version: 3.0.2
 Summary: Compression middleware for Starlette - supporting ZStd, Brotli, and GZip
 Project-URL: Issues, https://github.com/Zaczero/pkgs/issues
 Project-URL: Repository, https://github.com/Zaczero/pkgs/tree/main/starlette-compress
@@ -77,6 +77,8 @@ client's `Accept-Encoding` header.
 
 ### FastAPI
 
+With FastAPI installed in the same environment, add the middleware to your app:
+
 ```py
 from fastapi import FastAPI
 from starlette_compress import CompressMiddleware
@@ -95,13 +97,13 @@ async def homepage():
 
 ### Changing minimum response size
 
-`minimum_size` applies to an ordinary one-shot body: a terminal first body
-message below the threshold is forwarded unchanged. Once an ordinary response
-sends `more_body=True`, compression begins without buffering to reach the
-threshold, even if the entire response is small. Streaming-registered types
-(e.g. `text/event-stream`) bypass the threshold for one-shot bodies too.
+For types outside `streaming_content_types`, the middleware skips compression
+when a single body message is smaller than `minimum_size` bytes. If the first
+body message has `more_body=True`, the middleware does not wait to reach the
+threshold before compressing. Types in `streaming_content_types` (such as
+`text/event-stream`) bypass the threshold even for a single body message.
 Negative values raise `ValueError` at setup.
-See the [constructor reference](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.1/starlette-compress/starlette_compress/__init__.py) for defaults.
+See the [constructor reference](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.2/starlette-compress/starlette_compress/__init__.py) for defaults.
 
 ```py
 from starlette.applications import Starlette
@@ -117,7 +119,7 @@ app = Starlette(middleware=middleware)
 ### Tuning compression levels
 
 Adjust compression levels to trade compression work for output size. Supported
-levels and defaults are in the [constructor reference](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.1/starlette-compress/starlette_compress/__init__.py).
+levels and defaults are in the [constructor reference](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.2/starlette-compress/starlette_compress/__init__.py).
 Enabled Zstandard levels, Brotli qualities, and Gzip levels outside their
 documented ranges raise `ValueError` when the middleware is constructed.
 
@@ -136,7 +138,7 @@ app = Starlette(middleware=middleware)
 
 Unknown content types are not compressed. Configure `content_types` per
 middleware instance by deriving from `DEFAULT_CONTENT_TYPES`; see the
-[default media types](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.1/starlette-compress/starlette_compress/_utils.py). The active normalized sets
+[default media types](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.2/starlette-compress/starlette_compress/_utils.py). The active normalized sets
 are inspectable via `middleware.content_types` and
 `middleware.streaming_content_types`.
 
@@ -183,7 +185,9 @@ app = Starlette(
 )
 ```
 
-NDJSON / JSONL are not registered by default. Opt in for compressed,
+### Streaming NDJSON and JSON Lines
+
+NDJSON and JSON Lines types are not registered by default. Opt in for compressed,
 incremental line delivery via `streaming_content_types` (types passed here are
 automatically included in `content_types`):
 
@@ -237,8 +241,9 @@ ordinary bodies below threshold. Raw pathsend forwarding preserves the
 original headers.
 
 Ordinary streams have no per-message flush guarantee; include a type in
-`streaming_content_types` (see [Server-sent events (SSE)](#server-sent-events-sse))
-for incremental delivery. Omitted `more_body` means `False`. Media types are
+`streaming_content_types` for incremental delivery, as in the
+[NDJSON and JSON Lines example](#streaming-ndjson-and-json-lines).
+Omitted `more_body` means `False`. Media types are
 normalized case-insensitively when the middleware is constructed.
 
 `http.response.pathsend` is forwarded uncompressed when it is the first
@@ -251,9 +256,9 @@ propagate to the application/server.
 
 ## Reference and Support
 
-The [middleware reference](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.1/starlette-compress/starlette_compress/__init__.py) lists
+The [middleware reference](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.2/starlette-compress/starlette_compress/__init__.py) lists
 defaults and compression-level ranges. The
-[default media-type definitions](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.1/starlette-compress/starlette_compress/_utils.py) list the
+[default media-type definitions](https://raw.githubusercontent.com/Zaczero/pkgs/starlette-compress/3.0.2/starlette-compress/starlette_compress/_utils.py) list the
 built-in compressible and streaming types.
 
 [Issues and questions](https://github.com/Zaczero/pkgs/issues) ·

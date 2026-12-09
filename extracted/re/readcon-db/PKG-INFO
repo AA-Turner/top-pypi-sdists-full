@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: readcon-db
-Version: 0.3.0
+Version: 0.3.1
 Requires-Dist: readcon>=0.25,<0.26
 Summary: Mmap CON corpus store (LMDB/Heed) with xxHash exact match
 Home-Page: https://lode-org.github.io/readcon-db/

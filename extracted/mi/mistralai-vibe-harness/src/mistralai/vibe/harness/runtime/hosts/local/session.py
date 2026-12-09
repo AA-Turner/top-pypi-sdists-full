@@ -1,6 +1,7 @@
 """Complete local Session host for AgentConfig-driven Runtime execution."""
 
 import asyncio
+import functools
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import timedelta
 
@@ -69,6 +70,7 @@ from ...observability import (
 from ...process_transport import validate_background_process_configuration
 from ...sandbox import SandboxCoordinator, SandboxResource
 from ...session.callbacks import SessionEventCapabilityCallbackPort, public_callback_id
+from ...session.commands import ContextMessage
 from ...session.continuation import SessionContinuation
 from ...session.definition import SessionDefinition
 from ...session.determinism import DeterminismSource
@@ -100,6 +102,11 @@ from ..completion_notices import CompletionNoticePolicy, public_completion_warni
 from ..mcp_http import McpHttpCapabilityHost
 from .action_executor import CompactionProvider, DirectActionExecutor
 from .conditions import AsyncioSessionConditionWaiter
+
+type MovedTools = tuple[
+    Mapping[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler], FilesystemHandler | None
+]
+"""The built-in tools and file system of the folder a Session moves to during a Turn."""
 
 
 class LocalSessionHost:
@@ -172,6 +179,7 @@ class LocalSessionHost:
         self._event_publisher = event_publisher
         self._determinism = determinism
         self._runtime_builtin_tools = dict(runtime_builtin_tools or {})
+        self._executor: DirectActionExecutor | None = None
         self._callback_port = callback_port
         self._callback_timeout = callback_timeout
         self._mcp_host = (
@@ -362,6 +370,40 @@ class LocalSessionHost:
             },
             builtin_tool_policy,
         )
+        executor = DirectActionExecutor(
+            completion=completion,
+            runtime_builtin_tools=runtime_builtin_tools,
+            filesystem=self._filesystem,
+            completion_provider_name=completion_config_type(completion_config),
+            completion_model=completion_config.model,
+            sink=self._sink,
+            first_output_timeout_seconds=agent_config.first_output_timeout_seconds,
+            stream_idle_timeout_seconds=stream_idle_seconds,
+            response_format=completion_response_format(completion_config),
+            output_type_mapper=response_format_mapper(completion_config),
+            structured_outputs=(catalogue.structured_output if catalogue is not None else None),
+            completion_policy=self._completion_policy,
+            completion_factory=self._build_completion,
+            compaction=(
+                None
+                if compaction_route is None
+                else CompactionProvider(
+                    provider=self._build_completion(
+                        compaction_route.config, compaction_route.catalogue
+                    ),
+                    provider_name=completion_config_type(compaction_route.config),
+                    model=compaction_route.config.model,
+                    config=compaction_route.config,
+                )
+            ),
+            completion_observation_context=self._completion_observation_context,
+            completion_metadata=self._completion_metadata,
+            completion_config=completion_config,
+            completion_budget=self._completion_budget,
+            session_id=harness_config.task_id,
+        )
+        # A move during a Turn stages the new folder's tools on it (`_stage_tools`).
+        self._executor = executor
         runtime = await SessionRuntime._open_from_host(
             condition_waiter=condition_waiter,
             intake_limits=self._intake_limits,
@@ -374,37 +416,7 @@ class LocalSessionHost:
             initial_history_entry_count=initial_history_entry_count,
             conversation=conversation,
             journal=self._journal,
-            executor=DirectActionExecutor(
-                completion=completion,
-                runtime_builtin_tools=runtime_builtin_tools,
-                filesystem=self._filesystem,
-                completion_provider_name=completion_config_type(completion_config),
-                completion_model=completion_config.model,
-                sink=self._sink,
-                first_output_timeout_seconds=agent_config.first_output_timeout_seconds,
-                stream_idle_timeout_seconds=stream_idle_seconds,
-                response_format=completion_response_format(completion_config),
-                output_type_mapper=response_format_mapper(completion_config),
-                structured_outputs=(catalogue.structured_output if catalogue is not None else None),
-                completion_policy=self._completion_policy,
-                completion_factory=self._build_completion,
-                compaction=(
-                    None
-                    if compaction_route is None
-                    else CompactionProvider(
-                        provider=self._build_completion(
-                            compaction_route.config, compaction_route.catalogue
-                        ),
-                        provider_name=completion_config_type(compaction_route.config),
-                        model=compaction_route.config.model,
-                        config=compaction_route.config,
-                    )
-                ),
-                completion_observation_context=self._completion_observation_context,
-                completion_metadata=self._completion_metadata,
-                completion_config=completion_config,
-                completion_budget=self._completion_budget,
-            ),
+            executor=executor,
             event_publisher=self._event_publisher,
             determinism=self._determinism,
             callback_port=callback_port,
@@ -460,6 +472,29 @@ class LocalSessionHost:
                 raise
         return runtime
 
+    def _stage_tools(
+        self,
+        runtime_builtin_tools: Mapping[
+            core_protocol.RuntimeBuiltinToolName,
+            BuiltinToolHandler,
+        ],
+        filesystem: FilesystemHandler | None,
+    ) -> None:
+        """Run the opened Session's built-in tools and file system from another folder's
+        handlers, from its next model call; see `DirectActionExecutor.stage_tools`.
+
+        Only the tools this Host was given are replaced; the others stay.
+        """
+        if self._executor is None:
+            raise RuntimeError("Open the Session before moving its tools")
+        tools: dict[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler] = {
+            name: runtime_builtin_tools.get(name, handler)
+            for name, handler in self._runtime_builtin_tools.items()
+        }
+        self._executor.stage_tools(tools, filesystem)
+        self._runtime_builtin_tools = tools
+        self._filesystem = filesystem
+
     async def refresh(
         self,
         runtime: SessionRuntime,
@@ -468,10 +503,16 @@ class LocalSessionHost:
         registrations: CapabilityRegistrationRegistry | None = None,
         agent_definition: SessionDefinition | None = None,
         relocation: SessionRelocation | None = None,
+        moved_tools: MovedTools | None = None,
+        context_messages: Sequence[ContextMessage] = (),
+        agents: AgentRuntimeBinding | None = None,
     ) -> None:
         """Refresh a local Session from AgentConfig through the Host boundary.
 
-        With `relocation`, the refresh also records the move in history.
+        With `relocation`, the refresh also records the move in history. With `moved_tools`,
+        the opened Session runs those built-in tools and that file system from its next model
+        call (`_stage_tools`), staged with the commit, so no model call starts in between.
+        `context_messages` are steered with the commit too, for the same next model call.
         """
 
         with session_log_ids(runtime.state.session_id):
@@ -481,6 +522,9 @@ class LocalSessionHost:
                 registrations=registrations,
                 agent_definition=agent_definition,
                 relocation=relocation,
+                moved_tools=moved_tools,
+                context_messages=context_messages,
+                agents=agents,
             )
 
     async def _refresh_session(
@@ -491,6 +535,9 @@ class LocalSessionHost:
         registrations: CapabilityRegistrationRegistry | None,
         agent_definition: SessionDefinition | None,
         relocation: SessionRelocation | None,
+        moved_tools: MovedTools | None,
+        context_messages: Sequence[ContextMessage],
+        agents: AgentRuntimeBinding | None = None,
     ) -> None:
         # Session inputs are immutable for the Session lifetime, so a refresh
         # that introduces a declaration this Session never received can never
@@ -550,7 +597,14 @@ class LocalSessionHost:
             completion_config=completion_config,
             compaction_route=compaction_route,
             relocation=relocation,
+            on_install=(
+                None if moved_tools is None else functools.partial(self._stage_tools, *moved_tools)
+            ),
+            context_messages=context_messages,
+            agents=agents,
         )
+        if self._agents is None and runtime._agents is not None:
+            self._agents = runtime._agents
         await runtime._stop_stdio_mcp_sources(replaced)
 
     def _build_completion(

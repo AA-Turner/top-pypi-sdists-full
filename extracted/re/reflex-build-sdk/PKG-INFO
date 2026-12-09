@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: reflex-build-sdk
-Version: 0.1.6
+Version: 0.1.7
 Summary: Python client for the Reflex Build API.
 Author-email: Khaleel Al-Adhami <khaleel@reflex.dev>
 Maintainer-email: Khaleel Al-Adhami <khaleel@reflex.dev>

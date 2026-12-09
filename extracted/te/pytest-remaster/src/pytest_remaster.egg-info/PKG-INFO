@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pytest-remaster
-Version: 0.2.0
+Version: 0.2.1
 Summary: Pytest plugin for golden master (characterisation) testing with automatic expected file regeneration.
 Author: Pierre Sassoulas
 License-Expression: MIT

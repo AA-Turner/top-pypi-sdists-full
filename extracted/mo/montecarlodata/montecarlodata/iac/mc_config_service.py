@@ -109,10 +109,12 @@ class MonteCarloConfigService:
         abort_on_error=True,
         create_non_ingested_tables: bool = False,
         sql_validation: bool = True,
+        only_tag: Optional[Dict[str, str]] = None,
     ):
         """
         Compile configuration.
-        Submit configuration via API
+        Submit configuration via API.
+        With only_tag, the server changes only the monitors that carry that tag.
         """
         _, ns_mc_config_dict, _ = self.compile(apply_namespace, abort_on_error)
         assert self.project_config is not None
@@ -130,6 +132,7 @@ class MonteCarloConfigService:
                 misconfigured_as_warning=True,
                 create_non_ingested_tables=create_non_ingested_tables,
                 sql_validation=sql_validation,
+                only_tag=only_tag,
             )
             assert response is not None
             self._check_apply_errors(response, abort_on_error)
@@ -187,6 +190,7 @@ class MonteCarloConfigService:
                         misconfigured_as_warning=True,
                         create_non_ingested_tables=create_non_ingested_tables,
                         sql_validation=sql_validation,
+                        only_tag=only_tag,
                     )
                     assert response is not None
                     success = self._check_apply_errors(response, abort_on_error)

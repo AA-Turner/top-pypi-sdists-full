@@ -68,6 +68,10 @@ class DataClient:
         table, so repeating a write is safe. The server fills in the primary key,
         the parent foreign key, and an integer order column.
 
+        Only a parser job's run can write a parser table, and it can write only
+        parser tables. A series counts as a write to its raw table. A request that
+        breaks either rule fails with 403 and writes nothing.
+
         Every row, series, and lookup is checked before anything is written, and
         all of those problems are reported together in errors. Each has a path
         naming its place in the request, such as tables[1].rows[0].sample. Keys
@@ -329,6 +333,10 @@ class AsyncDataClient:
         column. Writing a series replaces the parent's existing series in that
         table, so repeating a write is safe. The server fills in the primary key,
         the parent foreign key, and an integer order column.
+
+        Only a parser job's run can write a parser table, and it can write only
+        parser tables. A series counts as a write to its raw table. A request that
+        breaks either rule fails with 403 and writes nothing.
 
         Every row, series, and lookup is checked before anything is written, and
         all of those problems are reported together in errors. Each has a path

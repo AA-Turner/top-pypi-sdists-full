@@ -43,8 +43,8 @@ pub(crate) fn intent_path(layout: &Layout) -> PathBuf {
 #[serde(deny_unknown_fields)]
 struct WriteIntent {
     version: u32,
-    /// Bind recovery to the lock that authorized this plan, not a different
-    /// checkout's lock or a subsequently replaced ownership registry.
+    /// The lock this plan was written under. Recovery no longer compares it; it is still
+    /// written because older builds require it and refuse when it differs.
     lock_checksum: Option<ContentHash>,
     // A retry may overwrite a recovered output. Keep both the verified current
     // version and the planned version until finalization, covering death on either
@@ -187,23 +187,25 @@ fn validate_destination(dest: &DestPath, kind: ItemKind) -> Result<(), MarsError
     } else {
         path
     };
-    let journal = Path::new(INTENT_FILE);
     // Reserve case and trailing-dot/space aliases on every platform. A checkout
     // must not gain a metadata collision when moved to a case-insensitive or
     // Win32 filesystem, even if that spelling is distinct on the current host.
-    let aliases_journal = output.components().next().is_some_and(|component| {
-        component
-            .as_os_str()
-            .to_string_lossy()
-            .trim_end_matches(['.', ' '])
-            .eq_ignore_ascii_case(&journal.to_string_lossy())
-    });
-    if aliases_journal || journal.starts_with(output) {
-        return Err(MarsError::InvalidRequest {
-            message: format!(
-                "canonical destination {dest} overlaps reserved recovery state {CANONICAL_TARGET_ROOT}/{INTENT_FILE}; choose a different destination"
-            ),
+    for reserved in [INTENT_FILE, crate::target_sync::pending_targets::FILE] {
+        let journal = Path::new(reserved);
+        let aliases_journal = output.components().next().is_some_and(|component| {
+            component
+                .as_os_str()
+                .to_string_lossy()
+                .trim_end_matches(['.', ' '])
+                .eq_ignore_ascii_case(reserved)
         });
+        if aliases_journal || journal.starts_with(output) {
+            return Err(MarsError::InvalidRequest {
+                message: format!(
+                    "canonical destination {dest} overlaps reserved recovery state {CANONICAL_TARGET_ROOT}/{reserved}; choose a different destination"
+                ),
+            });
+        }
     }
     Ok(())
 }
@@ -212,10 +214,10 @@ fn validate_destination(dest: &DestPath, kind: ItemKind) -> Result<(), MarsError
 pub(super) fn validate_plan(plan: &SyncPlan) -> Result<(), MarsError> {
     for action in &plan.actions {
         let (dest, kind) = match action {
-            PlannedAction::Install { target } | PlannedAction::Overwrite { target } => {
+            PlannedAction::Install { target } | PlannedAction::Overwrite { target, .. } => {
                 (&target.dest_path, target.id.kind)
             }
-            PlannedAction::Remove { locked } => (&locked.dest_path, locked.kind),
+            PlannedAction::Remove { locked, .. } => (&locked.dest_path, locked.kind),
             PlannedAction::Skip {
                 item_id, dest_path, ..
             }
@@ -277,19 +279,27 @@ pub(crate) fn load_lock(layout: &Layout) -> Result<LockFile, MarsError> {
 
 /// The publish step for every writer of `mars.lock`, given the targets `mars.toml` names (they
 /// decide which lock file a record goes to): ownership first, then the journal goes, then the
-/// work tree's exclude block is set to the machine-local paths the lock records
-/// (`sync::exclude`). Returns the warnings of the best-effort steps: the native-agent manifest
-/// and the exclude block.
+/// target-write record drops what the lock no longer backs and the target copies in `completed`
+/// (`(target, dest)`, the writes this run finished; `target_sync::pending_targets::prune`), then
+/// the work tree's exclude block is set to the machine-local paths the lock records
+/// (`sync::exclude`). Returns the warnings of the best-effort steps: the native-agent manifest,
+/// the target-write record (an entry left behind is inert) and the exclude block.
 pub(crate) fn publish(
     layout: &Layout,
     lock: &LockFile,
     project_targets: &std::collections::BTreeSet<String>,
+    completed: &[(String, String)],
 ) -> Result<Vec<String>, MarsError> {
     let mut warnings: Vec<String> =
         crate::compiler::persist_lock_then_native_agent_manifest(layout, lock, project_targets)?
             .into_iter()
             .collect();
     complete(layout)?;
+    if let Err(error) = crate::target_sync::pending_targets::prune(layout, lock, completed) {
+        warnings.push(format!(
+            "could not clear the record of finished target writes: {error}"
+        ));
+    }
     match super::exclude::settle(
         layout,
         super::machine_local::settled(layout, lock, project_targets),
@@ -302,13 +312,14 @@ pub(crate) fn publish(
     Ok(warnings)
 }
 
-/// Recover only outputs whose pre-write intent still belongs to this lock and
-/// whose bytes match. The caller keeps all changes in memory until preflight.
+/// Recover only outputs whose bytes match their pre-write intent. The intent's `lock_checksum`
+/// is not compared: matching bytes are exactly what Mars recorded writing, so a changed or
+/// corrupt `mars.lock` doesn't change who wrote them. The caller keeps all changes in memory
+/// until preflight.
 pub(super) fn recover(layout: &Layout, old_lock: &mut LockFile) -> Result<usize, MarsError> {
     let Some(intent) = read(layout)? else {
         return Ok(0);
     };
-    let same_lock = intent.lock_checksum == lock_checksum(layout)?;
     let index = LockIndex::new(old_lock);
     let mut recovered = Vec::new();
     for versions in intent.outputs.into_values() {
@@ -321,12 +332,6 @@ pub(super) fn recover(layout: &Layout, old_lock: &mut LockFile) -> Result<usize,
         let path = output_path(layout, item);
         if !output_exists(layout, &path)? {
             continue;
-        }
-        if !same_lock {
-            return Err(invalid(format!(
-                "mars.lock changed since the pending write to {}",
-                path.display()
-            )));
         }
         let metadata = fs::symlink_metadata(&path)?;
         let expects_file = item.kind == ItemKind::Agent;
@@ -383,7 +388,10 @@ pub(super) fn prepare(
     let checksum = lock_checksum(layout)?;
     let index = LockIndex::new(old_lock);
     let mut outputs = BTreeMap::new();
-    if let Some(previous) = previous.filter(|intent| intent.lock_checksum == checksum) {
+    // Keeps only outputs `old_lock` claims at a recorded checksum. `old_lock` includes what
+    // `recover` folded in, so filtering on the journal's `lock_checksum` would drop outputs
+    // recovered under a changed lock, and a run that dies after this would leave them unowned.
+    if let Some(previous) = previous {
         for (dest, versions) in previous.outputs {
             if output_exists(layout, &output_path(layout, &versions[0]))? {
                 // Keep the exact provenance of this verified physical output,
@@ -400,7 +408,7 @@ pub(super) fn prepare(
         }
     }
     for action in &plan.actions {
-        let (PlannedAction::Install { target } | PlannedAction::Overwrite { target }) = action
+        let (PlannedAction::Install { target } | PlannedAction::Overwrite { target, .. }) = action
         else {
             continue;
         };

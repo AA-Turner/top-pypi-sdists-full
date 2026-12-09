@@ -29,6 +29,39 @@ def _multipart_waiting(op: Any) -> bool:
     return state in ("verifying", "busy")
 
 
+def _is_run_unbound(op: Any, mapping: dict) -> bool:
+    """A deferred run's op (`local:<key>`) whose create has no id in this queue's `local_runs.json` and whose upload
+    has not started: it cannot send yet, so it does not hold the multipart turn while one that can waits (#6897 R1)."""
+    from probe.sdk.delivery.offline.offline import LOCAL_PREFIX  # call time: the offline package imports the client
+
+    ref = op.get("run_ref") if isinstance(op, dict) else None
+    if not (isinstance(ref, str) and ref.startswith(LOCAL_PREFIX)) or _has_started(op):
+        return False
+    return not (mapping.get(ref[len(LOCAL_PREFIX):]) or {}).get("id")
+
+
+def _has_started(op: Any) -> bool:
+    """A multipart op the server already opened an upload for (`upload_id`): its parts are under way."""
+    return isinstance(op, dict) and bool((op.get("multipart") or {}).get("upload_id"))
+
+
+def _pick_multipart_turn(journal_dir: Path, multipart_queue: list[tuple[Path, dict]]) -> Path | None:
+    """The one multipart upload that may send this pass, of those not waiting on the server: an upload already under
+    way first (one open at a time, plan (g): a deferred op whose run just bound never takes the turn from it, #6897
+    F2), then the oldest whose run can be named now. An unbound deferred run's op still gets the turn when nothing
+    else can use it, so a rank that binds by asking Probe (E8) is still visited."""
+    ready = [(path, op) for path, op in multipart_queue if not _multipart_waiting(op)]
+    if not ready:
+        return None
+    mapping: dict = {}
+    if any(_is_run_unbound(op, mapping) for _, op in ready):
+        from probe.sdk.delivery.offline.queue import read_mapping  # call time: the offline package imports the client
+
+        mapping = read_mapping(journal_dir)
+    ranked = sorted(ready, key=lambda item: (not _has_started(item[1]), _is_run_unbound(item[1], mapping)))  # stable
+    return ranked[0][0]
+
+
 def _is_waited_for(op: Any, runs: set) -> bool:
     """Whether ``op`` belongs to a run a `finish()` is waiting on (R2)."""
     return isinstance(op, dict) and op.get("run_ref") in runs
@@ -200,9 +233,7 @@ class DrainLanesMixin:
             for _, op in self.queued
             if isinstance(op, dict) and (op.get("run_ref") is None or isinstance(op.get("run_ref"), str))
         }
-        self.multipart_turn = next(
-            (p for p, o in multipart_queue if not _multipart_waiting(o)), None
-        )
+        self.multipart_turn = _pick_multipart_turn(journal.dir, multipart_queue)
         self.skip = set(options.skip_runs or ())
         self.stalled = self.report.stalled_runs
         # Runs parked for the pass behind an op this drainer must not send.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from typing import Any
 
 import httpx
 import pytest
@@ -118,15 +119,305 @@ class TestTracesShow:
         assert args.timeline is True and args.arrivals is True
         assert _build_parser().parse_args(["traces", "show", "abc"]).arrivals is False
 
-    def test_arrivals_alone_leaves_the_json_untouched(self, mock_client):
+    def test_arrivals_alone_leaves_the_json_untouched(self, mock_client, capsys):
         # The route returns created_at whether or not the flag is given, so the
         # default JSON already carries arrivals and the flag has nothing to add
         # to it — and nothing to send.
         resp = {"trace": {"created_at": "2026-08-25T10:00:03Z"}, "spans": []}
         mock_client.get.return_value = resp
         args = _build_parser().parse_args(["traces", "show", TRACE_ID, "--arrivals"])
-        assert traces.handle_show(mock_client, args) is resp
+        traces.handle_show(mock_client, args)
+        printed = json.loads(capsys.readouterr().out)
+        assert (printed["trace"], printed["spans"]) == (resp["trace"], resp["spans"])
         mock_client.get.assert_called_once_with(f"/api/v1/traces/{TRACE_ID}")
+
+    def test_walks_every_page_and_prints_bodies_as_stored(self, monkeypatch, capsys):
+        # Serve answers schema_version 3 a page at a time; show follows
+        # next_cursor and prints one document, references unresolved.
+        ref = {"_same_as": {"span_id": "s1", "field": "outputs", "path": ["result"]}}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.params.get("cursor") == "c1":
+                return httpx.Response(
+                    200,
+                    json={
+                        "schema_version": 3,
+                        "trace": {"trace_id": TRACE_ID},
+                        "spans": [{"span_id": "s2", "inputs": {"messages": ref}}],
+                        "next_cursor": None,
+                        "changes_token": "tok",
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "schema_version": 3,
+                    "trace": {"trace_id": TRACE_ID},
+                    "spans": [{"span_id": "s1", "outputs": {"result": "x"}}],
+                    "next_cursor": "c1",
+                    "changes_token": None,
+                },
+            )
+
+        _run_cli(monkeypatch, ["traces", "show", TRACE_ID], handler)
+        printed = json.loads(capsys.readouterr().out)
+        assert [s["span_id"] for s in printed["spans"]] == ["s1", "s2"]
+        assert printed["spans"][1]["inputs"] == {"messages": ref}
+        assert "next_cursor" not in printed
+
+
+def _doc(
+    spans: list[dict[str, Any]],
+    *,
+    status: str = "ok",
+    cursor: str | None = None,
+    token: str | None = None,
+    caught_up: bool | None = None,
+):
+    body = {
+        "schema_version": 3,
+        "trace": {"trace_id": TRACE_ID, "status": status},
+        "spans": spans,
+        "next_cursor": cursor,
+        "changes_token": token,
+        "caught_up": cursor is None if caught_up is None else caught_up,
+    }
+    return httpx.Response(200, json=body)
+
+
+BASE_ID = "0b1f3c9e-5d2a-4c61-9e7f-1a2b3c4d5e01"
+LM_ID = "0b1f3c9e-5d2a-4c61-9e7f-1a2b3c4d5e02"
+PROMPT = [{"role": "user", "content": "the rendered prompt"}]
+
+
+def _referencing_trace(request: httpx.Request) -> httpx.Response:
+    """Two pages: an adapter rendering, then an lm_call that names it."""
+    if request.url.params.get("cursor") == "c1":
+        lm = {
+            "span_id": LM_ID,
+            "inputs": {"messages": {"_same_as": {"span_id": BASE_ID, "field": "outputs", "path": ["result"]}}},
+        }
+        return _doc([lm], token="tok")
+    return _doc([{"span_id": BASE_ID, "outputs": {"result": PROMPT}}], cursor="c1")
+
+
+class TestTracesShowExpand:
+    def test_show_prints_references_as_stored(self, monkeypatch, capsys):
+        _run_cli(monkeypatch, ["traces", "show", TRACE_ID], _referencing_trace)
+        printed = json.loads(capsys.readouterr().out)
+        assert printed["spans"][1]["inputs"]["messages"] == {
+            "_same_as": {"span_id": BASE_ID, "field": "outputs", "path": ["result"]}
+        }
+
+    def test_expand_prints_resolved_values(self, monkeypatch, capsys):
+        _run_cli(monkeypatch, ["traces", "show", TRACE_ID, "--expand"], _referencing_trace)
+        printed = json.loads(capsys.readouterr().out)
+        assert [s["span_id"] for s in printed["spans"]] == [BASE_ID, LM_ID]
+        assert printed["spans"][1]["inputs"]["messages"] == PROMPT
+
+    @pytest.mark.parametrize("flags", [[], ["--expand"]])
+    def test_a_trace_with_no_spans_yet_keeps_its_header(self, monkeypatch, capsys, flags):
+        _run_cli(
+            monkeypatch,
+            ["traces", "show", TRACE_ID, *flags],
+            lambda request: _doc([], status="in_progress", token="t0"),
+        )
+        printed = json.loads(capsys.readouterr().out)
+        assert printed == {
+            "schema_version": 3,
+            "trace": {"trace_id": TRACE_ID, "status": "in_progress"},
+            "spans": [],
+            "changes_token": "t0",
+        }
+
+    def test_span_limits_the_output_to_one_span(self, monkeypatch, capsys):
+        _run_cli(
+            monkeypatch, ["traces", "show", TRACE_ID, "--span", LM_ID.replace("-", ""), "--expand"], _referencing_trace
+        )
+        printed = json.loads(capsys.readouterr().out)
+        assert [s["span_id"] for s in printed["spans"]] == [LM_ID]
+        assert printed["spans"][0]["inputs"]["messages"] == PROMPT
+
+    def test_a_restart_before_the_span_prints_takes_the_new_walks_header(self, monkeypatch, capsys):
+        """--span on a span the first walk had not reached: the walk restarts,
+        and the printed header is the new walk's, not the abandoned one's."""
+        sent: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            if request.url.params.get("cursor") == "c1":
+                return httpx.Response(409, json={"error": "restart", "error_code": "trace_read_restart"})
+            if len(sent) == 1:
+                return _doc([{"span_id": BASE_ID}], status="in_progress", cursor="c1")
+            return _doc([{"span_id": BASE_ID}, {"span_id": LM_ID}], status="ok", token="t1")
+
+        _run_cli(monkeypatch, ["traces", "show", TRACE_ID, "--span", LM_ID], handler)
+        printed = json.loads(capsys.readouterr().out)
+        assert printed["trace"]["status"] == "ok"
+        assert [s["span_id"] for s in printed["spans"]] == [LM_ID]
+
+    def test_a_span_the_trace_lacks_is_an_error(self, monkeypatch):
+        with pytest.raises(SystemExit):
+            _run_cli(monkeypatch, ["traces", "show", TRACE_ID, "--span", "ffff"], _referencing_trace)
+
+
+def _downloaded(tmp_path, document: dict[str, Any]) -> str:
+    """The trace page's download.json: the API's pages as one document."""
+    path = tmp_path / "trace.json"
+    path.write_text(json.dumps({**document, "next_cursor": None, "changes_token": None}))
+    return str(path)
+
+
+def _offline(request: httpx.Request) -> httpx.Response:
+    raise AssertionError(f"traces show --file called serve: {request.url}")
+
+
+def _run_offline(monkeypatch: pytest.MonkeyPatch, tmp_path, args: list[str]) -> None:
+    """Run the CLI with no API key or endpoint configured anywhere."""
+    for var in ("CMPND_API_KEY", "CMPND_ENDPOINT", "CMPND_BASE_URL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "home" / ".config"))
+    original = httpx.Client
+
+    def offline_client(*a: Any, **kw: Any) -> httpx.Client:
+        return original(*a, transport=httpx.MockTransport(_offline), **kw)
+
+    monkeypatch.setattr(httpx, "Client", offline_client)
+    monkeypatch.setattr(sys, "argv", ["cmpnd", *args])
+    main()
+
+
+class TestTracesShowFile:
+    """`traces show --file` reads a downloaded trace and prints what show prints
+    from the API, without calling serve."""
+
+    def _from_api(self, monkeypatch, capsys, *flags: str) -> str:
+        with monkeypatch.context() as m:
+            _run_cli(m, ["traces", "show", TRACE_ID, *flags], _referencing_trace)
+        return capsys.readouterr().out
+
+    def _document(self, monkeypatch, capsys) -> dict[str, Any]:
+        return json.loads(self._from_api(monkeypatch, capsys))
+
+    def test_file_prints_the_stored_document(self, monkeypatch, capsys, tmp_path):
+        document = self._document(monkeypatch, capsys)
+        _run_offline(monkeypatch, tmp_path, ["traces", "show", "--file", _downloaded(tmp_path, document)])
+        printed = json.loads(capsys.readouterr().out)
+        assert printed["trace"] == document["trace"]
+        assert printed["spans"] == document["spans"]
+
+    @pytest.mark.parametrize(
+        "flags",
+        [["--expand"], ["--expand", "--span", LM_ID], ["--span", BASE_ID.replace("-", "")]],
+        ids=["expand", "expand one span", "one span"],
+    )
+    def test_file_takes_the_flags_the_api_read_takes(self, monkeypatch, capsys, tmp_path, flags):
+        document = self._document(monkeypatch, capsys)
+        want = json.loads(self._from_api(monkeypatch, capsys, *flags))
+        _run_offline(monkeypatch, tmp_path, ["traces", "show", "--file", _downloaded(tmp_path, document), *flags])
+        printed = json.loads(capsys.readouterr().out)
+        assert printed["spans"] == want["spans"]
+        assert printed["trace"] == want["trace"]
+
+    @pytest.mark.parametrize("view", ["--tree", "--timeline"])
+    def test_file_renders_the_human_views(self, monkeypatch, capsys, tmp_path, view):
+        document = self._document(monkeypatch, capsys)
+        want = self._from_api(monkeypatch, capsys, view)
+        _run_offline(monkeypatch, tmp_path, ["traces", "show", "--file", _downloaded(tmp_path, document), view])
+        assert capsys.readouterr().out == want
+
+    def test_file_and_an_id_together_are_an_error(self, monkeypatch, tmp_path):
+        with pytest.raises(SystemExit):
+            _run_offline(monkeypatch, tmp_path, ["traces", "show", TRACE_ID, "--file", _downloaded(tmp_path, {})])
+
+    def test_neither_file_nor_id_is_an_error(self, monkeypatch, tmp_path):
+        with pytest.raises(SystemExit):
+            _run_offline(monkeypatch, tmp_path, ["traces", "show"])
+
+    def test_file_refuses_the_notebook(self, monkeypatch, tmp_path):
+        with pytest.raises(SystemExit):
+            _run_offline(monkeypatch, tmp_path, ["traces", "show", "--file", _downloaded(tmp_path, {}), "--notebook"])
+
+    def test_a_file_that_is_not_a_trace_document_is_an_error(self, monkeypatch, tmp_path, capsys):
+        path = tmp_path / "other.json"
+        path.write_text(json.dumps({"hello": "world"}))
+        with pytest.raises(SystemExit):
+            _run_offline(monkeypatch, tmp_path, ["traces", "show", "--file", str(path)])
+        assert "trace" in capsys.readouterr().err
+
+
+class TestTracesFollow:
+    def test_follow_reads_only_changes_after_its_first_walk(self, monkeypatch, capsys):
+        """One walk, then each poll asks for changes_after its last token and
+        never fetches a span it already has."""
+        sent: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            after = request.url.params.get("changes_after")
+            if after is None:
+                assert len(sent) <= 2, "a poll re-read the whole trace"
+                if request.url.params.get("cursor") == "c1":
+                    return _doc([{"span_id": "s2", "start_time": "2"}], status="in_progress", token="t1")
+                return _doc([{"span_id": "s1", "start_time": "1"}], status="in_progress", cursor="c1")
+            if after == "t1":
+                return _doc([{"span_id": "s3", "start_time": "3"}], status="in_progress", token="t2")
+            assert after == "t2"
+            return _doc([], status="ok", token="t3")
+
+        _run_cli(monkeypatch, ["traces", "follow", TRACE_ID, "--interval", "0"], handler)
+        lines = [json.loads(line)["span_id"] for line in capsys.readouterr().out.splitlines() if line]
+        assert lines == ["s1", "s2", "s3"]
+        assert [r.url.params.get("changes_after") for r in sent] == [None, None, "t1", "t2"]
+
+    def test_follow_starts_again_when_its_token_restarts(self, monkeypatch, capsys):
+        sent: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            if request.url.params.get("changes_after") == "t1":
+                return httpx.Response(409, json={"error": "restart", "error_code": "trace_read_restart"})
+            if len(sent) == 1:
+                return _doc([{"span_id": "s1", "start_time": "1"}], status="in_progress", token="t1")
+            return _doc([{"span_id": "s1", "start_time": "1"}, {"span_id": "s2", "start_time": "2"}], token="t9")
+
+        _run_cli(monkeypatch, ["traces", "follow", TRACE_ID, "--interval", "0"], handler)
+        lines = [json.loads(line)["span_id"] for line in capsys.readouterr().out.splitlines() if line]
+        assert lines == ["s1", "s2"]
+
+
+class TestTracesFollowSettles:
+    def test_follow_waits_for_a_terminal_read_to_catch_up(self, monkeypatch, capsys):
+        """A terminal header whose read has not caught up has spans still to
+        come: follow polls again rather than exit without them."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.params.get("changes_after") == "t1":
+                return _doc([{"span_id": "s2", "start_time": "2"}], token="t2", caught_up=True)
+            return _doc([{"span_id": "s1", "start_time": "1"}], token="t1", caught_up=False)
+
+        _run_cli(monkeypatch, ["traces", "follow", TRACE_ID, "--interval", "0", "--timeout", "5"], handler)
+        lines = [json.loads(line)["span_id"] for line in capsys.readouterr().out.splitlines() if line]
+        assert lines == ["s1", "s2"]
+
+    def test_follow_drops_the_spans_of_a_walk_that_restarted(self, monkeypatch, capsys):
+        """A walk that restarts mid-poll keeps only the new walk's spans, in
+        what it prints and in its closing tree."""
+        sent: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            if request.url.params.get("cursor") == "c1":
+                return httpx.Response(409, json={"error": "restart", "error_code": "trace_read_restart"})
+            if len(sent) == 1:
+                return _doc([{"span_id": "gone", "start_time": "1", "name": "gone"}], cursor="c1")
+            return _doc([{"span_id": "kept", "start_time": "2", "name": "kept"}], token="t1")
+
+        _run_cli(monkeypatch, ["traces", "follow", TRACE_ID, "--interval", "0", "--tree"], handler)
+        out = capsys.readouterr().out
+        assert "kept" in out
+        assert "gone" not in out
 
 
 class TestTraceIdPrefix:
@@ -440,3 +731,68 @@ class TestEmptySearchExplainsItself:
         mock_client.post.return_value = {"traces": [], "total": 0}
         traces.handle_list(mock_client, args)
         assert "no trace matched" not in capsys.readouterr().err
+
+
+class _Sink:
+    """A stdout that keeps only a count, so a test measures what the command
+    holds rather than what it printed."""
+
+    def __init__(self) -> None:
+        self.n = 0
+
+    def write(self, text: str) -> int:
+        self.n += len(text)
+        return len(text)
+
+    def flush(self) -> None:
+        pass
+
+
+def _chain_document(turns: int, step: str) -> dict[str, Any]:
+    """An RLM-shaped chain: each adapter rendering extends the last by one
+    step, and each lm_call names its rendering with _same_as."""
+    spans: list[dict[str, Any]] = []
+    prev: str | None = None
+    for turn in range(turns):
+        fmt = f"00000000-0000-4000-8000-{turn:012d}"
+        content: Any = (
+            step
+            if prev is None
+            else {
+                "_extends": {"span_id": prev, "field": "outputs", "path": ["result", 0, "content"]},
+                "_prefix_chars": turn * len(step),
+                "_suffix": step,
+            }
+        )
+        spans.append({"span_id": fmt, "inputs": {}, "outputs": {"result": [{"role": "user", "content": content}]}})
+        spans.append(
+            {
+                "span_id": f"10000000-0000-4000-8000-{turn:012d}",
+                "inputs": {"messages": {"_same_as": {"span_id": fmt, "field": "outputs", "path": ["result"]}}},
+                "outputs": {"result": "ok"},
+            }
+        )
+        prev = fmt
+    return {"schema_version": 3, "trace": {"trace_id": TRACE_ID}, "spans": spans, "changes_token": None}
+
+
+def test_expand_holds_one_resolved_span_at_a_time(monkeypatch):
+    """--expand without --span prints each span as it resolves it. A 200-turn
+    chain of 1 KiB steps expands to about 40 MB; the command's peak stays a
+    small multiple of the memo cap and the largest span, not the whole answer."""
+    import tracemalloc
+
+    from cmpnd import resolve_references
+
+    document = _chain_document(200, "x" * 1024)
+    monkeypatch.setattr(resolve_references, "DEFAULT_MEMO_CHARS", 1 << 20)
+    sink = _Sink()
+    monkeypatch.setattr(sys, "stdout", sink)
+    tracemalloc.start()
+    try:
+        traces._print_expanded(document, None)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert sink.n > 40_000_000, "the chain did not expand; the test proves nothing"
+    assert peak < 8 << 20, f"peak {peak} bytes while printing {sink.n}"

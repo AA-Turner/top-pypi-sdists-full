@@ -81,6 +81,7 @@ class GitDiscoveryPlan:
     explicit_properties: Mapping[str, Any]
     process_path: str
     fallback_snapshot: AppGitSnapshot | None = None
+    selected_source_directory: bool = False
 
 
 @dataclass(frozen=True)
@@ -249,6 +250,7 @@ def prepare_app_git(
                 explicit_properties=explicit,
                 process_path=env.get("PATH", os.defpath),
                 fallback_snapshot=None,
+                selected_source_directory=True,
             ),
             tuple(warnings),
         )

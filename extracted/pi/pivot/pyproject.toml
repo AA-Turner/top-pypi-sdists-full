@@ -1,6 +1,6 @@
 [project]
 name = "pivot"
-version = "0.13.5"
+version = "0.14.0"
 description = "High-performance Python pipeline tool with automatic code change detection"
 requires-python = ">=3.13,<3.14"
 readme = "README.md"
@@ -31,7 +31,7 @@ dependencies = [
   "pygtrie>=2.5.0",
   "pyyaml>=6.0",
   "rich>=13.5.0",
-  "ruamel.yaml>=0.18.0",
+  "ruamel.yaml>=0.19.1,<0.20",
   "tabulate>=0.9.0",
   "tqdm>=4.66",
   "watchfiles>=1.0",

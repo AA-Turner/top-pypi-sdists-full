@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CWfV2p-C.js";import{o as e}from"./i18n-D8jhO6z6.js";function resolveNodeDisplayName(t,n){if(!t)return n.emptyLabel;let r=(t.title??``).toString().trim();if(r.length>0)return r;let i=(t.type??``).toString().trim()||n.untitledLabel;return e(`display_name`,i)}export{resolveNodeDisplayName as t};

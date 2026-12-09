@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: marin-iris
-Version: 0.2.437.dev47881034697
+Version: 0.2.448.dev48357010101
 Requires-Python: <3.14,>=3.12
 Requires-Dist: click>=8.3.1
 Requires-Dist: cloudpickle>=3.1.2
@@ -13,9 +13,9 @@ Requires-Dist: grpcio>=1.76.0
 Requires-Dist: httpx>=0.28.1
 Requires-Dist: humanfriendly>=10.0
 Requires-Dist: marin-finelog>=0.2.10
-Requires-Dist: marin-finestore==0.2.437.dev47881034697
+Requires-Dist: marin-finestore==0.2.448.dev48357010101
 Requires-Dist: marin-iris-native>=0.1.17.dev44059082845
-Requires-Dist: marin-rigging==0.2.437.dev47881034697
+Requires-Dist: marin-rigging==0.2.448.dev48357010101
 Requires-Dist: pydantic>=2.0
 Requires-Dist: pyjwt[crypto]>=2.12.0
 Requires-Dist: pyqwest<0.7,>=0.6.1
@@ -30,7 +30,7 @@ Requires-Dist: zstandard>=0.22.0
 Provides-Extra: controller
 Requires-Dist: kubernetes!=36.0.0,<37,>=31.0.0; extra == 'controller'
 Requires-Dist: marin-finelog-server>=0.2.92.dev46679254584; extra == 'controller'
-Requires-Dist: marin-rigging[secrets]==0.2.437.dev47881034697; extra == 'controller'
+Requires-Dist: marin-rigging[secrets]==0.2.448.dev48357010101; extra == 'controller'
 Provides-Extra: iap
-Requires-Dist: marin-rigging[iap]==0.2.437.dev47881034697; extra == 'iap'
+Requires-Dist: marin-rigging[iap]==0.2.448.dev48357010101; extra == 'iap'
 Provides-Extra: worker

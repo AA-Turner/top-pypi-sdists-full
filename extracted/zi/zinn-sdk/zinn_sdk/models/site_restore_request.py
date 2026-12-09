@@ -21,11 +21,18 @@ class SiteRestoreRequest:
             database together. `files` restores only the site's files and leaves the database as it is now; `database`
             restores only the database and leaves every file as it is now. A partial restore is refused with 422 for a site
             that can only be restored whole (an externally hosted site), and `database` is refused with 422 for a backup
-            recorded as having no database. Default: SiteRestoreRequestScope.EVERYTHING.
+            recorded as having no database. `network_site` (ANS-060) restores ONE sub-site of a WordPress multisite network,
+            named by `network_blog_id`: only its own tables and its `wp-content/uploads/sites/<id>` folder. The network's
+            users and every other sub-site are left as they are now. Default: SiteRestoreRequestScope.EVERYTHING.
+        network_blog_id (int | Unset): With scope `network_site`: the sub-site's blog id, as `GET
+            /v1/sites/{siteId}/wordpress/network/sites` lists it. Refused with 422 when missing, when it is the main site
+            (1, which is a whole-site restore), when the site is not a network, or when the network has no live sub-site
+            with that id now.
     """
 
     backup_id: UUID
     scope: SiteRestoreRequestScope | Unset = SiteRestoreRequestScope.EVERYTHING
+    network_blog_id: int | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         backup_id = str(self.backup_id)
@@ -33,6 +40,8 @@ class SiteRestoreRequest:
         scope: str | Unset = UNSET
         if not isinstance(self.scope, Unset):
             scope = self.scope.value
+
+        network_blog_id = self.network_blog_id
 
         field_dict: dict[str, Any] = {}
 
@@ -43,6 +52,8 @@ class SiteRestoreRequest:
         )
         if scope is not UNSET:
             field_dict["scope"] = scope
+        if network_blog_id is not UNSET:
+            field_dict["network_blog_id"] = network_blog_id
 
         return field_dict
 
@@ -58,9 +69,12 @@ class SiteRestoreRequest:
         else:
             scope = SiteRestoreRequestScope(_scope)
 
+        network_blog_id = d.pop("network_blog_id", UNSET)
+
         site_restore_request = cls(
             backup_id=backup_id,
             scope=scope,
+            network_blog_id=network_blog_id,
         )
 
         return site_restore_request

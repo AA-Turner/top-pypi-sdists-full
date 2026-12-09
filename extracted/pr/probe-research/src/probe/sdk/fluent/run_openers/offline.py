@@ -21,6 +21,7 @@ def _init_offline(
     reinit_mode: str = "default",
     capture: dict | None = None,
     deferred_client: Any = None,
+    waits_for: str | None = None,
 ) -> "Run":
     """``PROBE_MODE=offline`` (or the init fallback): bind a run recorded with
     no network (unbound under ``reinit="create_new"``, as online). See
@@ -32,7 +33,8 @@ def _init_offline(
     is skipped: it needs the server.
 
     ``deferred_client``: the online client whose create Probe did not answer (outbox T9.8). The run is then
-    DEFERRED, not offline: it queues in that client's outbox, which delivers it once Probe answers."""
+    DEFERRED, not offline: it queues in that client's outbox, which delivers it once Probe answers. ``waits_for``:
+    why it waits when Probe answered (its home's create is queued there, #6849 R3-2)."""
     from ...settings.settings import env_run_id
     from ...delivery.offline.offline import LOCAL_PREFIX
 
@@ -62,7 +64,7 @@ def _init_offline(
     if deferred_client is not None:
         from ...delivery.offline.deferred import open_deferred_run
 
-        run = open_deferred_run(kw, client=deferred_client, sent=sent)
+        run = open_deferred_run(kw, client=deferred_client, sent=sent, waits_for=waits_for)
     else:
         run = open_offline_run(kw, sent=sent, fallback=fallback, settings=settings)
     if pinned is not None:
@@ -73,6 +75,9 @@ def _init_offline(
     _install_sigterm_flush()
     _start_offline_lineage(run, capture, ignore)
     _start_offline_log(run, capture)
+    if deferred_client is not None:
+        # Its snapshot at open, as online (review of #6875, I1): record, bytes and row queue behind its create.
+        deferred_client._maybe_auto_snapshot(run, kw.get("snapshot"), ignore)
     return run
 
 

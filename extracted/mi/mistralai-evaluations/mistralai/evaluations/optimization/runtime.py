@@ -28,6 +28,7 @@ from mistralai.evaluations.api_models import (
     PatchOptimizationTrialRequest,
     PatchOptimizationTrialRunRequest,
 )
+from mistralai.evaluations.callbacks import OptimizationStart, Trial, TrialInfo, _Callbacks, _RunCallbacks
 from mistralai.evaluations.models import (
     Dataset,
     EvaluationRun,
@@ -63,6 +64,7 @@ from mistralai.evaluations.optimization.types import (
     OptimizeContext,
     TrialResolution,
 )
+from mistralai.evaluations.redaction import Redaction, mask
 
 if TYPE_CHECKING:
     from mistralai.evaluations.models import Evaluation, Project
@@ -279,6 +281,36 @@ def _planned_agent_turns(algo: "Optimizer", records: int, num_generations: int) 
     return None if calls is None else calls * num_generations
 
 
+def _redacted_values(redaction: Redaction | None, records: Sequence[Mapping[str, Any]]) -> set[str]:
+    """The redacted values of the dataset, after checking that its records have the redacted fields."""
+    if redaction is None:
+        return set()
+    redaction.check_input_fields(records)
+    return {value for record in records for value in redaction.secrets(record)}
+
+
+def _redacted_output_values(redaction: Redaction | None, run: EvaluationRun) -> set[str]:
+    """The redacted values of a candidate's outputs: a later hypothesis may quote what it read in them."""
+    if redaction is None:
+        return set()
+    return {
+        value
+        for record in run.output_records
+        for value in redaction.secrets({}, [generation.output for generation in record.generations])
+    }
+
+
+async def _recorded_hypothesis(
+    redaction: Redaction | None, hypothesis: str | None, redacted_values: set[str]
+) -> str | None:
+    if redaction is None or hypothesis is None:
+        return hypothesis
+    # Longest first, so a value is masked whole before a shorter one inside it.
+    secrets = sorted(redacted_values, key=len, reverse=True)
+    (cleaned,) = await redaction.clean([mask(hypothesis, secrets)])
+    return cleaned if isinstance(cleaned, str) else None
+
+
 def _require_tunables(
     fixed: dict[str, Scalar], tunables: dict[str, Tunable], *, where: str
 ) -> tuple[dict[str, Scalar], dict[str, Tunable]]:
@@ -313,11 +345,14 @@ async def optimize(
     tags: list[str] | None = None,
     metadata: Mapping[str, Any] | None = None,
     local: bool = False,
+    redaction: Redaction | None = None,
     max_concurrency: int = 10,
     seed: int = 0,
     git: GitCapture | None = None,
     host_info: bool | None = None,
+    callbacks: _Callbacks | None = None,
 ) -> OptimizeResult:
+    callbacks = callbacks or _Callbacks(())
     _validate_steer(steer)
     # The code version and machine, captured once for every candidate run (stacklevel 3: the user's
     # client.evaluation.optimize(...) line, for the diff truncation warning). Skipped when nothing is
@@ -359,6 +394,9 @@ async def optimize(
     resolved_dataset = await resolve_dataset(manager.client, dataset)
     data = resolved_dataset.payloads
     algo.validate(data)
+    # A hypothesis is written from the records the optimizer read: every exact copy of a value kept
+    # local is masked in it before it is recorded (the trial, the change descriptor).
+    redacted_values = _redacted_values(redaction, data)
     _check_side_effects(system, algo, len(data), num_generations)
     rng = DeterministicRng(random_seed)
 
@@ -397,6 +435,19 @@ async def optimize(
     lineage = Lineage()
 
     trials = TrialRecorder(manager, optimization_id, trials_by_key)
+    # Generations already announced to ``on_trial``: a candidate is announced before its first run.
+    announced_gens: set[str] = set()
+    await callbacks.emit(
+        "on_optimization_start",
+        OptimizationStart(
+            algorithm=type(algo).__name__,
+            tunables=tuple(tunables),
+            record_count=len(data),
+            steer=steer,
+            optimization_id=optimization_id,
+            optimization_url=optimization_url,
+        ),
+    )
 
     async def _evaluate(
         overrides: Mapping[str, Scalar],
@@ -407,6 +458,7 @@ async def optimize(
         gen = request.gen
         parent_id = request.parent_id
         rationale = request.rationale
+        recorded_rationale = await _recorded_hypothesis(redaction, rationale, redacted_values)
         # The default observation type keeps the candidate name and tags concise.
         if observation_type == "all":
             name = f"{system.name}-gen{gen}"[:100]
@@ -422,9 +474,22 @@ async def optimize(
         else:
             candidate_system = System(name=name, params=materialize(fixed, overrides))
         # An unrecorded diff stays on Candidate.diff: it never reaches the trial nor the descriptor.
-        lineage.observe(gen, parent_id, rationale, request.diff if request.record_trial else None)
-        trial_id = await trials.get_or_create(gen, parent_id, rationale, request.diff) if request.record_trial else None
+        lineage.observe(gen, parent_id, recorded_rationale, request.diff if request.record_trial else None)
+        trial_id = (
+            await trials.get_or_create(gen, parent_id, recorded_rationale, request.diff)
+            if request.record_trial
+            else None
+        )
         optimization_info: dict[str, Any] = {keys.OPTIMIZATION_ALGORITHM: type(algo).__name__}
+        # A GEPA parent minibatch (record_trial=False) re-scores an existing candidate: not a new trial.
+        if request.record_trial and gen not in announced_gens:
+            announced_gens.add(gen)
+            await callbacks.emit("on_trial", _trial_event(request, overrides))
+        run_callbacks = _RunCallbacks(
+            callbacks,
+            trial=TrialInfo(gen=gen, parent_id=parent_id, observation_type=observation_type),
+            owns_end=False,
+        )
         run: EvaluationRun = await manager.run(
             dataset=_candidate_dataset(resolved_dataset, records),
             task=task,
@@ -436,6 +501,7 @@ async def optimize(
             # A custom optimizer may ask more generations for one evaluation (e.g. its final test split).
             num_generations=num_generations if request.num_generations is None else request.num_generations,
             local=local,
+            redaction=redaction,
             max_concurrency=max_concurrency,
             tags=run_tags,
             metadata=dict(metadata or {}),
@@ -448,11 +514,18 @@ async def optimize(
                 "display_gate_after": request.trajectory.gate_after,
                 **({"display_order": request.trajectory.order} if request.trajectory.order is not None else {}),
             },
+            _run_callbacks=run_callbacks,
         )
         # A candidate is scored on what it can do: its failed records (a transient error, a timed-out
         # turn) run once more before the scores are read. What still fails is shown in its report.
         if run.failed_record_count:
-            await manager._retry_failed_records_in_place(run, max_concurrency=max_concurrency)
+            await manager._retry_failed_records_in_place(
+                run,
+                max_concurrency=max_concurrency,
+                on_record=run_callbacks.on_record(run),
+            )
+        await run_callbacks.end(run)
+        redacted_values.update(_redacted_output_values(redaction, run))
         per_evaluator = objective.averages(run.statistics)
         aggregate = objective.combine(per_evaluator, directions, weight_map, window_map)
         # Record the observation's score on its trial_run link (best-effort): the link is created at
@@ -496,19 +569,36 @@ async def optimize(
         objectives=objective_specs,
         steer=steer,
     )
-    return await _search_and_finalize(
-        manager,
-        algo,
-        ctx,
-        evaluators=evaluators,
-        fixed=fixed,
-        optimization_id=optimization_id,
-        optimization_url=optimization_url,
-        trials_by_key=trials_by_key,
-        trial_id_by_run_id=trial_id_by_run_id,
-        steer=steer,
-        lineage=lineage,
-        trials=trials,
+    try:
+        result = await _search_and_finalize(
+            manager,
+            algo,
+            ctx,
+            evaluators=evaluators,
+            fixed=fixed,
+            optimization_id=optimization_id,
+            optimization_url=optimization_url,
+            trials_by_key=trials_by_key,
+            trial_id_by_run_id=trial_id_by_run_id,
+            steer=steer,
+            lineage=lineage,
+            trials=trials,
+        )
+    except BaseException as error:
+        await callbacks.emit("on_error", error)
+        raise
+    await callbacks.emit("on_optimization_end", result)
+    return result
+
+
+def _trial_event(request: EvaluationRequest, overrides: Mapping[str, Scalar]) -> Trial:
+    """What ``on_trial`` receives for the candidate ``request`` evaluates first."""
+    return Trial(
+        gen=request.gen,
+        parent_id=request.parent_id,
+        hypothesis=request.rationale,
+        overrides=dict(overrides),
+        diff=request.diff.patch if request.diff is not None else None,
     )
 
 

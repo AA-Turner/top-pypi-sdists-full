@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import os
 import time
+import warnings
+from dataclasses import dataclass
 from typing import Any, BinaryIO
 from ... import secret_gate as _secret_gate
 from .unpack import ArchiveLimits, ArchiveOverLimit, _get_archive_kind, _read_archive_members
@@ -227,6 +229,35 @@ def _read_for_capture(
     return h.hexdigest(), n, tuple(sorted(rules)), spent, out_of_budget and n <= limit
 
 
+#: The lowest size the automatic threshold drops to. A file up to it is code-sized (almost every source file
+#: is far smaller) and is always copied; when those files alone pass the upload cap, the capture is refused.
+AUTO_REFERENCE_FLOOR_BYTES = 1024 * 1024
+
+
+@dataclass
+class _Queued:
+    """One file the walk found: its entry (filled in by ``read_queued``) and its size from a stat."""
+
+    entry: dict[str, Any]
+    full: str
+    rel: str
+    size: int
+    fixed_threshold: int | None
+    is_tracked: bool
+    extra: dict[str, Any]
+
+    def get_limit(self, threshold: int) -> int:
+        """The size over which this file is recorded where it lives: its own threshold (a lockfile) or the
+        picked one, at most what the scan reads; 0 when its walk-time size was already over that, so a file
+        planned as a reference stays one even if it shrinks before its read."""
+        limit = min(threshold if self.fixed_threshold is None else self.fixed_threshold, CONTENT_SCAN_MAX_BYTES)
+        return limit if self.size <= limit else 0
+
+    def get_reserved(self, threshold: int) -> int:
+        """The bytes this file is planned to upload: its walk-time size, or 0 when planned as a reference."""
+        return self.size if self.get_limit(threshold) else 0
+
+
 class _ContentGate:
     """What every captured file passes before it can be classified for upload.
 
@@ -243,10 +274,18 @@ class _ContentGate:
     streams and pins it on the PUT, so nothing can change between this check
     and storage.
 
-    ``scan`` switches the check. ``budget`` bounds it: the bytes that could be
-    uploaded (``max_upload_bytes``); past it the capture would be refused as too
-    large anyway, so it is refused HERE, before paying to scan what cannot ship.
-    ``budget=None`` scans without a bound (a capture that will not upload).
+    Two passes: the walk queues each file with its size from a stat (``entry``),
+    then ``read_queued`` picks the size threshold and only then reads, hashes and
+    scans. ``budget`` is the bytes that could be uploaded (``max_upload_bytes``;
+    None: no bound). It picks the threshold whether or not this capture uploads
+    (``is_uploading``), so the same tree gives the same manifest either way; only
+    an upload is refused over it. When the files under
+    ``reference_over_bytes`` pass it and the caller did not choose the threshold
+    (``is_threshold_chosen``), the threshold is lowered for this capture so the
+    largest files are recorded where they live (T11, D7). A chosen threshold, or
+    code-sized files (under AUTO_REFERENCE_FLOOR_BYTES) that pass it alone, are
+    refused before any byte is read. The threshold depends on sizes and the
+    budget only, never on ``scan``.
 
     Time is bounded too (FILE_SCAN_BUDGET_SEC for every file,
     SNAPSHOT_SCAN_BUDGET_SEC for large non-source ones): a file the scan could
@@ -254,22 +293,150 @@ class _ContentGate:
     unscanned bytes are never uploaded, and the run warns about it.
     """
 
-    def __init__(self, *, scan: bool = True, budget: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        scan: bool = True,
+        budget: int | None = None,
+        reference_over_bytes: int,
+        is_threshold_chosen: bool = True,
+        is_uploading: bool = True,
+        root: str = ".",
+    ) -> None:
         self.scan = scan
         self.budget = budget
-        self.scanned = 0
+        self.reference_over_bytes = reference_over_bytes
+        self.is_threshold_chosen = is_threshold_chosen
+        self.is_uploading = is_uploading
+        self.root = root
+        #: The bytes the picked threshold leaves to upload (None: no budget) and the growth absorbed since.
+        self._planned: int | None = None
+        self._absorbed = 0
         self.skipped: list[dict[str, Any]] = []
         self.file_budget = _budget_seconds(FILE_SCAN_BUDGET_ENV, FILE_SCAN_BUDGET_SEC)
         self.total_budget = _budget_seconds(SNAPSHOT_SCAN_BUDGET_ENV, SNAPSHOT_SCAN_BUDGET_SEC)
         self.seconds = 0.0
+        self._queued: list[_Queued] = []
 
     def entry(
         self,
         full: str,
         rel: str,
         *,
-        reference_over_bytes: int,
+        reference_over_bytes: int | None = None,
         tracked: bool = False,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        """Queue one regular file (a stat, no read) and return its manifest entry: ``{"path"}`` until
+        ``read_queued`` fills it in. ``reference_over_bytes`` fixes this file's threshold (a lockfile);
+        else the gate's applies."""
+        try:
+            size = os.path.getsize(full)
+        except OSError:
+            size = 0
+        entry: dict[str, Any] = {"path": rel}
+        self._queued.append(_Queued(entry, full, rel, size, reference_over_bytes, tracked, extra))
+        return entry
+
+    def read_queued(self) -> None:
+        """Pick the threshold from the queued sizes, then read every queued file into its entry. A file
+        gone since the walk leaves its entry empty: the caller drops it (`ls-files` lists deleted ones too)."""
+        threshold = self._pick_threshold()
+        self._planned = None if self.budget is None else self._count_uploaded_bytes(threshold)
+        queued, self._queued = self._queued, []
+        for item in queued:
+            try:
+                item.entry.update(self._read_entry(
+                    item.full,
+                    item.rel,
+                    reference_over_bytes=item.get_limit(threshold),
+                    reserved=item.get_reserved(threshold),
+                    is_tracked=item.is_tracked,
+                    **item.extra,
+                ))
+            except FileNotFoundError:
+                item.entry.clear()
+
+    def _count_uploaded_bytes(self, threshold: int) -> int:
+        """The queued bytes a threshold leaves to upload (withheld files count: the scan reads them)."""
+        return sum(item.get_reserved(threshold) for item in self._queued)
+
+    def _pick_threshold(self) -> int:
+        """The caller's threshold when its files fit the budget. Over it, a capture that uploads raises
+        SnapshotTooLarge before any read when the caller chose the threshold or the files of
+        AUTO_REFERENCE_FLOOR_BYTES or less alone pass the budget; else the largest size (not under the
+        floor) whose files fit. A capture that does not upload is never refused: a chosen threshold is
+        kept, and when no size fits it gets the floor."""
+        chosen = self.reference_over_bytes
+        budget = self.budget
+        if budget is None or self._count_uploaded_bytes(chosen) <= budget:
+            return chosen
+        if self.is_threshold_chosen or chosen <= AUTO_REFERENCE_FLOOR_BYTES:
+            if not self.is_uploading:
+                return chosen  # nothing will be uploaded, so nothing passes the cap: kept as passed
+            raise SnapshotTooLarge(_build_over_cap_message(budget))
+        floor = AUTO_REFERENCE_FLOOR_BYTES
+        total = self._count_uploaded_bytes(floor)
+        if total > budget and self.is_uploading:
+            raise SnapshotTooLarge(
+                f"{self.root}: its files of {_format_mb(floor)} MB or less alone come to {_format_mb(total)} MB, "
+                f"over the {_format_mb(budget)} MB upload cap, so no code was captured (no file was read). "
+                "Start from the project folder (`--cwd <project>`), or list what is not code in `.probeignore`."
+            )
+        threshold = floor
+        sizes = sorted(
+            item.size for item in self._queued
+            if item.fixed_threshold is None and floor < item.size <= min(chosen, CONTENT_SCAN_MAX_BYTES)
+        )
+        for index, size in enumerate(sizes):
+            total += size
+            if total > budget:
+                break
+            if index + 1 == len(sizes) or sizes[index + 1] != size:  # every file of this size fits
+                threshold = size
+        referenced = sum(1 for item in self._queued if item.fixed_threshold is None and item.size > threshold)
+        warnings.warn(
+            f"code snapshot of {self.root}: the files up to {_format_mb(chosen)} MB would pass the "
+            f"{_format_mb(budget)} MB upload cap, so the {referenced} file(s) over {_format_mb(threshold)} MB are "
+            "recorded where they live (path, host, sha256) instead of copied; to choose the size yourself, "
+            "`probe snapshot --reference-over-mb N` (SDK: reference_over_bytes=)",
+            stacklevel=3,  # the manifest's caller of read_queued, as the growth warning
+        )
+        return threshold
+
+    def _fit_growth(self, rel: str, limit: int, reserved: int, size: int) -> int:
+        """This file's limit once read (``size``: exactly the bytes hashed). The threshold was picked from
+        walk-time sizes, each file holding a reservation of its own size, so a file that did not grow always
+        fits. One that grew (before or during its read) past its reservation by more than the budget has
+        left is recorded where it lives (automatic threshold: only that file moves, whatever the read
+        order), or refused when the caller chose the threshold and this capture uploads. Which files are
+        copied is the same with or without a scan or an upload; only the refusal depends on uploading."""
+        growth = size - reserved
+        if growth <= 0:
+            return limit
+        if self._planned + self._absorbed + growth <= self.budget:
+            self._absorbed += growth
+            return limit
+        if self.is_threshold_chosen:
+            if self.is_uploading:
+                raise SnapshotTooLarge(_build_over_cap_message(self.budget))
+            return limit
+        warnings.warn(
+            f"code snapshot of {self.root}: {rel} grew from {reserved} to {size} bytes while it was captured, "
+            f"past what the {_format_mb(self.budget)} MB upload cap has left, so it is recorded where it "
+            "lives (path, host, sha256) instead of copied",
+            stacklevel=4,  # the manifest's caller of read_queued, as the threshold warning
+        )
+        return 0
+
+    def _read_entry(
+        self,
+        full: str,
+        rel: str,
+        *,
+        reference_over_bytes: int,
+        reserved: int,
+        is_tracked: bool = False,
         **extra: Any,
     ) -> dict[str, Any]:
         """The manifest entry for one regular file: ``blob``, ``reference``, or
@@ -279,19 +446,6 @@ class _ContentGate:
         The size limit does not depend on ``scan``: which files are copied, and so
         the tree's identity, must not change with whether a scan ran."""
         limit = min(reference_over_bytes, CONTENT_SCAN_MAX_BYTES)
-        if self.scan and self.budget is not None:
-            try:
-                expected = os.path.getsize(full)
-            except OSError:
-                expected = 0
-            if expected <= limit:
-                self.scanned += expected
-                if self.scanned > self.budget:
-                    raise SnapshotTooLarge(
-                        f"more than {self.budget / 1e6:.0f} MB of files would be uploaded, "
-                        "over the cap; raise --max-upload-mb, or lower --reference-over-mb so "
-                        "the large files are recorded where they live instead of copied"
-                    )
         sha, size, rules, seconds, out_of_time = _read_for_capture(
             full,
             os.path.basename(rel),
@@ -301,6 +455,8 @@ class _ContentGate:
             total_left=self.total_budget - self.seconds,
         )
         self.seconds += seconds
+        if self._planned is not None and size <= limit:
+            limit = self._fit_growth(rel, limit, reserved, size)
         mode = "100755" if os.access(full, os.X_OK) else "100644"
         entry: dict[str, Any] = {"path": rel, "mode": mode, "sha256": sha, "size": size, **extra}
         _classify_by_size(entry, full, reference_over_bytes=limit)
@@ -319,7 +475,7 @@ class _ContentGate:
                 "reason": reason,
                 "found_in": "content" if rules else "scan_time",
                 **({"rules": list(rules)} if rules else {"seconds": round(seconds, 2)}),
-                **({"tracked": True} if tracked else {}),
+                **({"tracked": True} if is_tracked else {}),
             }
         )
         withheld: dict[str, Any] = {
@@ -328,6 +484,20 @@ class _ContentGate:
         if size >= WITHHELD_HASH_MIN_BYTES:
             withheld["sha256"] = sha
         return withheld
+
+
+def _format_mb(size: int) -> str:
+    """A size in the unit the `--*-mb` flags take (MiB), one decimal when not whole."""
+    value = size / (1024 * 1024)
+    return f"{value:.0f}" if value == int(value) else f"{value:.1f}"
+
+
+def _build_over_cap_message(budget: int) -> str:
+    return (
+        f"more than {_format_mb(budget)} MB of files would be uploaded, "
+        "over the cap; raise --max-upload-mb, or lower --reference-over-mb so "
+        "the large files are recorded where they live instead of copied"
+    )
 from probe.sdk.capture.code.code import SnapshotTooLarge, _classify_by_size, _in_secret_dir, _skip_reason  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.code.scanners.source_code import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     _SOURCE_SUFFIXES,

@@ -589,8 +589,12 @@ class AMPL {
   /**
    * Get the name of the currently active objective
    * (see the ``objective`` command)
-   * \return Current objective or empty string if no objective
-   * has been declared
+   * \return Name of the current objective as AMPL prints it (e.g. ``z``, or
+   * ``F['a']`` for an instance of an indexed objective), or an empty string
+   * if there is no single current objective: no objective has been
+   * declared, several are active, or all are dropped. When several are
+   * active, ``solve`` uses the first active one in declaration order unless
+   * the solver option ``objno`` selects another
    */
   std::string getCurrentObjectiveName() {
     char *currentObjective;

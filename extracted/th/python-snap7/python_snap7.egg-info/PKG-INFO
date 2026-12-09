@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: python-snap7
-Version: 3.7.0
+Version: 3.8.0
 Summary: Pure Python S7 communication library for Siemens PLCs
 Author-email: Gijs Molenaar <gijsmolenaar@gmail.com>
 License-Expression: MIT
@@ -13,12 +13,11 @@ Classifier: Topic :: System :: Hardware
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Manufacturing
 Classifier: Operating System :: OS Independent
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE
 Provides-Extra: test
@@ -73,7 +72,7 @@ python-snap7
 python-snap7 is a pure-Python library for communicating with Siemens S7 PLCs
 using the classic S7 protocol. It supports S7-300 and S7-400 controllers, as
 well as S7-1200 and S7-1500 controllers with PUT/GET access enabled. It
-supports Python 3.10+ on Windows, Linux, and macOS without native dependencies.
+supports Python 3.11+ on Windows, Linux, and macOS without native dependencies.
 
 S7-1200 and S7-1500
 ===================

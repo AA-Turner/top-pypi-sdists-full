@@ -1,9 +1,11 @@
+import operator
 import re
 import sys
 from functools import lru_cache, reduce
 from pathlib import Path
-from typing import Any, List, Union
+from typing import Any
 import tomlkit
+from tomlkit.exceptions import ParseError
 from polylith_cli.polylith import repo
 if sys.version_info < (3, 11):
     import tomlkit as tomllib
@@ -17,7 +19,7 @@ def transform_to_package(namespace: str, include: str) -> dict:
 def get_polylith_section(data) -> dict:
     return data.get('tool', {}).get('polylith', {})
 
-def get_custom_top_namespace_from_polylith_section(data) -> Union[str, None]:
+def get_custom_top_namespace_from_polylith_section(data) -> str | None:
     poly_data = get_polylith_section(data)
     return poly_data.get('build', {}).get('top-namespace')
 
@@ -34,7 +36,7 @@ def get_hatch_project_packages(data) -> dict:
     build_data = hatch_data.get('build', {}) if isinstance(hatch_data, dict) else {}
     return build_data.get('force-include', {})
 
-def collect_configured_hatch_exclude_patterns(data: dict, target_name: Union[str, None]) -> set:
+def collect_configured_hatch_exclude_patterns(data: dict, target_name: str | None) -> set:
     key = 'exclude'
     entry = data.get('tool', {}).get('hatch', {}).get('build', {})
     targets = entry.get('targets', {})
@@ -63,7 +65,7 @@ def collect_configured_uv_exclude_patterns(data: dict) -> set:
     exclude = wheel + sdist
     return set(exclude)
 
-def collect_configured_exclude_patterns(data: dict, target_name: Union[str, None]=None) -> set:
+def collect_configured_exclude_patterns(data: dict, target_name: str | None=None) -> set:
     if repo.is_hatch(data):
         return collect_configured_hatch_exclude_patterns(data, target_name)
     if repo.is_pdm(data):
@@ -77,11 +79,11 @@ def collect_configured_exclude_patterns(data: dict, target_name: Union[str, None
 def is_poetry_without_pep_621_support(data) -> bool:
     return repo.is_poetry(data) and (not repo.is_pep_621_ready(data))
 
-def get_project_package_includes(namespace: str, data) -> List[dict]:
+def get_project_package_includes(namespace: str, data) -> list[dict]:
     if is_poetry_without_pep_621_support(data) or repo.is_poetry_with_pep_621_format_and_bricks_in_packages_section(data):
         return data['tool']['poetry'].get('packages', [])
     includes = get_hatch_project_packages(data) if repo.is_hatch(data) else get_project_packages_from_polylith_section(data)
-    return [transform_to_package(namespace, key) for key in includes.keys()]
+    return [transform_to_package(namespace, key) for key in includes]
 
 def parse_pep_621_dependency(dep: str) -> dict:
     parts = re.split('[\\^~=!<>]', dep)
@@ -92,7 +94,7 @@ def parse_pep_621_dependency(dep: str) -> dict:
 def _parse_poetry_complex_dependency(k: str, v: Any) -> dict:
     if not isinstance(v, dict):
         message = f'Unexpected dependency format. {k}: {v}'
-        raise ValueError(message)
+        raise TypeError(message)
     extras = sorted(v.get('extras') or [])
     version = v.get('version') or ''
     py_version = v.get('python')
@@ -112,10 +114,10 @@ def parse_poetry_dependency(acc: dict, kv: tuple) -> dict:
         parsed = {k: v}
     return {**acc, **parsed}
 
-def get_pep_621_optional_dependencies(data) -> List[str]:
+def get_pep_621_optional_dependencies(data) -> list[str]:
     groups = data['project'].get('optional-dependencies', {})
     matrix = list(groups.values()) if isinstance(groups, dict) else []
-    return sum(matrix, [])
+    return reduce(operator.iadd, matrix, [])
 
 def parse_project_dependencies(data) -> dict:
     if is_poetry_without_pep_621_support(data) or repo.is_poetry_with_pep_621_format_and_bricks_in_packages_section(data):
@@ -140,5 +142,5 @@ def load_toml(path: Path) -> dict:
     with open(path, 'rb') as f:
         try:
             return tomllib.load(f)
-        except tomlkit.exceptions.ParseError as e:
-            raise ValueError(f'Failed loading {path}: {repr(e)}') from e
+        except ParseError as e:
+            raise ValueError(f'Failed loading {path}: {e!r}') from e

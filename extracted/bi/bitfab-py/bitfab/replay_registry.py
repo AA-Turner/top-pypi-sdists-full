@@ -438,7 +438,7 @@ def _parser(registry: ReplayRegistry | None) -> argparse.ArgumentParser:
         metavar="UUID",
         help=(
             "Compare this run against that earlier experiment instead of the "
-            "first finished experiment in its group or the original traces."
+            "original traces."
         ),
     )
     parser.add_argument("--grader-ids", type=_comma_separated)

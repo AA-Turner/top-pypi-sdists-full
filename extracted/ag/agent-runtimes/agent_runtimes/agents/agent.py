@@ -93,6 +93,7 @@ def app_capabilities(
     platform: Optional[PluginPlatform] = None,
     given: Optional[List[Any]] = None,
     organization: Optional[OrganizationFrames] = None,
+    permissions: Optional[Any] = None,
 ) -> List[Any]:
     """The capabilities the agent an agent extends runs with, in their order.
 
@@ -122,6 +123,11 @@ def app_capabilities(
     organization : OrganizationFrames, optional
         The contexts of the organization it belongs to, which the Required
         Frame Guard reads at a session's start; none known when unsaid.
+    permissions : EffectivePermissions, optional
+        The skills and guards rules of its organization, teams and person
+        (`agent_permissions`), read now when unsaid: the guards they require
+        run, those they disable do not, and the skills it was made without
+        are kept in its record.
 
     Returns
     -------
@@ -134,6 +140,11 @@ def app_capabilities(
     """
     from agent_runtimes.agents.notifications import AgentNotifier
 
+    # The Shield's local policy file, on a machine IAM does not manage: one that
+    # cannot be read stops the agent, in the Shield's sentence.
+    from agent_runtimes.guardrails.aarm import check_local_policy
+
+    check_local_policy()
     rules = rules_for(app, agent_id=agent_id, platform=platform)
     rules.record = recorder.decided
     # What the person answered when asked is an entry of its own.
@@ -174,11 +185,40 @@ def app_capabilities(
     def credential() -> str:
         return token_for(recorder.deployment_uid)[0] or ""
 
+    # On a managed runtime its receipts are sent to the Datalayer MCP
+    # gateway, which keeps them after the runtime ends, with this credential;
+    # a managed runtime not given the gateway's address makes no agent.
+    from agent_runtimes.guardrails.aarm_gateway import send_receipts
+
+    send_receipts(credential)
     authorizer = shield_authorizer.runtime_authorizer(credential)
+    authorize = hook_for(authorizer) if authorizer is not None else None
+    # The mediator of each session decides every call (AARM): it asks
+    # IAM's authorizer what the documents send it, as the run's subject;
+    # IAM signs its receipts with the agent's key when the runtime is given
+    # the route, and each receipt is an entry of the session's record.
+    rules.subject = lambda: shield_authorizer.runtime_subject(
+        credential(), recorder.deployment_uid
+    )
+    rules.authorize = authorize
+    rules.credential = credential
+    rules.receipted = recorder.receipted
+    from agent_runtimes.guardrails.agent_permissions import (
+        agent_permissions,
+        withheld_of,
+    )
+
     checks = AgentChecksCapability(
-        checks=AgentChecks.of(app),
+        checks=AgentChecks.of(
+            app,
+            permissions if permissions is not None else agent_permissions(),
+            withheld_of(agent_id),
+        ),
         agent_id=agent_id,
         agentspec_uid=recorder.agentspec_uid,
+        # Read again at each session's start, so an always-on agent takes a
+        # changed rule; those given here stand for its life.
+        permissions=agent_permissions if permissions is None else None,
         ask=ask_check,
         decide=rules.decide,
         record=recorder.checked,
@@ -189,7 +229,7 @@ def app_capabilities(
         subject=lambda: shield_authorizer.runtime_subject(
             credential(), recorder.deployment_uid
         ),
-        authorize=hook_for(authorizer) if authorizer is not None else None,
+        authorize=authorize,
     )
     # The model budget and the spend limit of the policies in force, soft then
     # hard, on every model request: the organization's from

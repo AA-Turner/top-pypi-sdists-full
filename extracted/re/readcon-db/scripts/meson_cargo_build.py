@@ -52,14 +52,19 @@ def main(argv: list[str]) -> int:
     wanted = ["capi", *(f for f in features.replace(" ", ",").split(",") if f)]
     cmd.extend(["--features", ",".join(dict.fromkeys(wanted))])
     rustc_args = ["--crate-type=cdylib", "--crate-type=staticlib"]
-    if sys.platform.startswith("linux"):
+    if shared_name.endswith(".so"):
         rustc_args.append(f"-Clink-arg=-Wl,-soname,{shared_name}")
-    elif sys.platform == "darwin":
+    elif shared_name.endswith(".dylib"):
         rustc_args.append(f"-Clink-arg=-Wl,-install_name,@rpath/{shared_name}")
     cmd.extend(["--", *rustc_args])
     env = os.environ.copy()
     subprocess.check_call(cmd, cwd=src_root, env=env)
-    built = Path(target_dir) / profile
+    cargo_target = env.get("CARGO_BUILD_TARGET", "").strip()
+    if cargo_target:
+        target_subdir = Path(cargo_target).stem if cargo_target.endswith(".json") else cargo_target
+        built = Path(target_dir) / target_subdir / profile
+    else:
+        built = Path(target_dir) / profile
     shutil.copy2(built / shared_name, out_shared)
     shutil.copy2(built / static_name, out_static)
     return 0

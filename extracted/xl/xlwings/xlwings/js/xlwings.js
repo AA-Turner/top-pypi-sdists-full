@@ -41,7 +41,7 @@ function runPython(
   url,
   { auth = "", apiKey = "", include = "", exclude = "", headers = {} } = {}
 ) {
-  const version = "0.37.16";
+  const version = "0.37.17";
   const workbook = SpreadsheetApp.getActive();
   const sheets = workbook.getSheets();
 

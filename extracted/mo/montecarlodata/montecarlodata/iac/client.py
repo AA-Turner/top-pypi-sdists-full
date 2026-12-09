@@ -9,6 +9,7 @@ from montecarlodata.iac.schemas import (
 )
 from montecarlodata.queries.iac import (
     CREATE_OR_UPDATE_MONTE_CARLO_CONFIG_TEMPLATE_ASYNC,
+    CREATE_OR_UPDATE_MONTE_CARLO_CONFIG_TEMPLATE_ASYNC_ONLY_TAG,
     DELETE_MONTE_CARLO_CONFIG_TEMPLATE,
     GET_MONTE_CARLO_CONFIG_TEMPLATE_UPDATE_STATE,
 )
@@ -31,6 +32,7 @@ class MonteCarloConfigTemplateClient:
         misconfigured_as_warning: bool = False,
         create_non_ingested_tables: bool = False,
         sql_validation: bool = True,
+        only_tag: Optional[Dict[str, str]] = None,
     ) -> Optional[ConfigTemplateUpdateState]:
         response = self.apply_config_template_async(
             namespace=namespace,
@@ -41,6 +43,7 @@ class MonteCarloConfigTemplateClient:
             misconfigured_as_warning=misconfigured_as_warning,
             create_non_ingested_tables=create_non_ingested_tables,
             sql_validation=sql_validation,
+            only_tag=only_tag,
         )
 
         if response.errors:
@@ -77,21 +80,27 @@ class MonteCarloConfigTemplateClient:
         misconfigured_as_warning: bool = False,
         create_non_ingested_tables: bool = False,
         sql_validation: bool = True,
+        only_tag: Optional[Dict[str, str]] = None,
     ) -> ConfigTemplateUpdateAsyncResponse:
+        variables: Dict = dict(
+            namespace=namespace,
+            configTemplateJson=json.dumps(config_template_as_dict),
+            dryRun=dry_run,
+            misconfiguredAsWarning=misconfigured_as_warning,
+            resource=resource,
+            domain=domain,
+            createNonIngestedTables=create_non_ingested_tables,
+            sqlValidation=sql_validation,
+        )
+        query = CREATE_OR_UPDATE_MONTE_CARLO_CONFIG_TEMPLATE_ASYNC
+        if only_tag is not None:
+            query = CREATE_OR_UPDATE_MONTE_CARLO_CONFIG_TEMPLATE_ASYNC_ONLY_TAG
+            variables["onlyTag"] = only_tag
         response = self._gql_wrapper.make_request_v2(
-            query=CREATE_OR_UPDATE_MONTE_CARLO_CONFIG_TEMPLATE_ASYNC,
+            query=query,
             operation="createOrUpdateMonteCarloConfigTemplateAsync",
             service="iac_service",
-            variables=dict(
-                namespace=namespace,
-                configTemplateJson=json.dumps(config_template_as_dict),
-                dryRun=dry_run,
-                misconfiguredAsWarning=misconfigured_as_warning,
-                resource=resource,
-                domain=domain,
-                createNonIngestedTables=create_non_ingested_tables,
-                sqlValidation=sql_validation,
-            ),
+            variables=variables,
         )
         assert response.data is not None
         return ConfigTemplateUpdateAsyncResponse.from_dict(response.data["response"])

@@ -52,7 +52,7 @@ dependencies = [
     "tiktoken",
 ]
 dynamic = []
-version = "4.2.2"
+version = "4.3.0"
 
 [project.license]
 text = "MIT"
@@ -68,7 +68,6 @@ training = [
 ]
 audio = [
     "soundfile>=0.12",
-    "torchlibrosa",
     "openai-whisper",
 ]
 test = [

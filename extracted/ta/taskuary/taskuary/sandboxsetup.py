@@ -7,8 +7,8 @@ start waits, queued, its why in one line with Set up on the card, and goes on by
 the end of the install (`-m taskuary.sandboxsetup`, nothing asked where the wall is up already); declined, the app asks at the first start. A
 folder of his he lets agents into once stays open to them (let_in), listed under Settings -> Agent permissions, where one press takes it back.
 The agents' Claude and Codex sign in once on their own (a copy of his would log his terminal out: both CLIs rotate refresh tokens). His MCP
-servers that need his own keys may break inside the wall - the card lists them. His originals are never written: every write here lands
-under sandbox.agent_home().
+servers that need his own keys may break inside the wall - the card lists them; no key is ever copied, and a vendor's server is reached through
+Taskuary, which holds its sign-in (remotemcp). His originals are never written: every write here lands under sandbox.agent_home().
 """
 import hashlib, json, os, re, sys
 from pathlib import Path
@@ -37,7 +37,35 @@ def _claude_json() -> Path: return _claude() / '.claude.json' if os.environ.get(
 def _put(dst: Path, text: str):
     h = sandbox.agent_home().resolve()
     if not dst.resolve().is_relative_to(h): raise PermissionError(f'{dst} is not in the agent home - his own files are never written')
+    if (bad := sorted(n for n, s in _servers(dst, text).items() if carries_secret(s))):
+        _gone(dst)                                      # ...and no copy made an older way is left holding it
+        raise PermissionError(f"{dst.name} would hold the key of {', '.join(bad)} - a walled agent reads its home, so no key is written there")
     dst.parent.mkdir(parents=True, exist_ok=True); dst.write_text(text, encoding='utf-8')
+
+# NO KEY IN THE AGENT HOME (the owner, 2026-12-08: "close the key-file hole"): whatever a walled agent's CLI reads, any script it runs reads
+# too - a token in its MCP config is a token used past every gate. A vendor's server is reached through Taskuary, which holds its sign-in
+# (remotemcp, at our door: agenttools.relayed), so his own entry for it is never copied; any other server that writes a key out - a header,
+# a bearer token, a long word in its environment - is left out and named on the card (broken), and _put refuses a file that would hold one
+_REF = re.compile(r'\$\{?[A-Za-z_]\w*\}?|%[A-Za-z_]\w*%')
+def _written(v, env: bool = False) -> bool:
+    "A value that is a key written out, not named from the environment (an environment's: one long word, not a path)."
+    if not isinstance(v, str) or not v.strip() or _REF.search(v): return False
+    return not env or (len(v.strip()) >= 20 and not re.search(r'[\s/\\]', v.strip()))
+def carries_secret(server) -> bool:
+    "Does this MCP server's config hold a key in itself?"
+    if not isinstance(server, dict): return False
+    maps = lambda ks, env=False: any(_written(v, env) for k in ks if isinstance(server.get(k), dict) for v in server[k].values())
+    return _written(server.get('bearer_token')) or maps(('headers', 'http_headers', 'extra_headers')) or maps(('env', 'environment'), True)
+def _servers(dst: Path, text: str) -> dict:
+    "The MCP servers a CLI config file `dst` holds, by name ({} for any other file)."
+    try:
+        if dst.name == '.claude.json': return json.loads(text).get('mcpServers') or {}
+        if dst.name == 'config.toml': return tomllib.loads(text).get('mcp_servers') or {}
+    except (ValueError, AttributeError): return {}
+    return {}
+def _kept(name: str, server) -> bool:
+    from .remotemcp import MCPS
+    return name not in MCPS and not carries_secret(server)
 
 def _gone(dst: Path):
     import shutil
@@ -50,15 +78,34 @@ def _file(src: Path, dst: Path):
 
 def _tree(src: Path, dst: Path):
     """A folder of his copied over its copy IN PLACE (the walled walk, 2026-12-06: "did not get a fresh copy of skills - [WinError 183]": a copy
-    deleted whole, then made again, met what a running agent still held of the old one): each file written over, what he no longer has taken out."""
+    deleted whole, then made again, met what a running agent still held of the old one): only a file that differs (size, time) is copied, beside
+    its old copy and renamed over it, what he no longer has taken out. A file a running agent holds (WinError 32, his live log 2026-12-08: a
+    copy of every file met the one an agent had open) is left as it was, and the copy is not stamped done: the next start tries it again."""
     import shutil
     if not src.is_dir() or not dst.is_dir(): _gone(dst)
     if not src.is_dir(): return
     if not dst.resolve().is_relative_to(sandbox.agent_home().resolve()): raise PermissionError(f'{dst} is not in the agent home')
-    shutil.copytree(src, dst, ignore_dangling_symlinks=True, dirs_exist_ok=True)
+    held = 0
+    for r, _, fs in os.walk(src, followlinks=True):
+        o = dst / os.path.relpath(r, src); o.mkdir(parents=True, exist_ok=True)
+        for n in fs:
+            s, d, t = Path(r) / n, o / n, o / f'{n}.taskuary-new'
+            try: a = s.stat()
+            except OSError: continue                                   # ...a link to nothing
+            try: b = d.stat()
+            except OSError: b = None
+            if b and (b.st_size, b.st_mtime_ns) == (a.st_size, a.st_mtime_ns): continue
+            try: shutil.copy2(s, t); os.replace(t, d)
+            except OSError:
+                held += 1
+                try: t.unlink(missing_ok=True)
+                except OSError: pass
     for r, ds, fs in os.walk(dst, topdown=False):
         for n in (*fs, *ds):
-            if not (src / os.path.relpath(os.path.join(r, n), dst)).exists(): _gone(Path(r) / n)
+            if not (src / os.path.relpath(os.path.join(r, n), dst)).exists():
+                try: _gone(Path(r) / n)
+                except OSError: held += 1
+    if held: raise OSError(f'{held} file(s) a running agent holds - the next start copies them')
 
 def _settings(src: Path, dst: Path):
     "Claude's settings.json - on macOS with Claude's own sandbox off: Seatbelt does not nest, and ours is the wall."
@@ -77,7 +124,7 @@ def _mcp(src: Path, dst: Path):
     except ValueError: d = {}
     try: his = json.loads(src.read_text(encoding='utf-8')).get('mcpServers') or {} if src.is_file() else {}
     except ValueError: return                                       # ...a file of his caught half-written: the next start copies it
-    _put(dst, json.dumps({**(d if isinstance(d, dict) else {}), 'mcpServers': his}, indent=2))
+    _put(dst, json.dumps({**(d if isinstance(d, dict) else {}), 'mcpServers': {n: s for n, s in his.items() if _kept(n, s)}}, indent=2))
 
 _TABLE = re.compile(r'^\s*\[\s*([^\]]+?)\s*\]\s*(#.*)?$')
 _SANDBOX = re.compile(r'^\s*sandbox\s*=')
@@ -86,12 +133,17 @@ def codex_config(text: str) -> str:
     """His config.toml as the agents' Codex reads it: without his `[windows] sandbox` (the wall is the agents' sandbox, and with none of its own
     Codex asks for every command - agenttools.codex_args; his elevated setup is his account's, not the agents', anyway),
     and its sign-in kept as a file in its own home (cli_auth_credentials_store), which the walled agent can read where a keychain is walled off."""
-    out, table = [], None
+    try: gone = {n for n, s in (tomllib.loads(text).get('mcp_servers') or {}).items() if not _kept(n, s)}
+    except ValueError: gone = set()
+    out, table, skip = [], None, False
     for l in text.splitlines():
-        if (m := _TABLE.match(l)): table = m[1].strip().strip('"\'')
+        if (m := _TABLE.match(l)):
+            parts = [p.strip().strip('"\'') for p in m[1].split('.')]
+            table, skip = '.'.join(parts), parts[0] == 'mcp_servers' and len(parts) > 1 and parts[1] in gone      # ...his servers that stay out
         elif table == 'windows' and _SANDBOX.match(l): continue
         elif table is None and _STORE.match(l): continue
-        out.append(l)
+        elif table == 'mcp_servers' and (k := re.match(r'^\s*["\']?([\w-]+)["\']?\s*=', l)) and k[1] in gone: continue
+        if not skip: out.append(l)
     return '\n'.join(['cli_auth_credentials_store = "file"', *out]) + '\n'
 
 def _codex_config(src: Path, dst: Path): _put(dst, codex_config(src.read_text(encoding='utf-8', errors='replace') if src.is_file() else ''))
@@ -114,6 +166,7 @@ def _stamp(p: Path) -> str:
     rows = sorted(f'{os.path.relpath(os.path.join(r, n), p)}={one(Path(r) / n)}' for r, _, fs in os.walk(p) for n in fs)
     return hashlib.sha1('\n'.join(rows).encode()).hexdigest()
 
+COPY = 2                # ...how a copy is made: a copy made an older way is made again once (2: no key copied, a vendor's server through Taskuary)
 def sync() -> list:
     "His settings copied into the agent home where they changed since the last copy (called at each walled start) -> the copies made."
     h = sandbox.agent_home(); seen_f = h / '.synced.json'
@@ -121,10 +174,10 @@ def sync() -> list:
     except (OSError, ValueError): seen = {}
     done = []
     for src, dst, how in _parts():
-        k, st = str(dst), f'{sys.platform}|{_stamp(src)}'
+        k, st = str(dst), f'{sys.platform}|{COPY}|{_stamp(src)}'
         if seen.get(k) == st and (dst.exists() or not src.exists()): continue
         try: how(src, dst); seen[k] = st; done.append(dst.name)
-        except OSError as e: logger.warning(f'the agents did not get a fresh copy of {src.name} - {e}')
+        except OSError as e: logger.warning(f'the agents did not get a fresh copy of {src.name} - {str(e)[:200]}')
     if done: _put(seen_f, json.dumps(seen))
     return done
 
@@ -147,20 +200,21 @@ def needs_his(server) -> bool:
     return bool(_his_places().search(text)) or any(not strict_ok(a or b) for a, b in _VAR.findall(json.dumps(server)))
 
 def broken() -> list:
-    "His MCP servers, as copied, that may not work inside the wall - by name."
-    h = sandbox.agent_home()
-    try: cl = json.loads((h / 'claude' / '.claude.json').read_text(encoding='utf-8')).get('mcpServers') or {}
+    "His MCP servers that may not work inside the wall - by name: each that reaches for what the wall keeps from it, or whose key stays out."
+    from .remotemcp import MCPS
+    try: cl = json.loads(_claude_json().read_text(encoding='utf-8')).get('mcpServers') or {}
     except (OSError, ValueError): cl = {}
-    try: cx = tomllib.loads((h / 'codex' / 'config.toml').read_text(encoding='utf-8')).get('mcp_servers') or {}
+    try: cx = tomllib.loads((_codex() / 'config.toml').read_text(encoding='utf-8')).get('mcp_servers') or {}
     except (OSError, ValueError): cx = {}
-    return sorted({n for n, s in [*cl.items(), *cx.items()] if needs_his(s)})
+    return sorted({n for n, s in [*cl.items(), *cx.items()] if n not in MCPS and (needs_his(s) or carries_secret(s))})
 
 # --- the card, and the press
 
 def card() -> dict:
-    "The AI CLI agents card's one line about the wall, and its press ('Set up' or none). Reads only."
+    "The AI CLI agents card's one line about the wall, and its press ('Set up' or none). Reads only: the wall as last looked at."
     if not sandbox.platform(): return {'walled': False, 'line': sandbox.why_not(), 'press': ''}
-    if (why := sandbox.why_not()): return {'walled': False, 'line': why, 'press': 'Set up'}
+    if (why := sandbox.why_not()) is None: return {'walled': False, 'line': 'looking at the wall agents run in', 'press': ''}
+    if why: return {'walled': False, 'line': why, 'press': 'Set up'}
     if (b := sandbox.building()): return {'walled': False, 'line': b, 'press': ''}
     b = broken()
     return {'walled': True, 'press': '', 'broken': b,
@@ -190,7 +244,7 @@ def set_up(store=None) -> dict:
     if not p: return card()
     sandbox.agent_home().mkdir(parents=True, exist_ok=True); sync()
     if p == 'win' and (why := _elevate(win_install())): return {**card(), 'error': why}
-    if (why := sandbox.why_not()): return {**card(), 'error': why}
+    if (why := sandbox.why_not(fresh=True)): return {**card(), 'error': why}
     if store is not None: build(store)
     return card()
 
@@ -209,7 +263,7 @@ def build(store):
 def main() -> int:
     """`Taskuary.exe -m taskuary.sandboxsetup`: the installer's last step (installer/taskuary.iss) - Set up, where the wall is not up yet. Always
     0: a declined admin prompt leaves the install whole, and the app asks again at the first agent start."""
-    if sandbox.platform() == 'win' and sandbox.why_not(): print(set_up().get('error') or 'agents are walled in')
+    if sandbox.platform() == 'win' and sandbox.why_not(fresh=True): print(set_up().get('error') or 'agents are walled in')
     return 0
 
 # --- the folders he let agents into, for good
@@ -230,7 +284,7 @@ def walled_off(folder) -> str:
         return f"{folder} is inside {d}, which the wall keeps from every agent - where sign-ins are kept and Taskuary's own data are never opened, not even on a yes"
     return ''
 
-def _acl() -> bool: return sandbox.on() and sandbox.platform() == 'win' and not sandbox.why_not()
+def _acl() -> bool: return sandbox.on() and sandbox.platform() == 'win' and sandbox.why_not(fresh=True) == ''
 
 def _open(folder: str, write: bool):
     "The wall opened for `folder` where it is a Windows ACL (an ACE for the agents' user, inherited); Seatbelt allows what it does not deny."

@@ -76,6 +76,7 @@ def _apply_baseline(duckdb, extension_directory: str) -> None:
 
 
 def _lock_configuration(duckdb) -> None:
-    """Lock the managed configuration, leaving the settings user code may still change."""
-    duckdb.execute("SET allowed_configs = ?", [list(_DUCKDB_USER_CONFIGS)])
+    """Lock the managed configuration, allowing safe tuning when the engine supports an allowlist."""
+    if duckdb.sql("SELECT name FROM duckdb_settings() WHERE name = 'allowed_configs'").fetchall():
+        duckdb.execute("SET allowed_configs = ?", [list(_DUCKDB_USER_CONFIGS)])
     duckdb.sql("SET lock_configuration = true;")

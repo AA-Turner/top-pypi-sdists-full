@@ -37,6 +37,7 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
+    SpanScope,
 )
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import (
@@ -357,7 +358,7 @@ class SideFacts:
     # the one table a one-row total reads every row of, bare: the total holds
     # its row exactly when that table holds one (`_total_input`)
     total_of: str | None = None
-    # extent-free span or `~` key -> the leaf tables whose own `~` column
+    # held span or `~` key -> the leaf tables whose own `~` column
     # binds it here
     span_bindings: Mapping[str, frozenset[str]] = field(default_factory=dict)
     # nullable key -> the spans whose extension rows NULL it
@@ -396,12 +397,12 @@ class JoinFacts:
     # the plan's regions in this merge's spelling: a holder unions the spans of
     # every region it reads, so only this says how many families the merge has
     region_partition: tuple[frozenset[str], ...] = ()
-    # domains the node emits and the statement demands (less
+    # domains the node emits and its scope extends (less
     # `SpanScope.unextended`): a `~` key outside this set licenses no
     # extension rows here, so empty means none of them do
     demanded_domains: frozenset[str] = frozenset()
-    # spans the statement elected another group to own
-    extent_free_keys: frozenset[str] = frozenset()
+    # spans whose rows another group holds (`SpanScope.held`)
+    held_keys: frozenset[str] = frozenset()
     # (absent, present): a live extension region holds `present` and lacks
     # `absent`, so `absent` determines nothing on its rows
     absent_beside: frozenset[tuple[str, str]] = frozenset()
@@ -569,6 +570,27 @@ class JoinFacts:
             | self.pair_gaps.get(frozenset({side, left}), frozenset())
             <= held
             for left in lefts
+        )
+
+    def awaits_its_key(self, side: str, walked: Collection[str]) -> bool:
+        """`side` determines a planned key a walked side holds and it lacks
+        (`max(t.w0) by r.species, t.city` reaches `t.tree_form` only through
+        `r.species`), and still pairs with a side not walked: joined before
+        that side, it meets the walked rows on the rest of the key alone and
+        fans out (84804). Only a preference among whole sides: one passed over
+        alone hands the step to a side that is not whole."""
+        lefts = [left for left in walked if self.walked_pair(side, left, walked)]
+        planned = frozenset().union(*self.pair_keys.values())
+        facts = self.side(side)
+        return any(
+            (facts.determined & self.side(left).columns & planned)
+            - self.paired(side, left)
+            - facts.columns
+            for left in lefts
+        ) and any(
+            self.paired(side, other)
+            for other in self.sides
+            if other != side and other not in walked
         )
 
 
@@ -789,13 +811,13 @@ def _unextended_join(
 
 
 def _unextended(keys: set[str], facts: JoinFacts) -> frozenset[str]:
-    """The keys this merge does not extend: spans another group owns and,
+    """The keys this merge does not extend: spans another group holds and,
     unless an authored relation types the pair, every key outside the
-    demanded domains (a span of a region nothing in the statement demands, a
-    `~` key the node never emits)."""
+    demanded domains (a span of a region with no row for the merge's scope,
+    a `~` key the node never emits)."""
     if facts.authored(keys):
-        return facts.extent_free_keys
-    return facts.extent_free_keys | (frozenset(keys) - facts.demanded_domains)
+        return facts.held_keys
+    return facts.held_keys | (frozenset(keys) - facts.demanded_domains)
 
 
 def _one_binding(left: SideFacts, right: SideFacts) -> frozenset[str]:
@@ -873,7 +895,10 @@ def _nullable_join(
         if left_values != bool(
             keys & right_facts.extent_nullables
         ) and not facts.authored(keys):
-            return _preserving(left_values)
+            padded = left_facts if left_values else right_facts
+            if not _guest_padding_only(keys, padded, facts):
+                return _preserving(left_values)
+            return _preserving(not left_values)
         # Padding for different spans never pairs (`get_node_joins` drops the
         # null-safe equality), so INNER would shed both extension families.
         if _pads_for_different_members(
@@ -933,6 +958,20 @@ def _nullable_join(
     if unfiltered is not None:
         return _preserving(unfiltered)
     return JoinType.INNER
+
+
+def _guest_padding_only(keys: set[str], side: SideFacts, facts: JoinFacts) -> bool:
+    """`side`'s NULL group on `keys` is minted only where a query-scoped join
+    padded the other side (`p0 by r.big` over the rows of `t` that `r`
+    lacks), so it pairs null-safe with those padded rows of the stream
+    (`Rowsets.padded_key_groups_read_once`). An atom over the joined rows may
+    have dropped them (131051), so the reading waits for none."""
+    extent = keys & side.extent_nullables
+    return (
+        bool(facts.scoped_keys and extent)
+        and not facts.applied + facts.consumer_applied
+        and extent <= side.guest_padded
+    )
 
 
 def _null_groups_unanchored(keys: set[str], left: SideFacts, right: SideFacts) -> bool:
@@ -1766,14 +1805,15 @@ def _unawaited(
     facts: JoinFacts, sides: Iterable[str], unjoined: Collection[str]
 ) -> list[str]:
     """The `sides` not awaiting a guest: a side's NULL group on a guest-padded
-    key stands for the rows of a hosting side lacking that key, so it pairs
-    only once that side has padded the stream (`juicy` grouped by `t.w1`
-    holds a NULL group for rows of `r` alone)."""
+    key stands for the rows of a side lacking that key that hosts them or
+    carries a scoped join key, so it pairs only once that side has padded the
+    stream (`juicy` grouped by `t.w1` holds a NULL group for rows of `r`
+    alone; `min(t.w0) by r.city` for rows keyed by `t.tag` alone)."""
     return [
         side
         for side in sides
         if not any(
-            facts.side(other).hosts
+            (facts.side(other).hosts or facts.side(other).columns & facts.scoped_keys)
             and not facts.side(side).guest_padded & facts.side(other).columns
             for other in unjoined
             if other != side and facts.side(side).guest_padded
@@ -1806,13 +1846,24 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
         ]
         touching = _unawaited(facts, touching, unjoined) or touching
         whole = [side for side in touching if facts.whole(side, walked)]
+        whole = [s for s in whole if not facts.awaits_its_key(s, walked)] or whole
+        # A NULL group on a guest-padded key stands for rows a later join
+        # pads, so a side awaiting that join seeds no tree unless it holds a
+        # scoped key: seeded, it met the guest's rows before any were padded
+        # (74623, 12995); keyed, it pairs on the key first (96964).
+        unawaited = _unawaited(facts, unjoined, unjoined)
+        seeds = [
+            s
+            for s in unjoined
+            if s in unawaited or facts.side(s).columns & facts.scoped_keys
+        ] or unjoined
         right = min(
             _stitched(facts, whole, eligible_left)
             or whole
             or _stitched(facts, touching, eligible_left)
             or touching
-            or _stitched(facts, unjoined, eligible_left)
-            or unjoined,
+            or _stitched(facts, seeds, eligible_left)
+            or seeds,
             key=facts.rank,
         )
         if touching:
@@ -2843,10 +2894,12 @@ def narrow_keyless_joins(
     total (one only the WHERE reads) is not the select's group: it holds a
     row whether or not the WHERE keeps any, so it never keeps the join outer.
     A total LEFT-joined as a lookup (`_keyless_type`) stays LEFT: it pads no
-    row when the stream is empty."""
+    row when the stream is empty. Not off a stream of gates alone: a gate's
+    row stands for no row of the select, so a padded total would be one."""
     left_has_rows = False
     all_totals = True
     keyed_seen = False
+    gates_only = True
     for join in joins:
         if (
             not isinstance(join, Join)
@@ -2857,12 +2910,14 @@ def narrow_keyless_joins(
             left_has_rows = False
             all_totals = False
             keyed_seen = True
+            gates_only = False
             continue
         if join.left is not None and not keyed_seen:
             left_single = single_row_source(join.left)
             left_has_rows = left_has_rows or _gate_total(join.left, gates, left_single)
             all_totals = all_totals and left_single
             all_totals = all_totals and join.left.identifier not in gates
+            gates_only = gates_only and join.left.identifier in gates
         right_single = single_row_source(join.right)
         right_has_rows = _gate_total(join.right, gates, right_single)
         all_totals = all_totals and right_single
@@ -2871,11 +2926,13 @@ def narrow_keyless_joins(
             join.join_type = (
                 JoinType.LEFT_OUTER
                 if right_single
+                and not gates_only
                 and join.right.identifier not in gates
                 and join.join_type == JoinType.LEFT_OUTER
                 else JoinType.INNER
             )
         left_has_rows = left_has_rows or right_has_rows
+        gates_only = gates_only and join.right.identifier in gates
 
 
 def _span_spellings(
@@ -3514,7 +3571,7 @@ def _side_facts(
     environment: BuildEnvironment,
     canon_node: Callable[[str], str],
     host_canon: set[str] | None,
-    extent_free_spans: frozenset[str],
+    held: frozenset[str],
 ) -> tuple[SideFacts, dict[str, BuildConcept]]:
     """One side's facts (bar `span_padding`, which reads every side), and the
     concept it spells each of its columns with."""
@@ -3534,13 +3591,11 @@ def _side_facts(
     }
     stamp = provenance(datasource)
     nullable_nodes = {canon_node(c.address) for c in datasource.nullable_concepts}
-    if extent_free_spans:
+    if held:
         # a `?` binding's NULL is a value (an undated sale), not padding
         value_null = {c.address for c in datasource.output_concepts if stamp.values(c)}
         nullable_nodes -= {
-            canon_node(a)
-            for a in stamp.padded_by(extent_free_spans)
-            if a not in value_null
+            canon_node(a) for a in stamp.padded_by(held) if a not in value_null
         }
     padded_nodes = {canon_node(a) for a in stamp.rollup}
     partial_keys: set[str] = set()
@@ -3610,16 +3665,15 @@ def _side_facts(
         held_spans=frozenset(
             canon_node(span)
             for span in held_region_spans(datasource)
-            if span not in extent_free_spans
+            if span not in held
         ),
         filters=tuple(applied_atoms(datasource)),
         leaves=leaf_tables(datasource),
         row_tables=_row_tables(datasource),
         total_of=_total_input(datasource),
         span_bindings={
-            canon_node(address): partial_binding_sources(datasource, address)
-            for address in extent_free_spans
-            | {c.address for c in datasource.partial_concepts}
+            canon_node(c.address): partial_binding_sources(datasource, c.address)
+            for c in datasource.partial_concepts
         },
     )
     return facts, concepts
@@ -4610,8 +4664,7 @@ def get_node_joins(
     environment: BuildEnvironment,
     host_grain: set[str] | None = None,
     demanded_domains: Collection[str] = frozenset(),
-    extent_free_spans: frozenset[str] = frozenset(),
-    keyspace: Keyspace | None = None,
+    scope: SpanScope | None = None,
     *,
     planned_pairs: Mapping[frozenset[str], frozenset[str]],
     side_ranks: Mapping[str, int] | None = None,
@@ -4619,8 +4672,10 @@ def get_node_joins(
     applied: Sequence[BoolExpr] = (),
     consumer_applied: Sequence[BoolExpr] = (),
 ) -> list[SourceJoin]:
-    """`keyspace` is the plan's, for the spans it can pad for, the spellings a
-    rowset body pads them under and its region partition. `planned_pairs` is
+    """`scope` is the merge's `~` routing: its keyspace (the spans the plan
+    can pad for, the spellings a rowset body pads them under, its region
+    partition), the spans another group owns and those of regions nothing
+    demands, which leave the demanded domains. `planned_pairs` is
     the merge's join plan pair by pair of sides (by datasource identifier):
     two sides pair only on what the plan pairs them on, and a column two sides
     merely share is no key. `side_ranks` is each side's place in the plan's
@@ -4628,7 +4683,8 @@ def get_node_joins(
     (`_stated_order`). `seed` is the side the walk
     starts from when the merge's rows are that side's. Resolve orders and
     types the joins; it never chooses a key."""
-    keyspace = keyspace or Keyspace()
+    scope = scope or SpanScope()
+    keyspace = scope.keyspace
 
     # each pseudonym class is one graph node, named by a source's own output
     canonical = environment.address_roots(
@@ -4652,7 +4708,7 @@ def get_node_joins(
         ds_node = f"ds~{datasource.identifier}"
         ds_node_map[ds_node] = datasource
         sides[ds_node], spelled = _side_facts(
-            datasource, environment, canon_node, host_canon, extent_free_spans
+            datasource, environment, canon_node, host_canon, scope.held
         )
         for node, concept in spelled.items():
             ds_concept_map.setdefault((ds_node, node), concept)
@@ -4723,7 +4779,11 @@ def get_node_joins(
     declared = frozenset(canon_node(a) for a in _declared_subset_keys(environment))
     covered, boundary_covered, proven_covered, gated_covered, read_through = (
         _covered_keys(
-            sides, ds_node_map, ds_concept_map, environment, frozenset(full_join_keys)
+            sides,
+            ds_node_map,
+            ds_concept_map,
+            environment,
+            frozenset(full_join_keys) | declared,
         )
     )
     span_families = {
@@ -4756,8 +4816,12 @@ def get_node_joins(
         region_partition=tuple(
             frozenset(canon_node(span) for span in spans) for spans in keyspace.families
         ),
-        demanded_domains=frozenset(canon_node(a) for a in demanded_domains),
-        extent_free_keys=frozenset(canon_node(a) for a in extent_free_spans),
+        # a visible dim attribute licenses its key only when the STATEMENT
+        # demands that region: `name` under `label` does not
+        demanded_domains=frozenset(
+            canon_node(a) for a in set(demanded_domains) - scope.unextended
+        ),
+        held_keys=frozenset(canon_node(a) for a in scope.held),
         absent_beside=_absent_beside(keyspace, canon_node),
         span_families=span_families,
         union_join=bool(environment.domain_graph.coalescing_relation_members()),

@@ -1,6 +1,6 @@
 [project]
 name = "google-agents-cli"
-version = "1.17.0"
+version = "1.18.0"
 description = "Agents CLI — Agent Development Lifecycle toolchain for ADK"
 readme = "README.md"
 license = "Apache-2.0"
@@ -115,6 +115,7 @@ include = [
   # The lift report builder and the eval tools.
   "evals/report/**/*.py",
   "evals/tools/**/*.py",
+  "evals/sync.py",
   "evals/harbor/**/*.py",
   "evals/tests/**/*.py",
   "evals/tasks/**/*.py",

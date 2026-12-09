@@ -51,6 +51,7 @@ from ..exceptions import ToolError
 from ..hooks import AgentHooks
 from ..parts import text_of
 from ..plugins.base import PluginInstance
+from ..reliability import finish
 from ..run_context import RunContext
 from ..tools import tool
 from ..transcript import InputEntry, TranscriptEntry
@@ -232,16 +233,20 @@ class Originals:
             version.reason = None
             blob = await asyncio.to_thread(gzip.compress, data)
         key = file_key(workspace, path)
+        # Under the lock, every thread is seen through (finish): a cancelled
+        # caller that let go while it still wrote would race the next one.
         async with self._lock(chat):
-            added = await asyncio.to_thread(
-                self._add,
-                d,
-                key,
-                Entry(workspace=workspace, path=path),
-                version,
-                blob,
-                limits,
-                spare,
+            added = await finish(
+                asyncio.to_thread(
+                    self._add,
+                    d,
+                    key,
+                    Entry(workspace=workspace, path=path),
+                    version,
+                    blob,
+                    limits,
+                    spare,
+                )
             )
         return version if added else None
 
@@ -285,7 +290,7 @@ class Originals:
         if d is None:
             return
         async with self._lock(chat):
-            await asyncio.to_thread(self._limit, d, key, keep)
+            await finish(asyncio.to_thread(self._limit, d, key, keep))
 
     def _limit(self, d: Path, key: str, keep: str | None) -> None:
         entry = _read_entry(d, key)
@@ -300,7 +305,7 @@ class Originals:
         if d is None:
             return
         async with self._lock(chat):
-            await asyncio.to_thread(self._drop, d, key, vid)
+            await finish(asyncio.to_thread(self._drop, d, key, vid))
 
     def _drop(self, d: Path, key: str, vid: str) -> None:
         entry = _read_entry(d, key)
@@ -336,7 +341,7 @@ class Originals:
                     at = max(at, d.stat().st_mtime)
             if at is None or now - at > EXPIRE_AFTER:
                 async with self._lock(chat):
-                    await asyncio.to_thread(shutil.rmtree, d, True)
+                    await finish(asyncio.to_thread(shutil.rmtree, d, True))
 
 
 def _cut(entry: Entry) -> bool:
@@ -460,13 +465,28 @@ class FileOriginals:
         hooks = AgentHooks()
         facts: list[RunFacts | None] = []
         # A shell call's versions, by call id, until the command has ended.
-        commands: dict[str, tuple[RunFacts, list[_Kept]]] = {}
+        commands: dict[str, tuple[WorkspaceSession, RunFacts, list[_Kept]]] = {}
+        # Commands cut by an interrupt, which may still write (a remote one
+        # is not waited for): judged when the run ends, like a stopped one.
+        cut: list[tuple[WorkspaceSession, RunFacts, list[_Kept]]] = []
 
         @hooks.on(ToolCallCompleted)
         async def after_command(ev: ToolCallCompleted, ctx: RunContext[Any]) -> None:
             pending = commands.pop(ev.call.id, None)
-            if pending is not None and ctx.workspace is not None:
-                await self._prune(ctx.workspace, *pending)
+            if pending is not None:
+                if ev.interrupted:
+                    cut.append(pending)
+                else:
+                    await self._prune(*pending)
+
+        async def aclose() -> None:
+            # A call stopped mid-command never completes: its copies are
+            # judged when the run ends (before the workspace closes, as the
+            # workspace plugin is set up first).
+            while commands:
+                await self._prune(*commands.popitem()[1])
+            while cut:
+                await self._prune(*cut.pop())
 
         async def run_facts(ctx: RunContext[Any]) -> RunFacts | None:
             if not facts:
@@ -503,7 +523,7 @@ class FileOriginals:
                 version.source = "shell"
                 kept = await self._capture_shell(session, run, paths, version)
                 if kept:
-                    commands[ev.call.id] = (run, kept)
+                    commands[ev.call.id] = (session, run, kept)
             else:
                 await self._capture(session, run, paths[0], version)
 
@@ -533,7 +553,10 @@ class FileOriginals:
         if ctx.workspace is None:  # nothing to restore into
             return PluginInstance(hooks=hooks)
         return PluginInstance(
-            hooks=hooks, tools=[restore_file], instructions=_RESTORE_INSTRUCTIONS
+            hooks=hooks,
+            tools=[restore_file],
+            instructions=_RESTORE_INSTRUCTIONS,
+            aclose=aclose,
         )
 
     async def _restore_tool(
@@ -1087,7 +1110,10 @@ def _lines(text: str) -> list[str]:
 
 def line_counts(old: bytes, new: bytes) -> tuple[int, int] | None:
     """Lines added and removed from ``old`` to ``new``, as :func:`_unified`'s
-    diff has them; None where it has no diff (too large, not UTF-8)."""
+    diff has them; None where it has no diff (too large, not UTF-8) — unless
+    the bytes are the same, which is no change whatever they hold."""
+    if old == new:
+        return 0, 0
     if max(len(old), len(new)) > MAX_DIFF_BYTES:
         return None
     try:
@@ -1159,15 +1185,15 @@ class Baselines:
 
         async def count(
             files: WorkspaceSession, found: dict[str, ChangedFile], gone: list[str]
-        ) -> tuple[dict[str, ChangedFile], bool]:
+        ) -> tuple[dict[str, ChangedFile | None], bool]:
             rows = sorted(found.values(), key=lambda f: f.mtime or 0.0, reverse=True)
             rows += [ChangedFile(path=p, touched=True) for p in gone]
-            out: dict[str, ChangedFile] = {}
+            out: dict[str, ChangedFile | None] = {}
             budget, cut = COUNT_BUDGET, False
             for f in rows:
                 entry = entries.get(f.path)
                 base = baseline(entry) if entry else None
-                if base is None or (base.existed and not base.kept):
+                if entry is None or base is None or (base.existed and not base.kept):
                     continue
                 if not base.existed and f.size is None:
                     continue  # made by the chat, then gone: nothing to show
@@ -1198,7 +1224,17 @@ class Baselines:
                     self._cache[key] = got
                     if len(self._cache) > COUNT_CACHE:
                         self._cache.popitem(last=False)
-                if got is not None:
+                if (
+                    got == (None, None, None)
+                    and all(v.source == "shell" for v in entry.versions)
+                    and (f.mtime or 0.0) <= max(v.at for v in entry.versions)
+                ):
+                    # Only commands named it, it holds what it did before
+                    # them, and nothing wrote it since: a program run, a file
+                    # read (a copy its command's end never judged — a stop,
+                    # a restart). No change. One undone since stays listed.
+                    out[f.path] = None
+                elif got is not None:
                     out[f.path] = f.model_copy(
                         update={
                             "status": got[0],

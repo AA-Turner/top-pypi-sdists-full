@@ -612,9 +612,9 @@ class RolloutEngine:
         self.model, self.env, self.renderer = model, env, renderer
         # Only image chunks may carry the image placeholder. The API rejects a
         # whole sampling batch over one stray placeholder, and training must not
-        # see one in text, so a sampled placeholder id, or environment text that
-        # carries the placeholder, ends only its own rollout. Text-only tokenizers
-        # resolve to None, which disables the checks.
+        # see one in text, so a sampled placeholder id, or unescaped environment
+        # text that carries the placeholder, ends only its own rollout. Text-only
+        # tokenizers resolve to None, which disables the checks.
         self._image_placeholder_id, self._image_placeholder_text = _image_placeholder(
             getattr(renderer, "tokenizer", None)
         )
@@ -1475,13 +1475,26 @@ class RolloutEngine:
             request.future.set_result(sample)
 
     def _carries_image_placeholder(self, messages):
-        """Whether environment text spells the image placeholder.
+        """Whether environment text spells an unescaped image placeholder.
 
-        Renderers either encode it to the placeholder id or refuse the text, so
-        such a rollout ends before rendering.
+        Renderers that do not escape the placeholder either encode it to the
+        placeholder id or refuse the text, so such a rollout ends before
+        rendering.
         """
         text = self._image_placeholder_text
-        return text is not None and any(text in t for t in _message_texts(messages))
+        if text is None:
+            return False
+        escapes = getattr(self.renderer, "_escapes_image_placeholder", None)
+        if callable(escapes) and escapes(text):
+            return False
+        return any(text in t for t in _message_texts(messages))
+
+    def _chunks_carry_image_placeholder(self, chunks):
+        placeholder = self._image_placeholder_id
+        return placeholder is not None and any(
+            chunk["type"] == "text" and placeholder in chunk["tokens"]
+            for chunk in chunks
+        )
 
     def _truncate_cause(self, member):
         traj = member.traj
@@ -1665,6 +1678,10 @@ class RolloutEngine:
                             tools=[t.spec for t in member.env.tools],
                         )
                         member.traj = Trajectory(chunks, messages=messages)
+                        if self._chunks_carry_image_placeholder(chunks):
+                            await self._finish(
+                                member, group.row, "prompt_image_placeholder"
+                            )
                 elif member.env.recovery == "snapshot":
                     await self._environment_call(
                         member.env.restore(member.traj, member.recovery_state),
@@ -1688,11 +1705,7 @@ class RolloutEngine:
                         if member.prompt is None:
                             member.prompt = _Prompt(traj.run)
                         prompt = member.prompt.current(traj)
-                        if self._image_placeholder_id is not None and any(
-                            chunk["type"] == "text"
-                            and self._image_placeholder_id in chunk["tokens"]
-                            for chunk in prompt
-                        ):
+                        if self._chunks_carry_image_placeholder(prompt):
                             # Context that reached the id without placeholder text
                             # (e.g. chunks from traj.rewrite, or restored state).
                             await self._finish(
@@ -1846,9 +1859,13 @@ class RolloutEngine:
                             # Decoding is solely an environment/reward view. These
                             # strings never replace sampled tokens in the prompt.
                             text = self.renderer.tokenizer.decode(traj.pending_tokens)
-                            parsed = self.renderer.parse_response(
-                                text, tools=[t.spec for t in member.env.tools]
-                            )
+                            tools = [t.spec for t in member.env.tools]
+                            if hasattr(self.renderer, "parse_response_tokens"):
+                                parsed = self.renderer.parse_response_tokens(
+                                    traj.pending_tokens, tools=tools
+                                )
+                            else:
+                                parsed = self.renderer.parse_response(text, tools=tools)
                             traj.messages.append(parsed.message)
                             traj.final_text = text
                             traj.last_stop_reason = stop_reason
@@ -1963,6 +1980,11 @@ class RolloutEngine:
                                 )
                                 traj.wrap_up = True
                             chunks = continuation_chunks(self.renderer, traj, messages)
+                            if self._chunks_carry_image_placeholder(chunks):
+                                await self._finish(
+                                    member, group.row, "prompt_image_placeholder"
+                                )
+                                break
                             length = sum(
                                 len(c["tokens"])
                                 if c["type"] == "text"

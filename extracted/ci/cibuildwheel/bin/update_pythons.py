@@ -147,7 +147,9 @@ class GraalPyVersions:
 
         self.releases = [r for r in releases if "graalpy_version" in r and "python_version" in r]
 
-    def update_version(self, identifier: str, spec: Specifier) -> ConfigUrl | None:
+    def update_version(
+        self, identifier: str, spec: Specifier, current_url: str | None = None
+    ) -> ConfigUrl | None:
         if "x86_64" in identifier or "amd64" in identifier:
             arch = "x86_64"
         elif "arm64" in identifier or "aarch64" in identifier:
@@ -159,6 +161,8 @@ class GraalPyVersions:
         gpspec_str = identifier.split("-", maxsplit=1)[0].split("_")[1]
         if "." not in gpspec_str and len(gpspec_str) == 3:
             gpspec_str = gpspec_str[:2] + "." + gpspec_str[-1]
+        if current_url and (match := re.search(r"/graal-(\d+\.\d+)\.", current_url)):
+            gpspec_str = match.group(1)
         gpspec = Specifier(f"=={gpspec_str}.*")
 
         releases_tmp = (r for r in self.releases if spec.contains(r["python_version"]))
@@ -349,7 +353,9 @@ class CPythonVersions:
 
 
 class MavenVersions:
-    MAVEN_URL = "https://repo.maven.apache.org/maven2/com/chaquo/python/python"
+    MAVEN_URL = (
+        "https://maven-central.storage-download.googleapis.com/maven2/com/chaquo/python/python"
+    )
 
     def __init__(self) -> None:
         response = requests.get(f"{self.MAVEN_URL}/maven-metadata.xml")
@@ -396,9 +402,12 @@ class CPythonIOSVersions:
             # The name of the asset will be something like
             # "Python-3.11-iOS-support.b4.tar.gz". Store all builds that are
             # "-iOS-support" builds, retaining the download URL.
+            # Only 3.13 and 3.14 releases come from BeeWare and their builds are integers.
+            # Versions after this are from python.org. Skip BeeWare's
+            # prerelease builds such as "b0a2" for CPython alphas
             for asset in release["assets"]:
                 filename, build, _, _ = asset["name"].rsplit(".", 3)
-                if filename.endswith("-iOS-support"):
+                if filename.endswith("-iOS-support") and build[1:].isdigit():
                     self.versions_dict[version][int(build[1:])] = asset["browser_download_url"]
 
     def update_version_ios(self, identifier: str, version: Version) -> ConfigUrl | None:
@@ -500,7 +509,7 @@ class AllVersions:
                 elif "macosx_arm64" in identifier:
                     config_update = self.macos_pypy_arm64.update_version_macos(spec)
             elif identifier.startswith("gp"):
-                config_update = self.graalpy.update_version(identifier, spec)
+                config_update = self.graalpy.update_version(identifier, spec, config.get("url"))
         elif "t-win32" in identifier and identifier.startswith("cp"):
             config_update = self.windows_t_32.update_version_windows(spec)
         elif "win32" in identifier and identifier.startswith("cp"):
@@ -513,7 +522,7 @@ class AllVersions:
             elif identifier.startswith("pp"):
                 config_update = self.windows_pypy_64.update_version_windows(spec)
             elif identifier.startswith("gp"):
-                config_update = self.graalpy.update_version(identifier, spec)
+                config_update = self.graalpy.update_version(identifier, spec, config.get("url"))
         elif "t-win_arm64" in identifier and identifier.startswith("cp"):
             config_update = self.windows_t_arm64.update_version_windows(spec)
         elif "win_arm64" in identifier and identifier.startswith("cp"):

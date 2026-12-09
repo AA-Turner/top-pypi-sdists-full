@@ -1,13 +1,15 @@
 """Retained local Session reads and subscriptions, independent of execution."""
 
 import asyncio
+import json
 import time
 import uuid
 from bisect import bisect_right
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, Self
 
+from ...runtime.agents.control_plane import SESSION_UNREADABLE, SessionControlPlaneError
 from ...runtime.agents.models import ChildLineage
 from ...runtime.agents.policy import SubagentPolicy
 from ...runtime.hosts.local.residency import (
@@ -15,11 +17,14 @@ from ...runtime.hosts.local.residency import (
     validate_max_retained_events,
 )
 from ...runtime.logging import get_logger
+from ...runtime.model import keep_unknown_fields
 from ...runtime.session.callbacks import CALLBACK_BATCH_MARKER, closed_without_answer
 from ...runtime.session.definition import SessionDefinition
 from ...runtime.session.events.completion import TRANSIENT_BATCH_MARKER
 from ...runtime.session.events.state import SessionEventBatch
+from ...runtime.task_ownership import wait_for_owned_task
 from ...session_values import CancelledTermination, FailedTermination, ProtocolError
+from .cold_history import ColdHistory, ColdHistoryRetiredError
 from .local_store import (
     LocalSessionFiles,
     LocalSessionReceipts,
@@ -65,7 +70,7 @@ from .procedures.session import (
     SessionTurnsListParams,
     SessionTurnsListResponse,
 )
-from .state_reducer import reduce_session_event, with_turn
+from .state_reducer import holds_history_entry, reduce_session_event, with_turn
 from .transport import (
     ChildSessionProcedureRefusedError,
     SessionBackgroundProcessError,
@@ -121,7 +126,9 @@ _PUBLIC_CHILD_PROCEDURES = RETAINED_RECORD_PROCEDURES | {
 
 
 def _as_stored(
-    events: Iterable[SessionEvent], history: Page[HistoryEntry] | None
+    events: Iterable[SessionEvent],
+    history: Page[HistoryEntry] | None,
+    cold_ids: Collection[str] = frozenset(),
 ) -> Iterator[SessionEvent]:
     """The batch's events as a deployed host stores them: every entry is added, then completed,
     each at its own position.
@@ -129,16 +136,20 @@ def _as_stored(
     An entry added complete gets its completed event. An entry completed with no add before, as
     the message of a retried model call that streamed nothing, gets its added event.
     """
-    added = {entry.id for entry in history.items} if history is not None else None
+    added_in_batch: set[str] = set()
     for event in events:
-        if added is not None and isinstance(event, HistoryEntryCompletedEvent):
-            if event.entry.id not in added:
-                yield HistoryEntryAddedEvent(entry=event.entry)
-            added.add(event.entry.id)
+        if history is not None and isinstance(event, HistoryEntryCompletedEvent):
+            entry = event.entry
+            if (
+                entry.id not in added_in_batch
+                and entry.id not in cold_ids
+                and not holds_history_entry(history, entry.id, entry.index)
+            ):
+                yield HistoryEntryAddedEvent(entry=entry)
+            added_in_batch.add(entry.id)
         yield event
         if isinstance(event, HistoryEntryAddedEvent):
-            if added is not None:
-                added.add(event.entry.id)
+            added_in_batch.add(event.entry.id)
             if event.entry.generation_status == "complete":
                 yield HistoryEntryCompletedEvent(entry=event.entry)
 
@@ -248,7 +259,8 @@ class LocalSessionRewindPendingError(LocalSessionProcedureError, SessionRewindPe
 
 
 class LocalSessionBusyError(LocalSessionProcedureError, SessionTurnActiveError):
-    """The local Session already has an active Turn, so a Turn start or a fork was refused.
+    """The local Session already has an active Turn, so a Turn start, a fork or a model
+    provider change by `config/write` was refused.
 
     ``active_turn_id`` is that Turn.
     """
@@ -399,6 +411,13 @@ class LocalSessionRecord:
     # manager saves them) while this process holds its lock: each change of the read model is
     # saved before memory takes it, so a new process can reopen the Session.
     files: LocalSessionFiles | None = None
+    # The read model this Session last saved or was reopened from. The next save keeps the
+    # fields a newer build saved in it and in its lineage (ADR 0050).
+    # Its history holds only the resident entries when ``cold`` was set at load.
+    saved_snapshot: LocalSessionSnapshot | None = None
+    # The history entries a reopen left in the saved read model: ``state.history`` holds only the
+    # newer ones. See ``cold_history``.
+    cold: ColdHistory | None = None
     # A client may hold a cursor from before this process reopened the Session, whose events
     # are not in memory: refuse it rather than skip them. A cursor at the last saved event
     # still reads on.
@@ -435,6 +454,7 @@ class LocalSessionRecord:
             # from a disposal or a cancel: the Session serves reads and refuses commands.
             closed=snapshot.state.session.status == "terminated",
             receipts=snapshot.receipts.model_copy(deep=True),
+            saved_snapshot=snapshot,
         )
         if lineage is not None:
             record.root_session_id = lineage.root_session_id
@@ -446,6 +466,77 @@ class LocalSessionRecord:
             record.initial_command_id = lineage.initial_command_id
             record.child_admitted = True
         return record
+
+    async def _reading_history[ParamsT, ResultT](
+        self, read: Callable[[ParamsT, "_HistoryView"], ResultT], params: ParamsT
+    ) -> ResultT:
+        """``read`` on the history as it is now. With entries left in the saved read model, it may
+        read them from disk, so it runs in a worker thread, on a view taken at once: the
+        Session folds and saves batches meanwhile. A view whose cold entries were read back
+        in the meantime is taken again."""
+        while True:
+            view = _HistoryView(self._require_state(), self.cold, self._last_event_id)
+            if view.cold is None:
+                return read(params, view)
+            try:
+                return await asyncio.to_thread(read, params, view)
+            except ColdHistoryRetiredError:
+                continue
+            except OSError as error:
+                raise SessionControlPlaneError(
+                    SESSION_UNREADABLE,
+                    f"The saved history of local Session {self.session_id!r} cannot be read",
+                ) from error
+
+    async def read_history[ResultT](
+        self, read: Callable[[SessionState, ColdHistory | None], ResultT]
+    ) -> ResultT:
+        """``read`` on the resident state and the entries left on disk, as they are now; in a
+        worker thread while entries are on disk (see ``_reading_history``)."""
+        return await self._reading_history(lambda _params, view: read(view.state, view.cold), None)
+
+    async def materialize_history(self) -> None:
+        """Read the history entries a reopen left in the saved read model back into memory, for
+        an operation over the whole history (a rewind, a fork).
+
+        Under ``condition``, so no batch is folded or saved meanwhile.
+        """
+        if self.cold is None:
+            return
+        async with self.condition:
+            await self._materialize_history()
+
+    async def _materialize_history(self) -> None:
+        """``materialize_history``; the caller holds ``condition``.
+
+        Only the disk read runs in a worker thread. Cancelled during the read, it changes
+        nothing; cancelled while the cold entries retire, the history stays loaded and
+        ``condition`` stays held until they have retired.
+        """
+        cold = self.cold
+        if cold is None or self.state is None or self.state.history is None:
+            return
+        try:
+            entries = await asyncio.to_thread(cold.entries, keep_unknown_fields=True)
+        except OSError as error:
+            raise SessionControlPlaneError(
+                SESSION_UNREADABLE,
+                f"The saved history of local Session {self.session_id!r} cannot be read",
+            ) from error
+        history = self.state.history
+        self.state = self.state.model_copy(
+            update={"history": history.model_copy(update={"items": [*entries, *history.items]})}
+        )
+        self.cold = None
+        # The next save rewrites the file: a reader still on the cold entries finishes first,
+        # and one that comes later takes its view again.
+        # A cancelled caller still waits for the retirement, holding ``condition``.
+        retire = asyncio.create_task(asyncio.to_thread(cold.retire))
+        _, cancellation = await wait_for_owned_task(
+            retire, failure_note="Retiring the cold history also failed"
+        )
+        if cancellation is not None:
+            raise cancellation
 
     def saved_lineage(self) -> SavedChildLineage | None:
         """Where this child sits in its tree, for its saved read model; ``None`` for a root."""
@@ -485,13 +576,18 @@ class LocalSessionRecord:
         if files is not None:
             files.discard_unsaved(self.session_id)
 
+    async def read_session(self, params: SessionReadParams) -> SessionReadResponse:
+        self._require_session(params.session_id)
+        return await self._reading_history(self._read_session, params)
+
     async def request(self, method: str, params: SessionModel) -> SessionModel:
         """Serve retained reads and metadata without loading Runtime."""
         match method, params:
             case "app_server/session/read", SessionReadParams():
-                return self._read_session(params)
+                return await self.read_session(params)
             case "app_server/session/history/list", SessionHistoryListParams():
-                return self._list_history(params)
+                self._require_session(params.session_id)
+                return await self._reading_history(self._list_history, params)
             case "app_server/session/turns/list", SessionTurnsListParams():
                 return self._list_turns(params)
             case "app_server/session/config/read", ConfigReadParams():
@@ -569,11 +665,16 @@ class LocalSessionRecord:
                 raise LocalSessionProcedureError("The local Session transport is closed")
             if batch.batch_id in self.accepted_batch_ids:
                 return
+            cold = self.cold
+            if cold is not None and cold.touched_by(batch.events):
+                await self._materialize_history()
+                cold = None
             state = self._require_state()
             open_callbacks = state.active_callbacks
             session_id = state.session.id
             staged_events: list[ClientEvent] = []
-            for payload in _as_stored(batch.events, state.history):
+            cold_ids = cold.ids if cold is not None else frozenset()
+            for payload in _as_stored(batch.events, state.history, cold_ids):
                 if isinstance(payload, SessionUpdatedEvent | SessionTerminatedEvent):
                     payload = payload.model_copy(
                         update={
@@ -596,7 +697,10 @@ class LocalSessionRecord:
                     payload=payload,
                 )
                 state = reduce_session_event(
-                    state, event, previous_event_id=_event_id(self.session_id, event_index - 1)
+                    state,
+                    event,
+                    previous_event_id=_event_id(self.session_id, event_index - 1),
+                    cold_entry_ids=cold_ids,
                 )
                 staged_events.append(event)
             await self._commit(batch.batch_id, state, staged_events)
@@ -815,20 +919,28 @@ class LocalSessionRecord:
             if batch_id is not None and CALLBACK_BATCH_MARKER not in batch_id
         )
         self.files.set_has_children(self.has_children)
-        await self.files.save(
-            LocalSessionSnapshot(
-                session_id=self.session_id,
-                lineage=self.saved_lineage(),
-                definition=self.definition,
-                # A pending retry is live output: a reopened Session has no call waiting for it.
-                state=state.model_copy(update={"retrying": None}),
-                agent_config=self.agent_config,
-                start_params=self.start_params,
-                accepted_batch_ids=accepted_batch_ids,
-                event_count=self.event_number_base + self.numbered_events + new_events,
-                receipts=self.receipts.model_copy(deep=True),
-            )
+        saved = self.saved_snapshot
+        lineage = self.saved_lineage()
+        snapshot = LocalSessionSnapshot(
+            session_id=self.session_id,
+            lineage=None
+            if lineage is None
+            else keep_unknown_fields(lineage, saved.lineage if saved is not None else None),
+            definition=self.definition,
+            # A pending retry is live output: a reopened Session has no call waiting for it.
+            state=state.model_copy(update={"retrying": None}),
+            agent_config=self.agent_config,
+            start_params=self.start_params,
+            accepted_batch_ids=accepted_batch_ids,
+            event_count=self.event_number_base + self.numbered_events + new_events,
+            receipts=self.receipts.model_copy(deep=True),
         )
+        keep_unknown_fields(snapshot, saved)
+        if self.cold is None:
+            await self.files.save(snapshot)
+        else:
+            await self.files.save(snapshot, cold=self.cold)
+        self.saved_snapshot = snapshot
 
     async def read_events(
         self,
@@ -901,28 +1013,37 @@ class LocalSessionRecord:
             raise LocalSessionProcedureError("The local Session configuration is unavailable")
         return ConfigReadResponse(config=self.agent_config.model_copy(deep=True))
 
-    def _read_session(self, params: SessionReadParams) -> SessionReadResponse:
-        self._require_session(params.session_id)
-        state = self._require_state()
+    def _read_session(self, params: SessionReadParams, view: "_HistoryView") -> SessionReadResponse:
+        state, cold = view.state, view.cold
         # Page before copying: a paged read copies its pages, not the whole history.
         pages: dict[str, object] = {}
         if params.history is not None:
-            pages["history"] = _build_page(
-                state.history.items if state.history else [], params.history
+            pages["history"] = _build_history_page(
+                cold, state.history.items if state.history else [], params.history
+            )
+        elif cold is not None and state.history is not None:
+            pages["history"] = state.history.model_copy(
+                update={"items": [*cold.entries(), *state.history.items]}
             )
         if params.turns is not None:
             pages["turns"] = _build_page(state.turns.items if state.turns else [], params.turns)
         return SessionReadResponse(
             state=state.model_copy(update=pages).model_copy(deep=True),
-            last_event_id=self._last_event_id,
+            last_event_id=view.last_event_id,
         )
 
-    def _list_history(self, params: SessionHistoryListParams) -> SessionHistoryListResponse:
-        self._require_session(params.session_id)
-        history = self._require_state().history
+    def _list_history(
+        self, params: SessionHistoryListParams, view: "_HistoryView"
+    ) -> SessionHistoryListResponse:
+        history, cold = view.state.history, view.cold
         items = list(history.items if history is not None else [])
-        if params.turn_id is not None:
-            items = [entry for entry in items if entry.turn_id == params.turn_id]
+        if params.turn_id is None:
+            return SessionHistoryListResponse(page=_build_history_page(cold, items, params.page))
+        if cold is not None:
+            # As the record saves it: a JSON string, without escapes beyond JSON's own.
+            needle = json.dumps(params.turn_id, ensure_ascii=False)[1:-1].encode()
+            items = [*cold.matching(needle), *items]
+        items = [entry for entry in items if entry.turn_id == params.turn_id]
         return SessionHistoryListResponse(page=_build_page(items, params.page))
 
     def _list_turns(self, params: SessionTurnsListParams) -> SessionTurnsListResponse:
@@ -1054,6 +1175,39 @@ async def watch_callbacks_tree(
         if ended():
             return
         await changed.wait()
+
+
+@dataclass(frozen=True, slots=True)
+class _HistoryView:
+    """The history a read serves: the resident state, and the entries left on disk."""
+
+    state: SessionState
+    cold: ColdHistory | None
+    last_event_id: EventId
+
+
+def _build_history_page(
+    cold: ColdHistory | None, resident: list[HistoryEntry], request: PageRequest
+) -> Page[HistoryEntry]:
+    """``_build_page`` over the whole history: the cold entries, then the resident ones. Reads
+    only the cold entries the page holds."""
+    if cold is None:
+        return _build_page(resident, request)
+    count = cold.count
+    page = _build_page(list(range(count + len(resident))), request)
+    cold_positions = [position for position in page.items if position < count]
+    read: dict[int, HistoryEntry] = {}
+    if cold_positions:
+        low, high = min(cold_positions), max(cold_positions) + 1
+        read = dict(zip(range(low, high), cold.entries(low, high), strict=True))
+    return Page(
+        items=[
+            read[position] if position < count else resident[position - count]
+            for position in page.items
+        ],
+        next_cursor=page.next_cursor,
+        previous_cursor=page.previous_cursor,
+    )
 
 
 def _build_page[ItemT](items: list[ItemT], request: PageRequest) -> Page[ItemT]:

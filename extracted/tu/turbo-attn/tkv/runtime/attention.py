@@ -130,6 +130,7 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
         self._sliding_window = sliding_window
         self._bypass_enabled = bool(bypass_enabled)
         self._kv_sharing_owner = kv_sharing_owner
+        self._mixed_verify_split = tkv_flags().mixed_verify_split
         self._mtp_enabled = bool(mtp_enabled)
         # The step's verify width is read from its owner (an engine's per-layer op publishes it once
         # per step); a core built without one holds its own.
@@ -460,6 +461,30 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
                 f"split-K register ceiling."
             )
 
+    def _attend_block_sparse(
+        self, query, kv_cache, attn_metadata, output, num_actual_tokens, block_sparse
+    ) -> torch.Tensor:
+        """Attend each query token over only its selected KV blocks, from the cache.
+
+        ``attn_metadata._tq_block_sparse`` is a
+        :class:`~tkv.kernels.cuda.prefill.block_sparse.BlockSparseKV` over the
+        step's q rows; the step's own keys are read back from the cache the
+        store just wrote, so no bf16 bypass or fresh-diagonal seam applies.
+        """
+        if self._prefill_attend is None:
+            raise RuntimeError("block-sparse attention needs the int8 prefill engine")
+        q_rot = self.rotate_q(query[:num_actual_tokens])
+        out_3d = output[:num_actual_tokens].view(
+            num_actual_tokens, self._num_heads, self._head_size
+        )
+        if not self._prefill_attend(
+            q_rot, kv_cache, attn_metadata, out_3d, num_actual_tokens, block_sparse=block_sparse
+        ):
+            raise RuntimeError(f"TKV {self._engine_name!r} engine declined block-sparse attention")
+        if not self._o_proj_folded:
+            self._finish_output(out_3d)
+        return output
+
     def attend_step(
         self,
         query: torch.Tensor,
@@ -491,6 +516,12 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
         if ancestor_mask is not None:
             self._refuse_tree_mask_off_the_prefill_verify_route(
                 attn_metadata, num_actual_tokens, num_seqs
+            )
+
+        block_sparse = getattr(attn_metadata, "_tq_block_sparse", None)
+        if block_sparse is not None:
+            return self._attend_block_sparse(
+                query, kv_cache, attn_metadata, output, num_actual_tokens, block_sparse
             )
 
         if ancestor_mask is None and self._is_ragged_verify(attn_metadata):
@@ -649,35 +680,58 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
                 if used_native:
                     mma_stats.record("verify_prefill")
         elif self._prefill_attend is not None:
-            # A mixed step's decode rows go to the decode kernel, as in a
-            # pure decode step (tkv.runtime._decode_rows).
-            decode_rows = decode_rows_for(
-                self, q_actual, q_rot, kv_cache, attn_metadata, out_3d,
-                ancestor_mask=ancestor_mask,
-            )  # fmt: skip
-            # Fresh-diagonal continuation prefill: attend the current chunk in
-            # fresh bf16 and only the cached past compressed-from-cache, then
-            # LSE-merge. Deletes the compress→dequant round-trip the unified
-            # path pays on the current chunk. Declines (False) fall through to
-            # the unified Turbo prefill kernel paged call below (which reads the whole
-            # sequence, incl. the just-compressed current chunk, from cache).
-            if self._fresh_diagonal_eligible():
-                used_native = self._attend_fresh_diagonal(
-                    q_rot,
-                    q_actual,
-                    key,
-                    value,
-                    kv_cache,
-                    attn_metadata,
-                    out_3d,
-                    num_actual_tokens,
-                    decode_rows=decode_rows,
+            declaration = getattr(attn_metadata, "_tq_mixed_verify", None)
+            mode = (
+                getattr(attn_metadata, "_tq_mixed_verify_mode", self._mixed_verify_split)
+                if declaration is not None
+                else "off"
+            )
+            enabled = declaration is not None and mode == "on"
+            if enabled and ancestor_mask is None:
+                from tkv.runtime._mixed_verify import attend_mixed_verify
+
+                used_native = attend_mixed_verify(
+                    self, q_actual, q_rot, key, value, kv_cache, attn_metadata, out_3d, declaration
                 )
-            if not used_native:
-                kw = {"decode_rows": decode_rows} if decode_rows is not None else {}
-                used_native = self._prefill_attend(
-                    q_rot, kv_cache, attn_metadata, out_3d, num_actual_tokens, **kw
-                )
+            split = used_native
+            if not split:
+                # A mixed step's decode rows go to the decode kernel, as in a
+                # pure decode step (tkv.runtime._decode_rows).
+                decode_rows = decode_rows_for(
+                    self, q_actual, q_rot, kv_cache, attn_metadata, out_3d,
+                    ancestor_mask=ancestor_mask,
+                )  # fmt: skip
+                # Fresh-diagonal continuation prefill: attend the current chunk in
+                # fresh bf16 and only the cached past compressed-from-cache, then
+                # LSE-merge. Deletes the compress→dequant round-trip the unified
+                # path pays on the current chunk. Declines (False) fall through to
+                # the unified Turbo prefill kernel paged call below (which reads the whole
+                # sequence, incl. the just-compressed current chunk, from cache).
+                if self._fresh_diagonal_eligible():
+                    used_native = self._attend_fresh_diagonal(
+                        q_rot,
+                        q_actual,
+                        key,
+                        value,
+                        kv_cache,
+                        attn_metadata,
+                        out_3d,
+                        num_actual_tokens,
+                        decode_rows=decode_rows,
+                    )
+                if not used_native:
+                    kw = {"decode_rows": decode_rows} if decode_rows is not None else {}
+                    used_native = self._prefill_attend(
+                        q_rot, kv_cache, attn_metadata, out_3d, num_actual_tokens, **kw
+                    )
+            # mma_stats keeps a captured step's share apart itself.
+            if declaration is not None and used_native:
+                if split:
+                    mma_stats.record("mixed_verify_split")
+                elif enabled:
+                    mma_stats.record("mixed_verify_declined")
+                else:
+                    mma_stats.record("mixed_verify_combined")
 
         if not used_native:
             # Strict dispatch: a native decline always raises. There is

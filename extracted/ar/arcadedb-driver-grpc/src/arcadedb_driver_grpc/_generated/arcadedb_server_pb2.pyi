@@ -153,6 +153,16 @@ Global___DatabaseCredentials: _TypeAlias = DatabaseCredentials  # noqa: Y015
 
 @_typing.final
 class TransactionContext(_message.Message):
+    """A transaction_id names a transaction opened with BeginTransaction, which the client ends with CommitTransaction or
+    RollbackTransaction. A statement that fails inside it ends it, as over HTTP, Postgres and Bolt: the transaction is rolled
+    back, every later statement sent to it fails with FAILED_PRECONDITION, CommitTransaction answers committed = false and
+    RollbackTransaction ends it. A LookupByRid, UpdateRecord or DeleteRecord of a record that does not exist answers NOT_FOUND
+    and leaves the transaction open.
+    The transaction runs in the database it was begun on: the transaction_id alone selects it. A request that carries a
+    transaction_id may leave every database name blank; one that names another database - on the request, here, on
+    InsertOptions or on the first InsertChunk / Start - is refused with INVALID_ARGUMENT and leaves the transaction open.
+    """
+
     DESCRIPTOR: _descriptor.Descriptor
 
     TRANSACTION_ID_FIELD_NUMBER: _builtins.int
@@ -298,6 +308,8 @@ class GrpcValue(_message.Message):
     EMBEDDED_VALUE_FIELD_NUMBER: _builtins.int
     LINK_VALUE_FIELD_NUMBER: _builtins.int
     DECIMAL_VALUE_FIELD_NUMBER: _builtins.int
+    FLOAT_ARRAY_VALUE_FIELD_NUMBER: _builtins.int
+    DOUBLE_ARRAY_VALUE_FIELD_NUMBER: _builtins.int
     LOGICAL_TYPE_FIELD_NUMBER: _builtins.int
     bool_value: _builtins.bool
     int32_value: _builtins.int
@@ -313,6 +325,8 @@ class GrpcValue(_message.Message):
     A value that holds more than an instant travels as ISO text in string_value: "zoned_datetime"
     (ISO_ZONED_DATE_TIME, zone id kept), "offset_time" (ISO_OFFSET_TIME), "local_time" (ISO_LOCAL_TIME), "duration" (ISO 8601
     duration: months, days, seconds and nanoseconds kept apart).
+    A list_value that is a primitive numeric array (ARRAY_OF_SHORTS/INTEGERS/LONGS/FLOATS/DOUBLES) carries the Java class of
+    the array: "short[]", "int[]", "long[]", "float[]" or "double[]". A client that does not know the tag reads a plain list.
     """
     @_builtins.property
     def timestamp_value(self) -> _timestamp_pb2.Timestamp:
@@ -338,6 +352,22 @@ class GrpcValue(_message.Message):
     def decimal_value(self) -> Global___GrpcDecimal:
         """exact decimal"""
 
+    @_builtins.property
+    def float_array_value(self) -> Global___GrpcFloatArray:
+        """Packed vectors (issue #11714): one length-delimited run of little-endian IEEE 754 values instead of a GrpcList of one
+        GrpcValue per element. Decoded to float[] / double[], so a float_array_value bound to an ARRAY_OF_FLOATS property or
+        to a vector function arrives as the array it is. Negotiated with the metadata header "x-arcade-packed-arrays: true",
+        because a peer built from an older copy of this file reads an unknown oneof member as an unset value, a null:
+        - every response of a server that decodes them carries the header (in its headers, and in its trailers): send them
+          only to a server that announced it, and list_value otherwise;
+        - a RESPONSE carries them only to a call that sent the header; without it float[] / double[] results stay list_value.
+        float[], ARRAY_OF_FLOATS
+        """
+
+    @_builtins.property
+    def double_array_value(self) -> Global___GrpcDoubleArray:
+        """double[], ARRAY_OF_DOUBLES"""
+
     def __init__(
         self,
         *,
@@ -354,13 +384,15 @@ class GrpcValue(_message.Message):
         embedded_value: Global___GrpcEmbedded | None = ...,
         link_value: Global___GrpcLink | None = ...,
         decimal_value: Global___GrpcDecimal | None = ...,
+        float_array_value: Global___GrpcFloatArray | None = ...,
+        double_array_value: Global___GrpcDoubleArray | None = ...,
         logical_type: _builtins.str = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["bool_value", b"bool_value", "bytes_value", b"bytes_value", "decimal_value", b"decimal_value", "double_value", b"double_value", "embedded_value", b"embedded_value", "float_value", b"float_value", "int32_value", b"int32_value", "int64_value", b"int64_value", "kind", b"kind", "link_value", b"link_value", "list_value", b"list_value", "map_value", b"map_value", "string_value", b"string_value", "timestamp_value", b"timestamp_value"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["bool_value", b"bool_value", "bytes_value", b"bytes_value", "decimal_value", b"decimal_value", "double_array_value", b"double_array_value", "double_value", b"double_value", "embedded_value", b"embedded_value", "float_array_value", b"float_array_value", "float_value", b"float_value", "int32_value", b"int32_value", "int64_value", b"int64_value", "kind", b"kind", "link_value", b"link_value", "list_value", b"list_value", "map_value", b"map_value", "string_value", b"string_value", "timestamp_value", b"timestamp_value"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["bool_value", b"bool_value", "bytes_value", b"bytes_value", "decimal_value", b"decimal_value", "double_value", b"double_value", "embedded_value", b"embedded_value", "float_value", b"float_value", "int32_value", b"int32_value", "int64_value", b"int64_value", "kind", b"kind", "link_value", b"link_value", "list_value", b"list_value", "logical_type", b"logical_type", "map_value", b"map_value", "string_value", b"string_value", "timestamp_value", b"timestamp_value"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["bool_value", b"bool_value", "bytes_value", b"bytes_value", "decimal_value", b"decimal_value", "double_array_value", b"double_array_value", "double_value", b"double_value", "embedded_value", b"embedded_value", "float_array_value", b"float_array_value", "float_value", b"float_value", "int32_value", b"int32_value", "int64_value", b"int64_value", "kind", b"kind", "link_value", b"link_value", "list_value", b"list_value", "logical_type", b"logical_type", "map_value", b"map_value", "string_value", b"string_value", "timestamp_value", b"timestamp_value"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
-    _WhichOneofReturnType_kind: _TypeAlias = _typing.Literal["bool_value", "int32_value", "int64_value", "float_value", "double_value", "string_value", "bytes_value", "timestamp_value", "list_value", "map_value", "embedded_value", "link_value", "decimal_value"]  # noqa: Y015
+    _WhichOneofReturnType_kind: _TypeAlias = _typing.Literal["bool_value", "int32_value", "int64_value", "float_value", "double_value", "string_value", "bytes_value", "timestamp_value", "list_value", "map_value", "embedded_value", "link_value", "decimal_value", "float_array_value", "double_array_value"]  # noqa: Y015
     _WhichOneofArgType_kind: _TypeAlias = _typing.Literal["kind", b"kind"]  # noqa: Y015
     def WhichOneof(self, oneof_group: _WhichOneofArgType_kind) -> _WhichOneofReturnType_kind | None: ...
 
@@ -473,6 +505,48 @@ class GrpcEmbedded(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___GrpcEmbedded: _TypeAlias = GrpcEmbedded  # noqa: Y015
+
+@_typing.final
+class GrpcFloatArray(_message.Message):
+    """Packed primitive arrays (proto3 packs repeated scalars by default): 4 or 8 bytes per element, NaN payloads and -0.0 kept"""
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    VALUES_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def values(self) -> _containers.RepeatedScalarFieldContainer[_builtins.float]: ...
+    def __init__(
+        self,
+        *,
+        values: _abc.Iterable[_builtins.float] | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["values", b"values"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GrpcFloatArray: _TypeAlias = GrpcFloatArray  # noqa: Y015
+
+@_typing.final
+class GrpcDoubleArray(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    VALUES_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def values(self) -> _containers.RepeatedScalarFieldContainer[_builtins.float]: ...
+    def __init__(
+        self,
+        *,
+        values: _abc.Iterable[_builtins.float] | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["values", b"values"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GrpcDoubleArray: _TypeAlias = GrpcDoubleArray  # noqa: Y015
 
 @_typing.final
 class GrpcLink(_message.Message):
@@ -597,7 +671,7 @@ class StreamQueryRequest(_message.Message):
         MATERIALIZE_ALL: StreamQueryRequest._RetrievalMode.ValueType  # 1
         """load all then emit in batches"""
         PAGED: StreamQueryRequest._RetrievalMode.ValueType  # 2
-        """re-issue with LIMIT/SKIP per batch"""
+        """same as CURSOR: one execution, batch_size rows per batch (it used to re-issue with LIMIT/SKIP per batch)"""
 
     class RetrievalMode(_RetrievalMode, metaclass=_RetrievalModeEnumTypeWrapper): ...
     CURSOR: StreamQueryRequest.RetrievalMode.ValueType  # 0
@@ -605,7 +679,7 @@ class StreamQueryRequest(_message.Message):
     MATERIALIZE_ALL: StreamQueryRequest.RetrievalMode.ValueType  # 1
     """load all then emit in batches"""
     PAGED: StreamQueryRequest.RetrievalMode.ValueType  # 2
-    """re-issue with LIMIT/SKIP per batch"""
+    """same as CURSOR: one execution, batch_size rows per batch (it used to re-issue with LIMIT/SKIP per batch)"""
 
     @_typing.final
     class ParametersEntry(_message.Message):
@@ -682,11 +756,26 @@ class QueryResult(_message.Message):
     TOTAL_RECORDS_IN_BATCH_FIELD_NUMBER: _builtins.int
     RUNNING_TOTAL_EMITTED_FIELD_NUMBER: _builtins.int
     IS_LAST_BATCH_FIELD_NUMBER: _builtins.int
+    FACETS_FIELD_NUMBER: _builtins.int
+    COLUMN_NAMES_FIELD_NUMBER: _builtins.int
     total_records_in_batch: _builtins.int
     running_total_emitted: _builtins.int
     is_last_batch: _builtins.bool
     @_builtins.property
     def records(self) -> _containers.RepeatedCompositeFieldContainer[Global___GrpcRecord]: ...
+    @_builtins.property
+    def facets(self) -> Global___GrpcFacets:
+        """FACETS queries only, on the terminal batch (is_last_batch=true)"""
+
+    @_builtins.property
+    def column_names(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:
+        """Column names of the first row, in projection order, when the rows are a projection (RETURN a, b, c). GrpcRecord.properties is a
+        protobuf map, which carries no order guarantee: a client that needs positional access reads the order from here. A row that is a
+        single node or relationship (RETURN n) is sent as that record: its one column name is the projection's. A record row a projection
+        reshaped (SELECT *, x AS y) lists its projected columns. Empty when the result has no rows or its rows are plain records
+        (SELECT FROM T). ExecuteQuery sets it on its result; StreamQuery sets the first row's names on every batch that carries rows.
+        """
+
     def __init__(
         self,
         *,
@@ -694,14 +783,213 @@ class QueryResult(_message.Message):
         total_records_in_batch: _builtins.int = ...,
         running_total_emitted: _builtins.int = ...,
         is_last_batch: _builtins.bool = ...,
+        facets: Global___GrpcFacets | None = ...,
+        column_names: _abc.Iterable[_builtins.str] | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["facets", b"facets"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["is_last_batch", b"is_last_batch", "records", b"records", "running_total_emitted", b"running_total_emitted", "total_records_in_batch", b"total_records_in_batch"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["column_names", b"column_names", "facets", b"facets", "is_last_batch", b"is_last_batch", "records", b"records", "running_total_emitted", b"running_total_emitted", "total_records_in_batch", b"total_records_in_batch"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___QueryResult: _TypeAlias = QueryResult  # noqa: Y015
+
+@_typing.final
+class GrpcFacetBucket(_message.Message):
+    """-----------------------------------------------------------------------------
+    Facets of a FACETS query: the HTTP "facets" object (FacetResults.toJSON) in typed form
+    -----------------------------------------------------------------------------
+    """
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    VALUE_FIELD_NUMBER: _builtins.int
+    KEY_FIELD_NUMBER: _builtins.int
+    FROM_FIELD_NUMBER: _builtins.int
+    TO_FIELD_NUMBER: _builtins.int
+    COUNT_FIELD_NUMBER: _builtins.int
+    MISSING_FIELD_NUMBER: _builtins.int
+    IS_DEFAULT_FIELD_NUMBER: _builtins.int
+    ATTRIBUTES_JSON_FIELD_NUMBER: _builtins.int
+    key: _builtins.str
+    """range/histogram key; unset for a terms bucket"""
+    count: _builtins.int
+    missing: _builtins.bool
+    """the bucket of the records without a value"""
+    is_default: _builtins.bool
+    """the range DEFAULT bucket"""
+    attributes_json: _builtins.str
+    """any other member of the bucket as a JSON object text; empty when none"""
+    @_builtins.property
+    def value(self) -> Global___GrpcValue:
+        """Facet values (value, from, to) are encoded as the values of a row of the same property: string, bool, int32/int64,
+        float/double (NaN included), timestamp with logical_type date or datetime, decimal_value. A client that meets another kind
+        (list, map, bytes, link) should treat that facet as unavailable rather than fail the response.
+        terms value; unset for a range/histogram bucket and for a null value
+        """
+
+    @_builtins.property
+    def to(self) -> Global___GrpcValue:
+        """upper bound; unset when unbounded or not a range/histogram bucket"""
+
+    def __init__(
+        self,
+        *,
+        value: Global___GrpcValue | None = ...,
+        key: _builtins.str | None = ...,
+        to: Global___GrpcValue | None = ...,
+        count: _builtins.int = ...,
+        missing: _builtins.bool = ...,
+        is_default: _builtins.bool = ...,
+        attributes_json: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["_key", b"_key", "from", b"from", "key", b"key", "to", b"to", "value", b"value"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_key", b"_key", "attributes_json", b"attributes_json", "count", b"count", "from", b"from", "is_default", b"is_default", "key", b"key", "missing", b"missing", "to", b"to", "value", b"value"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    _WhichOneofReturnType__key: _TypeAlias = _typing.Literal["key"]  # noqa: Y015
+    _WhichOneofArgType__key: _TypeAlias = _typing.Literal["_key", b"_key"]  # noqa: Y015
+    def WhichOneof(self, oneof_group: _WhichOneofArgType__key) -> _WhichOneofReturnType__key | None: ...
+
+Global___GrpcFacetBucket: _TypeAlias = GrpcFacetBucket  # noqa: Y015
+
+@_typing.final
+class GrpcFacetResult(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    TYPE_FIELD_NUMBER: _builtins.int
+    SOURCE_FIELD_NUMBER: _builtins.int
+    REASON_FIELD_NUMBER: _builtins.int
+    BUCKETS_FIELD_NUMBER: _builtins.int
+    OTHER_COUNT_FIELD_NUMBER: _builtins.int
+    MISSING_FIELD_NUMBER: _builtins.int
+    HAS_COUNTS_FIELD_NUMBER: _builtins.int
+    EXTENSIONS_JSON_FIELD_NUMBER: _builtins.int
+    AFTER_FIELD_NUMBER: _builtins.int
+    MIN_FIELD_NUMBER: _builtins.int
+    MAX_FIELD_NUMBER: _builtins.int
+    HAS_AFTER_FIELD_NUMBER: _builtins.int
+    SUM_FIELD_NUMBER: _builtins.int
+    AVG_FIELD_NUMBER: _builtins.int
+    type: _builtins.str
+    """terms, range, histogram, hierarchy, distinct, stats"""
+    source: _builtins.str
+    """index, scan, unavailable"""
+    reason: _builtins.str
+    """set when source is unavailable"""
+    other_count: _builtins.int
+    missing: _builtins.int
+    has_counts: _builtins.bool
+    """false for an unavailable facet, which carries no buckets or counts"""
+    extensions_json: _builtins.str
+    """any other member of the result (distinct value/exact, stats count) as JSON object text"""
+    has_after: _builtins.bool
+    """the result carries a cursor (after may still be unset: no value follows)"""
+    @_builtins.property
+    def buckets(self) -> _containers.RepeatedCompositeFieldContainer[Global___GrpcFacetBucket]: ...
+    @_builtins.property
+    def after(self) -> Global___GrpcValue:
+        """the cursor of the next page, encoded as a row's value; unset with has_after when no value follows"""
+
+    @_builtins.property
+    def min(self) -> Global___GrpcValue:
+        """a stats facet's min, encoded as a row's value of the property; unset when no record has a value"""
+
+    @_builtins.property
+    def max(self) -> Global___GrpcValue:
+        """a stats facet's max, likewise"""
+
+    @_builtins.property
+    def sum(self) -> Global___GrpcValue:
+        """a stats facet's sum, encoded as a row's value of its type (sum() gives it); unset when null"""
+
+    @_builtins.property
+    def avg(self) -> Global___GrpcValue:
+        """a stats facet's average, likewise"""
+
+    def __init__(
+        self,
+        *,
+        type: _builtins.str = ...,
+        source: _builtins.str = ...,
+        reason: _builtins.str | None = ...,
+        buckets: _abc.Iterable[Global___GrpcFacetBucket] | None = ...,
+        other_count: _builtins.int = ...,
+        missing: _builtins.int = ...,
+        has_counts: _builtins.bool = ...,
+        extensions_json: _builtins.str = ...,
+        after: Global___GrpcValue | None = ...,
+        min: Global___GrpcValue | None = ...,
+        max: Global___GrpcValue | None = ...,
+        has_after: _builtins.bool = ...,
+        sum: Global___GrpcValue | None = ...,
+        avg: Global___GrpcValue | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["_reason", b"_reason", "after", b"after", "avg", b"avg", "max", b"max", "min", b"min", "reason", b"reason", "sum", b"sum"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_reason", b"_reason", "after", b"after", "avg", b"avg", "buckets", b"buckets", "extensions_json", b"extensions_json", "has_after", b"has_after", "has_counts", b"has_counts", "max", b"max", "min", b"min", "missing", b"missing", "other_count", b"other_count", "reason", b"reason", "source", b"source", "sum", b"sum", "type", b"type"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    _WhichOneofReturnType__reason: _TypeAlias = _typing.Literal["reason"]  # noqa: Y015
+    _WhichOneofArgType__reason: _TypeAlias = _typing.Literal["_reason", b"_reason"]  # noqa: Y015
+    def WhichOneof(self, oneof_group: _WhichOneofArgType__reason) -> _WhichOneofReturnType__reason | None: ...
+
+Global___GrpcFacetResult: _TypeAlias = GrpcFacetResult  # noqa: Y015
+
+@_typing.final
+class GrpcFacets(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    @_typing.final
+    class ResultsEntry(_message.Message):
+        DESCRIPTOR: _descriptor.Descriptor
+
+        KEY_FIELD_NUMBER: _builtins.int
+        VALUE_FIELD_NUMBER: _builtins.int
+        key: _builtins.str
+        @_builtins.property
+        def value(self) -> Global___GrpcFacetResult: ...
+        def __init__(
+            self,
+            *,
+            key: _builtins.str = ...,
+            value: Global___GrpcFacetResult | None = ...,
+        ) -> None: ...
+        _HasFieldArgType: _TypeAlias = _typing.Literal["value", b"value"]  # noqa: Y015
+        def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["key", b"key", "value", b"value"]  # noqa: Y015
+        def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+        def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+    EXACT_FIELD_NUMBER: _builtins.int
+    PATCHED_FIELD_NUMBER: _builtins.int
+    LAG_MS_FIELD_NUMBER: _builtins.int
+    ALIASES_FIELD_NUMBER: _builtins.int
+    RESULTS_FIELD_NUMBER: _builtins.int
+    exact: _builtins.bool
+    patched: _builtins.int
+    lag_ms: _builtins.int
+    @_builtins.property
+    def aliases(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:
+        """declaration order, which the map does not keep"""
+
+    @_builtins.property
+    def results(self) -> _containers.MessageMap[_builtins.str, Global___GrpcFacetResult]: ...
+    def __init__(
+        self,
+        *,
+        exact: _builtins.bool = ...,
+        patched: _builtins.int = ...,
+        lag_ms: _builtins.int = ...,
+        aliases: _abc.Iterable[_builtins.str] | None = ...,
+        results: _abc.Mapping[_builtins.str, Global___GrpcFacetResult] | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["aliases", b"aliases", "exact", b"exact", "lag_ms", b"lag_ms", "patched", b"patched", "results", b"results"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GrpcFacets: _TypeAlias = GrpcFacets  # noqa: Y015
 
 @_typing.final
 class VectorSearchRequest(_message.Message):
@@ -1276,6 +1564,9 @@ class CommitTransactionResponse(_message.Message):
     TIMESTAMP_FIELD_NUMBER: _builtins.int
     success: _builtins.bool
     committed: _builtins.bool
+    """false when nothing was committed: the transaction is unknown (already ended, or reclaimed by the idle reaper) or a
+    statement that failed in it rolled it back. message says which
+    """
     message: _builtins.str
     timestamp: _builtins.int
     def __init__(
@@ -1494,10 +1785,12 @@ class ExecuteCommandResponse(_message.Message):
     EXECUTION_TIME_MS_FIELD_NUMBER: _builtins.int
     RECORDS_FIELD_NUMBER: _builtins.int
     STATS_FIELD_NUMBER: _builtins.int
+    FACETS_FIELD_NUMBER: _builtins.int
+    COLUMN_NAMES_FIELD_NUMBER: _builtins.int
     success: _builtins.bool
     message: _builtins.str
     affected_records: _builtins.int
-    """server-computed (elements + numeric scalars)"""
+    """server-computed: one per row, or N for the single {count: N} row of an UPDATE or DELETE"""
     execution_time_ms: _builtins.int
     @_builtins.property
     def records(self) -> _containers.RepeatedCompositeFieldContainer[Global___GrpcRecord]:
@@ -1506,6 +1799,14 @@ class ExecuteCommandResponse(_message.Message):
     @_builtins.property
     def stats(self) -> Global___QueryUpdateStats:
         """present only for write commands that mutated data"""
+
+    @_builtins.property
+    def facets(self) -> Global___GrpcFacets:
+        """FACETS queries only"""
+
+    @_builtins.property
+    def column_names(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:
+        """Column names of the first row, in projection order (see QueryResult.column_names)."""
 
     def __init__(
         self,
@@ -1516,10 +1817,12 @@ class ExecuteCommandResponse(_message.Message):
         execution_time_ms: _builtins.int = ...,
         records: _abc.Iterable[Global___GrpcRecord] | None = ...,
         stats: Global___QueryUpdateStats | None = ...,
+        facets: Global___GrpcFacets | None = ...,
+        column_names: _abc.Iterable[_builtins.str] | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["stats", b"stats"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["facets", b"facets", "stats", b"stats"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["affected_records", b"affected_records", "execution_time_ms", b"execution_time_ms", "message", b"message", "records", b"records", "stats", b"stats", "success", b"success"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["affected_records", b"affected_records", "column_names", b"column_names", "execution_time_ms", b"execution_time_ms", "facets", b"facets", "message", b"message", "records", b"records", "stats", b"stats", "success", b"success"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -1658,20 +1961,26 @@ class ExecuteQueryResponse(_message.Message):
     RESULTS_FIELD_NUMBER: _builtins.int
     EXECUTION_TIME_MS_FIELD_NUMBER: _builtins.int
     QUERY_PLAN_FIELD_NUMBER: _builtins.int
+    FACETS_FIELD_NUMBER: _builtins.int
     execution_time_ms: _builtins.int
     query_plan: _builtins.str
     @_builtins.property
     def results(self) -> _containers.RepeatedCompositeFieldContainer[Global___QueryResult]: ...
+    @_builtins.property
+    def facets(self) -> Global___GrpcFacets:
+        """FACETS queries only; covers every match, not only the rows the limit returned"""
+
     def __init__(
         self,
         *,
         results: _abc.Iterable[Global___QueryResult] | None = ...,
         execution_time_ms: _builtins.int = ...,
         query_plan: _builtins.str = ...,
+        facets: Global___GrpcFacets | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["facets", b"facets"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["execution_time_ms", b"execution_time_ms", "query_plan", b"query_plan", "results", b"results"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["execution_time_ms", b"execution_time_ms", "facets", b"facets", "query_plan", b"query_plan", "results", b"results"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -1922,8 +2231,9 @@ class InsertError(_message.Message):
     row_index: _builtins.int
     """index within the chunk (or -1 if not applicable)"""
     code: _builtins.str
-    """optional machine-usable code"""
+    """optional machine-usable code: CONFLICT, MISSING_ENDPOINTS, MISSING_KEY, NOT_LEADER, DB_ERROR, ..."""
     field: _builtins.str
+    """the column the error is about, when there is one (the key column of a MISSING_KEY)"""
     leader_address: _builtins.str
     """Set only when code is "NOT_LEADER": the server refused the write because it is not the cluster leader, and this is
     the address of the leader to send the load to (the one the gRPC trailers carry for the same refusal)
@@ -1965,7 +2275,13 @@ class InsertSummary(_message.Message):
     failed: _builtins.int
     execution_time_ms: _builtins.int
     @_builtins.property
-    def errors(self) -> _containers.RepeatedCompositeFieldContainer[Global___InsertError]: ...
+    def errors(self) -> _containers.RepeatedCompositeFieldContainer[Global___InsertError]:
+        """The first failed rows only: at most 1000 row errors and 1 MB of them, each message cut to about 6 KB, so the summary
+        of a load with many bad rows stays readable by a client with the default 4 MB limit. `failed` counts every failed
+        row, so `failed` greater than the number of row errors listed means the list was cut. A transaction-level error
+        (row_index -1) is always listed
+        """
+
     @_builtins.property
     def started_at(self) -> _timestamp_pb2.Timestamp: ...
     @_builtins.property
@@ -2004,18 +2320,18 @@ class InsertOptions(_message.Message):
         CONFLICT_ERROR: InsertOptions._ConflictMode.ValueType  # 0
         """default (fail on dup)"""
         CONFLICT_UPDATE: InsertOptions._ConflictMode.ValueType  # 1
-        """upsert/update"""
+        """upsert/update; a row without every key column is refused as MISSING_KEY"""
         CONFLICT_IGNORE: InsertOptions._ConflictMode.ValueType  # 2
-        """drop dup"""
+        """drop dup; a row without every key column is refused as MISSING_KEY"""
         CONFLICT_ABORT: InsertOptions._ConflictMode.ValueType  # 3
 
     class ConflictMode(_ConflictMode, metaclass=_ConflictModeEnumTypeWrapper): ...
     CONFLICT_ERROR: InsertOptions.ConflictMode.ValueType  # 0
     """default (fail on dup)"""
     CONFLICT_UPDATE: InsertOptions.ConflictMode.ValueType  # 1
-    """upsert/update"""
+    """upsert/update; a row without every key column is refused as MISSING_KEY"""
     CONFLICT_IGNORE: InsertOptions.ConflictMode.ValueType  # 2
-    """drop dup"""
+    """drop dup; a row without every key column is refused as MISSING_KEY"""
     CONFLICT_ABORT: InsertOptions.ConflictMode.ValueType  # 3
 
     class _TransactionMode:
@@ -2066,7 +2382,14 @@ class InsertOptions(_message.Message):
     """dry-run (no commit)"""
     database: _builtins.str
     @_builtins.property
-    def key_columns(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]: ...
+    def key_columns(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:
+        """The columns CONFLICT_UPDATE and CONFLICT_IGNORE match an existing record on. Under those two modes every row must carry a
+        value for every key column: a row whose key column is absent or null (a GrpcValue with no kind set) can match nothing,
+        so it is refused with an InsertError of code "MISSING_KEY" whose field names the column, and nothing is written for it,
+        as a Cypher MERGE on a null property is refused. A composite key with any part null is refused the same way. Without
+        this the row would be inserted as a keyless record on every send, which a UNIQUE index does not stop (issue #13240).
+        """
+
     @_builtins.property
     def update_columns_on_conflict(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:
         """Columns to overwrite when CONFLICT_UPDATE matches an existing row. Empty = merge all non-key
@@ -2165,7 +2488,7 @@ class InsertChunk(_message.Message):
     client-generated stable ID
     """
     chunk_seq: _builtins.int
-    """1,2,3,..."""
+    """1,2,3,... (InsertBidirectional refuses a value below 1 or one that skips ahead, InsertStream does not check it)"""
     last: _builtins.bool
     """Optional client hint"""
     @_builtins.property
@@ -2369,7 +2692,9 @@ class BatchAck(_message.Message):
     failed: _builtins.int
     @_builtins.property
     def errors(self) -> _containers.RepeatedCompositeFieldContainer[Global___InsertError]:
-        """batch-scoped"""
+        """batch-scoped, and bounded like InsertSummary.errors: `failed` greater than the number of row errors listed means
+        the list was cut
+        """
 
     def __init__(
         self,

@@ -141,6 +141,9 @@ class SessionResidency:
     session_resources: tuple[LocalSessionResource, ...]
     # The loaded execution; ``None`` while the Session is unloaded or ended.
     worker: LocalSessionExecution | None = None
+    # The binding of a Session reopened without restoring its Runtime, which its first command
+    # restores under; ``None`` once it has.
+    unrestored_binding: LocalSessionBinding | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     users: int = 0
     released: asyncio.Event = field(default_factory=asyncio.Event)

@@ -1447,6 +1447,13 @@ class SubscriptionStatus(StrEnum):
     REVOKED = "revoked"
 
 
+class SubscriptionRevokedReason(StrEnum):
+    """Why a provider revoked a subscription"""
+
+    PROVIDER_REVOKED = "provider_revoked"
+    LISTING_DELETED = "listing_deleted"
+
+
 class ExchangeListingPricingModel(StrEnum):
     """Pricing model for exchange listings."""
 
@@ -1508,6 +1515,9 @@ class RepoSubscriptionInfo(BaseModel):
     currency: str = "USD"
     # Set only on a revoked subscription
     revoked_at: datetime | None = None
+    revoked_reason: OpenEnum[SubscriptionRevokedReason] | None = None
+    # Set only on a revoked subscription whose listing was deleted
+    deleted_listing_name: str | None = None
 
 
 class RepoHealth(BaseModel):

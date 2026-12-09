@@ -88,6 +88,42 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0].age, 1)
 
+    def test_find_in(self):
+        cat = mock.Cat()
+        cat.name = "NameCat"
+        cat.save()
+
+        person = mock.Person()
+        person.age = 1
+        person.name = "Name"
+        person.cats = [cat]
+        person.save()
+
+        person = mock.Person()
+        person.age = 2
+        person.name = "OtherName"
+        person.save()
+
+        result = mock.Person.find(age={"$in": [1, 3]})
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].name, "Name")
+
+        result = mock.Person.find(age={"$in": [1, 2]}, sort=[("age", 1)])
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0].name, "Name")
+        self.assertEqual(result[1].name, "OtherName")
+
+        result = mock.Person.find(age={"$in": [1, 2]}, name="OtherName")
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].age, 2)
+
+        result = mock.Person.find(age={"$in": []})
+        self.assertEqual(len(result), 0)
+
+        result = mock.Person.find(cats={"$in": [cat.identifier]})
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].name, "Name")
+
     def test_count(self):
         result = mock.Person.count()
         self.assertEqual(result, 0)
@@ -98,6 +134,15 @@ class ModelTest(unittest.TestCase):
         person.save()
 
         result = mock.Person.count()
+        self.assertEqual(result, 1)
+
+        result = mock.Person.count(age=1)
+        self.assertEqual(result, 1)
+
+        result = mock.Person.count(age=2)
+        self.assertEqual(result, 0)
+
+        result = mock.Person.count(age={"$in": [1, 2]})
         self.assertEqual(result, 1)
 
     def test_count_find(self):
@@ -576,6 +621,115 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(person.father.car.is_resolved(), True)
         self.assertEqual(person.father.car.name, "CarFather")
 
+    def test_eager_batch(self):
+        cat_friend = mock.Cat()
+        cat_friend.name = "NameCatFriend"
+        cat_friend.save()
+
+        cat = mock.Cat()
+        cat.name = "NameCat"
+        cat.friend = cat_friend
+        cat.save()
+
+        cat_other = mock.Cat()
+        cat_other.name = "NameCatOther"
+        cat_other.friend = cat_friend
+        cat_other.save()
+
+        garage = mock.Garage()
+        garage.name = "Garage"
+        garage.save()
+
+        car = mock.Car()
+        car.name = "Car"
+        car.garage = garage
+        car.save()
+
+        for index in range(3):
+            person = mock.Person()
+            person.name = "Name%d" % index
+            person.car = car
+            person.cats = [cat, cat_other]
+            person.save()
+
+        person = mock.Person()
+        person.name = "NameEmpty"
+        person.save()
+
+        operations = []
+
+        def log(self, operation, *args, **kwargs):
+            operations.append((self.name, operation))
+
+        _log = appier.data.Collection.log
+        appier.data.Collection.log = log
+
+        try:
+            persons = mock.Person.find(
+                eager=("cats.friend",), map=True, sort=[("identifier", 1)]
+            )
+
+            self.assertEqual(len(operations), 3)
+            self.assertEqual(len(persons), 4)
+            self.assertEqual(persons[0]["cats"][0]["name"], "NameCat")
+            self.assertEqual(persons[0]["cats"][0]["friend"]["name"], "NameCatFriend")
+            self.assertEqual(persons[2]["cats"][1]["name"], "NameCatOther")
+            self.assertEqual(persons[2]["cats"][1]["friend"]["name"], "NameCatFriend")
+            self.assertEqual(persons[2]["car"], car.identifier)
+            self.assertEqual(persons[3]["cats"], [])
+
+            del operations[:]
+
+            persons = mock.Person.find(eager=("cats", "car"), sort=[("identifier", 1)])
+
+            self.assertEqual(len(operations), 4)
+            self.assertEqual(persons[0].cats[0].is_resolved(), True)
+            self.assertEqual(persons[0].cats[0].name, "NameCat")
+            self.assertEqual(persons[0].cats[0].friend.is_resolved(), False)
+            self.assertEqual(persons[2].cats[1].is_resolved(), True)
+            self.assertEqual(persons[2].cats[1].name, "NameCatOther")
+            self.assertEqual(persons[2].car.is_resolved(), True)
+            self.assertEqual(persons[2].car.name, "Car")
+            self.assertEqual(persons[2].car.garage.is_resolved(), True)
+            self.assertEqual(persons[2].car.garage.name, "Garage")
+            self.assertEqual(len(operations), 4)
+
+            del operations[:]
+
+            person = mock.Person.get(name="Name0", eager=("cats",))
+
+            self.assertEqual(len(operations), 2)
+            self.assertEqual(person.cats[0].is_resolved(), True)
+            self.assertEqual(person.cats[0].name, "NameCat")
+            self.assertEqual(person.cats[1].is_resolved(), True)
+            self.assertEqual(person.cats[1].name, "NameCatOther")
+
+            del operations[:]
+
+            persons = mock.Person.find(
+                eager=("cats", "cats.friend"), sort=[("identifier", 1)]
+            )
+
+            self.assertEqual(len(operations), 3)
+            self.assertEqual(persons[1].cats[0].friend.is_resolved(), True)
+            self.assertEqual(persons[1].cats[0].friend.name, "NameCatFriend")
+
+            cat_other.delete()
+            del operations[:]
+
+            persons = mock.Person.find(
+                eager=("cats.friend",), map=True, sort=[("identifier", 1)]
+            )
+
+            self.assertEqual(len(operations), 6)
+            self.assertEqual(persons[0]["cats"][0]["name"], "NameCat")
+            self.assertEqual(persons[0]["cats"][0]["friend"]["name"], "NameCatFriend")
+            self.assertEqual(persons[0]["cats"][1], None)
+            self.assertEqual(persons[2]["cats"][0]["name"], "NameCat")
+            self.assertEqual(persons[2]["cats"][1], None)
+        finally:
+            appier.data.Collection.log = _log
+
     def test_unresolvable(self):
         person = mock.Person()
         person.name = "Name"
@@ -631,6 +785,32 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(first.info, {})
         self.assertEqual(second.info, {})
         self.assertNotEqual(id(first.info), id(second.info))
+
+    def test_cast(self):
+        self.assertEqual(mock.Person.cast("weight", "70.5"), 70.5)
+        self.assertEqual(mock.Person.cast("weight", 70), 70.0)
+        self.assertEqual(mock.Person.cast("weight", "nan"), None)
+        self.assertEqual(mock.Person.cast("weight", "inf"), None)
+        self.assertEqual(mock.Person.cast("weight", "-inf"), None)
+        self.assertEqual(mock.Person.cast("weight", float("nan")), None)
+        self.assertEqual(mock.Person.cast("weight", float("inf")), None)
+        self.assertEqual(mock.Person.cast("weight", "1e309"), None)
+        self.assertEqual(mock.Person.cast("weight", "abc"), None)
+        self.assertEqual(mock.Person.cast("weight", ""), None)
+        self.assertRaises(
+            ValueError, lambda: mock.Person.cast("weight", "nan", safe=False)
+        )
+
+        self.assertEqual(mock.Person.cast("age", "20"), 20)
+        self.assertEqual(mock.Person.cast("age", "abc"), None)
+        self.assertEqual(mock.Person.cast("name", "nan"), "nan")
+
+        person = mock.Person.new(model=dict(name="Name", weight="nan"), form=False)
+        self.assertEqual(person.name, "Name")
+        self.assertEqual(person.weight, None)
+
+        person = mock.Person.new(model=dict(name="Name", weight="70.5"), form=False)
+        self.assertEqual(person.weight, 70.5)
 
     def test_wrap(self):
         person = mock.Person.wrap(dict(name="Person"))
@@ -847,3 +1027,18 @@ class ModelTest(unittest.TestCase):
         self.assertNotEqual(person_c.model, person.model)
         self.assertEqual(person_c.identifier, 3)
         self.assertEqual(person_c.name, "NameC2")
+
+    def test_operation(self):
+        @appier.operation(name="Weigh", parameters=(("Weight", "weight", float),))
+        def weigh(self, weight):
+            return weight
+
+        operation = weigh._operation
+
+        self.assertEqual(operation.cast(["70.5"]), [70.5])
+        self.assertEqual(operation.cast(["70.5"], keyword=True), dict(weight=70.5))
+        self.assertEqual(operation.cast([""]), [None])
+        self.assertRaises(ValueError, lambda: operation.cast(["nan"]))
+        self.assertRaises(ValueError, lambda: operation.cast(["-inf"]))
+        self.assertRaises(ValueError, lambda: operation.cast(["1e309"]))
+        self.assertRaises(ValueError, lambda: operation.cast(["abc"]))

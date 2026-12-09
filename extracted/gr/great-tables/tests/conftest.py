@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from great_tables._tbl_data import DataFrameLike, SeriesLike, _re_version
+from great_tables._tbl_data import DataFrameLike, SeriesLike
 from tests.utils import DataFrameConstructor, DataLike, SeriesConstructor
 
 
@@ -51,6 +51,24 @@ def pyarrow_table_constructor(obj: DataLike) -> DataFrameLike:
     import pyarrow as pa
 
     return pa.table(obj)  # type: ignore[no-any-return]
+
+
+def narwhals_pandas_constructor(obj: DataLike) -> DataFrameLike:
+    import narwhals.stable.v2 as nw
+
+    return nw.from_native(pandas_constructor(obj), eager_only=True)
+
+
+def narwhals_polars_constructor(obj: DataLike) -> DataFrameLike:
+    import narwhals.stable.v2 as nw
+
+    return nw.from_native(polars_constructor(obj), eager_only=True)
+
+
+def narwhals_pyarrow_constructor(obj: DataLike) -> DataFrameLike:
+    import narwhals.stable.v2 as nw
+
+    return nw.from_native(pyarrow_table_constructor(obj), eager_only=True)
 
 
 def pandas_series_constructor(obj: list[Any]) -> SeriesLike:
@@ -101,6 +119,9 @@ frame_constructor_by_series: dict[SeriesConstructor, DataFrameConstructor] = {
 
 frame_constructors: list[DataFrameConstructor] = []
 series_constructors: list[SeriesConstructor] = []
+# Only the contract tests of generics with a Narwhals registration use these, through
+# `with_narwhals_constructors`
+narwhals_frame_constructors: list[DataFrameConstructor] = []
 
 is_pandas_installed = find_spec("pandas") is not None
 is_polars_installed = find_spec("polars") is not None
@@ -111,27 +132,24 @@ if is_pandas_installed:
 
     frame_constructors.append(pandas_constructor)
     series_constructors.append(pandas_series_constructor)
+    frame_constructors.append(pandas_nullable_constructor)
+    series_constructors.append(pandas_nullable_series_constructor)
+    narwhals_frame_constructors.append(narwhals_pandas_constructor)
 
-    pandas_ge_v2 = _re_version(pd.__version__) >= (2, 0, 0)
-
-    if pandas_ge_v2:
-        frame_constructors.append(pandas_nullable_constructor)
-        series_constructors.append(pandas_nullable_series_constructor)
-
-    if pandas_ge_v2 and is_pyarrow_installed:
-        # pandas 2.0+ supports pyarrow dtype backend
-        # https://pandas.pydata.org/docs/whatsnew/v2.0.0.html#new-dtype-backends
+    if is_pyarrow_installed:
         frame_constructors.append(pandas_pyarrow_constructor)
         series_constructors.append(pandas_pyarrow_series_constructor)
 
 if is_polars_installed:
     frame_constructors.append(polars_constructor)
     series_constructors.append(polars_series_constructor)
+    narwhals_frame_constructors.append(narwhals_polars_constructor)
 
 if is_pyarrow_installed:
     frame_constructors.append(pyarrow_table_constructor)
     series_constructors.append(pyarrow_array_constructor)
     series_constructors.append(pyarrow_chunked_array_constructor)
+    narwhals_frame_constructors.append(narwhals_pyarrow_constructor)
 
 
 @pytest.fixture(params=frame_constructors)

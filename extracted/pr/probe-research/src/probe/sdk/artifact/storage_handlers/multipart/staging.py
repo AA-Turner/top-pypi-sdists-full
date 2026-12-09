@@ -9,7 +9,7 @@ from typing import Any
 
 from .... import errors
 from .....foundation.durable.durable import file_lock, fsync_directory, try_clone
-from probe.sdk.artifact.storage_handlers.multipart.queue import _live_op_ids
+from probe.sdk.artifact.storage_handlers.multipart.queue import _live_op_ids, list_letters_waiting_for_run
 #: An orphaned staged copy (its op gone) is kept this long before gc.
 _ORPHAN_GRACE_SECONDS = 3600
 
@@ -135,7 +135,21 @@ def gc_staging(journal: Any, *, now: float | None = None) -> int:
     # Under the queue's append lock, as `outbox/held` moves an op between ops/ and held/: a move
     # between this scan's two listings would read as no op at all and lose the copy (R9).
     with file_lock(Path(journal.dir) / ".append.lock"):
-        return _remove_unread(directory, names, _live_op_ids(journal), now)
+        return _remove_unread(directory, names, _live_op_ids(journal) | _list_kept_for_their_run(journal, now), now)
+
+
+def _list_kept_for_their_run(journal: Any, now: float) -> set[str]:
+    """Op ids set aside with their deferred run's refused create (`list_letters_waiting_for_run`) whose copy is kept:
+    only within `STAGED_TTL_SECONDS` of staging, the limit `advance` holds a queued op to, and while the run is not
+    discarded (`CREATE_DISCARDED_KEY`). Past either nothing would send the copy, so it goes (#6897 F1)."""
+    from probe.sdk.artifact.storage_handlers.multipart.multipart import STAGED_TTL_SECONDS  # call time: it imports this
+    from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY
+
+    return {
+        str(op.get("op_id")) for _path, op in list_letters_waiting_for_run(journal)
+        if not op.get(CREATE_DISCARDED_KEY)
+        and now - float((op.get("multipart") or {}).get("staged_at") or 0) < STAGED_TTL_SECONDS
+    }
 
 
 def _remove_unread(directory: Path, names: list, live: set, now: float) -> int:
@@ -156,12 +170,20 @@ def _remove_unread(directory: Path, names: list, live: set, now: float) -> int:
 
 
 def release_staged(state: dict) -> None:
-    """Delete this upload's staged copy (never the caller's own file)."""
+    """Delete this upload's staged copy (never the caller's own file). A fenced drain deletes only a copy staged in its
+    own outbox (`need_staged_bytes`): the op's ``staged_path`` is the caller's word, and may name any file (T9.24 C1)."""
+    from probe.sdk.delivery.journal.uploads import need_staged_bytes
+
     if state.get("stage_mode") not in ("hardlink", "reflink", "copy"):
         return
     path = state.get("staged_path")
-    if path:
-        Path(path).unlink(missing_ok=True)
+    if not path:
+        return
+    try:
+        path = need_staged_bytes(path)
+    except errors.ValidationError:
+        return
+    Path(path).unlink(missing_ok=True)
 
 
 def _check_staged(state: dict) -> None:

@@ -24,6 +24,7 @@ from mistralai.workflows.core._registration.execution_registration_interceptor i
 from mistralai.workflows.core._registration.registration_activity import _register_execution
 from mistralai.workflows.core._registration.search_key_ingestion import (
     _MAX_REQUEST_ATTEMPTS,
+    SEARCH_KEYS_NOT_PERSISTED,
     _delete_search_keys,
     _validate_keys,
 )
@@ -43,6 +44,7 @@ from .fixtures_delete_search_keys import (
     DeleteInvalidSearchKeysWorkflow,
     DeleteSearchKeysFromActivityWorkflow,
     DeleteSearchKeysWorkflow,
+    StrictDeleteSearchKeysWorkflow,
     untag_from_activity,
 )
 from .utils import create_test_worker
@@ -298,3 +300,28 @@ class TestFailures:
             assert result.payload["result"] == "ok"
 
         assert len(tracker.delete_calls) == attempts
+
+
+class TestStrictDelete:
+    """The failure taxonomy is the strict upsert's, covered in test_add_search_keys.py."""
+
+    @pytest.mark.asyncio
+    async def test_success_deletes_the_keys(self) -> None:
+        tracker = _DeleteTracker()
+
+        result = await _run(StrictDeleteSearchKeysWorkflow, tracker, workflow_id="wf-strict-delete-ok")
+
+        assert result.payload["result"] == "ok"
+        assert [call["keys"] for call in tracker.delete_calls] == [["customer.tier"]]
+
+    @pytest.mark.asyncio
+    async def test_rejection_fails_the_execution(self) -> None:
+        tracker = _DeleteTracker(delete_error=_sdk_error(404, "Not Found"))
+
+        with pytest.raises(WorkflowFailureError) as exc_info:
+            await _run(StrictDeleteSearchKeysWorkflow, tracker, workflow_id="wf-strict-delete-rejected")
+
+        failure = exc_info.value.cause
+        assert isinstance(failure, ApplicationError)
+        assert failure.type == SEARCH_KEYS_NOT_PERSISTED
+        assert failure.non_retryable

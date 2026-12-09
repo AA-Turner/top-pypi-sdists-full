@@ -1,7 +1,6 @@
 from __future__ import print_function
 
 import glob
-import re
 import os
 import platform
 import sys
@@ -28,35 +27,13 @@ npm_path = os.pathsep.join(
 LONG_DESCRIPTION = "Jupyter widgets base for Vue libraries"
 
 
-def convert_version_string(version_string):
-    # Define a regex pattern to match version strings like "3.0.0.dev0"
-    # "3.0.0.alpha1", etc.
-    pattern = re.compile(r"(\d+\.\d+\.\d+)\.(dev|alpha|beta)(\d*)")
-
-    # Search for the pattern in the input string
-    match = pattern.search(version_string)
-    if match:
-        # Extract the matched groups
-        main_version, pre_release, pre_release_number = match.groups()
-
-        # If there is a pre-release number, add a '.' before it
-        if pre_release_number:
-            pre_release = f"{pre_release}.{pre_release_number}"
-
-        # Reassemble the parts into the desired format
-        new_version_string = f"{main_version}-{pre_release}"
-        return new_version_string
-    else:
-        # If the pattern is not found, return the original string
-        return version_string
-
-
 def get_data_files():
-    js_version = convert_version_string(version_ns["__version__"])
-
-    tgz = "jupyter-vue-" + js_version + ".tgz"
+    # The source maps are not in the wheel, see js/webpack.config.js
+    nbextension = [
+        f for f in glob.glob("ipyvue/nbextension/*") if not f.endswith(".map")
+    ]
     return [
-        ("share/jupyter/nbextensions/jupyter-vue", glob.glob("ipyvue/nbextension/*")),
+        ("share/jupyter/nbextensions/jupyter-vue", nbextension),
         (
             "share/jupyter/labextensions/jupyter-vue",
             glob.glob("ipyvue/labextension/package.json"),
@@ -66,7 +43,6 @@ def get_data_files():
             glob.glob("ipyvue/labextension/static/*"),
         ),
         ("etc/jupyter/nbconfig/notebook.d", ["jupyter-vue.json"]),
-        ("share/jupyter/lab/extensions", ["js/" + tgz]),
     ]
 
 
@@ -168,7 +144,10 @@ class NPM(Command):
                 stderr=sys.stderr,
             )
             check_call(
-                [npmName, "pack"], cwd=node_root, stdout=sys.stdout, stderr=sys.stderr
+                [npmName, "pack", "--ignore-scripts"],
+                cwd=node_root,
+                stdout=sys.stdout,
+                stderr=sys.stderr,
             )
             os.utime(self.node_modules, None)
 
@@ -202,6 +181,12 @@ setup(
     description="Jupyter widgets base for Vue libraries",
     long_description=LONG_DESCRIPTION,
     include_package_data=True,
+    # MANIFEST.in puts the built extensions in the sdist, the wheel has them only once,
+    # in data_files. A pip install puts those in share/jupyter, where Jupyter looks.
+    # _jupyter_nbextension_paths points there, see _extension_src in ipyvue/__init__.py.
+    exclude_package_data={
+        "ipyvue": ["nbextension/*", "labextension/*", "labextension/static/*"]
+    },
     data_files=get_data_files(),
     python_requires=">=3.8",
     install_requires=[
@@ -244,5 +229,8 @@ setup(
         "Programming Language :: Python :: 3.9",
         "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
+        "Programming Language :: Python :: 3.12",
+        "Programming Language :: Python :: 3.13",
+        "Programming Language :: Python :: 3.14",
     ],
 )

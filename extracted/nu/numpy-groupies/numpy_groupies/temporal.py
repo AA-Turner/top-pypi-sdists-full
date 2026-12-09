@@ -13,20 +13,22 @@ both backends reach into this module.
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import TEMPORAL_KINDS, is_temporal_scalar, is_tick_number
+from numpy_groupies.exact import exact_integer_group_mean
 from numpy_groupies.fills import (
     DEFAULT_FILL_VALUE,
+    fill_kind_refusal,
     resolve_fill_value,
 )
-from numpy_groupies.groups import exact_integer_group_mean
-from numpy_groupies.registry import missing_impl_error
+from numpy_groupies.functions import answers_position, fixed_result_types
+from numpy_groupies.registry import function_names, missing_impl_error
 from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
-from numpy_groupies.validation import fill_kind_refusal
+from numpy_groupies.validation import check_scalar_input
 
 # ---------------------------------------------------------------------------
 # datetime64 and timedelta64 support
@@ -40,11 +42,10 @@ from numpy_groupies.validation import fill_kind_refusal
 # add two middles.  The unit of the input is the unit of the answer; NaT is
 # the fill value.
 
-# functions whose result is viewed back into the dtype of the input
-
 # the tick of NaT - the smallest tick of a group, skipped by the nan forms
 NAT_TICK: int = -(2**63)
 
+# functions whose result is viewed back into the dtype of the input
 TEMPORAL_VALUE_FUNCS = frozenset(
     {
         "min",
@@ -130,10 +131,12 @@ TEMPORAL_NAT_FILL = frozenset(
 
 # the functions that answer a position in the group - a date and a duration
 # names none of them
-TEMPORAL_POSITION_FUNCS = frozenset({"argmin", "argmax", "nanargmin", "nanargmax"})
+TEMPORAL_POSITION_FUNCS = frozenset(name for name in function_names() if answers_position(name))
 # the functions that answer a count of the group - the same answer no date and
 # no duration names
-TEMPORAL_COUNT_FUNCS = frozenset({"len", "nanlen", "nunique", "nannunique"})
+TEMPORAL_COUNT_FUNCS = frozenset(name for name in function_names() if fixed_result_types.get(name) is int) - (
+    TEMPORAL_POSITION_FUNCS
+)
 
 
 def _refuse_other_kind(fill_value: Any, a_dtype: np.dtype) -> TypeError:
@@ -186,8 +189,8 @@ def _temporal_fill_value(fill_value: Any, a_dtype: np.dtype, base: str) -> Any:
         return np.asarray(tick, dtype=np.int64).view(a_dtype)[()]
     if is_tick_number(fill_value):
         # the tick the number names, and not the default of the function:
-        # the same reading as _temporal_fill_tick, _tick_fill and
-        # _temporal_fill_scalar give it
+        # the same reading as ``_temporal_fill_tick`` and, in the kernels of
+        # the numba backend, ``tick_fill`` and ``temporal_fill_scalar`` give it
         return np.asarray(int(fill_value), dtype=np.int64).view(a_dtype)[()]
     return fill_value
 
@@ -242,6 +245,34 @@ def _first_true_position_per_group(
     first = np.full(size, -1, np.intp)
     first[labels[starts]] = positions[starts]
     return first >= 0, first
+
+
+def _restore_sorted_nat(
+    ret: npt.NDArray[Any],
+    group_idx: npt.NDArray[np.integer],
+    nat: npt.NDArray[np.bool_],
+    size: int,
+    reverse: bool,
+) -> None:
+    """Turn the ticks that stood in for the NaT of a sorted answer back into NaT.
+
+    The largest tick stood in, and a group may hold that very tick as a value
+    of its own: as many of them are turned back as the group had NaT, and no
+    more.  The answer of a group is in the order of the sort, so they are the
+    last of its largest ticks - the first, where the sort is reversed.
+    """
+    positions = np.flatnonzero(ret == np.iinfo(np.int64).max)
+    labels = group_idx[positions]
+    n_nat = np.bincount(group_idx[nat], minlength=size)
+    n_largest = np.bincount(labels, minlength=size)
+    # the rank of every largest tick among the ones of its group
+    order = np.argsort(labels, kind="stable")
+    starts = np.zeros(size, dtype=np.intp)
+    np.cumsum(n_largest[:-1], out=starts[1:])
+    ranks = np.empty(positions.size, dtype=np.intp)
+    ranks[order] = np.arange(positions.size, dtype=np.intp) - starts[labels[order]]
+    stood_in = ranks < n_nat[labels] if reverse else ranks >= (n_largest - n_nat)[labels]
+    ret[positions[stood_in]] = NAT_TICK
 
 
 def _per_group_running_mask(group_idx: npt.NDArray[np.integer], nat: npt.NDArray[np.bool_]) -> npt.NDArray[np.bool_]:
@@ -300,7 +331,6 @@ class _Policy:
     is_native: bool  # the kernel takes temporal values as they are
     drops_nat: bool
     swaps_nat: bool  # nan-argreductions stand NaT rows in as a sentinel
-    tick_handles_nat: bool  # the tick op carries the NaT policy itself
     flag: str | None  # the question the function asks, if any
     patch: str | None  # what the NaT does to the answer of the kernel
     value_result: bool
@@ -419,7 +449,6 @@ def build_temporal_op(
         is_native=is_native,
         drops_nat=drops_nat,
         swaps_nat=swaps_nat,
-        tick_handles_nat=handles_nat,
         flag=flag,
         patch=patch,
         value_result=base in TEMPORAL_VALUE_FUNCS,
@@ -463,7 +492,7 @@ class _Patches:
     nat_groups: npt.NDArray[np.bool_] | None = None  # groups a NaT poisons
     nat_positions: npt.NDArray[np.integer] | None = None  # first NaT per group
     running_nat: npt.NDArray[np.bool_] | None = None  # from first NaT on
-    sort_nat_restore: bool = False  # largest tick stood in for NaT while sorting
+    sort_nat: npt.NDArray[np.bool_] | None = None  # rows the largest tick stood in for while sorting
 
 
 @dataclass
@@ -638,20 +667,36 @@ def _nan_patches(ctx: _Context) -> None:
         # the largest tick stands in for the NaT through the sort; the
         # answer turns it back into NaT
         ctx.ticks = np.where(nat, np.iinfo(np.int64).max, ctx.ticks)
-        patches.sort_nat_restore = True
+        patches.sort_nat = nat
         return
     patches.running_nat = _per_group_running_mask(ctx.group_idx, nat)
 
 
-def _mean_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
+class _TickAnswer(NamedTuple):
+    """What the engine computed itself for a function, ahead of its kernel.
+
+    ``answer``       the answer of the groups - None where the kernel of the
+                     operation answers the function
+    ``is_final``     the answer is what the caller gets: the float mean, which
+                     is no tick and takes no patch
+    ``is_temporal``  the answer is a value of the input's kind, in ticks that
+                     are viewed back into its unit
+    """
+
+    answer: npt.NDArray[Any] | None
+    is_final: bool
+    is_temporal: bool
+
+
+def _mean_result(ctx: _Context) -> _TickAnswer:
     """The mean - as a float, or as a tick.
 
     The tick mean of the backend measures the deviations from the first
     value of each group, so the sum of ticks stays exact and the answer is
     a tick again; the plain kernel poisons the group of a NaT on its own,
-    the nan one leaves NaT out.  A backend without a kernel gets the exact
-    mean of this module (python-integer sums).  The float answer is final:
-    it is not viewed back into the dtype of the input.
+    the nan one leaves NaT out.  The float answer is the exact mean of the
+    limb sums (``numpy_groupies.exact``) and final: it is not viewed back
+    into the dtype of the input, and its absent groups hold a nan.
     """
     policy = ctx.policy
     fill_tick = _temporal_fill_tick(ctx.fill_value, ctx.a_dtype, True)
@@ -667,14 +712,17 @@ def _mean_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
             nat = np.isnat(ctx.values)
             if nat.any():
                 nat_groups_for_float = _groups_holding(ctx.group_idx, nat, ctx.size)
+        # the missing answer of a float is the nan - the tick of the NaT is the
+        # missing answer of a tick, and as a float it is a number like another
+        float_fill = np.nan if _is_missing_answer(ctx.fill_value) else fill_tick
         computed = cast(
             "npt.NDArray[Any]",
-            exact_integer_group_mean(mean_idx, mean_ticks, ctx.size, fill_tick, ctx.user_dtype),
+            exact_integer_group_mean(mean_idx, mean_ticks, ctx.size, float_fill, ctx.user_dtype),
         )
         if nat_groups_for_float is not None:
             computed = cast("npt.NDArray[Any]", np.asarray(computed))
             computed[nat_groups_for_float] = np.nan
-        return computed, True, False
+        return _TickAnswer(computed, is_final=True, is_temporal=False)
 
     if policy.tick_op is None:
         raise missing_impl_error(policy.funcname)
@@ -705,13 +753,14 @@ def _mean_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
                 "npt.NDArray[Any]",
                 exact_integer_group_mean(ctx.group_idx, ctx.ticks, ctx.size, fill_tick, np.dtype(np.int64)),
             )
-    return computed, False, True
+    return _TickAnswer(computed, is_final=False, is_temporal=True)
 
 
-def _median_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
-    """The middle of the ticks of every group: the backend kernel in compiled
-    code, or the exact median of this module (plain answers NaT-poisoned
-    groups through the patch, nan leaves the NaT tick out on its own)."""
+def _median_result(ctx: _Context) -> _TickAnswer:
+    """The middle of the ticks of every group, by the operation of the backend
+    on the ticks: the compiled kernel, or the exact median of the numpy
+    backend (plain answers NaT-poisoned groups through the patch, nan leaves
+    the NaT tick out on its own)."""
     policy = ctx.policy
     if policy.tick_op is None:
         raise missing_impl_error(policy.funcname)
@@ -720,10 +769,10 @@ def _median_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
         "npt.NDArray[Any]",
         ctx.call(policy.tick_op, ctx.ticks, fill_tick, dtype=np.dtype(np.int64), **ctx.kwargs),
     )
-    return computed, False, True
+    return _TickAnswer(computed, is_final=False, is_temporal=True)
 
 
-def _quantile_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
+def _quantile_result(ctx: _Context) -> _TickAnswer:
     """The quantile of the ticks of every group, interpolating with the
     method the caller names (as in ``np.quantile``)."""
     policy = ctx.policy
@@ -742,15 +791,13 @@ def _quantile_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool
         q=fraction,
         method=method,
     )
-    return cast("npt.NDArray[Any]", computed), False, True
+    return _TickAnswer(cast("npt.NDArray[Any]", computed), is_final=False, is_temporal=True)
 
 
-def _ticks_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
-    """The wrapper-computed answer - mean, median, quantiles - where the
-    ticks make the arithmetic exact; ``None`` for every other function.
-    Second value: whether the answer is final (the float mean is).  Third:
-    whether it is a temporal value whose ticks have to be viewed back.
-    """
+def _ticks_result(ctx: _Context) -> _TickAnswer:
+    """The answer the engine computes itself - mean, median, quantiles - where
+    the ticks make the arithmetic exact; no answer for every other function,
+    whose kernel answers it."""
     policy = ctx.policy
     if policy.base == "mean":
         return _mean_result(ctx)
@@ -759,7 +806,7 @@ def _ticks_result(ctx: _Context) -> tuple[npt.NDArray[Any] | None, bool, bool]:
     if policy.base in ("quantile", "percentile"):
         return _quantile_result(ctx)
     # every other function is answered by the kernel of its operation
-    return None, False, policy.value_result
+    return _TickAnswer(None, is_final=False, is_temporal=policy.value_result)
 
 
 def _array_result(ctx: _Context) -> tuple[AResult, AFillValue]:
@@ -786,9 +833,8 @@ def _kernel_result(ctx: _Context, computed: npt.NDArray[Any] | None, value_resul
     answer = _answers_no_temporal_value(policy)
     if answer is not None and is_temporal_scalar(ctx.fill_value):
         raise _refuse_temporal_fill(policy, ctx.fill_value, answer)
+    # the flags are answered before the kernel is asked (``_flag_result``)
     out_dtype = ctx.user_dtype if ctx.user_dtype is not None else np.dtype(np.intp)
-    if policy.flag in ("allnan", "anynan"):
-        out_dtype = np.dtype(np.bool_)
     return ctx.call(
         policy.op,
         ctx.ticks,
@@ -806,10 +852,9 @@ def _patch_result(ctx: _Context, ret: AResult) -> AResult:
     if patches.running_nat is not None:
         ret = np.asarray(ret)
         ret[patches.running_nat] = NAT_TICK
-    if patches.sort_nat_restore:
-        # the largest tick stood in for NaT while sorting
+    if patches.sort_nat is not None:
         ret = np.asarray(ret)
-        ret[ret == np.iinfo(np.int64).max] = NAT_TICK
+        _restore_sorted_nat(ret, ctx.group_idx, patches.sort_nat, ctx.size, bool(ctx.kwargs.get("reverse", False)))
     if patches.nat_groups is not None:
         ret = np.asarray(ret)
         if patches.nat_positions is not None:
@@ -859,6 +904,11 @@ def _temporal_aggregation(
     operation is built.
     """
     values = np.asarray(a)
+    if values.ndim == 0:
+        # a single date or duration stands for a column of it where a single
+        # number does: for the sum and the count, in every backend alike
+        check_scalar_input(policy.funcname)
+        values = np.full(len(group_idx), values)
     ctx = _Context(
         policy=policy,
         group_idx=group_idx,
@@ -873,17 +923,11 @@ def _temporal_aggregation(
     )
     _reject_unsupported(ctx)
 
-    if not isinstance(a, np.ndarray):
-        # a temporal scalar comes through as its tick - sum and len answer
-        # in int64, like a plain integer scalar
-        ret = ctx.call(policy.op, cast("AValue", np.int64(values.view(np.int64))), fill_value, **kwargs)
-        return ret, fill_value
-
     # a plain number names a tick, so the ticks answer it; a date or a
     # duration is answered by the kernel that takes temporal values as they
     # are (numpy counts a timedelta64 among the integers, so ask for the
     # temporal scalars first).  Both paths owe the caller the fill of the
-    # groups they never touched - the numba kernels by _fill_differs, which
+    # groups they never touched - the numba kernels by fill_differs, which
     # compares a temporal fill by its tick.
     plain_fill = is_tick_number(fill_value)
     if policy.is_native and ctx.user_dtype is None and not plain_fill:
@@ -905,19 +949,19 @@ def _temporal_aggregation(
 
     _nan_patches(ctx)
 
-    computed, computed_final, value_result = _ticks_result(ctx)
+    computed = _ticks_result(ctx)
 
     if policy.is_array:
         return _array_result(ctx)
 
-    ret = _kernel_result(ctx, computed, value_result)
+    ret = _kernel_result(ctx, computed.answer, computed.is_temporal)
 
-    if computed is not None and computed_final:
+    if computed.answer is not None and computed.is_final:
         # the float mean is a float and not a tick - the final answer
         return ret, fill_value
 
     ret = _patch_result(ctx, ret)
 
-    if value_result:
+    if computed.is_temporal:
         return _view_result(ret, ctx.a_dtype, ctx.user_dtype), fill_value
     return ret, fill_value

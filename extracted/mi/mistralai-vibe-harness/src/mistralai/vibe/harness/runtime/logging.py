@@ -112,6 +112,14 @@ def set_replay_probe(probe: Callable[[], bool]) -> None:
     _replay_probe = probe
 
 
+def replaying() -> bool:
+    """Whether the caller runs in Session code that is replaying, as the replay probe says.
+
+    Code that records a metric in Session code reads it, so a replay does not count again.
+    """
+    return _replay_probe()
+
+
 def _replay_checked_method(target: Callable[[], Any], method: str) -> Callable[..., Any]:
     """Return the ``method`` of the logger ``target()`` gives, which asks the replay probe each time
     it is called.
@@ -282,6 +290,7 @@ __all__ = [
     "failure_error_type",
     "get_logger",
     "print_every_event_until_configured",
+    "replaying",
     "session_log_ids",
     "set_replay_probe",
 ]

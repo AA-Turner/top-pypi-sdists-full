@@ -541,12 +541,16 @@ class BusinessProcessEndpoint:
         self._activity_changed()
         try:
             send_json(downstream, message)
-            _relay_until_disconnect(upstream, downstream)
+            disconnected_side = _relay_until_disconnect(upstream, downstream)
         finally:
             with self._connection_lock:
                 self._connections.discard(downstream)
             downstream.close()
             self._activity_changed()
+        if disconnected_side == "left" and message.get("type") in {"run", "call"}:
+            self.parent_runtime.operator_registry.resolve_executor(
+                self.operator_name
+            ).reclaim_disconnected_generation(self.instance_id, self)
 
     def request_shutdown(self) -> None:
         from adp_operator.c2c.socket_channel import read_json_response_line
@@ -725,7 +729,12 @@ def _business_process_main(
             "operator_name": None,
             "instance_id": parent_instance_id,
             "started_at": parent_started_at,
-            "last_seen": time.time(),
+            # Generation 的父层由常驻控制连接管理生命周期，不是
+            # 依靠 UDP announce 刷新的普通网络 peer。如果使用当前
+            # 时间，该记录会在 TTL 后被删除，导致 Generation 中的
+            # probe/event 失去唯一的父层出口。控制连接断开时
+            # Generation 会整体终止，因此这里不参与普通 TTL。
+            "last_seen": float("inf"),
         })
         parent_context = C2CConnectionContext(
             "127.0.0.1", parent_port, client=runtime,

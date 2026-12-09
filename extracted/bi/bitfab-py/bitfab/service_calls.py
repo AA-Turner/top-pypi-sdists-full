@@ -1,16 +1,23 @@
 from __future__ import annotations
 
+import contextlib
 import sys
 import threading
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from bitfab.constants import _replay_context, replay_item_is_running
 from bitfab.recorded_states import update_recorded_state
-from bitfab.sandbox import SANDBOX_SESSION_KEY, seeding_session, seeding_with
+from bitfab.sandbox import (
+    SANDBOX_SESSION_KEY,
+    current_session,
+    fail_replay_item,
+    seeding_session,
+    seeding_with,
+)
 from bitfab.warn_once import warn_once
 
 
@@ -24,7 +31,11 @@ class ServiceCall:
 
 
 class ServiceCallHeldBackError(RuntimeError):
-    pass
+    """Raised during a replay when a call is kept from the real service.
+
+    A sandbox refused the call, or nothing answered it. The replay item fails
+    even if your code catches this error.
+    """
 
 
 REPLIES = "replies"
@@ -32,6 +43,7 @@ WHOLE_OBJECTS = "whole objects"
 ACCOUNTS = "account list"
 
 
+_Refusal = TypeVar("_Refusal", bound=ServiceCallHeldBackError)
 _lock = threading.Lock()
 _clients: list[weakref.ReferenceType[Any]] = []
 _traced: dict[tuple[int, str], Any] = {}
@@ -83,8 +95,70 @@ def replaying() -> bool:
     return _replay_context.get() is not None or replay_item_is_running()
 
 
+_sending_own_call: ContextVar[bool] = ContextVar(
+    "bitfab_sending_own_call", default=False
+)
+
+
+@contextlib.contextmanager
+def sending_own_call() -> Iterator[None]:
+    token = _sending_own_call.set(True)
+    try:
+        yield
+    finally:
+        _sending_own_call.reset(token)
+
+
+def sends_own_call() -> bool:
+    return _sending_own_call.get()
+
+
+def sandboxing() -> bool:
+    return replaying() or seeding_session() is not None
+
+
 def holds_back(integration: str) -> bool:
     return replaying() or seeding_with(integration)
+
+
+def replaying_without_context() -> bool:
+    return _replay_context.get() is None and replay_item_is_running()
+
+
+def sandbox_on(name: str) -> bool:
+    if _replay_context.get() is None and seeding_session() is None:
+        return replay_item_is_running()
+    session = current_session()
+    return session is not None and session.find_named(name) is not None
+
+
+def normal_host(host: str | None) -> str:
+    text = (host or "").strip().lower()
+    if text.startswith("["):
+        return text.split("]", 1)[0] + "]"
+    if text.count(":") == 1:
+        text = text.split(":", 1)[0]
+    return text.rstrip(".")
+
+
+def refuse(
+    error: _Refusal, fail: Callable[[BaseException], None] = fail_replay_item
+) -> _Refusal:
+    fail(error)
+    return error
+
+
+def held_back_without_context(what: str) -> ServiceCallHeldBackError:
+    return refuse(
+        ServiceCallHeldBackError(
+            f"{what} was held back: a replay is running in this process and "
+            "this call carries no replay context, so Bitfab cannot tell it apart "
+            "from a call the replay made. Make the call inside the replayed "
+            "function's context, for example by passing it along with "
+            "contextvars.copy_context() when handing work to another thread, or "
+            "turn on Bitfab(trace_across_threads=True)."
+        )
+    )
 
 
 def _inside_trace() -> bool:
@@ -97,11 +171,13 @@ def _send_current(**_params: Any) -> Any:
     if call is None:
         raise RuntimeError("Bitfab could not find the service call to send.")
     if holds_back(call.integration):
-        raise ServiceCallHeldBackError(
-            f"{call.method} was held back during replay so it never reaches the "
-            "real service: no sandbox answered it and the original trace has no "
-            "recorded output for it. Pass a sandbox for this service to replay, "
-            "or record the call on the original trace."
+        raise refuse(
+            ServiceCallHeldBackError(
+                f"{call.method} was held back during replay so it never reaches "
+                "the real service: no sandbox answered it and the original trace "
+                "has no recorded output for it. Pass a sandbox for this service "
+                "to replay, or record the call on the original trace."
+            )
         )
     return call.send()
 
@@ -191,21 +267,6 @@ def save_recorded_sandbox_state(
     )
 
 
-def held_back_without_replay_context(subject: str) -> ServiceCallHeldBackError:
-    return ServiceCallHeldBackError(
-        f"{subject} was held back: a replay is running in this process and "
-        "this call carries no replay context, so Bitfab cannot tell it apart "
-        "from a call the replay made. Make the call inside the replayed "
-        "function's context, for example by passing it along with "
-        "contextvars.copy_context() when handing work to another thread, or "
-        "turn on Bitfab(trace_across_threads=True)."
-    )
-
-
-def lost_replay_context() -> bool:
-    return _replay_context.get() is None and replay_item_is_running()
-
-
 def run(call: ServiceCall) -> Any:
     replay_ctx = _replay_context.get()
     if replay_ctx is not None:
@@ -213,12 +274,15 @@ def run(call: ServiceCall) -> Any:
         alive = _alive_clients()
         client = getattr(session, "client", None) or (alive[0] if alive else None)
         if client is None:
-            raise ServiceCallHeldBackError(
-                f"{call.method} was held back during replay: no Bitfab client is set up."
+            raise refuse(
+                ServiceCallHeldBackError(
+                    f"{call.method} was held back during replay: no Bitfab client "
+                    "is set up."
+                )
             )
         _warn_replayed_while_off_by_default(client, call.integration)
     elif replay_item_is_running():
-        raise held_back_without_replay_context(call.method)
+        raise held_back_without_context(call.method)
     else:
         seeding = seeding_session() if seeding_with(call.integration) else None
         client = (

@@ -1,10 +1,9 @@
-from typing import List
-from polylith_cli.polylith import output
-from polylith_cli.polylith.reporting import theme
 from rich import box
 from rich.console import Console
 from rich.padding import Padding
 from rich.table import Table
+from polylith_cli.polylith import output
+from polylith_cli.polylith.reporting import theme
 
 def brick_status(brick, bricks, command: str) -> str:
     emoji = theme.check_emoji if command == 'info' else ':gear:'
@@ -26,7 +25,7 @@ def printable_name(project: dict, short: bool) -> str:
         return template.format(name='\n'.join(name))
     return template.format(name=name)
 
-def build_bricks_in_projects_table(projects_data: List[dict], bases: List[str], components: List[str], options: dict) -> Table:
+def build_bricks_in_projects_table(projects_data: list[dict], bases: list[str], components: list[str], options: dict) -> Table:
     short = options.get('short', False)
     command = options.get('command', 'info')
     table = Table(box=box.SIMPLE_HEAD)
@@ -44,7 +43,7 @@ def build_bricks_in_projects_table(projects_data: List[dict], bases: List[str], 
         table.add_row(*cols)
     return table
 
-def print_bricks_in_projects(projects_data: List[dict], bases: List[str], components: List[str], options: dict) -> None:
+def print_bricks_in_projects(projects_data: list[dict], bases: list[str], components: list[str], options: dict) -> None:
     table = build_bricks_in_projects_table(projects_data, bases, components, options)
     save = options.get('save', False)
     console = Console(theme=theme.poly_theme)
@@ -52,7 +51,7 @@ def print_bricks_in_projects(projects_data: List[dict], bases: List[str], compon
     if save:
         output.save(table, options, 'info')
 
-def print_workspace_summary(projects_data: List[dict], bases: List[str], components: List[str], options: dict) -> None:
+def print_workspace_summary(projects_data: list[dict], bases: list[str], components: list[str], options: dict) -> None:
     save = options.get('save', False)
     groups = ', '.join(options.get('groups') or set())
     teams = ', '.join(options.get('teams') or set())

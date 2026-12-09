@@ -66,6 +66,7 @@ from boat_sdk.models.deletion_operation_list_response import DeletionOperationLi
 from boat_sdk.models.deletion_operation_response import DeletionOperationResponse
 from boat_sdk.models.desktop_request import DesktopRequest
 from boat_sdk.models.desktop_response import DesktopResponse
+from boat_sdk.models.disable_customer_key_request import DisableCustomerKeyRequest
 from boat_sdk.models.environment_item_change_response import EnvironmentItemChangeResponse
 from boat_sdk.models.event_stream_frame import EventStreamFrame
 from boat_sdk.models.events_response import EventsResponse
@@ -11685,6 +11686,7 @@ class BoatApi:
     @validate_call
     def disable_customer_key(
         self,
+        disable_customer_key_request: Optional[DisableCustomerKeyRequest] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -11698,10 +11700,12 @@ class BoatApi:
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
     ) -> CustomerKeyStatus:
-        """Stop locking new data
+        """Turn the customer-held key off, or forget a lost key
 
-        New data goes back to boat's own encryption. Data already locked keeps needing the key.
+        Turn off: refused (`409`) while any data key is still locked with the key. Give each one back first with `POST /account/key/release`: boat then encrypts it with its own keys and can read that data again. New data goes back to boat's own encryption. Forget a lost key: send `{\"forget\": true, \"confirm\": \"<account name>\"}`. It deletes every data key still locked with the key, and the data they open, for good, then turns the key off. It needs a login session (not an API key), and the owner for an organization. It answers `409` while a running sandbox is under the key, and `400 confirmation_mismatch` with the name to type when `confirm` is wrong.
 
+        :param disable_customer_key_request:
+        :type disable_customer_key_request: DisableCustomerKeyRequest
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -11725,6 +11729,7 @@ class BoatApi:
         """ # noqa: E501
 
         _param = self._disable_customer_key_serialize(
+            disable_customer_key_request=disable_customer_key_request,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -11733,6 +11738,7 @@ class BoatApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "CustomerKeyStatus",
+            '400': "ErrorEnvelope",
             '401': "ErrorEnvelope",
             '403': "ErrorEnvelope",
             '409': "ErrorEnvelope",
@@ -11751,6 +11757,7 @@ class BoatApi:
     @validate_call
     def disable_customer_key_with_http_info(
         self,
+        disable_customer_key_request: Optional[DisableCustomerKeyRequest] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -11764,10 +11771,12 @@ class BoatApi:
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
     ) -> ApiResponse[CustomerKeyStatus]:
-        """Stop locking new data
+        """Turn the customer-held key off, or forget a lost key
 
-        New data goes back to boat's own encryption. Data already locked keeps needing the key.
+        Turn off: refused (`409`) while any data key is still locked with the key. Give each one back first with `POST /account/key/release`: boat then encrypts it with its own keys and can read that data again. New data goes back to boat's own encryption. Forget a lost key: send `{\"forget\": true, \"confirm\": \"<account name>\"}`. It deletes every data key still locked with the key, and the data they open, for good, then turns the key off. It needs a login session (not an API key), and the owner for an organization. It answers `409` while a running sandbox is under the key, and `400 confirmation_mismatch` with the name to type when `confirm` is wrong.
 
+        :param disable_customer_key_request:
+        :type disable_customer_key_request: DisableCustomerKeyRequest
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -11791,6 +11800,7 @@ class BoatApi:
         """ # noqa: E501
 
         _param = self._disable_customer_key_serialize(
+            disable_customer_key_request=disable_customer_key_request,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -11799,6 +11809,7 @@ class BoatApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "CustomerKeyStatus",
+            '400': "ErrorEnvelope",
             '401': "ErrorEnvelope",
             '403': "ErrorEnvelope",
             '409': "ErrorEnvelope",
@@ -11817,6 +11828,7 @@ class BoatApi:
     @validate_call
     def disable_customer_key_without_preload_content(
         self,
+        disable_customer_key_request: Optional[DisableCustomerKeyRequest] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -11830,10 +11842,12 @@ class BoatApi:
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
     ) -> RESTResponseType:
-        """Stop locking new data
+        """Turn the customer-held key off, or forget a lost key
 
-        New data goes back to boat's own encryption. Data already locked keeps needing the key.
+        Turn off: refused (`409`) while any data key is still locked with the key. Give each one back first with `POST /account/key/release`: boat then encrypts it with its own keys and can read that data again. New data goes back to boat's own encryption. Forget a lost key: send `{\"forget\": true, \"confirm\": \"<account name>\"}`. It deletes every data key still locked with the key, and the data they open, for good, then turns the key off. It needs a login session (not an API key), and the owner for an organization. It answers `409` while a running sandbox is under the key, and `400 confirmation_mismatch` with the name to type when `confirm` is wrong.
 
+        :param disable_customer_key_request:
+        :type disable_customer_key_request: DisableCustomerKeyRequest
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -11857,6 +11871,7 @@ class BoatApi:
         """ # noqa: E501
 
         _param = self._disable_customer_key_serialize(
+            disable_customer_key_request=disable_customer_key_request,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -11865,6 +11880,7 @@ class BoatApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "CustomerKeyStatus",
+            '400': "ErrorEnvelope",
             '401': "ErrorEnvelope",
             '403': "ErrorEnvelope",
             '409': "ErrorEnvelope",
@@ -11878,6 +11894,7 @@ class BoatApi:
 
     def _disable_customer_key_serialize(
         self,
+        disable_customer_key_request,
         _request_auth,
         _content_type,
         _headers,
@@ -11903,6 +11920,8 @@ class BoatApi:
         # process the header parameters
         # process the form parameters
         # process the body parameter
+        if disable_customer_key_request is not None:
+            _body_params = disable_customer_key_request
 
 
         # set the HTTP header `Accept`
@@ -11913,6 +11932,19 @@ class BoatApi:
                 ]
             )
 
+        # set the HTTP header `Content-Type`
+        if _content_type:
+            _header_params['Content-Type'] = _content_type
+        else:
+            _default_content_type = (
+                self.api_client.select_header_content_type(
+                    [
+                        'application/json'
+                    ]
+                )
+            )
+            if _default_content_type is not None:
+                _header_params['Content-Type'] = _default_content_type
 
         # authentication setting
         _auth_settings: List[str] = [
@@ -11956,7 +11988,7 @@ class BoatApi:
     ) -> CustomerKeyStatus:
         """Turn on a customer-held key
 
-        Register an age X25519 public key and lock every new piece of data with it. Send the proof from `POST /account/key/challenge`: the challenge decrypted with the private key. Needs your own sign-in or an unrestricted API key; an organization key needs an owner or admin. Needs the $500/month plan or higher (of the organization, for its key): `403 customer_key_plan_required` otherwise. Send `resealsEnvironments: true` and then seal the account's stored environment values on your device (see the field): `426 client_update_required` otherwise.
+        Register an age X25519 public key and lock every new piece of data with it. Send the proof from `POST /account/key/challenge`: the challenge decrypted with the private key. Needs your own sign-in or an unrestricted API key; an organization key needs an owner or admin. Needs the $500/month plan or higher (of the organization, for its key): `403 customer_key_plan_required` otherwise. `409 volume_sandboxes` while a sandbox of the account has a block volume: no key locks a block volume. Send `resealsEnvironments: true` and then seal the account's stored environment values on your device (see the field): `426 client_update_required` otherwise.
 
         :param customer_key_register_request: (required)
         :type customer_key_register_request: CustomerKeyRegisterRequest
@@ -12028,7 +12060,7 @@ class BoatApi:
     ) -> ApiResponse[CustomerKeyStatus]:
         """Turn on a customer-held key
 
-        Register an age X25519 public key and lock every new piece of data with it. Send the proof from `POST /account/key/challenge`: the challenge decrypted with the private key. Needs your own sign-in or an unrestricted API key; an organization key needs an owner or admin. Needs the $500/month plan or higher (of the organization, for its key): `403 customer_key_plan_required` otherwise. Send `resealsEnvironments: true` and then seal the account's stored environment values on your device (see the field): `426 client_update_required` otherwise.
+        Register an age X25519 public key and lock every new piece of data with it. Send the proof from `POST /account/key/challenge`: the challenge decrypted with the private key. Needs your own sign-in or an unrestricted API key; an organization key needs an owner or admin. Needs the $500/month plan or higher (of the organization, for its key): `403 customer_key_plan_required` otherwise. `409 volume_sandboxes` while a sandbox of the account has a block volume: no key locks a block volume. Send `resealsEnvironments: true` and then seal the account's stored environment values on your device (see the field): `426 client_update_required` otherwise.
 
         :param customer_key_register_request: (required)
         :type customer_key_register_request: CustomerKeyRegisterRequest
@@ -12100,7 +12132,7 @@ class BoatApi:
     ) -> RESTResponseType:
         """Turn on a customer-held key
 
-        Register an age X25519 public key and lock every new piece of data with it. Send the proof from `POST /account/key/challenge`: the challenge decrypted with the private key. Needs your own sign-in or an unrestricted API key; an organization key needs an owner or admin. Needs the $500/month plan or higher (of the organization, for its key): `403 customer_key_plan_required` otherwise. Send `resealsEnvironments: true` and then seal the account's stored environment values on your device (see the field): `426 client_update_required` otherwise.
+        Register an age X25519 public key and lock every new piece of data with it. Send the proof from `POST /account/key/challenge`: the challenge decrypted with the private key. Needs your own sign-in or an unrestricted API key; an organization key needs an owner or admin. Needs the $500/month plan or higher (of the organization, for its key): `403 customer_key_plan_required` otherwise. `409 volume_sandboxes` while a sandbox of the account has a block volume: no key locks a block volume. Send `resealsEnvironments: true` and then seal the account's stored environment values on your device (see the field): `426 client_update_required` otherwise.
 
         :param customer_key_register_request: (required)
         :type customer_key_register_request: CustomerKeyRegisterRequest
@@ -13903,6 +13935,7 @@ class BoatApi:
     def get(
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        include: Annotated[Optional[StrictStr], Field(description="Comma-separated. `keyLocked` adds the sandbox's `keyLocked`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -13922,6 +13955,8 @@ class BoatApi:
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
+        :param include: Comma-separated. `keyLocked` adds the sandbox's `keyLocked`.
+        :type include: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -13946,6 +13981,7 @@ class BoatApi:
 
         _param = self._get_serialize(
             sandbox_id=sandbox_id,
+            include=include,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -13972,6 +14008,7 @@ class BoatApi:
     def get_with_http_info(
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        include: Annotated[Optional[StrictStr], Field(description="Comma-separated. `keyLocked` adds the sandbox's `keyLocked`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -13991,6 +14028,8 @@ class BoatApi:
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
+        :param include: Comma-separated. `keyLocked` adds the sandbox's `keyLocked`.
+        :type include: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -14015,6 +14054,7 @@ class BoatApi:
 
         _param = self._get_serialize(
             sandbox_id=sandbox_id,
+            include=include,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -14041,6 +14081,7 @@ class BoatApi:
     def get_without_preload_content(
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        include: Annotated[Optional[StrictStr], Field(description="Comma-separated. `keyLocked` adds the sandbox's `keyLocked`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -14060,6 +14101,8 @@ class BoatApi:
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
+        :param include: Comma-separated. `keyLocked` adds the sandbox's `keyLocked`.
+        :type include: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -14084,6 +14127,7 @@ class BoatApi:
 
         _param = self._get_serialize(
             sandbox_id=sandbox_id,
+            include=include,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -14105,6 +14149,7 @@ class BoatApi:
     def _get_serialize(
         self,
         sandbox_id,
+        include,
         _request_auth,
         _content_type,
         _headers,
@@ -14129,6 +14174,10 @@ class BoatApi:
         if sandbox_id is not None:
             _path_params['sandboxId'] = sandbox_id
         # process the query parameters
+        if include is not None:
+            
+            _query_params.append(('include', include))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -16148,6 +16197,7 @@ class BoatApi:
     def get_customer_key(
         self,
         x_boat_org: Annotated[Optional[StrictStr], Field(description="Same as the `org` query parameter. Query wins when both are set.")] = None,
+        var_for: Annotated[Optional[StrictStr], Field(description="`create`: the key a sandbox create of this request would use (see above).")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -16163,10 +16213,12 @@ class BoatApi:
     ) -> CustomerKeyStatus:
         """Get the customer-held key status
 
-        Whether new data of the account (or of the organization named by `org` / `X-Boat-Org`) is locked with a customer-held key, its public key and fingerprint, an unfinished rotation, and the passkey copies. boat holds only the public key. See https://docs.boat.dev/security/customer-held-keys
+        Whether new data of the account (or of the organization named by `org` / `X-Boat-Org`) is locked with a customer-held key, its public key and fingerprint, an unfinished rotation, and the passkey copies. boat holds only the public key. Any API key can read it, so a client can check the key before it sends a value. With `for=create`, the answer is the status of the key a sandbox create of this same request would lock to: the organization the create bills to when that organization's key is on, else your own key. Read it before a create, and seal `env`, `files` and `setupScript` to that key. See https://docs.boat.dev/security/customer-held-keys
 
         :param x_boat_org: Same as the `org` query parameter. Query wins when both are set.
         :type x_boat_org: str
+        :param var_for: `create`: the key a sandbox create of this request would use (see above).
+        :type var_for: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -16191,6 +16243,7 @@ class BoatApi:
 
         _param = self._get_customer_key_serialize(
             x_boat_org=x_boat_org,
+            var_for=var_for,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -16216,6 +16269,7 @@ class BoatApi:
     def get_customer_key_with_http_info(
         self,
         x_boat_org: Annotated[Optional[StrictStr], Field(description="Same as the `org` query parameter. Query wins when both are set.")] = None,
+        var_for: Annotated[Optional[StrictStr], Field(description="`create`: the key a sandbox create of this request would use (see above).")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -16231,10 +16285,12 @@ class BoatApi:
     ) -> ApiResponse[CustomerKeyStatus]:
         """Get the customer-held key status
 
-        Whether new data of the account (or of the organization named by `org` / `X-Boat-Org`) is locked with a customer-held key, its public key and fingerprint, an unfinished rotation, and the passkey copies. boat holds only the public key. See https://docs.boat.dev/security/customer-held-keys
+        Whether new data of the account (or of the organization named by `org` / `X-Boat-Org`) is locked with a customer-held key, its public key and fingerprint, an unfinished rotation, and the passkey copies. boat holds only the public key. Any API key can read it, so a client can check the key before it sends a value. With `for=create`, the answer is the status of the key a sandbox create of this same request would lock to: the organization the create bills to when that organization's key is on, else your own key. Read it before a create, and seal `env`, `files` and `setupScript` to that key. See https://docs.boat.dev/security/customer-held-keys
 
         :param x_boat_org: Same as the `org` query parameter. Query wins when both are set.
         :type x_boat_org: str
+        :param var_for: `create`: the key a sandbox create of this request would use (see above).
+        :type var_for: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -16259,6 +16315,7 @@ class BoatApi:
 
         _param = self._get_customer_key_serialize(
             x_boat_org=x_boat_org,
+            var_for=var_for,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -16284,6 +16341,7 @@ class BoatApi:
     def get_customer_key_without_preload_content(
         self,
         x_boat_org: Annotated[Optional[StrictStr], Field(description="Same as the `org` query parameter. Query wins when both are set.")] = None,
+        var_for: Annotated[Optional[StrictStr], Field(description="`create`: the key a sandbox create of this request would use (see above).")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -16299,10 +16357,12 @@ class BoatApi:
     ) -> RESTResponseType:
         """Get the customer-held key status
 
-        Whether new data of the account (or of the organization named by `org` / `X-Boat-Org`) is locked with a customer-held key, its public key and fingerprint, an unfinished rotation, and the passkey copies. boat holds only the public key. See https://docs.boat.dev/security/customer-held-keys
+        Whether new data of the account (or of the organization named by `org` / `X-Boat-Org`) is locked with a customer-held key, its public key and fingerprint, an unfinished rotation, and the passkey copies. boat holds only the public key. Any API key can read it, so a client can check the key before it sends a value. With `for=create`, the answer is the status of the key a sandbox create of this same request would lock to: the organization the create bills to when that organization's key is on, else your own key. Read it before a create, and seal `env`, `files` and `setupScript` to that key. See https://docs.boat.dev/security/customer-held-keys
 
         :param x_boat_org: Same as the `org` query parameter. Query wins when both are set.
         :type x_boat_org: str
+        :param var_for: `create`: the key a sandbox create of this request would use (see above).
+        :type var_for: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -16327,6 +16387,7 @@ class BoatApi:
 
         _param = self._get_customer_key_serialize(
             x_boat_org=x_boat_org,
+            var_for=var_for,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -16347,6 +16408,7 @@ class BoatApi:
     def _get_customer_key_serialize(
         self,
         x_boat_org,
+        var_for,
         _request_auth,
         _content_type,
         _headers,
@@ -16369,6 +16431,10 @@ class BoatApi:
 
         # process the path parameters
         # process the query parameters
+        if var_for is not None:
+            
+            _query_params.append(('for', var_for))
+            
         # process the header parameters
         if x_boat_org is not None:
             _header_params['X-Boat-Org'] = x_boat_org
@@ -28477,7 +28543,7 @@ class BoatApi:
         stopped_before: Annotated[Optional[datetime], Field(description="Keep stopped sandboxes that stopped before this ISO 8601 time. Every stop counts, auto-stops too.")] = None,
         data_expired: Annotated[Optional[StrictBool], Field(description="`true` keeps sandboxes whose data retention deleted (`dataExpiredAt` is set). `false` keeps the others.")] = None,
         label: Annotated[Optional[List[StrictStr]], Field(description="`key=value`. Repeat it to require several labels, for example `label=session%3Dabc&label=env%3Dprod`.")] = None,
-        include: Annotated[Optional[StrictStr], Field(description="Comma-separated. `cost` adds each sandbox's `cost` this calendar month (UTC), at list price. `deletedCost` adds wallet-wide machine time of deleted sandboxes this list would show (not for API keys limited to some sandboxes).")] = None,
+        include: Annotated[Optional[StrictStr], Field(description="Comma-separated. `cost` adds each sandbox's `cost` this calendar month (UTC), at list price. `deletedCost` adds wallet-wide machine time of deleted sandboxes this list would show (not for API keys limited to some sandboxes). `keyLocked` adds each sandbox's `keyLocked`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -28517,7 +28583,7 @@ class BoatApi:
         :type data_expired: bool
         :param label: `key=value`. Repeat it to require several labels, for example `label=session%3Dabc&label=env%3Dprod`.
         :type label: List[str]
-        :param include: Comma-separated. `cost` adds each sandbox's `cost` this calendar month (UTC), at list price. `deletedCost` adds wallet-wide machine time of deleted sandboxes this list would show (not for API keys limited to some sandboxes).
+        :param include: Comma-separated. `cost` adds each sandbox's `cost` this calendar month (UTC), at list price. `deletedCost` adds wallet-wide machine time of deleted sandboxes this list would show (not for API keys limited to some sandboxes). `keyLocked` adds each sandbox's `keyLocked`.
         :type include: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -28590,7 +28656,7 @@ class BoatApi:
         stopped_before: Annotated[Optional[datetime], Field(description="Keep stopped sandboxes that stopped before this ISO 8601 time. Every stop counts, auto-stops too.")] = None,
         data_expired: Annotated[Optional[StrictBool], Field(description="`true` keeps sandboxes whose data retention deleted (`dataExpiredAt` is set). `false` keeps the others.")] = None,
         label: Annotated[Optional[List[StrictStr]], Field(description="`key=value`. Repeat it to require several labels, for example `label=session%3Dabc&label=env%3Dprod`.")] = None,
-        include: Annotated[Optional[StrictStr], Field(description="Comma-separated. `cost` adds each sandbox's `cost` this calendar month (UTC), at list price. `deletedCost` adds wallet-wide machine time of deleted sandboxes this list would show (not for API keys limited to some sandboxes).")] = None,
+        include: Annotated[Optional[StrictStr], Field(description="Comma-separated. `cost` adds each sandbox's `cost` this calendar month (UTC), at list price. `deletedCost` adds wallet-wide machine time of deleted sandboxes this list would show (not for API keys limited to some sandboxes). `keyLocked` adds each sandbox's `keyLocked`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -28630,7 +28696,7 @@ class BoatApi:
         :type data_expired: bool
         :param label: `key=value`. Repeat it to require several labels, for example `label=session%3Dabc&label=env%3Dprod`.
         :type label: List[str]
-        :param include: Comma-separated. `cost` adds each sandbox's `cost` this calendar month (UTC), at list price. `deletedCost` adds wallet-wide machine time of deleted sandboxes this list would show (not for API keys limited to some sandboxes).
+        :param include: Comma-separated. `cost` adds each sandbox's `cost` this calendar month (UTC), at list price. `deletedCost` adds wallet-wide machine time of deleted sandboxes this list would show (not for API keys limited to some sandboxes). `keyLocked` adds each sandbox's `keyLocked`.
         :type include: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -28703,7 +28769,7 @@ class BoatApi:
         stopped_before: Annotated[Optional[datetime], Field(description="Keep stopped sandboxes that stopped before this ISO 8601 time. Every stop counts, auto-stops too.")] = None,
         data_expired: Annotated[Optional[StrictBool], Field(description="`true` keeps sandboxes whose data retention deleted (`dataExpiredAt` is set). `false` keeps the others.")] = None,
         label: Annotated[Optional[List[StrictStr]], Field(description="`key=value`. Repeat it to require several labels, for example `label=session%3Dabc&label=env%3Dprod`.")] = None,
-        include: Annotated[Optional[StrictStr], Field(description="Comma-separated. `cost` adds each sandbox's `cost` this calendar month (UTC), at list price. `deletedCost` adds wallet-wide machine time of deleted sandboxes this list would show (not for API keys limited to some sandboxes).")] = None,
+        include: Annotated[Optional[StrictStr], Field(description="Comma-separated. `cost` adds each sandbox's `cost` this calendar month (UTC), at list price. `deletedCost` adds wallet-wide machine time of deleted sandboxes this list would show (not for API keys limited to some sandboxes). `keyLocked` adds each sandbox's `keyLocked`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -28743,7 +28809,7 @@ class BoatApi:
         :type data_expired: bool
         :param label: `key=value`. Repeat it to require several labels, for example `label=session%3Dabc&label=env%3Dprod`.
         :type label: List[str]
-        :param include: Comma-separated. `cost` adds each sandbox's `cost` this calendar month (UTC), at list price. `deletedCost` adds wallet-wide machine time of deleted sandboxes this list would show (not for API keys limited to some sandboxes).
+        :param include: Comma-separated. `cost` adds each sandbox's `cost` this calendar month (UTC), at list price. `deletedCost` adds wallet-wide machine time of deleted sandboxes this list would show (not for API keys limited to some sandboxes). `keyLocked` adds each sandbox's `keyLocked`.
         :type include: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request

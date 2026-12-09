@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: icalendar-searcher
-Version: 1.3.0
+Version: 1.4.0
 Summary: Search, filter and sort iCalendar components
 Project-URL: Repository, https://github.com/pycalendar/icalendar-searcher
 Project-URL: Issues, https://github.com/pycalendar/icalendar-searcher/issues
@@ -11,7 +11,7 @@ License-File: COPYING.GPL
 Classifier: Typing :: Typed
 Requires-Python: <4.0,>=3.10
 Requires-Dist: icalendar>=6.2.0
-Requires-Dist: recurring-ical-events>=3.8.0
+Requires-Dist: recurring-ical-events>=3.10.0
 Provides-Extra: collation
 Requires-Dist: pyicu; extra == 'collation'
 Provides-Extra: dev
@@ -34,21 +34,9 @@ This library should contain logic for searching, filtering and sorting icalendar
 
 ## Maturity
 
-I've decided to release 1.0 now as I think it's getting more or less feature-complete (with the exception of advanced operators).  However, the library has not been battle-tested.
+Version 1.0 was released when I considered it to be more or less feature-complete (with the exception of advanced operators) and ready to be used by the next caldav release. The API is considered stable and will follow semantic versioning going forward.  However, the caldav library is the only known major user of the library, so functionality not used by the caldav library has not been tested much "in the wild".  This includes `filter`, `filter_calendar` and `sort_calendar`.  Those have been reviewed, several issues have been found; most of them have been filed in the bug tracker.  Also, there are a lot of possible corner cases - many of them now covered by the library, but probably never to be seen in real life.  There certainly exist other corner cases that I haven't considered, that sooner or later will show up in real life and probably blow up.
 
-`sort` and `check_component` is used by the caldav project.  It has not been used much in the wild yet, but they have been through some QA and is also tested by test-code from the caldav project.
-
-`filter`, `filter_calendar` and `sort_calendar` has not been tested yet, is AI-generated and is only covered by AI-generated test code.  There may be dragons.
-
-## Maturity
-
-I've decided to release 1.0 now as I think it's getting more or less feature-complete (with the exception of advanced operators). The API is considered stable and will follow semantic versioning going forward.
-
-`sort` and `check_component` is used by the caldav project, it has not been used much in the wild yet, but has been through quite some testing.
-
-`filter`, `filter_calendar` and `sort_calendar` has not been tested yet, is AI-generated and is only covered by AI-generated test code.  There may be dragons.
-
-**Operators**: `contains`, `==`, `!contains`, `!=` (alias `<>`), `def` and `undef`.  The negations require the property to be defined; a component without it does not match (use `undef` for that).
+**Operators**: `contains`, `==`, `in`, `!contains`, `!=` (alias `<>`), `def` and `undef`.  `in` takes a collection of values and matches a property equal to any of them, like `add_property_filter("PRIORITY", range(1, 4), operator="in")`.  All the operators taking a value require the property to be defined; a component without it does not match (use `undef` for that).
 
 **Not yet implemented**: `<`, `<=`, `>`, `>=`, `~` (regex).
 
@@ -84,6 +72,8 @@ matching = searcher.filter(calendars)
 searcher.add_sort_key("DTSTART")
 sorted_calendars = searcher.sort(calendars)
 ```
+
+A component without the sort property sorts as a default value: a missing `DTSTART` (or other date-time) first, a missing `DUE` last, missing text as the empty string (first), a missing number or `DURATION` as 0, and a missing `STATUS` as the default status of its component type (`TENTATIVE`, `NEEDS-ACTION` or `FINAL`; the empty string for other component types, such as `VFREEBUSY`).  `reversed=True` reverses all of that.
 
 ### Case-Sensitive vs Case-Insensitive Filtering
 
@@ -174,6 +164,16 @@ searcher.add_sort_key("SUMMARY", collation=Collation.LOCALE, locale="nb_NO")
 Substring matching (`contains`) uses ICU's `StringSearch` with the same collator as `==`, so the two operators agree.
 
 **CalDAV servers cannot do this.**  The collations CalDAV servers are required to support (RFC 4791 section 7.5) are `i;octet` (case- and accent-sensitive) and `i;ascii-casemap` (case-insensitive for ASCII letters only); `i;unicode-casemap` (RFC 5051) folds case but not accents.  None of them is accent-insensitive, and none is locale-aware, so a client like `caldav` has to filter such searches client-side.
+
+### Cutting a VFREEBUSY to a time range
+
+`cut_freebusy()` returns the part of a `VFREEBUSY` component within a time range, as a new component: the `FREEBUSY` periods are cut to the range, converted to UTC if they have a `TZID` from the time zone database, and sorted.  It raises `ValueError` for a component that can't be cut, see the docstring.
+
+```python
+from icalendar_searcher import cut_freebusy
+
+part = cut_freebusy(freebusy, start, end)
+```
 
 ## Related projects
 

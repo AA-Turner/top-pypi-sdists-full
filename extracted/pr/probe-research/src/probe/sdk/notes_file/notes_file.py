@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -64,10 +66,33 @@ def read_text(path: Path) -> str | None:
 KEPT_META = ("refs", "note")
 
 
-def read_meta(path: Path) -> dict:
+def read_plain(path: Path) -> bytes | None:
+    """The bytes of `path` when it is a regular file, None when it does not exist. Opened never through a link and
+    never waiting on a FIFO, and checked on the opened file, so a swap after any earlier check changes nothing: a
+    jailed daemon child may write a checkout's folder, and the host's sender reads it (review of #6886 F2). Raises
+    `Unreadable` for a link or any other file."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise Unreadable(f"{path}: {exc}") from exc
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Unreadable(f"{path}: not a file")
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            return handle.read()
+    except OSError as exc:
+        raise Unreadable(f"{path}: {exc}") from exc
+    finally:
+        os.close(fd)
+
+
+def read_meta(path: Path) -> dict:
+    """The checkout's meta, {} when absent or not a plain JSON file (`read_plain`)."""
+    try:
+        return json.loads(read_plain(path) or b"{}")
+    except (Unreadable, UnicodeDecodeError, json.JSONDecodeError):
         return {}
 
 

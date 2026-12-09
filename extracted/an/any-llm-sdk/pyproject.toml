@@ -7,7 +7,7 @@ name = "any-llm-sdk"
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.11"
-version = "1.57.0" # There is a regex in the release.yaml file that looks for this version string to set the version in the pyproject.toml file. Do not change this version string without updating the regex.
+version = "1.58.0" # There is a regex in the release.yaml file that looks for this version string to set the version in the pyproject.toml file. Do not change this version string without updating the regex.
 dependencies = [
   "pydantic>2,<3",
   "openai>=2.18.0,<4",
@@ -288,7 +288,7 @@ docs = [
 
 lint = [
   "pre-commit==4.7.0",
-  "pre-commit-uv==4.4.1",
+  "pre-commit-uv==4.4.3",
   "mypy",
   "types-aiofiles",
   "types-pyyaml",

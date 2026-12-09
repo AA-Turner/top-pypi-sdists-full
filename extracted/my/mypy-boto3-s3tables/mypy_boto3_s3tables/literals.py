@@ -49,6 +49,7 @@ __all__ = (
     "PaginatorName",
     "PartitionDateSourceType",
     "PayloadFormatType",
+    "ReplicationMetricsStatusType",
     "ReplicationStatusType",
     "ResourceServiceName",
     "S3TablesServiceName",
@@ -116,6 +117,7 @@ MigrationTypeType = Literal["start", "sync"]
 OpenTableFormatType = Literal["ICEBERG"]
 PartitionDateSourceType = Literal["DeliveryTime", "EventTime"]
 PayloadFormatType = Literal["AVRO", "JSON"]
+ReplicationMetricsStatusType = Literal["disabled", "enabled"]
 ReplicationStatusType = Literal["completed", "failed", "pending"]
 SSEAlgorithmType = Literal["AES256", "aws:kms"]
 SchemaV2FieldTypeType = Literal["struct"]
@@ -151,6 +153,7 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
@@ -174,6 +177,7 @@ ServiceName = Literal[
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
@@ -253,6 +257,7 @@ ServiceName = Literal[
     "connecthealth",
     "connectparticipant",
     "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",
@@ -446,6 +451,7 @@ ServiceName = Literal[
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
     "partnercentral-marketing",
@@ -551,6 +557,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

@@ -14,6 +14,7 @@ from .callables import (
     capability_subject,
     current_provided_tool_invocation,
     current_provided_tool_result_reporter,
+    emit_hook_notice,
     pass_result_reporter,
     validate_capability_result,
 )
@@ -63,6 +64,7 @@ from .models import (
     HarnessHookMatcher,
     HookExecutionRoute,
     HookInvocationBase,
+    HookNotice,
     McpHostSourceConfiguration,
     McpHttpSourceConfiguration,
     McpIntegrationMetadata,
@@ -198,6 +200,7 @@ __all__ = [
     "HarnessHookMatcher",
     "HookExecutionRoute",
     "HookInvocationBase",
+    "HookNotice",
     "LiveCapabilityBindings",
     "LocalSkillSource",
     "ModelAccess",
@@ -285,5 +288,6 @@ __all__ = [
     "capability_subject",
     "current_provided_tool_invocation",
     "current_provided_tool_result_reporter",
+    "emit_hook_notice",
     "validate_capability_result",
 ]

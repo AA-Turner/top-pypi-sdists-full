@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Literal, Protocol, runtime_checkable
 
 from ....core import protocol as core_protocol
+from ...capabilities.models import HookNotice
 from ...capabilities.partial_results import ActionResultPublisher
 from ...completion.config import CompletionConfig
 from ...completion.models import ModelCompletionDelta
@@ -67,6 +68,13 @@ class ActionResultLiveOutputPublisher(ActionLiveOutputPublisher, Protocol):
         ...
 
 
+@runtime_checkable
+class HookNoticeLiveOutputPublisher(ActionLiveOutputPublisher, Protocol):
+    """A live publisher that persists and streams notices emitted by a running hook."""
+
+    async def publish_hook_notice(self, action_id: str, notice: HookNotice) -> None: ...
+
+
 class ActionExecutor(Protocol):
     """Execute committed work and return the correlated command for Core."""
 
@@ -107,6 +115,7 @@ __all__ = [
     "ActionLiveOutputPublisher",
     "ActionResultLiveOutputPublisher",
     "CompletionRouteExecutor",
+    "HookNoticeLiveOutputPublisher",
     "RestartableActionLiveOutputPublisher",
     "UnsupportedHarnessActionError",
 ]

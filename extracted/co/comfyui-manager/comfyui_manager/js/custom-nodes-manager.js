@@ -22,6 +22,22 @@ const gridId = "node";
 
 const INVALID_INSTALLATION_GUIDANCE = "This nodepack was not installed through ComfyUI-Manager, or its installation is damaged, so the Manager cannot update it. Reinstalling deletes its folder and installs the nodepack again.";
 
+function compareVersionSpecs(a, b) {
+	const pa = String(a).split(".").map((x) => /^\d+$/.test(x) ? parseInt(x, 10) : NaN);
+	const pb = String(b).split(".").map((x) => /^\d+$/.test(x) ? parseInt(x, 10) : NaN);
+	if (pa.some(Number.isNaN) || pb.some(Number.isNaN)) {
+		return null;
+	}
+	const len = Math.max(pa.length, pb.length);
+	for (let i = 0; i < len; i++) {
+		const x = pa[i] || 0;
+		const y = pb[i] || 0;
+		if (x > y) return 1;
+		if (x < y) return -1;
+	}
+	return 0;
+}
+
 const pageHtml = `
 <div class="cn-manager cn-manager-dark">
 	<div class="cn-manager-grid"></div>
@@ -850,7 +866,12 @@ export class CustomNodesManager {
 					if(version == 'nightly') {
 						return `<div>${sanitizeHTML(String(version))}</div><div>[${sanitizeHTML(String(rowItem.cnr_latest))}]</div>`;
 					}
-					return `<div>${sanitizeHTML(String(version))}</div><div>[↑${sanitizeHTML(String(rowItem.cnr_latest))}]</div>`;
+					const cmp = compareVersionSpecs(rowItem.cnr_latest, version);
+					const serverChecked = rowItem.state === 'enabled';
+					const newer = cmp === null && serverChecked ? rowItem['update-state'] === 'true' : cmp === null || cmp === 1;
+					if(newer) {
+						return `<div>${sanitizeHTML(String(version))}</div><div>[↑${sanitizeHTML(String(rowItem.cnr_latest))}]</div>`;
+					}
 				}
 				return sanitizeHTML(String(version));
 			}
@@ -882,6 +903,9 @@ export class CustomNodesManager {
 				list.push(`<div>${rowItem.nodes} node${(rowItem.nodes>1?'s':'')}</div>`);
 				if (rowItem.conflicts) {
 					list.push(`<div class="cn-pack-conflicts">${rowItem.conflicts} conflict${(rowItem.conflicts>1?'s':'')}</div>`);
+				}
+				if (rowItem.potentialConflicts) {
+					list.push(`<div class="cn-pack-conflicts">${rowItem.potentialConflicts} potential conflict${(rowItem.potentialConflicts>1?'s':'')}</div>`);
 				}
 				list.push('</div>');
 				return list.join("");
@@ -1326,8 +1350,9 @@ export class CustomNodesManager {
 		list.push(`<div class="cn-nodes-list">`);
 	
 		nodesList.forEach((it, i) => {
+			const conflicts = it.conflicts || it.potentialConflicts;
 			let rowClass = 'cn-nodes-row'
-			if (it.conflicts) {
+			if (conflicts) {
 				rowClass += ' cn-nodes-conflict';
 			}
 
@@ -1336,8 +1361,9 @@ export class CustomNodesManager {
 			// `it.name` is a raw node name from getmappings (not the pack name)
 			list.push(`<div class="cn-nodes-name">${sanitizeHTML(String(it.name ?? ''))}</div>`);
 
-			if (it.conflicts) {
-				list.push(`<div class="cn-conflicts-list"><div class="cn-nodes-conflict cn-icon">${icons.conflicts}</div><b>Conflict with</b>${it.conflicts.map(c => {
+			if (conflicts) {
+				const label = it.conflicts ? 'Conflict with enabled packs' : 'Potential conflict if installed/enabled with';
+				list.push(`<div class="cn-conflicts-list"><div class="cn-nodes-conflict cn-icon">${icons.conflicts}</div><b>${label}</b>${conflicts.map(c => {
 					return `<div class="cn-nodes-pack" hash="${c.hash}">${String(c.title ?? '')}</div>`;
 				}).join("<b>,</b>")}</div>`);
 			}
@@ -1379,7 +1405,20 @@ export class CustomNodesManager {
 			return node_packs[title];
 		}
 
+		const repositoryKey = (url) => url.toLowerCase().replace(/\/+$/, "").replace(/\.git$/, "");
+		const isOwnMapping = (k, item) => k == item.key || (item.repository && repositoryKey(item.repository) == repositoryKey(k));
+
+		const packsWithOwnMapping = new Set();
+		Object.keys(data).forEach(k => {
+			const [nodes, metadata] = data[k];
+			const nodeItem = nodes?.length && findNode(k, metadata?.title_aux);
+			if (nodeItem && isOwnMapping(k, nodeItem)) {
+				packsWithOwnMapping.add(nodeItem);
+			}
+		});
+
 		const conflictsMap = {};
+		const nodesMapByPack = new Map();
 
 		// add nodes data
 		Object.keys(data).forEach(k => {
@@ -1387,14 +1426,17 @@ export class CustomNodesManager {
 			if (nodes?.length) {
 				const title = metadata?.title_aux;
 				const nodeItem = findNode(k, title);
-				if (nodeItem) {
+				if (nodeItem && (isOwnMapping(k, nodeItem) || !packsWithOwnMapping.has(nodeItem))) {
 
 					// deduped
 					const eList = Array.from(new Set(nodes));
 
-					nodeItem.nodes = eList.length;
-					const nodesMap = {};
+					const nodesMap = nodesMapByPack.get(nodeItem) || {};
+					nodesMapByPack.set(nodeItem, nodesMap);
 					eList.forEach(extName => {
+						if (nodesMap[extName]) {
+							return;
+						}
 						nodesMap[extName] = {
 							name: extName
 						};
@@ -1406,6 +1448,7 @@ export class CustomNodesManager {
 						cList.push(nodeItem.key);
 					});
 					nodeItem.nodesMap = nodesMap;
+					nodeItem.nodes = Object.keys(nodesMap).length;
 				} else {
 					// should be removed
 					// console.log("not found", k, title, nodes)
@@ -1422,13 +1465,15 @@ export class CustomNodesManager {
 			cList.forEach(key => {
 				const nodeItem = node_packs[key];
 				const extItem = nodeItem.nodesMap[extName];
-				if(!extItem.conflicts) {
-					extItem.conflicts = []
+				const conflictsList = cList.filter(k => k !== key && node_packs[k].state === 'enabled');
+				if (!conflictsList.length) {
+					return;
 				}
-				const conflictsList = cList.filter(k => k !== key);
+				const field = nodeItem.state === 'enabled' ? 'conflicts' : 'potentialConflicts';
+				extItem[field] = [];
 				conflictsList.forEach(k => {
 					const nItem = node_packs[k];
-					extItem.conflicts.push({
+					extItem[field].push({
 						key: k,
 						title: nItem.title, 
 						hash: nItem.hash
@@ -1442,6 +1487,7 @@ export class CustomNodesManager {
 			if (nodeItem.nodesMap) {
 				nodeItem.nodesList = Object.values(nodeItem.nodesMap);
 				nodeItem.conflicts = nodeItem.nodesList.filter(it => it.conflicts).length;
+				nodeItem.potentialConflicts = nodeItem.nodesList.filter(it => it.potentialConflicts).length;
 			}
 		})
 	
@@ -1759,10 +1805,17 @@ export class CustomNodesManager {
 		if(event.detail.status == 'in_progress' && event.detail.ui_target == 'nodepack_manager') {
 			const hash = event.detail.target;
 
+			if(event.detail.restart_required) {
+				self.restartMap[hash] = true;
+			}
+
 			const item = self.grid.getRowItemBy("hash", hash);
 
-			item.restart = true;
-			self.restartMap[item.hash] = true;
+			if (!item) {
+				return;
+			}
+
+			item.restart = self.restartMap[hash];
 			self.grid.updateCell(item, "action");
 			self.grid.setRowSelected(item, false);
 		}
@@ -1837,8 +1890,10 @@ export class CustomNodesManager {
 			self.showStatus(`${label} ${Object.keys(result).length} custom node(s) successfully`);
 		}
 
-		self.showRestart();
-		self.showMessage(`To apply the installed/updated/disabled/enabled custom node, please restart ComfyUI. And refresh browser.`, "red");
+		if(info.restart_required) {
+			self.showRestart();
+			self.showMessage(`To apply the installed/updated/disabled/enabled custom node, please restart ComfyUI. And refresh browser.`, "red");
+		}
 
 		infoToast(`[ComfyUI-Manager] All node pack tasks in the queue have been completed.\n${info.done_count}/${info.total_count}`);
 		self.install_context = undefined;
@@ -2141,7 +2196,7 @@ export class CustomNodesManager {
 		// a server that was not restarted since its update still fetches every repository without skip_update
 		const res = await fetchData(`/v2/customnode/getlist?mode=${mode}&skip_update=true`);
 		if (res.error) {
-			this.showError("Failed to get custom node list.");
+			this.showError(res.status === 403 && res.detail ? sanitizeHTML(res.detail) : "Failed to get custom node list.");
 			this.hideLoading();
 			return;
 		}

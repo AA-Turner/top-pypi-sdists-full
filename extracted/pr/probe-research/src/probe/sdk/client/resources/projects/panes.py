@@ -55,7 +55,8 @@ class PanesMixin:
         title: str | None = None,
         position: int | None = None,
         is_preview: bool = False,
-    ) -> dict:
+        can_queue: bool = False,
+    ) -> dict | None:
         """``PUT .../panes/{slug}``: save a pane, its whole HTML and recipe. Upserts by slug and the
         last write wins, so saving the same pane again (each run of a sweep) is harmless.
         ``title`` left out is the slug for a new pane, and a re-push keeps the current title;
@@ -65,12 +66,18 @@ class PanesMixin:
         ``is_preview=True`` also makes it the project's canvas preview, in one step and only if nobody
         else chose one (the answer's ``preview``); a refusal (409 ``preview_opted_out``,
         ``preview_chosen``, ``pane_taken``) saves nothing. It needs a server and team with previews,
-        checked before anything is sent."""
+        checked before anything is sent. ``can_queue``: a save Probe does not answer is queued
+        (`Client.write`) and None returned (outbox T9.14)."""
         body = _build_pane_body(html, recipe, title, position, is_preview)
         if is_preview:
             self.require_project_previews()
         scope_id = self._resolve_pane_scope(scope)
         with _explain_old_server():
+            if can_queue:
+                from ....delivery.sender.sender import as_command_writes
+
+                with as_command_writes():  # a command's own write: a 403 when sent is a dead letter, not a login
+                    return self.write("PUT", f"/v1/projects/{scope_id}/panes/{_quote(slug)}", body)
             return self.transport.put(f"/v1/projects/{scope_id}/panes/{_quote(slug)}", body)
 
     def check_pane(
@@ -133,15 +140,20 @@ class PanesMixin:
         ``save_pane(is_preview=True)`` to ``about`` writes the preview."""
         return self._put_preview(project, str(slug))
 
-    def clear_preview(self, project: str) -> dict:
+    def clear_preview(self, project: str, *, can_queue: bool = False) -> dict | None:
         """``PUT /v1/projects/{id}/preview {slug: null}``: turn previews off for the project; the panes
-        stay, and automation never chooses one again."""
-        return self._put_preview(project, None)
+        stay, and automation never chooses one again. ``can_queue``: as :meth:`save_pane`'s."""
+        return self._put_preview(project, None, can_queue=can_queue)
 
-    def _put_preview(self, project: str, slug: str | None) -> dict:
+    def _put_preview(self, project: str, slug: str | None, *, can_queue: bool = False) -> dict | None:
         self.require_project_previews()
         project_id = self._resolve_pane_scope(project)
         with _explain_old_previews():
+            if can_queue:
+                from ....delivery.sender.sender import as_command_writes
+
+                with as_command_writes():  # a command's own write: a 403 when sent is a dead letter, not a login
+                    return self.write("PUT", f"/v1/projects/{project_id}/preview", {"slug": slug})
             return self.transport.put(f"/v1/projects/{project_id}/preview", {"slug": slug})
 
     def require_project_previews(self) -> None:

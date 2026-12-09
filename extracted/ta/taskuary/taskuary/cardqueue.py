@@ -222,14 +222,14 @@ def _land(store, tid: int) -> dict | None:
 # PRESSES IN A ROW WAKE THE AGENT ONCE (the owner, 2026-11-23; walk 6: told "you hear how they went once the last is pressed", it was woken by
 # every Send and wrote one line each, saying what the card's own Sent already said). Each press is recorded on its card; the agent is woken
 # when nothing waits any more, or at once by a press that fails (general.failed). THE ONE ANSWER to "is the row finished"
-def row_over(store, tid: int) -> bool:
+def row_over(store, tid: int, but: int = None) -> bool:
     """Does nothing on task `tid` wait for his press? A card its press handed to the agent to do (handed) is the agent's now, not his, and one
-    whose press runs now (verdicts.pressing) is that press's."""
+    whose press runs now (verdicts.pressing) is that press's. `but`: the card just pressed - a send that failed stands on it, still his."""
     from .verdicts import pressing
     # ...no row of it pending and no landing question open: nothing to read the line for (the code judge, 2026-12-03: ~30 reads of every Send)
-    if not store._one("SELECT 1 AS x FROM review WHERE TaskId=? AND Status='pending'", (int(tid),)) and ((l := _land(store, tid)) is None or l['done'] is not None):
+    if not store._one("SELECT 1 AS x FROM review WHERE TaskId=? AND Status='pending' AND ReviewId<>?", (int(tid), int(but or 0)))             and ((l := _land(store, tid)) is None or l['done'] is not None):
         return True
-    return not any(u['rids'] == [LAND] or any(not pressing(r['ReviewId']) for r in _waits(u)) for u in state(store, tid)['units'])
+    return not any(u['rids'] == [LAND] or any(not pressing(r['ReviewId']) and r['ReviewId'] != but for r in _waits(u)) for u in state(store, tid)['units'])
 
 
 def unheard(store, tid: int) -> list:
@@ -374,12 +374,6 @@ def unfinished(store, tid: int, ended: bool = False) -> list:
 def is_tab(store, rv: dict) -> bool:
     "Is review `rv` a tab of a set (is_set)?"
     return bool(rv and rv.get('Batch')) and is_set(store._rows('SELECT * FROM review WHERE Batch=? ORDER BY ReviewId', (rv['Batch'],)))
-def tabs_wait(store, rv: dict) -> bool:
-    """Is review `rv` a tab of a set (is_set) another tab of which still waits for his press, or is handed to its agent, told, and not done?
-    A tab he pressed for the browser while another waited is settled by his press - its hand-over is held for the set's one wake (held_hands)."""
-    if not is_tab(store, rv): return False
-    rs = store._rows('SELECT * FROM review WHERE Batch=? ORDER BY ReviewId', (rv['Batch'],))
-    return any(r['ReviewId'] != rv['ReviewId'] and (r['Status'] == 'pending' or handed(r) and _told(store, r)) for r in rs)
 
 
 def _told(store, r: dict) -> bool:
@@ -392,11 +386,16 @@ def _told(store, r: dict) -> bool:
 
 
 def unheard_failures(store, tid: int) -> list:
-    """The tabs of task `tid`'s sets whose press failed - or that he pressed for the browser (handed) - while another tab still waited, its agent
-    not yet told (general.TOLD): each owed to the set's one wake, oldest first. (walk 36: X's Post via the browser woke the agent with Reddit's
-    tab still waiting - it told him Reddit waited, and Reddit's press then failed unheard)"""
+    """Task `tid`'s cards whose press failed while another card still waited - and the tabs of its sets he pressed for the browser (handed) while
+    another tab did - since its agent last answered, the agent not yet told (general.TOLD): each owed to the one wake once nothing waits, oldest
+    first. (walk 36: X's Post via the browser woke the agent with Reddit's tab still waiting; the real-data walk, 2026-12-08: a failed post woke
+    it with two separate cards still waiting, and it wrote under them)"""
     from .card import failed
-    return [r for rs in sets(store, tid).values() for t in rs if (r := store.get_review(t['rid'])) and (failed(r) or handed(r)) and not _told(store, r)]
+    from .general import _last_answer
+    tabs = {r['ReviewId']: r for rs in sets(store, tid).values() for t in rs if (r := store.get_review(t['rid'])) and (failed(r) or handed(r)) and not _told(store, r)}
+    more = {r['ReviewId']: r for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Status='superseded' AND DecidedAt>=?", (int(tid), _last_answer(store, int(tid)) or ''))
+            if r['ReviewId'] not in tabs and failed(r) and not _told(store, r)}
+    return [x for _, x in sorted({**tabs, **more}.items())]
 
 
 def tab(store, r: dict) -> str:
@@ -543,12 +542,13 @@ def _answer_before(store, tid: int, last: str) -> str:
     return str(r.get('at') or '') if last else ''
 
 
-def screen(store, tid: int, skip=()) -> str:
+def screen(store, tid: int, skip=(), whole: bool = False) -> str:
     """THE ONE FACT OF WHAT STANDS ON THE OWNER'S SCREEN FOR TASK `tid`, AND WHAT CAME OF EACH CARD (the design round, 2026-11-18: an agent told
     him "each has its own Post button" when one stood and his next line had greyed it): each card that waits (state), each card greyed
     where the chat moved past it (written_past, proposals.passed_why) and each settled one by the state the chat draws it in
     (card.view) - sent, done with its link, failed and why, turned down. Told at the head of every turn and after every press and
-    every card raised. `skip`: review ids said elsewhere in the same words (the reply draft's own block). '' on a task that never had a card."""
+    every card raised. `skip`: review ids said elsewhere in the same words (the reply draft's own block). '' on a task that never had a card.
+    `whole`: every card the task ever had, each greyed one however long ago (my_task) - the turn's head tells only those since its last answer."""
     from . import card
     from .continuity import clock
     from .proposals import SET_ASIDE, passed_why
@@ -557,7 +557,7 @@ def screen(store, tid: int, skip=()) -> str:
     since = str(general._last_answer(store, int(tid)) or '')
     # ...A CARD THE CHAT MOVED PAST IS TOLD THROUGH THE TURN THAT MOVED PAST IT, AND ITS END: his line greys it a beat before that turn's answer,
     # and a window from the last answer alone lost it once the two fell in different seconds (CI, 2026-11-30)
-    grey_since = _answer_before(store, int(tid), since)
+    grey_since = '' if whole else _answer_before(store, int(tid), since)
     waiting, settled, seen = [], [], set()
     def name(u, r):
         # ...a card of one by what it is, never its number (named); a card of many by the ids its tools take, its name beside them. ...A TAB OF A SET
@@ -620,7 +620,7 @@ def screen(store, tid: int, skip=()) -> str:
     from .proposals import owed_closeout
     opened = [o['fact']] if (o := owed_closeout(store, tid)) else []
     if not (waiting or settled or opened): return ''
-    lines = [f'- {x}' for _, x in sorted(settled, key=lambda p: str(p[0]))][-SETTLED:] + ([f'- {x}' for x in waiting] or [NOTHING]) + [f'- {x}' for x in opened]
+    lines = [f'- {x}' for _, x in sorted(settled, key=lambda p: str(p[0]))][0 if whole else -SETTLED:] + ([f'- {x}' for x in waiting] or [NOTHING]) + [f'- {x}' for x in opened]
     return '\n'.join([SCREEN_HEAD, *lines])
 
 

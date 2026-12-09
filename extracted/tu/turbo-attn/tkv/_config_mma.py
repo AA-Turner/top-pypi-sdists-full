@@ -12,6 +12,13 @@ from tkv._config_parsers import (
 )
 
 
+def _mixed_route(raw, default):
+    mode = default if raw is None or raw == "" else str(raw).strip().lower()
+    if mode not in ("off", "on"):
+        raise ValueError("expected off or on")
+    return mode
+
+
 def _parse_mla_decode_splits(raw, default):
     value = _parse_int(raw, default)
     if value is not None and value < 1:
@@ -91,6 +98,15 @@ MMA_FLAG_SPECS: dict[str, FlagSpec] = {
         "route. benchmarks/bench_verify_routes.py times both routes per cell. "
         "TKV_VERIFY_ROUTE=mma|prefill overrides it.",
         _parse_int,
+    ),
+    "mixed_verify_split": _spec(
+        "TKV_MIXED_VERIFY_SPLIT",
+        "on",
+        "choice",
+        "Mixed verification attention: off keeps one batch, on separates eligible rows. "
+        "Serving engines can select either route for each declared mixed batch.",
+        _mixed_route,
+        choices=("off", "on"),
     ),
     "verify_route": _spec(
         "TKV_VERIFY_ROUTE",

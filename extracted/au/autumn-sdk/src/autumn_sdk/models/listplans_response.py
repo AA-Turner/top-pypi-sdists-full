@@ -1342,6 +1342,8 @@ class VariantItemPriceTypedDict(TypedDict):
     r"""Number of intervals per billing cycle. Defaults to 1."""
     processors: NotRequired[VariantItemProcessorsTypedDict]
     r"""Payment processors this item price is connected to. Omitted when unset."""
+    group_by: NotRequired[str]
+    r"""The event property this price's usage lines are split by on invoices. Omitted when the lines are not split."""
 
 
 class VariantItemPrice(BaseModel):
@@ -1375,6 +1377,9 @@ class VariantItemPrice(BaseModel):
     processors: Optional[VariantItemProcessors] = None
     r"""Payment processors this item price is connected to. Omitted when unset."""
 
+    group_by: Optional[str] = None
+    r"""The event property this price's usage lines are split by on invoices. Omitted when the lines are not split."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -1385,6 +1390,7 @@ class VariantItemPrice(BaseModel):
                 "tier_behavior",
                 "interval_count",
                 "processors",
+                "group_by",
             ]
         )
         nullable_fields = set(["max_purchase"])

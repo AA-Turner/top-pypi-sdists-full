@@ -787,31 +787,15 @@ def _schema_data(client: api_client.ApiClient, partial: str) -> dict[str, Any]:
 
 
 def _sample_data(client: api_client.ApiClient, partial: str) -> dict[str, Any]:
-    """One recorded example input for the program, from its most recent
-    example. ``input`` is None when the program has no recorded invocations."""
+    """The inputs of the program's newest successful invocation, whole, to run
+    the program on. ``input`` is None when the program has none."""
     did, d, program_id = _deployment_program(client, partial)
-    resp = client.get(
-        f"/api/v1/signatures/{program_id}/examples", params={"per_page": "1", "page": "1", "status": "ok"}
-    )
-    examples = resp.get("examples") or []
-    input_obj: Any = None
-    source_trace: str | None = None
-    if examples:
-        if examples[0].get("status") != "ok":
-            raise api_client.CliError(
-                "this server did not honor status=ok for sample inputs. Upgrade the server to sample successful traces."
-            )
-        raw = examples[0].get("inputs")
-        source_trace = examples[0].get("trace_id")
-        try:
-            input_obj = json.loads(raw) if isinstance(raw, str) else raw
-        except (ValueError, TypeError):
-            input_obj = raw
+    resp = client.get(f"/api/v1/signatures/{program_id}/sample")
     return {
         "deployment_id": did,
         "program_name": d.get("program_name"),
-        "input": input_obj,
-        "source_trace_id": source_trace,
+        "input": resp.get("inputs"),
+        "source_trace_id": resp.get("trace_id"),
     }
 
 

@@ -3,7 +3,6 @@
 # Author: Johann Faouzi <johann.faouzi@gmail.com>
 # License: BSD-3-Clause
 
-from math import ceil
 from typing import Any, Self, cast
 
 import numpy as np
@@ -17,7 +16,7 @@ from sklearn.utils.validation import check_array, check_is_fitted, check_X_y
 
 from pyts._base import UnivariateClassifierMixin
 from pyts.approximation import SymbolicFourierApproximation
-from pyts.utils._utils import _windowed_view, _word_vectorizer_params
+from pyts.utils._utils import _ceil_size, _windowed_view, _word_vectorizer_params
 
 
 class BOSSVS(UnivariateClassifierMixin, BaseEstimator):
@@ -56,7 +55,9 @@ class BOSSVS(UnivariateClassifierMixin, BaseEstimator):
         is dropped. Otherwise, it is kept.
 
     norm_mean : bool (default = False)
-        If True, center each subseries before scaling.
+        If True, center each subseries before scaling. The first Fourier
+        coefficient of a centered subseries is zero, so it is not used in the
+        words.
 
     norm_std : bool (default = False)
         If True, scale each subseries to unit variance.
@@ -74,8 +75,8 @@ class BOSSVS(UnivariateClassifierMixin, BaseEstimator):
         alphabet are used.
 
     numerosity_reduction : bool (default = True)
-        If True, delete sample-wise all but one occurence of back to back
-        identical occurences of the same words.
+        If True, delete sample-wise all but one occurrence of back to back
+        identical occurrences of the same words.
 
     use_idf : bool (default = True)
         Enable inverse-document-frequency reweighting.
@@ -231,7 +232,6 @@ class BOSSVS(UnivariateClassifierMixin, BaseEstimator):
 
         self._window_size = window_size
         self._window_step = window_step
-        self._n_windows = n_windows
         self._tfidf = tfidf
         self._sfa = sfa
         return self
@@ -253,6 +253,11 @@ class BOSSVS(UnivariateClassifierMixin, BaseEstimator):
         check_is_fitted(self, ['vocabulary_', 'tfidf_', 'idf_', '_tfidf'])
         X = cast(npt.NDArray[np.float64], check_array(X, dtype=np.float64))
         n_samples, n_timestamps = X.shape
+        if n_timestamps < self._window_size:
+            raise ValueError(
+                "The time series must have at least as many timestamps as the "
+                f"window size used in `fit` ({n_timestamps} < {self._window_size})."
+            )
 
         X_windowed = _windowed_view(
             X, n_samples, n_timestamps, self._window_size, self._window_step
@@ -261,7 +266,9 @@ class BOSSVS(UnivariateClassifierMixin, BaseEstimator):
 
         X_sfa = self._sfa.transform(X_windowed)
         X_word = np.asarray([''.join(X_sfa[i]) for i in range(X_sfa.shape[0])])
-        X_word = X_word.reshape(n_samples, self._n_windows)
+        # The number of windows depends on the length of the series, which
+        # may differ from the one seen in ``fit``.
+        X_word = X_word.reshape(n_samples, -1)
 
         if self.numerosity_reduction:
             not_equal = np.c_[X_word[:, 1:] != X_word[:, :-1], np.full(n_samples, True)]
@@ -341,7 +348,7 @@ class BOSSVS(UnivariateClassifierMixin, BaseEstimator):
                     "If 'window_size' is a float, it must be greater "
                     "than 0 and lower than or equal to 1."
                 )
-            window_size = ceil(self.window_size * n_timestamps)
+            window_size = _ceil_size(self.window_size * n_timestamps)
 
         if not isinstance(self.window_step, (int, np.integer, float, np.floating)):
             raise TypeError("'window_step' must be an integer or a float.")
@@ -359,13 +366,21 @@ class BOSSVS(UnivariateClassifierMixin, BaseEstimator):
                     "If 'window_step' is a float, it must be greater "
                     "than 0 and lower than or equal to 1."
                 )
-            window_step = ceil(self.window_step * n_timestamps)
+            window_step = _ceil_size(self.window_step * n_timestamps)
 
         if self.drop_sum:
             if not self.word_size <= (window_size - 1):
                 raise ValueError(
                     "'word_size' must be lower than or equal to "
                     "(window_size - 1) if 'drop_sum=True'."
+                )
+        elif self.norm_mean and not self.anova:
+            # SymbolicFourierApproximation drops the first Fourier coefficient
+            # of centered windows, which is zero, unless ANOVA selects them.
+            if not self.word_size <= (window_size - 1):
+                raise ValueError(
+                    "'word_size' must be lower than or equal to "
+                    "(window_size - 1) if 'norm_mean=True' and 'anova=False'."
                 )
         else:
             if not self.word_size <= window_size:

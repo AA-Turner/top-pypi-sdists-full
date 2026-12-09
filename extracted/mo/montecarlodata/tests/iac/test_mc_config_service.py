@@ -14,6 +14,7 @@ from parameterized import parameterized
 from pycarlo.core import Client
 
 from montecarlodata.common.data import MonolithResponse
+from montecarlodata.iac.commands import apply as apply_config
 from montecarlodata.iac.commands import compile as compile_config
 from montecarlodata.iac.commands import (
     convert_to_mac,
@@ -26,6 +27,7 @@ from montecarlodata.iac.commands import (
 from montecarlodata.iac.mc_config_service import MonteCarloConfigService
 from montecarlodata.queries.iac import (
     CREATE_OR_UPDATE_MONTE_CARLO_CONFIG_TEMPLATE_ASYNC,
+    CREATE_OR_UPDATE_MONTE_CARLO_CONFIG_TEMPLATE_ASYNC_ONLY_TAG,
     GET_MONTE_CARLO_CONFIG_TEMPLATE_UPDATE_STATE,
 )
 from montecarlodata.utils import GqlWrapper
@@ -545,6 +547,138 @@ class MonteCarloConfigServiceTest(TestCase):
 
         self.assertEqual(responses[0].errors, {})
         self.assertEqual(len(responses[0].resource_modifications), 2)
+
+    def test_apply_only_tag(self):
+        namespace = "foo"
+        only_tag = {"name": "data product", "value": "frame-total-fte"}
+        update_uuid = "eeeeeeee-58fd-44d0-8b2d-eeeeeeeeeeee"
+        update_response = MonolithResponse(
+            data={
+                "response": {
+                    "updateUuid": update_uuid,
+                    "errorsAsJson": "{}",
+                    "warningsAsJson": "{}",
+                }
+            }
+        )
+        poll_response = MonolithResponse(
+            data={
+                "state": "APPLIED",
+                "resourceModifications": [
+                    {
+                        "type": "ResourceModificationType.UPDATE",
+                        "description": "Monitor: type=stats, table=analytics:prod.client_hub",
+                        "resourceAsJson": json.dumps(
+                            {"uuid": "ed4d07c3-58fd-44d0-8b2d-c1b020f45a69"}
+                        ),
+                    },
+                ],
+                "changesApplied": True,
+                "errorsAsJson": "{}",
+                "warningsAsJson": "{}",
+            }
+        )
+        self._request_wrapper_mock.make_request_v2.side_effect = [
+            update_response,
+            poll_response,
+            update_response,
+            poll_response,
+        ]
+
+        self.service.apply(namespace, skip_confirmation=True, only_tag=only_tag)
+
+        compiled_template = self._get_standalone_config_compiled_template(namespace)
+        apply_calls = [
+            c
+            for c in self._request_wrapper_mock.make_request_v2.mock_calls
+            if c.kwargs["operation"] == "createOrUpdateMonteCarloConfigTemplateAsync"
+        ]
+        self.assertEqual(
+            [
+                call(
+                    query=CREATE_OR_UPDATE_MONTE_CARLO_CONFIG_TEMPLATE_ASYNC_ONLY_TAG,
+                    operation="createOrUpdateMonteCarloConfigTemplateAsync",
+                    service="iac_service",
+                    variables=dict(
+                        namespace=namespace,
+                        configTemplateJson=json.dumps(compiled_template[namespace]),
+                        dryRun=dry_run,
+                        misconfiguredAsWarning=True,
+                        resource=None,
+                        domain=None,
+                        createNonIngestedTables=False,
+                        sqlValidation=True,
+                        onlyTag=only_tag,
+                    ),
+                )
+                for dry_run in (True, False)
+            ],
+            apply_calls,
+        )
+
+    def test_only_tag_mutation_declares_only_tag(self):
+        self.assertNotIn("onlyTag", CREATE_OR_UPDATE_MONTE_CARLO_CONFIG_TEMPLATE_ASYNC)
+        self.assertIn(
+            "$onlyTag: TagKeyValuePairInput",
+            CREATE_OR_UPDATE_MONTE_CARLO_CONFIG_TEMPLATE_ASYNC_ONLY_TAG,
+        )
+        self.assertIn(
+            "onlyTag: $onlyTag", CREATE_OR_UPDATE_MONTE_CARLO_CONFIG_TEMPLATE_ASYNC_ONLY_TAG
+        )
+
+    @parameterized.expand(
+        [
+            ([], None),
+            (["--only-tag", "data_product:study_bv_v1"], {"name": "data_product:study_bv_v1"}),
+            (
+                ["--only-tag", "data product=frame-total-fte"],
+                {"name": "data product", "value": "frame-total-fte"},
+            ),
+            (["--only-tag", "env=a=b"], {"name": "env", "value": "a=b"}),
+        ]
+    )
+    @patch("montecarlodata.iac.commands.create_mc_client")
+    @patch("montecarlodata.iac.commands.MonteCarloConfigService")
+    def test_apply_command_only_tag(
+        self, args, expected_only_tag, service_mock, create_mc_client_mock
+    ):
+        result = CliRunner().invoke(
+            apply_config,
+            obj={"config": _SAMPLE_CONFIG},
+            args=["--project-dir", self.project_dir, "--auto-yes", *args],
+        )
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        service_mock.return_value.apply.assert_called_once_with(
+            None,
+            dry_run=False,
+            skip_confirmation=True,
+            create_non_ingested_tables=False,
+            sql_validation=True,
+            only_tag=expected_only_tag,
+        )
+
+    @parameterized.expand(
+        [
+            ("=value", "tag name must not be empty"),
+            ("", "tag name must not be empty"),
+            ("data product=", "tag value must not be empty"),
+        ]
+    )
+    @patch("montecarlodata.iac.commands.create_mc_client")
+    @patch("montecarlodata.iac.commands.MonteCarloConfigService")
+    def test_apply_command_only_tag_invalid(
+        self, value, expected_error, service_mock, create_mc_client_mock
+    ):
+        result = CliRunner().invoke(
+            apply_config,
+            obj={"config": _SAMPLE_CONFIG},
+            args=["--project-dir", self.project_dir, "--only-tag", value],
+        )
+
+        self.assertEqual(result.exit_code, 2, result.output)
+        self.assertIn(expected_error, result.output)
+        service_mock.return_value.apply.assert_not_called()
 
     def test_apply_with_default_domain(self):
         namespace = "foo"

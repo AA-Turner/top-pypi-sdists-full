@@ -420,8 +420,13 @@ class CloseDrainMixin:
             # past a spent one only for what is left of Ray's kill (PR16: it only queued, and died with the disk).
             budget = _SPENT_LIMIT_DIRECT_CLOSE_SECONDS if queue_only else _DIRECT_CLOSE_SECONDS
             with deadline_scope(ending.deadline if ending is not None else time.monotonic() + budget):
-                return self._close_preempted_directly(status, summary, lost, result.delivered, accounting, lost_with)
+                return self._close_preempted_directly(
+                    status, summary, lost, result.delivered, accounting, lost_with,
+                    spill_deadline=0.0 if queue_only and ending is None else None,  # no time for a spill at all
+                )
         if result.is_still_sending:
+            if getattr(self, "_left_without_token", None):  # nothing here sends them (`record_left_without_token`)
+                return {"finish_queued": True, "delivered": result.delivered, "remaining": result.pending}
             _diagnostics.warn(
                 f"probe: run {self.id}: stopped waiting with {result.pending} write(s) still queued; "
                 "the background worker keeps sending them, then the run closes; where no Probe service runs, "

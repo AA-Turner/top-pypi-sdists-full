@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import contextlib
 import datetime
-import functools
 import http.client
 import json
 import os
@@ -18,8 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 from requests.structures import CaseInsensitiveDict
 
-from bitfab import service_calls, whole_objects
-from bitfab.client_patching import PatchingFinder
+from bitfab import patch_points, service_calls, transports, whole_objects
 from bitfab.github_sandbox import (
     GITHUB_SANDBOX_NAME,
     READ_WHOLE_OBJECT,
@@ -42,10 +40,11 @@ from bitfab.integration_fixture import (
 from bitfab.redaction import redact_fields
 from bitfab.sandbox import SANDBOX_FIXTURE_PREFIX
 
-SESSIONS_MODULE = "requests.sessions"
 PATCHED_MARKER = "_bitfab_github_patched"
 INTEGRATION = "github"
 GITHUB_API_HOSTS = frozenset({"api.github.com"})
+GITHUB_UPLOAD_HOSTS = frozenset({"uploads.github.com"})
+GITHUB_DOMAIN = "github.com"
 MAX_RECORDED_BODY_BYTES = 1024 * 1024
 RESULT_HEADERS = ("Content-Type", "Link")
 SNAPSHOT_FIXTURE = f"{SANDBOX_FIXTURE_PREFIX}{GITHUB_SANDBOX_NAME}"
@@ -120,6 +119,12 @@ SECRET_FIELDS = frozenset(
 )
 
 _lock = threading.Lock()
+
+
+class GitHubCallRefusedError(service_calls.ServiceCallHeldBackError):
+    pass
+
+
 _snapshot_tried: set[str] = set()
 _recorded_states: dict[str, dict[str, Any]] = {}
 
@@ -409,62 +414,91 @@ def save_whole_reads(params: dict[str, Any], request: Any) -> None:
             _save_recorded(root, lambda state: state["readAnswers"].update(answers))
 
 
-def _patched_send(original: Any) -> Any:
-    @functools.wraps(original)
-    def send(self: Any, request: Any, **kwargs: Any) -> Any:
+def _refused(what: str) -> GitHubCallRefusedError:
+    return service_calls.refuse(
+        GitHubCallRefusedError(
+            f"{what} was refused during replay so it never reaches GitHub: the "
+            "GitHub sandbox is on, and it answers calls to "
+            f"{', '.join(sorted(GITHUB_API_HOSTS))} made with requests only, "
+            "refusing GitHub calls made with httpx or aiohttp."
+        )
+    )
+
+
+def _refuse_unreadable(url: str) -> None:
+    if GITHUB_DOMAIN in url.lower() and service_calls.sandbox_on(GITHUB_SANDBOX_NAME):
+        raise _refused(f"A request to {url}")
+
+
+def _refuse_elsewhere(host: str, path: str, method: str) -> None:
+    if (
+        service_calls.sandboxing()
+        and host in GITHUB_API_HOSTS | GITHUB_UPLOAD_HOSTS
+        and service_calls.sandbox_on(GITHUB_SANDBOX_NAME)
+    ):
+        raise _refused(f"{method} {host}{path}")
+
+
+def _goes_to_github_api(request: Any) -> bool:
+    if not service_calls.sandboxing():
         host = None
         with contextlib.suppress(Exception):
             host = urlsplit(request.url).hostname
-        if host not in GITHUB_API_HOSTS or not service_calls.is_recorded(INTEGRATION):
-            return original(self, request, **kwargs)
-        params = request_params(request)
-        capture_snapshot(params["repo"], request)
-        save_whole_reads(params, request)
-        held: list[Any] = []
+        return host in GITHUB_API_HOSTS
+    host = service_calls.normal_host(urlsplit(request.url).hostname)
+    if host in GITHUB_UPLOAD_HOSTS and service_calls.sandbox_on(GITHUB_SANDBOX_NAME):
+        raise _refused(f"{request.method} {host}{urlsplit(request.url).path}")
+    return host in GITHUB_API_HOSTS
 
-        def send_to_github() -> dict[str, Any]:
-            response = original(self, request, **kwargs)
-            held.append(response)
-            return without_secrets(
-                response_result(response, bool(kwargs.get("stream")))
-            )
 
-        result = service_calls.run(
-            service_calls.ServiceCall(
-                integration=INTEGRATION,
-                method=operation_name(params["method"], params["path"]),
-                params={
-                    **params,
-                    "body": redact_fields(params["body"], SECRET_FIELDS),
-                },
-                send=send_to_github,
-                request=request,
-            )
+def _send(original: Any, session: Any, request: Any, kwargs: dict[str, Any]) -> Any:
+    if not _goes_to_github_api(request) or not service_calls.is_recorded(INTEGRATION):
+        return original(session, request, **kwargs)
+    params = request_params(request)
+    capture_snapshot(params["repo"], request)
+    save_whole_reads(params, request)
+    held: list[Any] = []
+
+    def send_to_github() -> dict[str, Any]:
+        response = original(session, request, **kwargs)
+        held.append(response)
+        return without_secrets(response_result(response, bool(kwargs.get("stream"))))
+
+    result = service_calls.run(
+        service_calls.ServiceCall(
+            integration=INTEGRATION,
+            method=operation_name(params["method"], params["path"]),
+            params={**params, "body": redact_fields(params["body"], SECRET_FIELDS)},
+            send=send_to_github,
+            request=request,
         )
-        if held:
-            return held[-1]
-        return response_from_result(result, request)
-
-    setattr(send, PATCHED_MARKER, True)
-    return send
+    )
+    if held:
+        return held[-1]
+    return response_from_result(result, request)
 
 
-def patch_module(module: Any) -> None:
-    with _lock:
-        if getattr(module, "__name__", "") != SESSIONS_MODULE:
-            return
-        cls = getattr(module, "Session", None)
-        send = getattr(cls, "send", None)
-        if cls is not None and send and not getattr(send, PATCHED_MARKER, False):
-            cls.send = _patched_send(send)
+def _is_github_domain(host: str) -> bool:
+    return host == GITHUB_DOMAIN or host.endswith(f".{GITHUB_DOMAIN}")
 
 
-_finder = PatchingFinder(lambda name: name == SESSIONS_MODULE, patch_module)
+ROUTE = transports.Route(
+    service=GITHUB_SANDBOX_NAME,
+    marker=PATCHED_MARKER,
+    owns=_is_github_domain,
+    requests_send=_send,
+    unreadable_url=_refuse_unreadable,
+    refuses=_refuse_elsewhere,
+)
+transports.register(ROUTE)
+patch_points.expect(
+    GITHUB_SANDBOX_NAME, [transports.REQUESTS_SEND, *transports.WATCHED_ELSEWHERE]
+)
+
+
+def _patched_send(original: Any) -> Any:
+    return transports.wrap_requests_send(original, ROUTE)
 
 
 def install() -> None:
-    _finder.install()
-    module = sys.modules.get(SESSIONS_MODULE)
-    if module is not None:
-        with contextlib.suppress(Exception):
-            patch_module(module)
+    transports.install(GITHUB_SANDBOX_NAME)

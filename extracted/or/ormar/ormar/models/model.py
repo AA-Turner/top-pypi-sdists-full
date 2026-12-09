@@ -10,9 +10,13 @@ import ormar.queryset  # noqa I100
 from ormar.exceptions import ModelPersistenceError, NoMatch, QueryDefinitionError
 from ormar.models import NewBaseModel  # noqa I100
 from ormar.models.model_row import ModelRow
-from ormar.queryset.actions.select_action import expression_columns
-from ormar.queryset.expressions import Expression, F, expression_leaves
-from ormar.queryset.templates import insert_template, update_values_params
+from ormar.queryset.actions.select_action import resolve_expression
+from ormar.queryset.expressions import Expression, fields_read
+from ormar.queryset.templates import (
+    conflict_target_columns,
+    insert_template,
+    update_values_params,
+)
 from ormar.queryset.utils import subtract_dict, translate_list_to_dict
 from ormar.queryset.write_statements import (
     DeleteWrite,
@@ -131,36 +135,6 @@ class Model(ModelRow):
         if not row:
             return await self.save()
         return await self.update(_partial=False, **kwargs)
-
-    def _verify_key_parts_set(self, row: dict[str, Any]) -> None:
-        """
-        Checks that every primary key column the database does not generate
-        is set before an insert.
-
-        :raises ModelPersistenceError: if a key part is missing
-        :param row: values about to be inserted, by column name
-        :type row: dict[str, Any]
-        """
-        key = self.ormar_config.pk
-        if key.autoincrement:
-            return
-        model_fields = self.ormar_config.model_fields
-        missing: list[str] = []
-        for column in key.column_aliases():
-            owners = [
-                name
-                for name in self.get_field_names_of_column(column=column)
-                if name in key.fields
-            ]
-            if row.get(column) is None and all(
-                model_fields[name].server_default is None for name in owners
-            ):
-                missing.extend(name for name in owners if name not in missing)
-        if missing:
-            raise ModelPersistenceError(
-                f"{self.__class__.__name__} primary key parts must be set before "
-                f"saving: {missing}"
-            )
 
     async def save(self: T) -> T:
         """
@@ -342,18 +316,13 @@ class Model(ModelRow):
             if name not in update_fields and name not in update_values
         }
         updated = {*update_fields, *update_values, *cls._onupdate_fields}
-        expressions = {
-            name: value._node()
-            for name, value in update_values.items()
-            if isinstance(value, Expression)
-        }
-        for name, node in expressions.items():
-            expression_columns(node=node, model=cls, upsert=True)
-            read = [
-                leaf._path
-                for leaf in expression_leaves(node=node)
-                if isinstance(leaf, F)
-            ]
+        expressions = {}
+        for name, value in update_values.items():
+            if not isinstance(value, Expression):
+                continue
+            node = resolve_expression(node=value._node(), model=cls, upsert=True)[0]
+            expressions[name] = node
+            read = fields_read(node=node)
             if name in related_names or any(
                 field != name and field in updated for field in read
             ):
@@ -422,8 +391,9 @@ class Model(ModelRow):
             )
         target = {
             column: self_fields.get(column)
-            for field_name in target_fields
-            for column in self.get_column_aliases(field_name=field_name)
+            for column in conflict_target_columns(
+                model_cls=type(self), conflict_target=target_fields
+            )
         }
         missing = [column for column, value in target.items() if value is None]
         if missing:
@@ -528,9 +498,7 @@ class Model(ModelRow):
         """
         self.verify_writable()
         relation_map = (
-            relation_map
-            if relation_map is not None
-            else cast(builtins.dict, self._default_relation_map())
+            relation_map if relation_map is not None else self._default_relation_map()
         )
         if exclude and isinstance(exclude, set):
             exclude = translate_list_to_dict(exclude)
@@ -848,6 +816,9 @@ class Model(ModelRow):
 
         If follow=True is set it loads also related models of related models.
 
+        Own fields excluded with ``exclude`` are set to None, except the ones
+        with nullable=False, which keep their current (also unsaved) values.
+
         To not get stuck in an infinite loop as related models also keep a relation
         to parent model visited models set is kept.
 
@@ -858,8 +829,7 @@ class Model(ModelRow):
 
         :param max_depth: number of relations to follow at most with
             follow=True, forward foreign keys ``DEFAULT_FOLLOW_DEPTH`` (5) deep by
-            default (every relation without limit in the deprecated ``map``
-            traversal)
+            default
         :type max_depth: Optional[int]
         :param follow_reverse: number of first levels where follow=True also
             follows reverse and many to many relations, ``True`` = 1
@@ -889,6 +859,19 @@ class Model(ModelRow):
             queryset = queryset.order_by(order_by)
         instance = await queryset.select_related(relations).get(pk=self.persisted_key)
         self._orm.clear()
-        self.update_from_dict(instance.model_dump())
+        # excluded own fields hold None without validation, a not nullable one
+        # keeps its current value instead of failing validation on the copy
+        excluded_not_null_fields = (
+            {
+                field_name
+                for field_name, field in self.ormar_config.model_fields.items()
+                if not field.is_relation
+                and not field.nullable
+                and field_name not in instance.model_fields_set
+            }
+            if exclude
+            else None
+        )
+        self.update_from_dict(instance.model_dump(exclude=excluded_not_null_fields))
         self._reset_change_tracking()
         return self

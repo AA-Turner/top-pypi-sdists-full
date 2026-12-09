@@ -1,5 +1,6 @@
 import json
 from http import HTTPStatus
+from typing import Any
 from unittest.mock import MagicMock
 
 import httpx
@@ -151,3 +152,18 @@ class TestFromApiClientError:
         assert result.type == "httpx_error"
         assert result.message == "Failed: timed out"
         assert result.status == HTTPStatus.BAD_GATEWAY
+
+
+class TestPublicSurface:
+    def test_star_import_does_not_leak_module_imports(self) -> None:
+        namespace: dict[str, Any] = {}
+        exec("from mistralai.workflows.exceptions import *", namespace)  # noqa: S102
+
+        assert sorted(name for name in namespace if not name.startswith("__")) == [
+            "ActivityError",
+            "ChildWorkflowSpendDeniedError",
+            "ErrorCode",
+            "NotInTemporalContextError",
+            "WorkflowError",
+            "WorkflowsException",
+        ]

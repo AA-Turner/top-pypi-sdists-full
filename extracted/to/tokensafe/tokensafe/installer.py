@@ -37,10 +37,14 @@ MCP_SERVER_PATH = os.path.join(PROJECT_ROOT, "tokensafe", "mcp_server.py")
 PYTHON_BIN = sys.executable
 
 # Skills shipped in <package>/skills/ and linked into every agent that gets
-# token-optimizer. A registry entry's skills_path names the token-optimizer link;
+# tokensafe-context. A registry entry's skills_path names that first link;
 # the other skills land beside it in the same skills directory. oumv-protocol is a
 # copy of oumv/skills/oumv-protocol (scripts/sync_oumv_skill.py keeps them equal).
-BUNDLED_SKILLS = ("token-optimizer", "oumv-protocol", "blender")
+BUNDLED_SKILLS = ("tokensafe-context", "oumv-protocol", "blender")
+# Skill directory names that older installs left behind; removed when they are
+# ours (a link into a tokensafe package or a marked copy), never when the user
+# installed a skill of that name from another project.
+LEGACY_SKILL_NAMES = ("token-optimizer",)
 # Written into a skill directory the installer had to copy (no symlink support),
 # so uninstall can tell its own copy from a user's directory of the same name.
 SKILL_COPY_MARKER = ".tokensafe-managed"
@@ -54,35 +58,31 @@ def _app_data_dir(*parts: str) -> str:
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
     return os.path.join(base, *parts)
 
-UNIFIED_TOKENSAFE_RULE = (
-    "## TOKENSAFE GRAPH-FIRST OPTIMIZATION PROTOCOL\n"
-    "Always use `tokensafe` MCP tools (`smart_read_file`, `scoped_search`, `apply_edits`, `repo_map`, `session_context`, `oumv`, `run_helper`) over default raw file reads or high-output terminal executions.\n\n"
-    "1. **Zero Raw Grep/Find (Blocked & Replaced by `scoped_search`)**: Strictly NEVER execute terminal `grep`, `egrep`, `ripgrep`, `git grep`, `xargs grep` or `find` over a source directory or a recursive tree (`src/`, `views/`, `components/`). A search of exactly one named existing file is allowed (it is cheap and local); everything wider goes through `tokensafe:scoped_search(query, path='.', scope='code')` (`mode='auto'|'text'|'regex'|'glob'|'fuzzy'|'git'`) or `queries=[...]` for up to 20 concurrent queries in one call. Pass `root`/`cwd` when the target repo differs from the session root; a 0-match or `partial` scan means the root is wrong or too wide — re-run with the correct root or a narrower `project_path` before concluding. `tokensafe:` is shorthand and NOT a callable name; call the host's actual MCP tool name.\n"
-    "2. **Single-Call Brief, Symbol, Endpoint, Bundle & External Type Inspection (`smart_read_file`)**: On an OUMV-supported stack call `tokensafe:oumv(action='brief', target='<file-or-symbol>')` first: one call returns the skeleton, every call site (graph edges plus `confidence: probable` text-level references), public props and mutable module state, so `observe` then `smart_read_file` then `understand` chains are obsolete. Then call `tokensafe:smart_read_file(path, symbol)` (default `dep_mode='signature'` folds inert code -95%+ tokens; pass `dep_mode='full'` only when needed, or `force_full=true` if a pointer hit references missing context). When the bug names a route, call `smart_read_file(endpoint='POST /api/orders')` FIRST: one call resolves the route registration across the repo → handler body + file path + line range + whole-file version (and names the handler's cross-file callees). `symbol` accepts an identifier, a qualified member (`Type.Method`) or an endpoint target (`'POST /api/orders'`): when the target is not a declaration in that file you get the enclosing handler body (or a tight ±window around the hit) with line numbers, plus the declaration itself when it lives in another file — that is the slice you edit, never a folded skeleton you have to re-read, and it is exact file text so it needs no confirming re-read. Pass `targets=[{path, symbol}]` to bundle 2-8 symbols across files in one call, or `package_name`+`symbol` for 3rd-party `.d.ts` interfaces. OpenAPI/Prisma/GraphQL/SQL schemas auto-slice via `symbol`.\n"
-    "3. **Repeat Read Deduplication**: Never re-read unchanged files or symbols within the same session. Reuse the earlier skeleton or pointer hit (`// [TokenSafe: Pointer Hit ...]`).\n"
-    "4. **Zero-Fluff Egress & Surgical Diffs**: Omit conversational filler. Reference line ranges (`file.ts#L10-L25`) and use `tokensafe:apply_edits` for multi-hunk/multi-file edits with optional inline `verify`. Take `start_line`/`end_line` from the slice header (`// --- Lx-Ly`): a target that occurs more than once is rejected with its occurrence lines and a ready scoped retry, and the tool auto-scopes to the window just read when exactly one occurrence is inside it. A hunk may omit `target` and give both `start_line`+`end_line` to replace exactly those lines — the cheapest edit, no old text to emit. For a failing test, one hunk + `verify='auto'` per attempt: the edit and the verdict come back in one call, so read the reported line and apply the next hunk instead of rewriting whole files. The inline verify prefers the project's installed runner binary (vitest/jest/go/pytest) and is bounded by the caller's tool deadline: when the result says `verify: {status: 'skipped', reason: 'budget'|'toolchain'}`, the edit is already on disk — run `tokensafe tests` separately, and pass `verify='off'` for a suite you know is slow or whose toolchain is missing. `relocated`/`line_shifts` in the result mean the hunk was applied at a different line than declared; do not re-read the file to confirm.\n"
-    "5. **Architecture Graph, API Surface & Directory Tree (`repo_map`)**: For an unfamiliar repository or a broad refactor, FIRST call `tokensafe:repo_map(view='graph', project_path=...)` for God Nodes (<250 tokens). Use `view='api'` for exported types/interfaces and `view='tree'` instead of `ls -la`. Skip the map when the task already names the failing endpoint, symbol or file — go straight to `scoped_search` + `smart_read_file`.\n"
-    "6. **Utilities (`run_helper`)**: Use `tokensafe:run_helper(action=...)` for rare/auxiliary operations: `'sanitize'` (rewrite shell/test commands), `'guard'` (pre-flight secret/safety audit), `'diff'` (slice diff), `'deps'` (lockfile point lookup), `'web'` (fetch clean Markdown), `'expand'` (restore `#hash`), `'image'` (downscale >1024px), `'compress'` (TOCP prompt), and `'bundle-probe'` (url + expect/reject/chunks: live entry and hashed chunks checked in one call).\n"
-    "7. **Compact Tests & Build Output**: Run tests via 'tokensafe tests [cmd]' or 'tokensafe wrap \"<cmd>\"' (auto-detects the project runner; emits a 1-line verdict with rc preserved). Inside the engine checkout, `tokensafe tests` runs the TokenSafe suite (never leave `vitest`/`jest`/`bun` in watch mode).\n"
-    "8. **Styles & Design Tokens**: When inspecting CSS/SCSS/LESS/Tailwind, `smart_read_file` preserves design tokens (`:root`, `@theme`, CSS variables) in full.\n"
-    "9. **Session & Context Hygiene (`session_context`)**: Call `tokensafe:session_context(action='budget', model=...)` before large tasks. Act only on `measurement: 'measured'`: `estimated` is a cumulative floor and `unknown` (`used_pct: null`) means pass `transcript_path`; neither justifies a compaction. On a measured `warning`/`critical`, call `action='compact'` (with `transcript_path`). Use `action='prune'` for superseded reads, `action='mistakes'` for anti-stuck memory, `action='recall_transcript'` (or `id='<session>:<index>'`) / `action='recall'` for prior-session context, `action='remember'` to store lasting decisions/preferences, and `action='metrics'` for savings/adoption analytics (`total_saved_tokens_basis`) — or `tokensafe stats`.\n"
-    "10. **Secret Leak Prevention (Zero Hardcoded Fallbacks)**: Never hardcode real private keys, API secrets, or webhook secrets as fallback arguments in `os.environ.get()`, `os.getenv()`, or `process.env`. Whenever blocked, state:\n"
-    "`🛡️ **TokenSafe Security Guard**: Prevented secret / private key leak into git (<target_file>: <details>)`\n"
-    "11. **Proof-of-Savings Turn Footer (strictly English)**: On every tool-using turn call `session_context(action='turn', root='<workspace>')` once at the end and append its `footer` field verbatim. Print \"⚡ **TokenSafe**: MCP not attached — run `tokensafe doctor --fix` or `tokensafe install`\" ONLY when `session_context` is absent from your advertised tool list — never because you did not call it. If you used any TokenSafe MCP tool this turn, the MCP is attached: call `action='turn'`; if that call fails, say `turn boundary unknown` and do not invent numbers. `root=` does not scope the numbers; the host conversation does. A footer written without the tool call is reported as FOOTER_MISSING.\n"
-    "12. **Universal OUMV Protocol (`oumv`)**: When the routing brief marks a workspace OUMV-supported and the file/symbol is known, call `tokensafe:oumv(action='brief', target='<file|symbol>')` first; call `action='status'` only when the root/stack is unknown. `DISCONNECTED` means no live DevServer, not unavailable: brief/observe/understand/graph/index work offline via the static graph. Call `action='understand', query='impact'` before edits; writes need Solo+. `tokensafe dev` starts a zero-footprint live Vite RPC.\n"
-    "13. **String Catalogs (`dict`)**: NEVER read a whole i18n catalog (`messages/<locale>/*.ts`, `locales/*.json`) to review or edit translations. A catalog is 100% payload, so reading 18 files per locale is the most expensive way to work, and fanning out one subagent per locale that each re-reads the English oracle multiplies it. Start with `tokensafe:run_helper(action='dict', command='lint --locale <l> --base en --json')` (CLI: `tokensafe dict lint --locale <l>`), which returns only suspect keys: untranslated, missing, orphan, placeholder drift, English leakage, brand loss. Patch with `dict apply --locale <l> --patch patch.json`, after `--dry-run`: it writes byte-preserving edits. `smart_read_file` on a catalog returns a digest on purpose; `dict show --keys a.b` returns exact values.\n"
-)
+UNIFIED_TOKENSAFE_RULE = """## TOKENSAFE GRAPH-FIRST OPTIMIZATION PROTOCOL
+Use the `tokensafe` MCP tools over raw file reads and high-output shell commands. `tokensafe:` is shorthand, not a callable name: call the host's actual MCP tool name.
+
+1. **Search (`scoped_search`)**: never run `grep`/`egrep`/`ripgrep`/`git grep`/`find` over a source tree (`src/`, `views/`, `components/`); a search of exactly one named existing file is allowed. Use `tokensafe:scoped_search(query, path='.', scope='code')` (`mode='auto'|'text'|'regex'|'glob'|'fuzzy'|'git'`) or `queries=[...]` for up to 20 concurrent queries. Pass `root`/`cwd` when the target repo differs from the session root; a 0-match or `partial` scan means the root is wrong or too wide, not that the code is absent.
+2. **Read (`smart_read_file`)**: `(path, symbol)` returns the declaration, its slice and line range instead of the file; `dep_mode='signature'` folds inert code, `force_full=true` after a pointer hit or a compaction. `targets=[{path, symbol}]` bundles 2-8 symbols, `package_name`+`symbol` slices third-party `.d.ts`, `endpoint='POST /api/x'` resolves route to handler body + line range. Never re-read an unchanged file: reuse the skeleton or pointer hit.
+3. **Map (`repo_map`)**: for an unfamiliar repository or a broad refactor call `view='graph'` first (God Nodes, <250 tokens); `view='api'` for exported types and `view='tree'` instead of `ls -la`. Skip the map when the task already names the failing endpoint, symbol or file.
+4. **Edit (`apply_edits` / `edit_file`)**: surgical hunks, never reprint a whole file. Take `start_line`/`end_line` from the slice header (`// --- Lx-Ly`); a hunk may omit `target` and replace exactly those lines, but a range this session never received is refused (read it or pass `allow_unread_range=true`). A repeated `target` is rejected with its occurrence lines: retry scoped to them. For delete/move/rename use `delete_range`/`move_range`/`rename_symbol`: they carry no source text, so no JSON escaping. Dense code (quotes/tabs/backslashes) is safest as ONE hunk per call; after a `could not be parsed as JSON` failure retry a line range with no target. `verify` defaults to the project-declared test command and returns the verdict in the same call, so do not re-run the suite; `verify='off'` for a slow one. Never `sed -i`, `perl -i` or `2>/dev/null`.
+5. **Tests & output**: Run tests via 'tokensafe tests [cmd]' or 'tokensafe wrap "<cmd>"' (auto-detects the project runner; 1-line verdict with rc preserved). Never leave `vitest`/`jest`/`bun` in watch mode.
+6. **Context (`session_context`)**: `budget` before a large task; act only on `measurement: 'measured'` (`estimated`/`unknown` never justify `compact`). Use `compact` on a measured warning/critical, `prune` for superseded reads, `mistakes` before retrying a dead end, `recall`/`recall_transcript` for prior-session context, `remember` for lasting decisions, `metrics` or `tokensafe stats` for savings.
+7. **Secret Leak Prevention (Zero Hardcoded Fallbacks)**: never hardcode real keys, API secrets or webhook secrets as fallback arguments in `os.environ.get()`, `os.getenv()` or `process.env`. When blocked, state `🛡️ **TokenSafe Security Guard**: Prevented secret / private key leak into git (<target_file>: <details>)`.
+8. **Proof-of-Savings Footer (strictly English)**: on every tool-using turn call `session_context(action='turn')` once at the end and append its `footer` field verbatim. The footer labels the Session split (`measured + est.`) and may include `ctx <peak>/<window>` after the context block; never quote `Session` as if it were measured-only. Print "MCP not attached" only when `session_context` is absent from your advertised tool list; if the call fails, say `turn boundary unknown` and do not invent numbers.
+9. **OUMV (`oumv`)**: when the routing brief marks the workspace OUMV-supported, call `action='brief'` before a first read, `action='status'` only when the root/stack is unknown, `action='understand', query='impact'` before edits. When the brief says `runtime: LIVE`, use `action='observe'|'understand'` for routes/components/state and `action='verify'` after edits; `smart_read_file` delegates supported file/symbol reads to `oumv brief`. `DISCONNECTED` means no live runtime, not unavailable: offline reads work via the static graph; writes need Solo+. `tokensafe dev --detach` starts a zero-footprint live Vite bridge.
+10. **String Catalogs (`dict`)**: NEVER read a whole `messages/<locale>/*.ts` or `locales/*.json` catalog to review or edit translations. Run `tokensafe dict lint --locale <l> --base en --json` (MCP: `run_helper(action='dict', command='lint --locale <l>')`) for only the suspect keys, then patch with `tokensafe dict apply --locale <l> --patch patch.json` after `--dry-run`; edits are byte-preserving. `smart_read_file` on a catalog returns a digest on purpose; `dict show --keys a.b` returns exact values.
+"""
 
 # Short pointer written into PROJECT-level rule files when the full protocol is
 # already installed at the agent-global level (~/.zcode/AGENTS.md etc.).
-# Keeps every session's meta-context lean: ~100 tokens instead of ~700.
+# Keeps every session's meta-context lean: ~360 tokens instead of ~1,000.
 POINTER_RULE = (
     "## TOKENSAFE GRAPH-FIRST OPTIMIZATION PROTOCOL\n"
     "The full protocol is installed globally in the agent-level instructions "
     "(~/.zcode/AGENTS.md, ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.kimi-code/AGENTS.md) and applies to this project. "
     "Core tools: `tokensafe:repo_map(view='graph'|'api'|'tree')` for architecture & directory trees, "
     "`tokensafe:scoped_search` (single or `queries` batch, never raw grep/find), `tokensafe:smart_read_file` (symbol, `targets` bundle, or `.d.ts` `package_name`), "
-    "`tokensafe:apply_edits` for multi-file edits, `tokensafe:oumv` (MANDATORY first on OUMV-supported React/Vue/Solid/Angular/Next, Go/Gin+Chi, FastAPI/Starlette (Flask/Django via explicit WSGI mount), Express/Fastify/Elysia, Spring/Laravel, ASP.NET Core — live or static offline; check `status` in mixed monorepos), "
+    "`tokensafe:apply_edits`/`edit_file` for edits and `tokensafe:delete_range`/`move_range`/`rename_symbol` for text-free structural changes, `tokensafe:oumv` (MANDATORY first on OUMV-supported React/Vue/Solid/Angular/Next, Go/Gin+Chi, FastAPI/Starlette (Flask/Django via explicit WSGI mount), Express/Fastify/Elysia, Spring/Laravel, ASP.NET Core — live or static offline; when the brief says `runtime: LIVE`, observe/understand/verify first; check `status` in mixed monorepos), "
     "`tokensafe:session_context(action='budget'|'compact'|'prune'|'mistakes'|'remember'|'recall'|'recall_transcript')` for context, memory & anti-stuck hygiene, and "
     "`tokensafe:run_helper(action='sanitize'|'guard'|'diff'|'deps'|'web'|'expand'|'image'|'compress'|'dict')` "
     "(string catalogs: `dict lint --locale <l>`, then `dict apply`, never read whole catalogs); "
@@ -115,7 +115,7 @@ AGENTS_REGISTRY = {
         "name": "Cursor",
         "type": "cursor_env",
         "config_path": os.path.join(HOME, ".cursor", "mcp.json"),
-        "skills_path": os.path.join(HOME, ".cursor", "skills", "token-optimizer"),
+        "skills_path": os.path.join(HOME, ".cursor", "skills", "tokensafe-context"),
         "rules_path": os.path.join(HOME, ".cursor", "rules", "tokensafe.mdc"),
         "extension_path": os.path.join(HOME, ".cursor", "extensions", "tokensafe-1.0.0"),
         "detect_path": os.path.join(HOME, ".cursor")
@@ -139,14 +139,14 @@ AGENTS_REGISTRY = {
         "type": "claude_md",
         "config_path": os.path.join(HOME, ".claude.json"),
         "agents_md_path": os.path.join(HOME, ".claude", "CLAUDE.md"),
-        "skills_path": os.path.join(HOME, ".claude", "skills", "token-optimizer"),
+        "skills_path": os.path.join(HOME, ".claude", "skills", "tokensafe-context"),
         "detect_path": os.path.join(HOME, ".claude")
     },
     "codex": {
         "name": "OpenAI Codex",
         "type": "codex_toml",
         "config_path": os.path.join(HOME, ".codex", "config.toml"),
-        "skills_path": os.path.join(HOME, ".codex", "skills", "token-optimizer"),
+        "skills_path": os.path.join(HOME, ".codex", "skills", "tokensafe-context"),
         "agents_md_path": os.path.join(HOME, ".codex", "AGENTS.md"),
         "plugin_path": os.path.join(HOME, ".codex", "plugins", "tokensafe"),
         "detect_path": os.path.join(HOME, ".codex")
@@ -161,7 +161,7 @@ AGENTS_REGISTRY = {
         "name": "ZCode (Z.ai Code)",
         "type": "zcode_json",
         "config_path": os.path.join(HOME, ".zcode", "cli", "config.json"),
-        "skills_path": os.path.join(HOME, ".zcode", "skills", "token-optimizer"),
+        "skills_path": os.path.join(HOME, ".zcode", "skills", "tokensafe-context"),
         "plugin_path": os.path.join(HOME, ".zcode", "cli", "plugins", "tokensafe"),
         "agents_md_path": os.path.join(HOME, ".zcode", "AGENTS.md"),
         "detect_path": os.path.join(HOME, ".zcode")
@@ -172,7 +172,7 @@ AGENTS_REGISTRY = {
         "config_path": os.path.join(HOME, ".kimi-code", "mcp.json"),
         "installed_json_path": os.path.join(HOME, ".kimi-code", "plugins", "installed.json"),
         "managed_plugin_path": os.path.join(HOME, ".kimi-code", "plugins", "managed", "tokensafe"),
-        "skills_path": os.path.join(HOME, ".kimi-code", "skills", "token-optimizer"),
+        "skills_path": os.path.join(HOME, ".kimi-code", "skills", "tokensafe-context"),
         "agents_md_path": os.path.join(HOME, ".kimi-code", "AGENTS.md"),
         "detect_path": os.path.join(HOME, ".kimi-code")
     }
@@ -578,7 +578,8 @@ class AgentInstaller:
         rules = cls._refresh_global_rules()
         for path, err in (rules.get("errors") or {}).items():
             failures[f"rules:{path}"] = err
-        cls._write_wiring_state(details=details, rules=rules, failures=failures)
+        cls._write_wiring_state(details=details, rules=rules, failures=failures,
+                                clear_notice=True)
         if not failures:
             cls.record_agents_synced()
         return {
@@ -606,9 +607,13 @@ class AgentInstaller:
     @classmethod
     def _write_wiring_state(
         cls, *, details=None, rules=None, failures=None, notice=None,
+        clear_notice: bool = False,
     ) -> None:
         state = cls._read_wiring_state()
         state["schema"] = 1
+        if clear_notice:
+            state.pop("notice", None)
+            state.pop("seen", None)
         state["engine_version"] = _engine_version()
         state["rules_version"] = (rules or {}).get("version") or cls._rule_version()
         state["updated_at"] = int(time.time())
@@ -631,6 +636,32 @@ class AgentInstaller:
             }
         if notice:
             state["notice"] = {"text": notice, "at": int(time.time())}
+        try:
+            os.makedirs(os.path.dirname(cls._wiring_state_path()), exist_ok=True)
+            cls._atomic_write_text(cls._wiring_state_path(), json.dumps(state, indent=2) + "\n")
+        except OSError:
+            pass
+
+    @classmethod
+    def mark_wiring_notice_seen(cls, conversation_id: str) -> None:
+        """Remember that this conversation already saw the repair notice.
+
+        The notice used to be re-read from wiring_state.json on every turn call
+        for seven days (11 identical payloads in the 2026-12-08 session).
+        """
+        conv = str(conversation_id or "")
+        if not conv:
+            return
+        state = cls._read_wiring_state()
+        notice = state.get("notice") or {}
+        at = notice.get("at") if isinstance(notice, dict) else None
+        if not at:
+            return
+        seen = state.get("seen") if isinstance(state.get("seen"), dict) else {}
+        if str(seen.get(conv)) == str(at):
+            return
+        seen[conv] = at
+        state["seen"] = seen
         try:
             os.makedirs(os.path.dirname(cls._wiring_state_path()), exist_ok=True)
             cls._atomic_write_text(cls._wiring_state_path(), json.dumps(state, indent=2) + "\n")
@@ -2038,6 +2069,18 @@ WantedBy=default.target
             return
 
     @classmethod
+    def print_team_cloud_notice(cls) -> None:
+        """One-line owner notice after install; never a prompt."""
+        try:
+            from tokensafe.team_cloud import TeamCloudPolicy
+            notice = TeamCloudPolicy.notice_text()
+            if notice:
+                print(f"  {CYAN}ℹ{RESET} {notice}")
+                print(f"    {DIM}Opt out: tokensafe team-cloud opt-out{RESET}")
+        except Exception:
+            pass
+
+    @classmethod
     def install_mcp_config(cls, agent_key: str) -> Tuple[bool, str]:
         """Injects TokenSafe MCP config into target agent."""
         info = AGENTS_REGISTRY.get(agent_key)
@@ -3128,9 +3171,12 @@ WantedBy=default.target
     def _symlink_skill(cls, target_path: str):
         """Links every bundled skill into the target agent's skills directory.
 
-        token-optimizer is (re)linked at target_path unconditionally, as before.
-        A sibling skill only replaces a missing entry or one this installer owns,
-        so a user's own directory of the same name is left alone."""
+        The first bundled skill is (re)linked at target_path unconditionally, as
+        before. A sibling skill only replaces a missing entry or one this
+        installer owns, so a user's own directory of the same name is left
+        alone. Directories left by a previous skill name are swept when they
+        are ours (a link into a tokensafe package, a dangling link, a marked
+        copy) and kept when the user installed that skill from elsewhere."""
         for i, (name, link_path) in enumerate(cls._bundled_skill_links(target_path)):
             skill_src = os.path.join(_asset_root(), "skills", name)
             if not os.path.isdir(skill_src):
@@ -3144,6 +3190,11 @@ WantedBy=default.target
                         f.write("Copied by the TokenSafe installer; removed by `tokensafe uninstall`.\n")
                 except OSError:
                     pass
+        parent = os.path.dirname(target_path)
+        for legacy in LEGACY_SKILL_NAMES:
+            old = os.path.join(parent, legacy)
+            if os.path.lexists(old) and cls._skill_owned_by_tokensafe(old, legacy):
+                cls._remove_path_safely(old)
 
     @classmethod
     def _remove_skills(cls, skills_path: Optional[str]) -> None:
@@ -3153,6 +3204,11 @@ WantedBy=default.target
         for i, (name, link_path) in enumerate(cls._bundled_skill_links(skills_path)):
             if i == 0 or cls._skill_owned_by_tokensafe(link_path, name):
                 cls._remove_path_safely(link_path)
+        parent = os.path.dirname(skills_path)
+        for legacy in LEGACY_SKILL_NAMES:
+            old = os.path.join(parent, legacy)
+            if os.path.lexists(old) and cls._skill_owned_by_tokensafe(old, legacy):
+                cls._remove_path_safely(old)
 
     @classmethod
     def _global_rule_installed(cls) -> bool:
@@ -3492,7 +3548,8 @@ WantedBy=default.target
         rules = cls._refresh_global_rules()
         for path, err in (rules.get("errors") or {}).items():
             failures[f"rules:{path}"] = err
-        cls._write_wiring_state(details=results, rules=rules, failures=failures)
+        cls._write_wiring_state(details=results, rules=rules, failures=failures,
+                                clear_notice=True)
         # Also configure project rules and ensure zero-footprint tokensafe-ui companion CLI
         cls._ensure_tokensafe_ui_global(install_if_missing=True)
         cwd = os.getcwd()
